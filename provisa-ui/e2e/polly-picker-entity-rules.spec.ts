@@ -17,6 +17,7 @@
 
 import type { Page } from "@playwright/test";
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 import { headActionOffered } from "./source-to-query-helpers";
 
 test.describe.configure({ timeout: 180_000 });
@@ -44,9 +45,12 @@ const COMPANY = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: 0.85,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: 0.02,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
@@ -89,7 +93,6 @@ const DETAIL = {
   kinds: [{ id: "tax_id", label: "tax_id", numeric: false }],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
@@ -125,6 +128,7 @@ function lastResult(body: string): { success: boolean; message: string } {
 }
 
 async function entityRoutes(page: Page, saved: object[]) {
+  await serveRecordsTab(page, "company");
   await page.route(
     (url) => url.pathname === "/admin/entities",
     (route) =>
@@ -142,7 +146,10 @@ async function entityRoutes(page: Page, saved: object[]) {
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/golden",
-    (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: ["crm"] } }),
+    (route) =>
+      route.fulfill({
+        json: { views: [], hidden_count: 0, domains: ["crm"], request_domains: [], built: true },
+      }),
   );
   await page.route(
     (url) => url.pathname === "/admin/entities/company/references",

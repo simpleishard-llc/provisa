@@ -33,6 +33,8 @@ import httpx
 import pytest
 from rdflib import Graph, URIRef
 
+from tests.unit.text_digest_values import FUNCTIONS, expected
+
 pytestmark = [pytest.mark.e2e]
 
 _FIXTURE_CONFIG = Path(__file__).parent.parent / "fixtures" / "sample_config.yaml"
@@ -157,6 +159,23 @@ def test_a_property_path(endpoint, placed_by):
     pairs = {(r["a"], r["b"]) for r in rows}
     assert pairs and all((a, a) in pairs for a, _ in pairs)
     assert all((b, a) in pairs for a, b in pairs)
+
+
+def test_the_hash_functions_and_encode_for_uri_of_a_column(endpoint):
+    # The customers are PostgreSQL's, which has no SHA-1: the engine computes that one.
+    bound = " ".join(f"BIND({f}(?name) AS ?{f})" for f in FUNCTIONS if f != "SHA1")
+    for functions, binds in (
+        ([f for f in FUNCTIONS if f != "SHA1"], bound),
+        (["SHA1"], "BIND(SHA1(?name) AS ?SHA1)"),
+    ):
+        rows = _select(
+            endpoint,
+            "org_admin",
+            f"SELECT * WHERE {{ ?c <{CUSTOMER}#name> ?name {binds} }}",
+        )
+        assert "Alice Johnson" in {r["name"] for r in rows}
+        for r in rows:
+            assert {f: r[f] for f in functions} == {f: expected(f, r["name"]) for f in functions}
 
 
 def test_a_governed_role_is_answered_only_what_it_may_read(endpoint):

@@ -1,6 +1,6 @@
 {
   "mcpExplore": {
-    "intro": "Chatten Sie mit einem KI-Assistenten, der den Katalog erkundet und SQL für Sie ausführt, über dieselben verwalteten MCP-Tools, die externe Agenten nutzen.",
+    "intro": "Chatten Sie mit einem KI-Assistenten, der den Katalog erkundet und SQL für Sie ausführt, über dieselben verwalteten MCP-Tools, die KI-Clients nutzen.",
     "roleNote": "Aktiv als Rolle: {{role}}",
     "noRole": "(keine Rolle)",
     "thinking": "Assistent arbeitet…",
@@ -14,8 +14,8 @@
     "toolErrorTooltip": "{{name}} ist fehlgeschlagen. Der Assistent hat den Fehler erhalten und versucht es möglicherweise mit anderen Argumenten erneut.",
     "roleNoteHelpTitle": "Die Rolle dieser Sitzung",
     "toolExplainTooltip": "{{name}} ist fertig. Klicken Sie, um die gesendete und die ausgeführte Anweisung zu sehen.",
-    "explainTitle": "Was die Abfrage des Agenten ausführte",
-    "explainSent": "Die Anweisung, die der Agent gesendet hat",
+    "explainTitle": "Was die Abfrage des Assistenten ausführte",
+    "explainSent": "Die Anweisung, die der Assistent gesendet hat",
     "explainRan": "Die ausgeführte Anweisung, geregelt für {{role}}"
   }
 }

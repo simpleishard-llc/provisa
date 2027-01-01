@@ -23,7 +23,8 @@ with (``replica_address.addressed_replicas``).
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from collections.abc import Set as AbstractSet
 
 import contextlib
 import contextvars
@@ -137,6 +138,42 @@ def reads_replica(source: Any, table: Any, engine: Any, *, promoted: bool) -> bo
     return strategy is Strategy.MATERIALIZED
 
 
+def reads_in_place(source: Any, table: Any, engine: Any, *, promoted: bool) -> bool:
+    """Whether ``engine`` reads ``table`` live from its source, keeping no replica of it: the
+    engine reaches the source in place and no operator setting puts the table on a replica
+    (``table_floor``). Unlike a False from :func:`reads_replica`, never a type that owns no
+    replica, and a source the engine cannot reach at all raises ``UnreachableSource``."""
+    from provisa.federation.strategy import Strategy, federate
+
+    if not owns_replica(source):
+        return False
+    strategy = federate(
+        source, engine, replicated=table_floor(source, table, promoted=promoted) is not None
+    )
+    return strategy in (Strategy.SCAN, Strategy.VIRTUAL)
+
+
+async def read_in_place(
+    state: Any, keys: AbstractSet[tuple[str, str, str]]
+) -> frozenset[tuple[str, str, str]]:
+    """Of ``keys``, the registered tables of the org ``state`` serves that its engine reads in
+    place (:func:`reads_in_place`): what it keeps no replica of. A key naming no registered table,
+    or a table served from a synthetic copy (REQ-1939), is not among them."""
+    from provisa.logs.held import reading
+
+    registry = await _registry(state)
+    engine = state.federation_engine.engine
+    live: set[tuple[str, str, str]] = set()
+    for reg in registry.registered:
+        key = _replica_key(reg)
+        src = registry.sources.get(reg["source_id"])
+        if key not in keys or src is None or reg["id"] in registry.synthetic:
+            continue
+        if reads_in_place(reading(src, reg), reg, engine, promoted=key in registry.promoted):
+            live.add(key)
+    return frozenset(live)
+
+
 def home_keeps_replica(source: Any, table: Any, region: Any) -> bool:
     """Whether ``region`` — another region of the org (``region_stores.ForeignRegion``), the one
     ``table`` names — keeps a replica of it (REQ-1921, REQ-1922): by the one decision
@@ -160,6 +197,23 @@ def home_keeps_by_key(source: Any, table: Any, region: Any) -> bool:
     return bool(getattr(table, "row_materialize", False)) and not engine_attaches(
         engine, reach_type(source, engine)
     )
+
+
+#: How a table kept in another region of the org is read (:func:`read_from_home`).
+HOME_KEYED = "keyed"
+HOME_REPLICA = "replica"
+HOME_IN_PLACE = "in_place"
+
+
+def read_from_home(source: Any, table: Any, region: Any) -> str:
+    """How another region reads ``table``, which names ``region`` (REQ-1921, REQ-1922): not at all
+    where that region keeps its rows by key (:data:`HOME_KEYED`), from the replica it keeps
+    (:data:`HOME_REPLICA`), or, where it keeps none, from the source in place
+    (:data:`HOME_IN_PLACE`). The one decision a read is judged by
+    (``query_residency.ensure_resident``) and explained by (``security.effective_access``)."""
+    if home_keeps_by_key(source, table, region):
+        return HOME_KEYED
+    return HOME_REPLICA if home_keeps_replica(source, table, region) else HOME_IN_PLACE
 
 
 def keyed_here(source: Any, table: Any, engine: Any) -> bool:
@@ -376,13 +430,21 @@ async def _registry(state: Any) -> _Registry:
         kept: frozenset[tuple[str, str, str]] = frozenset()
         if never:  # the store is asked only then: a deployment with none may have no store
             here = store_identity(state)
-            built = {r.key for r in await read_all(conn) if r.exists_in(here)}
-            kept = frozenset(key for key in never if key in built)
+            kept = frozenset(never & {r.key for r in await read_all(conn) if r.exists_in(here)})
     by_source: dict[str, set[tuple[str, str, str]]] = {}
     for reg in registered:
         by_source.setdefault(reg["source_id"], set()).add(_replica_key(reg))
     kept_sources = frozenset(sid for sid, keys in by_source.items() if keys <= kept)
-    return _Registry(registered, sources, serving, promoted, synthetic, bound, kept, kept_sources)
+    return _Registry(
+        registered,
+        sources,
+        serving,
+        promoted,
+        synthetic,
+        bound,
+        kept,
+        kept_sources,
+    )
 
 
 async def kept_sources(state: Any) -> frozenset[str]:
@@ -390,6 +452,22 @@ async def kept_sources(state: Any) -> frozenset[str]:
     nothing contacts them, so they get no engine catalog, no pool and no credential. Read where
     a build of the org's runtime needs it before its routes are published."""
     return (await _registry(state)).kept_sources
+
+
+async def standing_replicas(state: Any) -> Mapping[tuple[str, ...], list | None]:
+    """The replicas recorded landed in this engine's store, each with the columns it was built
+    with. A reconcile leaves the copy of one as it stands: whether the model asks for another is
+    convergence's to say (``replica_converge.needs_build``), and until that one lands this is the
+    only copy there is."""
+    from provisa.federation.replica_builds import store_identity
+    from provisa.federation.replica_state import read_all
+
+    async with state.tenant_db.acquire() as conn:
+        built = [r for r in await read_all(conn) if r.exists]
+    if not built:
+        return {}  # the store is asked only of a build to place: a deployment may have none
+    here = store_identity(state)
+    return {r.key: r.built_columns for r in built if r.exists_in(here)}
 
 
 def _replica_key(reg: dict) -> tuple[str, str, str]:
@@ -614,8 +692,8 @@ async def landing_worklist(
 def _worklist(
     engine: Any, tables: list[tuple[Any, dict]]
 ) -> list[tuple[Any, str, str, list[tuple[str, str]], list[str], str | None]]:
-    from provisa.core.ir_types import landing_type
     from provisa.federation.replica_converge import row_level
+    from provisa.federation.residency import landed_type
 
     work: list[tuple[Any, str, str, list[tuple[str, str]], list[str], str | None]] = []
     for src, reg in tables:
@@ -638,7 +716,12 @@ def _worklist(
                 [
                     (
                         c["column_name"],
-                        landing_type(c["data_type"], engine.dialect, c.get("native_type")),
+                        landed_type(
+                            c["data_type"],
+                            engine.dialect,
+                            native_type=c.get("native_type"),
+                            embedding=c["embedding"],
+                        ),
                     )
                     for c in data_cols
                 ],

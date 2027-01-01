@@ -15,6 +15,13 @@ import type { MutationResult, RegisteredTable } from "../../types/admin";
 import type { MaskEntry } from "../../lib/masks";
 import { keptTags } from "./proseColumns";
 
+/** The column a refused Save names (its ``column``, else the first of its ``columns``), a new object
+ * per refusal; null when the refusal is of no column. */
+export function refusedColumnOf(result: MutationResult): { column: string } | null {
+  const named = result.params?.column ?? result.params?.columns;
+  return typeof named === "string" ? { column: named.split(", ")[0] } : null;
+}
+
 /** REQ-2307: whether a save was refused because someone else changed the table after it was read. */
 export function refusedAsStale(result: MutationResult): boolean {
   return result.code === "schema.version_stale" || result.code === "schema.version_stale_unread";
@@ -39,6 +46,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     changeSignal: t.changeSignal || null,
     probeQuery: t.probeQuery || null,
     probeType: t.probeType || null,
+    freshnessCommand: t.freshnessCommand || null, // REQ-858
     // REQ-2426: a definition the caller is not shown is left out, so the save keeps it as stored.
     ...(t.viewSqlWithheld ? {} : { viewSql: t.viewSql || null }),
     dqContract: t.dqContract || null, // REQ-1443
@@ -51,6 +59,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     arguments: t.arguments ?? null, // REQ-2061
     landingFilter: t.landingFilter || null, // REQ-2062
     readWait: t.readWait ?? null, // REQ-2224
+    freshnessGate: t.freshnessGate ?? null, // REQ-860
     materialize: t.materialize,
     mvRefreshInterval: t.mvRefreshInterval,
     mvDebounceQuiet: t.mvDebounceQuiet,
@@ -77,6 +86,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
     enableAggregates: t.enableAggregates,
     enableGroupBy: t.enableGroupBy,
     approvalHook: t.approvalHook, // REQ-204
+    mdmMapping: t.mdmMapping, // REQ-2281
     // REQ-1141: the table's load protection, saved with it (left out, the update cleared it).
     loadProtected: t.loadProtected,
     offPeakWindow: t.offPeakWindow,

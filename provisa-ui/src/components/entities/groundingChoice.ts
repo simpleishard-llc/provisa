@@ -13,7 +13,9 @@
 // 2026-12-03) -- as GroundingRolesFields edits it and the server takes it. Amended 2026-12-02:
 // there is no surrogate role, and an integer key column is a grounding only as an authoritative key
 // (amended 2026-12-03). Amended 2026-12-07 (ATTRIBUTES FROM THE TERM): no grounding is an
-// attribute; an entity's attributes come from its term.
+// attribute; an entity's attributes come from its term. Amended 2026-12-27 (ATTRIBUTE IS A CHOICE):
+// a column the entity's Classes hold as an attribute is offered Attribute -- its value kept, not
+// matched --, what it is until decided otherwise.
 
 import {
   GROUNDING_ROLES,
@@ -31,31 +33,44 @@ export const groundingKey = (g: { table_id: number; column_name: string }) =>
  * decided on, apart from Not a source (``null``), which withdraws it. */
 export const UNDECIDED = "undecided";
 
-/** A grounding's choice as the role picker holds it: a role, Not a source (``null``), or
- * undecided. */
-export type GroundingChoice = GroundingRoleChoice | null | typeof UNDECIDED;
+/** REQ-2281 (amended 2026-12-27, ATTRIBUTE IS A CHOICE): the choice of a column whose value is
+ * kept and matched with nothing. */
+export const ATTRIBUTE = "attribute";
 
-/** Whether nobody has decided grounding ``g``'s role: no role confirmed and not withdrawn. A
- * foreign key takes no role. */
-export function isUndecided(g: TermGrounding): boolean {
-  return g.references === null && g.role === null && g.not_a_source !== "withdrawn";
-}
+/** The choice Attribute as the server takes it. */
+export const ATTRIBUTE_CHOICE = { role: ATTRIBUTE, key_space: null, separator: null } as const;
+
+/** A grounding's choice as the role picker holds it: a role, Leave out (``null``), Attribute, or
+ * undecided. */
+export type GroundingChoice = GroundingRoleChoice | null | typeof ATTRIBUTE | typeof UNDECIDED;
+
+/** Whether no person has decided on grounding ``g``: no role confirmed and not left out. A foreign
+ * key takes no role. */
+const isOpen = (g: TermGrounding): boolean =>
+  g.references === null && g.role === null && g.not_a_source !== "withdrawn";
+
+/** Whether grounding ``g`` is an attribute as it stands: one the entity's Classes hold, which
+ * nobody has decided otherwise. */
+export const isAttribute = (g: TermGrounding): boolean => g.attribute && isOpen(g);
+
+/** Whether grounding ``g`` is undecided: nobody has decided on it, and it is no attribute. */
+export const isUndecided = (g: TermGrounding): boolean => !g.attribute && isOpen(g);
 
 /** The choice a grounding starts at: its confirmed role; else Not a source once withdrawn, ahead
  * of any suggestion, so a withdrawal is never re-grounded (REQ-2281, amended 2026-12-08); else
- * (``suggest``) the suggested role, if any; else undecided. A foreign key takes no role. */
+ * (``suggest``) the suggested role, if any; else Attribute where the entity's Classes hold the
+ * column as one, and undecided where they do not. A foreign key takes no role. */
 export function initialChoice(g: TermGrounding, suggest: boolean): GroundingChoice {
   if (g.references !== null) return null;
-  if (g.role !== null)
-    return { role: g.role, key_space: g.key_space, separator: g.separator };
+  if (g.role !== null) return { role: g.role, key_space: g.key_space, separator: g.separator };
   if (g.not_a_source === "withdrawn") return null;
   if (suggest && g.suggested !== null) return { ...g.suggested };
-  return UNDECIDED;
+  return g.attribute ? ATTRIBUTE : UNDECIDED;
 }
 
-/** The role a choice confirms: none for Not a source and for undecided. */
+/** The role a choice confirms: none for Leave out, Attribute and undecided. */
 export function roleChoice(c: GroundingChoice): GroundingRoleChoice | null {
-  return c === UNDECIDED ? null : c;
+  return c === UNDECIDED || c === ATTRIBUTE ? null : c;
 }
 
 /** REQ-2281 (amended 2026-12-02, 2026-12-05, 2026-12-10): the roles grounding ``g`` is offered.
@@ -175,15 +190,11 @@ export function cleanChoice(c: GroundingRoleChoice): GroundingRoleChoice {
   };
 }
 
-/** Whether two choices are the same: the same role confirmed, both Not a source, or both
- * undecided. */
+/** Whether two choices are the same: the same role confirmed, both Leave out, both
+ * Attribute, or both undecided. */
 export function sameChoice(a: GroundingChoice, b: GroundingChoice): boolean {
-  if (a === null || b === null || a === UNDECIDED || b === UNDECIDED) return a === b;
+  if (a === null || b === null || typeof a === "string" || typeof b === "string") return a === b;
   const x = cleanChoice(a);
   const y = cleanChoice(b);
-  return (
-    x.role === y.role &&
-    x.key_space === y.key_space &&
-    x.separator === y.separator
-  );
+  return x.role === y.role && x.key_space === y.key_space && x.separator === y.separator;
 }

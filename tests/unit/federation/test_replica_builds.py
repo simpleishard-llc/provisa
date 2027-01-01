@@ -46,6 +46,7 @@ def _table(source_id="s1"):
         schema_name="public",
         table_name="events",
         change_signal=None,
+        freshness_gate=None,
         watermark_column=None,
         probe_type=None,
         landing_filter=None,
@@ -112,6 +113,9 @@ class _Backend:
     def replica_target(self, state, *, address, args, engine):
         self.target = _Target(self.log, address, args)
         return self.target
+
+    async def republish_replica(self, state, *, source_id, schema_name, table_name):
+        self.log.append(f"republished {table_name}")
 
 
 class _Reader:
@@ -390,7 +394,11 @@ async def test_unchanged_content_is_discarded_only_against_a_replica_in_this_sto
         return SimpleNamespace(
             content_hash=first.content_hash,
             definition_hash=definition,
+            built_columns=first.built_columns,
             exists_in=lambda asked: asked == store,
+            asked_by_operator=False,
+            answered_no_rows=False,
+            holds_rows=True,
         )
 
     wiring["record"] = record("store-a")
@@ -593,7 +601,7 @@ async def test_the_engines_own_copy_is_chosen_when_the_engine_reaches_the_table(
     class _CopyingEngine:
         caps = EngineCaps(reaches_source=True, runs=frozenset({EngineRun.STATEMENT}))
 
-        async def copy(self, prior_hash):
+        async def copy(self, prior_hash, *, keep_if_empty):
             copied.append(prior_hash)
             return BuildOutcome(rows_copied=150_000, method="engine_statement")
 
@@ -695,6 +703,40 @@ async def test_a_move_this_worker_has_not_heard_of_attaches_and_swaps_nothing(wi
     assert "swap" in backend.log and watched.distrusted == [key]
 
 
+async def test_a_kept_source_is_connected_before_its_table_is_built_again(
+    wiring, watched, monkeypatch
+):
+    """REQ-2031: a source whose tables never expire and have all landed has no pool and no engine
+    catalog here. A build of one its model outgrew reads that source once more."""
+    connected: list = []
+    backend = _Backend()
+
+    async def _connect(_state, source_id):
+        assert backend.log == []
+        connected.append(source_id)
+
+    monkeypatch.setattr("provisa.api.model_reload.connect_kept_source", _connect)
+    watched.rt.kept_unconnected = {"s1"}
+    await replica_builds.build_replica(_state(backend), ("s1", "public", "events"), _noop)
+    assert connected == ["s1"] and "swap" in backend.log
+
+
+@pytest.mark.parametrize("built_columns", [None, "same", [["id", "bigint"]]])
+async def test_what_the_store_publishes_over_a_replica_follows_its_columns(wiring, built_columns):
+    backend = _Backend()
+    key = ("s1", "public", "events")
+    first = await replica_builds.build_replica(_state(backend), key, _noop)
+    assert "republished events" not in backend.log  # nothing stood there
+    wiring["record"] = SimpleNamespace(
+        built_columns=first.built_columns if built_columns == "same" else built_columns,
+        exists_in=lambda _store: False,
+        content_hash=None,
+        definition_hash=None,
+    )
+    await replica_builds.build_replica(_state(backend), key, _noop)
+    assert ("republished events" in backend.log) is isinstance(built_columns, list)
+
+
 @pytest.mark.parametrize("step", ["write", "swap"])
 async def test_a_move_stored_as_the_build_writes_fails_it(wiring, watched, monkeypatch, step):
     """REQ-1914: before the swap it swaps nothing; while the swap runs the build is failed."""
@@ -727,7 +769,7 @@ async def test_the_engines_own_copy_attaches_nothing_of_a_moved_source(
     class _CopyingEngine:
         caps = EngineCaps(reaches_source=True, runs=frozenset({EngineRun.STATEMENT}))
 
-        async def copy(self, prior_hash):
+        async def copy(self, prior_hash, *, keep_if_empty):
             copied.append(prior_hash)
             return BuildOutcome(rows_copied=1, method="engine_statement")
 
@@ -868,6 +910,35 @@ async def test_a_table_that_lands_once_tells_the_views_that_read_it(queue, monke
     assert queue.fanned == [(1, views)]
 
 
+@pytest.mark.parametrize("kept", [False, True], ids=["copied", "kept_on_no_rows"])
+async def test_a_copy_kept_on_an_empty_answer_keeps_the_probes_older_baseline(
+    queue, monkeypatch, kept
+):
+    """REQ-926: the copy kept was not made by the read that answered no rows, so the probe keeps
+    comparing with the read it was: the source has changed since, and the next refresh reads it."""
+    from provisa.federation.data_replicator import BuildOutcome, kept_on_no_rows
+
+    kept_baselines: list[str] = []
+
+    class _Baseline:
+        async def keep(self, conn, node):
+            kept_baselines.append(node)
+
+    async def read_baseline(state, nodes):
+        return _Baseline()
+
+    monkeypatch.setattr("provisa.events.probe_baseline.read_baseline", read_baseline)
+    key = ("s1", "public", "events")
+    state = SimpleNamespace(tenant_db=_Db(), replica_nodes={key: "s1/public.events"})
+    built = kept_on_no_rows("stream_batches") if kept else BuildOutcome(3, "stream_batches")
+    _built(monkeypatch, built)
+    await replica_builds.run_build(state, key, _noop)
+    assert kept_baselines == ([] if kept else ["s1/public.events"])
+    assert queue.events == (
+        [] if kept else [("s1/public.events", "replace", {"built": True, "rows": 3})]
+    )
+
+
 async def test_a_table_with_no_node_and_no_view_over_it_posts_nothing(queue, monkeypatch):
     from provisa.federation.data_replicator import BuildOutcome
 
@@ -923,8 +994,10 @@ async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wir
     captured: dict = {}
 
     async def _apply(
-        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted
-    ):
+        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted,
+        believe_no_rows,
+    ):  # fmt: skip
+        assert believe_no_rows is False  # the copy stands and no empty answer is counted yet
         await still_wanted()  # the table is declared still, its source where it was
         captured["cursor"] = cursor
         captured["store_dsn"] = store_dsn
@@ -938,7 +1011,8 @@ async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wir
     monkeypatch.setattr("provisa.federation.replica_state.record_delta_applied", _record_delta)
     wiring["record"] = SimpleNamespace(
         delta_cursor="7", definition_hash=None, requested_reason="refresh", content_hash=None,
-        exists_in=lambda store: store == "store-a",
+        exists_in=lambda store: store == "store-a", asked_by_operator=False,
+        answered_no_rows=False, holds_rows=True,
     )  # fmt: skip
 
     backend = _Backend()
@@ -953,6 +1027,43 @@ async def test_a_delta_table_with_a_cursor_applies_the_delta_and_advances_it(wir
     assert captured["address"] == ("org_acme_replicas", "s1__public__events")
     assert captured["recorded_cursor"] == 42  # advanced
     assert wiring["started"][1] == "delta"
+
+
+@pytest.mark.parametrize("counted", [False, True], ids=["first_empty_answer", "second"])
+async def test_a_delta_answered_with_no_rows_keeps_the_copy_the_first_time(
+    wiring, monkeypatch, counted
+):
+    """REQ-926: the delta is told whether the empty answer is believed; one it does not believe
+    leaves the copy and its cursor, and the build says so."""
+    from provisa.federation.key_compare import SourceAnsweredNoRows
+
+    told: dict = {}
+
+    async def _apply(
+        state, engine, source, table, args, address, cursor, store_dsn, *, still_wanted,
+        believe_no_rows,
+    ):  # fmt: skip
+        told["believed"] = believe_no_rows
+        if not believe_no_rows:
+            raise SourceAnsweredNoRows("main.events", 3)
+        return 3, None
+
+    async def _record_delta(conn, key, *, cursor):
+        told["cursor"] = cursor
+
+    monkeypatch.setattr("provisa.federation.delta.apply_sql_delta", _apply)
+    monkeypatch.setattr("provisa.federation.replica_state.record_delta_applied", _record_delta)
+    wiring["record"] = SimpleNamespace(
+        delta_cursor="7", definition_hash=None, requested_reason="refresh", content_hash=None,
+        exists_in=lambda store: store == "store-a", asked_by_operator=False,
+        answered_no_rows=counted, holds_rows=True,
+    )  # fmt: skip
+    outcome = await replica_builds.build_replica(
+        _delta_state(_Backend()), ("s1", "public", "events"), _noop
+    )
+    assert told["believed"] is counted
+    assert outcome.no_rows_kept is not counted
+    assert ("cursor" in told) is counted and told.get("cursor") is None
 
 
 async def test_a_delta_table_without_a_cursor_whole_rebuilds_and_records_the_skip(

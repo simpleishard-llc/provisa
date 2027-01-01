@@ -25,6 +25,7 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from graphql import GraphQLField, GraphQLList, GraphQLObjectType, GraphQLSchema, GraphQLString
 
 from provisa.api.role_surface import role_surface
 from provisa.api.data.graphql_plan import GraphQLPlan, PlanRequest
@@ -48,7 +49,11 @@ def _cq(
 
 
 _ROLE = {"id": "analyst"}
-_SCHEMA = object()
+# The role's schema: its one table and no command field, so the person is served it whole
+# (api.person_schema.served_schema, REQ-2478).
+_SCHEMA = GraphQLSchema(
+    query=GraphQLObjectType("Query", {"orders": GraphQLField(GraphQLList(GraphQLString))})
+)
 _CTX = SimpleNamespace(exact_decimals=False)
 _RLS = object()
 _DIRECTIVES = QueryDirectives()

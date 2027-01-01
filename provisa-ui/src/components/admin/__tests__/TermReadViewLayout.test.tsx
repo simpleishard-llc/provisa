@@ -58,6 +58,7 @@ const term: GlossaryTermDetail = {
   refs: [],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   edges_out: [],
   experts: [],
@@ -69,6 +70,7 @@ const term: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 };
 
 const t = i18n.getFixedT("en");
@@ -200,6 +202,13 @@ describe("a term's page fields", () => {
     expect(badge.closest(".form-field")?.querySelector(".form-read__hint")).toBeNull();
     fireEvent.mouseEnter(badge);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(t("glossaryTab.draftUndefined"));
+  });
+
+  it("marks a definition generated for names found in text (REQ-2282)", () => {
+    const { rerender } = render(view(term));
+    expect(screen.queryByTestId("glossary-definition-generated")).toBeNull();
+    rerender(view({ ...term, definition: "A named individual.", definition_generated: true }));
+    expect(screen.getByTestId("glossary-definition-generated")).toHaveTextContent("Generated");
   });
 
   it("gives an approved term's badge no tip", () => {

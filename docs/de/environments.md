@@ -190,6 +190,12 @@ Vier Rechte regeln die Umgebungen selbst.
 | `environment_management` | Org admin | Jede Umgebung anlegen, löschen und schützen |
 | `environment_data` | Org admin | Die Datenentscheidungen einer Umgebung, etwa ihren Datenmodus und ihre Quellbindungen |
 
+Eine Änderung an einer Umgebung fragt die Rollen ab, die Ihnen in der geänderten Umgebung zugewiesen sind, gleich welche Umgebung Ihre Anfrage bedient. Ein Deploy nach `prod`, das Rückgängigmachen einer Änderung dort oder die Genehmigung eines Merges dorthin erfordert `environment_management` in `prod`, auch wenn Sie von `dev` aus arbeiten. Ein Merge, der sofort angewendet wird, braucht dieses Recht in seinem Ziel oder die Inhaberschaft des Ziels. Ein Merge, der auf Genehmigung wartet, braucht kein Recht in seinem Ziel. Das Anlegen einer Umgebung und die Repository-Integration fragen Ihre Rollen in `prod` ab.
+
+Ein persönliches Zugriffstoken handelt nur in der Umgebung, in der es ausgestellt wurde, gleich was Sie anderswo halten. Ein Deploy nach `prod` erfordert ein in `prod` ausgestelltes Token, ebenso das Anlegen einer Umgebung, das Abrufen vom Remote und der Rest der Repository-Integration. Ein Token schlägt einen Merge aus seiner eigenen Umgebung oder in sie vor und führt einen Merge nur in seine eigene aus. Nur ein Token der Quelle kann verlangen, diese Quelle stillzulegen. Das Token einer Demo-Sandbox handelt in jeder Umgebung seiner Sandbox.
+
+Ein Deploy, dessen `ref` den Branch einer anderen Umgebung nennt, braucht zusätzlich das Recht, diesen Branch zu durchsuchen: `environment_management` dort oder die Inhaberschaft dieser Umgebung.
+
 `prod` braucht kein Recht. Es bedient jede Anfrage, die keine Umgebung nennt, und es zu verweigern hieße, jede Anfrage zu verweigern.
 
 Die Prüfung findet dort statt, wo die Umgebung gewählt wird, bevor irgendeine Route erreicht ist. Weil die Umgebung in der Middleware gebunden wird, deckt eine Prüfung HTTP, GraphQL, SQL und die Wire-Protokolle zugleich ab. Eine Anmeldung, die in der genannten Umgebung keine Rolle hält, wird dort abgewiesen, sodass Sie in die Umgebungen wechseln können, in denen Sie zugewiesen sind.

@@ -250,32 +250,50 @@ def test_read_row_cache_reports_each_present_key_at_its_oldest_landed_at(store_c
     assert max(rec.bound) <= 3  # the 100k keys are never bound as an IN list
 
 
-def test_upsert_arrow_replaces_carried_keys_and_keeps_the_rest(store_con):
+def test_rows_landed_by_a_join_replace_carried_keys_and_keep_the_rest(store_con):
     """REQ-1865: the row-cache land is columnar -- one DELETE of the carried keys, one INSERT."""
     import pyarrow as pa
 
-    from provisa.federation.store_connection import upsert_arrow_duckdb_native
+    from provisa.federation.store_connection import replace_joined_rows_duckdb_native
 
-    cols = [("id", "bigint"), ("s", "text")]
+    from datetime import datetime
 
-    def _up(data):
-        return upsert_arrow_duckdb_native(
+    cols = [("id", "bigint"), ("s", "text"), ("_row_cached_at", "timestamp")]
+    land_duckdb_native(
+        store_con, catalog="mat_store", schema="mat", table="pets", columns=cols, rows=[]
+    )
+
+    def _up(data, day, asked):
+        at = datetime(2026, 1, day)
+        return replace_joined_rows_duckdb_native(
             store_con,
             catalog="mat_store",
             schema="mat",
             table="pets",
             columns=cols,
             pk_columns=["id"],
-            data=data,
+            by="id",
+            values=[2],
+            parts=[data.append_column("_row_cached_at", pa.array([at] * data.num_rows))],
+            asked=asked,
+            recorded=[],
+            fetched_at=at,
         )
 
-    assert _up(pa.table({"id": [1, 2, 3], "s": ["a", "b", "c"]})) == 3
-    assert _up(pa.table({"s": ["b2", "d"], "id": [2, 4]})) == 2  # columns bind by name
+    assert _up(pa.table({"id": [1, 2, 3], "s": ["a", "b", "c"]}), 2, [(2,)]) == []
+    # columns bind by name
+    assert _up(pa.table({"s": ["b2", "d"], "id": [2, 4]}), 3, [(2,)]) == []
     assert _rows(store_con) == [(1, "a"), (2, "b2"), (3, "c"), (4, "d")]
+    # An older fetch changes nothing of what a newer one landed, and does not take it away.
+    assert _up(pa.table({"id": [4, 5], "s": ["old", "e"]}), 2, []) == []
+    assert _rows(store_con) == [(1, "a"), (2, "b2"), (3, "c"), (4, "d"), (5, "e")]
+    # A row a newer one did not return is answered, to be asked for by key.
+    assert _up(pa.table({"id": [1], "s": ["a2"]}), 4, []) == [(2,)]
+    assert _rows(store_con)[0] == (1, "a")
 
 
-def test_land_row_cache_arrow_stamps_and_lands_through_the_broker(tmp_path):
-    """The Arrow land keeps _land_row_cache's stamps (cached now, expires now + ttl, UTC) and
+def test_land_joined_rows_stamps_and_lands_through_the_broker(tmp_path):
+    """The Arrow land keeps _land_row_cache's stamps (cached when fetched, expires ttl later, UTC) and
     lands NULL for a declared column the fetch did not return."""
     import asyncio
     from datetime import UTC, datetime, timedelta
@@ -284,7 +302,7 @@ def test_land_row_cache_arrow_stamps_and_lands_through_the_broker(tmp_path):
     import pyarrow as pa
 
     from provisa.federation.materialize_broker import _SyncedStore
-    from provisa.federation.query_residency import _land_row_cache_arrow
+    from provisa.federation.query_residency import _land_joined_rows
 
     db = str(tmp_path / "store.duckdb")
     broker = _SyncedStore(db)
@@ -294,9 +312,20 @@ def test_land_row_cache_arrow_stamps_and_lands_through_the_broker(tmp_path):
         _store_is_duckdb=lambda: True,  # a DuckDB engine on an embedded DuckDB store
     )
     backend = SimpleNamespace(dialect="duckdb", _runtime_for=lambda state: runtime)
-    before = datetime.now(UTC).replace(tzinfo=None)
+    broker.ensure_row_cache_table(
+        "rc",
+        "ev",
+        [
+            ("event_id", "bigint"),
+            ("order_id", "bigint"),
+            ("channel", "text"),
+            ("_row_cached_at", "timestamp"),
+            ("_row_expires_at", "timestamp"),
+        ],
+    )
+    fetched_at = datetime.now(UTC)
     asyncio.run(
-        _land_row_cache_arrow(
+        _land_joined_rows(
             None,
             backend,
             None,
@@ -306,7 +335,13 @@ def test_land_row_cache_arrow_stamps_and_lands_through_the_broker(tmp_path):
             ["event_id"],
             [("event_id", "bigint"), ("order_id", "bigint"), ("channel", "text")],
             pa.table({"event_id": [1, 2], "order_id": [10, 10]}),
-            300,
+            [],
+            [],
+            by="order_id",
+            values=[10],
+            recorded=[],
+            fetched_at=fetched_at,
+            reap_horizon=300,
         )
     )
     con = duckdb.connect(db, read_only=True)
@@ -319,7 +354,7 @@ def test_land_row_cache_arrow_stamps_and_lands_through_the_broker(tmp_path):
         con.close()
     assert [r[:3] for r in rows] == [(1, 10, None), (2, 10, None)]
     for _, _, _, cached, expires in rows:
-        assert before <= cached <= datetime.now(UTC).replace(tzinfo=None)
+        assert cached == fetched_at.replace(tzinfo=None)
         assert expires - cached == timedelta(seconds=300)
 
 

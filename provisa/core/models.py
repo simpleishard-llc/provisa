@@ -31,15 +31,31 @@ from pydantic import (
     model_validator,
 )
 
+from provisa.core.command_hints import CommandHints
+from provisa.core.freshness_contract import FreshnessContract
+from provisa.agents.contract import (
+    AgentContract,
+    AgentSetting,
+    LayoutBlock,
+    View,
+    images_refusal,
+    layout_refusal,
+    settings_refusal,
+    views_refusal,
+)
+from provisa.agents.embedding import site as embedded_site
+from provisa.agents.plan import PlanStep, plan_refusal, reasoning
+from provisa.agents.widgets import sources_refusal
+from provisa.agents.skills import Skill
 from provisa.core.auth_models import ApiAuth
 from provisa.core.paging import PaginationConfig
+from provisa.core.source_pool_size import SOURCE_POOL_MAX
 from provisa.core.source_registry import (
     _MYSQL_WIRE_TYPES,
     _PG_WIRE_TYPES,
 )
 from provisa.core.source_type_descriptor import dialects
 from provisa.core.table_log import TableLog, problem as table_log_problem
-from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.core.regions import (
     OrgRegion,
     PlatformConfig,
@@ -161,12 +177,19 @@ class SourceType(str, Enum):
     # REQ-1996: the lines of log files matched by a glob, read by its loader (provisa/logs) and
     # landed.
     logs = "logs"
+    # REQ-2494: OpenTelemetry spans a customer's services push over OTLP to the source's own
+    # collector receiver, written into the source's own Iceberg tables (provisa/traces), read in
+    # place and never replicated.
+    traces = "traces"
     prometheus = "prometheus"
     graphql_remote = "graphql_remote"
     openapi = "openapi"
     # REQ-2192: a generic OData service (V4), reached from its URI as a built-in code source
     # (provisa/odata_source); its tables are read with filters and paging.
     odata = "odata"
+    # REQ-2495: Power BI's metadata (workspaces, semantic models, reports, dashboards, activity),
+    # read through its REST, admin scanner and Fabric APIs as a built-in code source.
+    powerbi = "powerbi"
     # REQ-2228: a dbt project: its manifest offers its models as tables and everything dbt can run
     # as commands; the rows are read through the warehouse source the manifest names.
     dbt = "dbt"
@@ -562,6 +585,16 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
             from provisa.kafka.security import check_settings
 
             check_settings(self.username, self.password, self.federation_hints)
+        return self
+
+    @model_validator(mode="after")
+    def _neo4j_address_is_said_once(self) -> "Source":  # REQ-295
+        """A Neo4j source's ``use_https`` is refused when saved unless it is true or false, or
+        beside a ``base_url``, whose scheme says the same thing."""
+        if self.type == SourceType.neo4j:
+            from provisa.neo4j.source import check_address
+
+            check_address(self.id, self.base_url, self.federation_hints)
         return self
 
     @model_validator(mode="after")
@@ -1036,9 +1069,6 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
 
     to: str
     rel_type: str = "KIND_OF"
-    #: REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
-    #: name, upper snake case.
-    alias: str | None = None
 
     @field_validator("rel_type")
     @classmethod
@@ -1048,15 +1078,6 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
         if v not in TERM_EDGE_TYPES:
             raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
         return v
-
-    @model_validator(mode="after")
-    def _alias_fits(self) -> "GlossaryTermEdgeConfig":
-        from provisa.core.glossary import edge_alias_refusal
-
-        refused = edge_alias_refusal(self.rel_type, self.alias)
-        if refused is not None:
-            raise ValueError(refused)
-        return self
 
 
 class GlossaryTermDeprecation(BaseModel):  # REQ-2144
@@ -1082,7 +1103,9 @@ class EntityGroundingConfig(BaseModel):  # REQ-2281
     """A column grounded to an entity's term, with its confirmed role: a table by its virtual name
     (alias, else table name, as a relationship names it), the column, the role, the key space (an
     identifier's kind) and a delimited alias column's separator. ``term`` names a narrower term (a
-    kind of the entity's) the column grounds instead; unset, the entity's own. No grounding is an
+    kind of the entity's) the column grounds instead; unset, the entity's own. The role
+    ``withdrawn`` is a column a person set Not a source (REQ-2281 amended 2026-12-08): unset, its
+    ``term`` is the one the column is grounded to. No grounding is an
     attribute (REQ-2281 amended 2026-12-07): an entity's attributes come from its term."""
 
     table: str
@@ -1127,37 +1150,6 @@ class EntityAliasListConfig(BaseModel):  # REQ-2281 (amended 2026-12-08, ALIAS L
     cutoff: float | None = None
 
 
-class EntityCrosswalkMappingConfig(BaseModel):  # REQ-2281 (amended 2026-12-20)
-    """One source-system (and source-table) value of a cross-reference table mapped to a
-    registered table (``domain.table``), with the key columns its key text decodes into, in the
-    order their pieces appear (left out: the table's one key column), and the separator a
-    composite key's text is split on."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    system: str
-    source_table: str | None = None
-    table: str
-    separator: str | None = None
-    columns: list[str] | None = None
-
-
-class EntityCrosswalkConfig(BaseModel):  # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER)
-    """A cross-reference adapter: an MDM hub's cross-reference table (``domain.table``), its
-    golden-id, source-system, optional source-table and source-key columns, and its mappings.
-    Checked by :func:`provisa.entities.crosswalk_store.check_crosswalks`, as the admin API's
-    are."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    table: str
-    golden_column: str
-    system_column: str
-    source_table_column: str | None = None
-    key_column: str
-    mappings: list[EntityCrosswalkMappingConfig]
-
-
 class EntityBlockConfig(
     BaseModel
 ):  # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM)
@@ -1186,6 +1178,8 @@ class EntityBlockConfig(
     blocking_keys: list[str] | None = None
     # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
     block_size_limit: int | None = None
+    # REQ-2375: unset takes the entity's design default (entities.model.DEFAULT_HUB_SIZE_LIMIT).
+    hub_size_limit: int | None = None
     closed: bool = False
     # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule chosen per
     # attribute (attribute name: rule); an attribute left out is chosen most_complete.
@@ -1193,9 +1187,11 @@ class EntityBlockConfig(
     # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
     # SCORE): the entity's alias lists, in order.
     alias_lists: list[EntityAliasListConfig] = Field(default_factory=list)
-    # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): the entity's
-    # cross-reference adapters, in order.
-    crosswalks: list[EntityCrosswalkConfig] = Field(default_factory=list)
+    # REQ-2282 (amended 2026-12-27, A TEXT ENTITY IS A TERM): the type of name found in text whose
+    # names are the entity's rows (person, organization, ...), and whether the term was created for
+    # that type, so its name is not searched for in prose.
+    text_type: str | None = None
+    text_term: bool = False
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641
@@ -1270,6 +1266,7 @@ TAG_OBJECT_TYPES = (
     "rls_rule",  # REQ-2208
     "role",  # REQ-2208
     "metric",  # REQ-2208
+    "agent",  # REQ-2465
     "document",
     "section",
 )
@@ -1547,8 +1544,9 @@ DEFINED_TAG = "defined"
 # REQ-1443: derived tags name what a table already IS, read off its registration. They are
 # code-defined like the system tags and never stored, but unlike them they are not assignable
 # either: `fact` follows modeling_role, `data_quality` follows a checker source carrying a
-# contract, and letting a steward hang one on an unrelated table would put the registry in
-# disagreement with the model it describes. The rule lives in provisa.core.derived_tags.
+# contract, `entity_links` and `library` follow the record of what generated the view,
+# `parameterized` follows the table's required parameters, and letting a steward hang one on an
+# unrelated table would put the registry in disagreement with the model it describes. The rule lives in provisa.core.derived_tags.
 DERIVED_TAGS: tuple[Tag, ...] = (
     Tag(
         id="fact",
@@ -1575,6 +1573,43 @@ DERIVED_TAGS: tuple[Tag, ...] = (
         description=(
             "Data-quality scan results — rows are check outcomes landed by an external checker, "
             "not business records"
+        ),
+        applies_to=["table"],
+        is_system=True,
+        derived=True,
+        reason_policy="hidden",
+        expires_policy="hidden",
+    ),
+    # (Amended 2026-12-23) The views Provisa generates for a domain, by its own record of them.
+    Tag(
+        id="entity_links",
+        description=(
+            "Generated by Provisa: a domain's entity links or entity edges, which tie its rows to "
+            "the entities they stand for"
+        ),
+        applies_to=["table"],
+        is_system=True,
+        derived=True,
+        reason_policy="hidden",
+        expires_policy="hidden",
+    ),
+    Tag(
+        id="library",
+        description=(
+            "Generated by Provisa: a domain's reference library, its documents or their sections"
+        ),
+        applies_to=["table"],
+        is_system=True,
+        derived=True,
+        reason_policy="hidden",
+        expires_policy="hidden",
+    ),
+    # (Amended 2026-12-24) By the rule every read is refused by (provisa.core.parameters).
+    Tag(
+        id="parameterized",
+        description=(
+            "Requires parameters — read only when a value is given for each parameter the table "
+            "requires"
         ),
         applies_to=["table"],
         is_system=True,
@@ -1660,6 +1695,7 @@ class TagAssignment(BaseModel):  # REQ-1377
     rls_rule: RowRuleRef | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    agent_name: str | None = None  # REQ-2465: the agent an "agent" assignment is on
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a "domain" assignment is on.
     domain_id: str | None = None
 
@@ -1701,6 +1737,8 @@ class TagAssignment(BaseModel):  # REQ-1377
             return f"role:{self.role_id}"
         if self.object_type == "metric":
             return f"metric:{self.metric_name}"
+        if self.object_type == "agent":  # REQ-2465
+            return f"agent:{self.agent_name}"
         return f"relationship:{self.relationship_id}"
 
 
@@ -2006,6 +2044,12 @@ class Column(
     # Whose spelling native_type is: the source's kind, or the engine's when the engine listed
     # the column. A value is cast into the native type only on that platform.
     native_platform: str | None = None
+    # REQ-2320: the source's own type of the column, apart from data_type, which may be set to
+    # another: recorded when a steward registers or saves the table, and for a table loaded from a
+    # configuration by the first detached check (provisa.api.column_drift). listed_by: the engine
+    # that listed it, None where the source's own driver or reader did.
+    listed_type: str | None = None
+    listed_by: str | None = None
     # REQ-826 (A MEASURED SIZE CAN BE DECLARED): the size data_type gives is declared as it
     # stands, though registration measured it. Stored as a native_type with that size, which is
     # what a configuration export states.
@@ -2310,6 +2354,102 @@ class Metric(BaseModel):  # REQ-1317
         return v
 
 
+class Agent(BaseModel):  # REQ-2465
+    """A named setup of the MCP server for one subject: the domain it sits in, the roles granted
+    its use, and what it brings to a conversation. It names what it uses -- other domains,
+    commands, skills -- and holds no code and no tables; it grants no right to data.
+
+    It has four parts, kept apart: its governance, its contract, its behaviour and its
+    presentation. Only a change of the contract can break a caller."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    # Governance: the domain whose stewards own it, and the roles granted its use, each by its id;
+    # there is no agent open to every role.
+    domain_id: str = Field(min_length=1)
+    roles: list[str] = Field(min_length=1)
+    # What it is for, in a sentence: read by whoever picks an agent, and by the agent itself.
+    purpose: str | None = None
+    # Contract: what it asks and the results it returns; none is a question answered in text.
+    contract: AgentContract | None = None
+    # Behaviour.
+    other_domains: list[str] = Field(default_factory=list)
+    commands: list[str] = Field(default_factory=list)
+    # What its author declares of it as a command (REQ-2478).
+    hints: CommandHints = Field(default_factory=CommandHints)
+    instructions: str | None = None
+    # Folders in the Agent Skills format, each kept whole.
+    skills: list[Skill] = Field(default_factory=list)
+    settings: list[AgentSetting] = Field(default_factory=list)
+    # The words or requests that should update its results, in plain words, judged by meaning.
+    update_when: str | None = None
+    # The steps it is (REQ-2479); an agent that reasons is one step done by the model.
+    plan: list[PlanStep] = Field(default_factory=reasoning)
+    # Presentation: whether it has a page, how that is laid out, and what it opens with.
+    chat_page: bool = False
+    layout: list[LayoutBlock] = Field(default_factory=list)
+    # The views its page offers, the one it opens in first; none leaves it to what it returns.
+    views: list[View] = Field(default_factory=list)
+    opening_message: str | None = None
+    suggested_questions: list[str] = Field(default_factory=list)
+    # The sites whose pages may embed its chat (REQ-2468), each as a browser names it.
+    sites: list[str] = Field(default_factory=list)
+
+    @field_validator("sites")
+    @classmethod
+    def _one_site_each(cls, v: list[str]) -> list[str]:
+        return [embedded_site(given) for given in v]
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, v: str) -> str:
+        # The name is a segment of the agent's address (provisa://org/domain/agents/name).
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", v):
+            raise ValueError(f"agent name {v!r} must be snake_case (letters, digits, underscores)")
+        return v
+
+    @model_validator(mode="after")
+    def _names_each_thing_once(self) -> "Agent":
+        for field in ("other_domains", "roles", "commands", "skills", "sites"):
+            named = [n.name if isinstance(n, Skill) else n for n in getattr(self, field)]
+            if any(not n.strip() for n in named):
+                raise ValueError(f"agent {self.name!r}: {field} holds an empty name")
+            twice = sorted({n for n in named if named.count(n) > 1})
+            if twice:
+                raise ValueError(f"agent {self.name!r}: {field} names {twice} more than once")
+        if self.domain_id in self.other_domains:
+            raise ValueError(
+                f"agent {self.name!r}: {self.domain_id!r} is its own domain, not another one"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _its_answers_vary(self) -> "Agent":  # REQ-2478
+        if self.hints.deterministic is not None:
+            # REQ-2479: whether an agent is deterministic follows from its plan.
+            raise ValueError(
+                f"agent {self.name!r}: whether an agent is deterministic follows from its plan, "
+                "so it does not declare it"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _parts_hold_together(self) -> "Agent":
+        contract = self.contract or AgentContract()
+        refusal = (
+            settings_refusal(self.settings, contract)
+            or images_refusal(contract, self.commands)
+            or layout_refusal(self.layout, contract, self.settings)
+            or sources_refusal(self.layout)
+            or views_refusal(self.views)
+            or plan_refusal(self.plan, contract, self.settings, self.commands)
+        )
+        if refusal is not None:
+            raise ValueError(f"agent {self.name!r}: {refusal}")
+        return self
+
+
 class ViewMetricsSpec(BaseModel):  # REQ-1318
     # Declarative view definition: close the open grain of one or more metrics at
     # definition time. The compiler generates the SQL; the view regenerates whenever a
@@ -2509,6 +2649,8 @@ class Table(
     # allows; N > 0: waits up to N seconds, in place of the request timeout; READ_WAIT_NO_ROWS:
     # answers no rows, with the table's columns, and asks for the landing.
     read_wait: int | None = Field(default=None, ge=READ_WAIT_NO_ROWS)
+    # REQ-860: per-table freshness guarantee; None = inherit the source's freshness_gate.
+    freshness_gate: bool | None = None
     live: LiveDeliveryConfig | None = None  # live query delivery config (Phase AM)
     # REQ-924/926/927: the single watermark column (an existing column). Set → append landing +
     # incremental refresh (WHERE wm > cursor) + poll-path subscription (insert/update grain, no
@@ -2524,6 +2666,9 @@ class Table(
     # source's capability class (probe_capabilities) and implies the landing shape (watermark → append,
     # else replace). None → resolved per class at wiring time (ttl forces none). Validated at parse.
     probe_type: str | None = None
+    # REQ-858: the registered command that answers for the table's freshness, under probe_type
+    # "command"; it declares the freshness contract (core.freshness_contract).
+    freshness_command: str | None = None
     # REQ-1668: the query a query-API source (neo4j) runs to produce this table's rows — the
     # Cypher text, verbatim as authored. Required on a table registered under a neo4j source and
     # forbidden anywhere else; validated at config parse. Persisted on the table's api_endpoints
@@ -2664,6 +2809,10 @@ class Table(
     enable_aggregates: bool = True  # REQ-2400: _aggregate root field on by default; off per table
     enable_group_by: bool = False  # REQ-653: opt-in for _group_by root field
     approval_hook: bool = False  # REQ-204/247: scope the ABAC approval hook to this table
+    # REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the table or view is in the canonical
+    # MDM crosswalk table's shape (checked when it is saved, entities.crosswalk_store), and every
+    # entity build reads who is the same as whom from it.
+    mdm_mapping: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -3375,17 +3524,46 @@ class InlineType(BaseModel):
     masks: list[MaskEntry] = Field(default_factory=list)  # REQ-2059, as a table column's
 
 
+class ResultTemplate(BaseModel):  # REQ-2466
+    """The page a command's result is shown in: one HTML file, by its name and its text, and the
+    output columns it needs. The text is held here, as a skill's files are held in an agent's
+    definition, so that it is versioned, exported and promoted with the command."""
+
+    name: str
+    html: str
+    columns: list[str]
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _one_html_file(self) -> "ResultTemplate":
+        if not self.name.lower().endswith((".html", ".htm")) or "/" in self.name:
+            raise ValueError(f"a template is one HTML file, named as one; {self.name!r} is not")
+        if not self.html.strip():
+            raise ValueError(f"the template {self.name!r} is empty")
+        if any(not c.strip() for c in self.columns):
+            raise ValueError(f"the template {self.name!r} names a column with no name")
+        return self
+
+
 class CommandBinding(BaseModel):  # REQ-2168
     """A command's name in one language: renamed by ``name``, or left out by ``exclude``. A
     language a command declares nothing for offers it under its generated name."""
 
     name: str | None = None
     exclude: bool = False
+    # REQ-2466: the template its result is shown in, on the MCP binding alone.
+    template: ResultTemplate | None = None
 
     model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="after")
     def _a_name_or_left_out(self) -> "CommandBinding":
+        if self.exclude and self.template is not None:
+            raise ValueError(
+                f"a command binding either has a template ({self.template.name!r}) or excludes "
+                "the command, not both"
+            )
         if self.exclude and self.name is not None:
             raise ValueError(
                 f"a command binding either names the command ({self.name!r}) or excludes it, "
@@ -3437,7 +3615,9 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     # Per-kind transport+location. Never a fallback: dispatch fails loud when a hosted kind
     # is registered without the binding keys its transport requires (REQ-885).
     #   script: {"argv": [...]}   http: {"url", "method"?}   grpc: {"target", "method"}
-    #   python: {"callable": "module:attr"}   source_procedure: {} (uses source_id/function_name)
+    #   python: {"callable": "module:attr"}   source_procedure: {} (uses source_id/function_name),
+    #   or for a stored procedure, not a function, {"procedure": [{"name", "mode", "type"}]}: its
+    #   parameters (REQ-205, core/procedure)
     binding: dict = Field(default_factory=dict)
     # REQ-885 identity model: True ⇒ admin/DEFINER, output-governed; False ⇒ user/INVOKER,
     # input-governed. Selects the identity context stamped into the invocation trace (REQ-886).
@@ -3472,6 +3652,10 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
     # and never registered on its own. None for a function with no table form (anything but a
     # source operation that reads rows and requires a parameter).
     exposed_as_table: bool | None = None
+    # REQ-2478: what its author declares of it, for its callers to read.
+    hints: CommandHints = Field(default_factory=CommandHints)
+    # REQ-858: declared by a command that answers whether a table is fresh; None for any other.
+    freshness_contract: FreshnessContract | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -3491,11 +3675,27 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
         return self
 
     @model_validator(mode="after")
+    def _agent_is_defined_as_one(self) -> "Function":  # REQ-2478
+        if self.impl_kind == "agent":
+            raise ValueError(
+                f"command {self.name!r}: an agent is a command of its own type, defined under agents"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _builtin_names_a_builtin(self) -> "Function":  # REQ-2168
         if self.impl_kind == "builtin":
             from provisa.core.builtin_commands import check
 
             check(self.name, self.binding)
+        return self
+
+    @model_validator(mode="after")
+    def _procedure_is_a_mutation(self) -> "Function":  # REQ-205
+        if self.impl_kind == "source_procedure":
+            from provisa.core.procedure import check
+
+            check(self.name, self.binding, self.kind, [a.name for a in self.arguments])
         return self
 
     @model_validator(mode="after")
@@ -3559,6 +3759,13 @@ class Function(BaseModel):  # REQ-205, REQ-206, REQ-207, REQ-208
         self.writes_table = found.writes
         return self
 
+    @model_validator(mode="after")
+    def _keeps_its_freshness_contract(self) -> "Function":  # REQ-858
+        from provisa.core.freshness_contract import check
+
+        check(self)
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def _one_role_list(cls, data: Any) -> Any:
@@ -3590,6 +3797,17 @@ class Webhook(BaseModel):  # REQ-209, REQ-210, REQ-211
     # webhook is called, and is made only when the hook approves it; with no hook configured the
     # call is refused. The same approval a command declares.
     requires_approval: bool = False
+    # REQ-2478: what its author declares of it, for its callers to read.
+    hints: CommandHints = Field(default_factory=CommandHints)
+    # REQ-858: declared by a command that answers whether a table is fresh; None for any other.
+    freshness_contract: FreshnessContract | None = None
+
+    @model_validator(mode="after")
+    def _keeps_its_freshness_contract(self) -> "Webhook":  # REQ-858
+        from provisa.core.freshness_contract import check
+
+        check(self)
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -3633,13 +3851,16 @@ def trigger_refusal(
     commands: dict[str, list[str]],
     tables: set[str],
     roles: set[str],
+    agents: set[str],
 ) -> str | None:
     """Why ``trigger`` is refused at save, or None (REQ-2054): the table it is on is registered,
     the command it runs is registered and declares only arguments the trigger gives it, and the
-    role it runs as exists. ``commands`` maps each registered command to its argument names;
+    role it runs as exists, or the agent it starts does (REQ-2471). ``commands`` maps each registered command to its argument names;
     ``tables`` holds each registered table as "source_id.schema.table"."""
     if trigger.on_table is not None and trigger.on_table not in tables:
         return f"trigger {trigger.id!r}: it is on {trigger.on_table!r}, which is not registered"
+    if trigger.agent is not None and trigger.agent not in agents:
+        return f"trigger {trigger.id!r}: it starts {trigger.agent!r}, which is no agent"
     if trigger.command is None:
         return None
     if trigger.command not in commands:
@@ -3659,7 +3880,8 @@ def trigger_refusal(
 class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
     """A trigger: WHEN something runs -- on a ``cron`` schedule, or ``on`` a table's change or
     event-loop event -- and WHAT runs: a webhook, a SQL statement, or a registered ``command``,
-    as ``role``. Exactly one of ``cron`` and ``on_table`` says when."""
+    as ``role``; or an ``agent``, for the ``person`` whose approval in advance it acts under
+    (REQ-2471). Exactly one of ``cron`` and ``on_table`` says when."""
 
     id: str
     cron: str | None = None  # cron expression (e.g. "0 * * * *" for hourly)
@@ -3673,6 +3895,10 @@ class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
     args: dict = Field(default_factory=dict)  # arg name → value for webhook POST body
     # REQ-2054: the registered command it runs, as ``role``, given the trigger's arguments.
     command: str | None = None
+    # REQ-2471: the agent it starts and the person it acts for. It acts under the approval that
+    # person gave it, in the roles they chose there, and does nothing without one.
+    agent: str | None = None
+    person: str | None = None
     # REQ-1003: SQL statement executed against the federated engine on the cron schedule.
     # Mutually exclusive with url/function. REQ-1004: the text may contain {{date-token}}
     # placeholders substituted with the run's execution date/time before execution.
@@ -3715,11 +3941,17 @@ class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
                     f"trigger {self.id!r}: 'on' table {self.on_table!r} is not "
                     "source_id.schema.table"
                 )
-        targets = [n for n in ("url", "webhook_name", "sql", "command") if getattr(self, n)]
+        targets = [
+            n for n in ("url", "webhook_name", "sql", "command", "agent") if getattr(self, n)
+        ]
         if len(targets) > 1 and set(targets) != {"url", "webhook_name"}:
             raise ValueError(f"trigger {self.id!r}: it runs one thing, not {', '.join(targets)}")
         if self.command is not None and not self.role:
             raise ValueError(f"trigger {self.id!r}: a command trigger names the role it runs as")
+        if (self.agent is None) != (self.person is None):  # REQ-2471
+            raise ValueError(
+                f"trigger {self.id!r}: an agent trigger names its agent and the person it acts for"
+            )
         return self
 
     @model_validator(mode="after")
@@ -3762,6 +3994,9 @@ class AuthConfig(
     )
     ldap: dict | None = None  # REQ-1265: provisa/auth/providers/ldap.py LdapSettings
     saml: dict | None = None  # REQ-1265: provisa/auth/providers/saml.py SamlSettings
+    # REQ-2440: the directory asked for the groups of a validated token's subject;
+    # provisa/auth/directory_lookup.py
+    directory: dict | None = None
     simple: dict | None = None
     allow_simple_auth: bool = False  # REQ-124: production guard — simple auth refused unless true
     # REQ-1265: whether /auth/register creates local accounts (basic provider). The chart's
@@ -4332,6 +4567,9 @@ class VectorModelConfig(BaseModel):  # REQ-500
     batch_tokens: int | None = Field(default=None, ge=1)
     # REQ-2282: how many embedding requests run at a time.
     concurrent_requests: int = Field(default=4, ge=1)
+    # REQ-2282 (ESTIMATE): what the model's service charges, in USD a million input tokens; None:
+    # no price is set and the registration form shows no cost.
+    price_per_million_tokens: float | None = Field(default=None, ge=0)
 
 
 class AiEndpointConfig(BaseModel):  # REQ-1790
@@ -4846,6 +5084,14 @@ class ProvisaConfig(BaseModel):
     def seeded_table_names(self) -> frozenset[str]:
         return self._seeded_table_names
 
+    # REQ-1443: what Provisa generated each view as, by (source, schema, table), carried as the
+    # seeded names are: read from the store's record, so a file cannot claim its view was generated.
+    _generated_kinds: dict[tuple[str, str, str], str] = PrivateAttr(default_factory=dict)
+
+    @property
+    def generated_kinds(self) -> dict[tuple[str, str, str], str]:
+        return self._generated_kinds
+
     server: ServerConfig = Field(default_factory=ServerConfig)
     # REQ-1921/1922: the platform's physical regions (a deployment key: a node reads them before
     # it opens any store), and the regions this org selects with the stores it keeps in each.
@@ -4904,6 +5150,7 @@ class ProvisaConfig(BaseModel):
     relationships: list[Relationship] = Field(default_factory=list)
     # REQ-1317: governed metric definitions — named aggregates with query-time grain.
     metrics: list[Metric] = Field(default_factory=list)
+    agents: list[Agent] = Field(default_factory=list)  # REQ-2465
     vector_models: list[VectorModelConfig] = Field(default_factory=list)  # REQ-419
     roles: list[Role]
     # REQ-2057, REQ-2078: the attributes that become derived roles -- a parent role per attribute
@@ -5066,6 +5313,14 @@ class ProvisaConfig(BaseModel):
                     f"relationships {held!r} and {rel.id!r} both have the type {rel.alias!r} "
                     f"from {rel.source_table_id!r}: a type names one relationship of its table"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _agent_names_are_unique(self) -> "ProvisaConfig":  # REQ-2465
+        names = [a.name for a in self.agents]
+        twice = sorted({n for n in names if names.count(n) > 1})
+        if twice:
+            raise ValueError(f"duplicate agent names: {twice}")
         return self
 
     @model_validator(mode="after")

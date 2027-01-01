@@ -2,6 +2,8 @@
 
 Ein Replikat ist eine Kopie einer Quelltabelle, die Provisa im Materialisierungs-Store der Engine hält und anstelle der Quelle liest. Ob eine Tabelle überhaupt repliziert wird, legt [`replicate`](configuration.md#the-replicate-setting) fest, zusammen mit dem, was die Engine erreichen kann; siehe [Was eine Engine ändert](engines.md#what-an-engine-changes).
 
+Auf dieser Seite geht es um Replikate ganzer Tabellen. Bei einer sehr großen Tabelle kopiert die [Replikation auf Zeilenebene](configuration.md#row-level-replication) nur die Zeilen, nach denen Abfragen fragen.
+
 ## Replikate sind indiziert {: #replicas-are-indexed }
 
 Provisa indiziert ein Replikat so, wie das Modell seine Tabelle verwendet.
@@ -72,7 +74,7 @@ Richten Sie eine Engine mit `PROVISA_MATERIALIZE_URL` oder `materialize_store_ur
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
 ```
 
-Das ist eine allgemeine Empfehlung, keine Regel. Ob sie sich lohnt, hängt von der Engine, den Quellen, dem Store und den Tabellengrößen ab. Wägen Sie Folgendes ab:
+Das ist eine allgemeine Empfehlung. Ob sie sich lohnt, hängt von Ihrer Engine, Ihren Quellen und der Größe Ihrer Tabellen ab, also wägen Sie zuerst Folgendes ab:
 
 - **Reichweite pro Abfrage.** Ein Store, den die Engine über das Netzwerk erreicht, fügt jedem Lesezugriff einen Roundtrip und eine Übertragung hinzu. Die eingebettete DuckDB-Datei ist lokal und spaltenorientiert und scannt schnell.
 - **Kosten des Landens.** Ein Replikat in eine relationale Datenbank zu schreiben und dann seine Indizes aufzubauen, kostet mehr, als eine lokale Datei zu schreiben.
@@ -81,11 +83,12 @@ Das ist eine allgemeine Empfehlung, keine Regel. Ob sie sich lohnt, hängt von d
 
 ## Wo Replikate liegen sollen {: #choosing-where-replicas-live }
 
-Der Store ist ein Hebel unter mehreren, und sie überschneiden sich. Klären Sie zuerst die anderen; der Store entscheidet nur über das, was sie übrig lassen.
+Der Store ist eine von mehreren Entscheidungen, und sie überschneiden sich. Klären Sie zuerst die anderen, denn der Store zählt nur für das, was sie übrig lassen.
 
-| Hebel | Was er bewirkt | Wo er hilft |
+| Entscheidung | Was er bewirkt | Wo er hilft |
 | --- | --- | --- |
 | Hot Tables | Eine kleine Nachschlagetabelle wird in Redis gehalten und in jede Abfrage, die sie liest, als Inline-`VALUES`-CTE (Common Table Expression) eingefügt. | Joins auf kleine Nachschlagetabellen, auf jedem Store, weil die Zeilen innerhalb der Abfrage reisen. Das Ziel einer Many-to-One-Beziehung oder eine Tabelle mit höchstens `hot_tables.auto_threshold` Zeilen (standardmäßig 1.000) wird beim ersten Lesen zur Hot Table. `hot: true` erzwingt die Aufnahme einer Tabelle und `hot: false` hält sie draußen. |
+| Replikation auf Zeilenebene | Eine Tabelle mit `row_materialize: true` speichert nur die Zeilen, nach denen Abfragen fragen, jede bis zum Ablauf ihrer TTL. Jede Abfrage, die die Engine auf ihr ausführt, braucht einen Filter. | Sehr große Tabellen auf einer Quelle, die die Engine nicht anbinden kann, von denen immer nur wenige Zeilen gelesen werden. Siehe [Replikation auf Zeilenebene](configuration.md#row-level-replication). |
 | Von Ihnen definierte materialisierte Sichten | Eine Sicht mit `materialize: true` wird gespeichert und aktualisiert. Eine Abfrage, die die Sicht liest, wird aus den gespeicherten Zeilen beantwortet, wenn sie aktuell ist und der Leser sie vollständig sieht, das heißt, keine Eingabe trägt eine Zeilenregel, die enger ist als alles. | Aggregate über große Tabellen. Sie entscheiden, welche existieren; keine wird für Sie angelegt. Siehe [Sichten](configuration.md#views-governed-computed-datasets). |
 | Beziehung mit `materialize: true` | Eine quellenübergreifende Beziehung erhält eine gespeicherte, vorab gejointe Eltern-Kind-Sicht. Eine Anfrage, deren Join ganz oder teilweise dem Muster entspricht, wird umgeschrieben, damit sie sie liest, ob sie als SQL ankommt oder als vom Compiler gebaute Abfrage. | Joins auf einem Store, der keine Join-Indizes aufbaut. Siehe [Auto-Materialisierung](configuration.md#auto-materialization). |
 | Platzierung | Quellen, die die Engine live lesen kann, werden live gelesen; der Rest wird repliziert. Was im Store landet, folgt aus der gewählten Engine. | Die Wahl der Engine entscheidet über den größten Teil dessen, was der Store halten muss. |
@@ -105,14 +108,14 @@ Unternehmensquellen unterstützen selten Echtzeit. Daten kommen per Batch-Ladung
 | Strategie | Gesetzt mit | Was sie garantiert | Was sie die Quelle kostet |
 | --- | --- | --- | --- |
 | Live-Lesezugriff | `replicate: -1` | Aktuell zum Zeitpunkt der Abfrage | Jede Abfrage liest die Quelle |
-| TTL | `change_signal: ttl`, `cache_ttl` | Ein Replikat, das nicht älter als `cache_ttl` ist | Ein Neuaufbau pro `cache_ttl`; mit einer `watermark_column` nur die Zeilen jenseits des Watermarks |
+| TTL | `change_signal: ttl`, `cache_ttl` | Ein Replikat, das nicht älter als `cache_ttl` ist | Ein Neuaufbau je `cache_ttl`, der die ganze Tabelle kopiert. Eine `watermark_column` allein ändert das nicht: Nur eine Tabelle, die auch ein `delta` deklariert (**Incremental reload** in ihrem Bearbeitungsformular), liest bloß die Zeilen jenseits der Wassermarke |
 | Änderungs-Probe | `change_signal: probe` oder `ttl_probe`, `cache_ttl` | Wird erst neu aufgebaut, nachdem die Probe eine Änderung meldet; die Probe läuft alle `cache_ttl` | Eine Probe pro Intervall und ein Neuaufbau nur bei einer Änderung |
 | Push-Change-Feed | Eine Kafka- oder WebSocket-Quelle; `change_signal: debezium` an einer Quelle mit `cdc`-Block; `change_signal: native` bei PostgreSQL, MongoDB oder Cosmos DB | Aktuell innerhalb der Verzögerung des Feeds und des Debounce | Kafka, WebSocket und Debezium: nach dem ersten Aufbau keine, weil der Feed die Zeilen trägt. PostgreSQL, MongoDB und Cosmos DB: ein Neuaufbau pro Änderungsschub |
 | Externes Signal | `change_signal: signal` | Neu aufgebaut, sobald `POST /data/sources/{source_id}/signal` meldet, dass sich die Quelle geändert hat; nie nach einer Uhr | Ein Neuaufbau pro Signal |
 | TTL pro Rolle | `role_ttl` an einer Tabelle | Eine aufgeführte Rolle akzeptiert ein Replikat bis zu ihrer eigenen TTL; das `cache_ttl` der Tabelle bleibt die Untergrenze | Weniger Neuaufbauten, weil der Lesezugriff einer toleranten Rolle keinen verlangt |
 | Lastschutz | `load_protected: true`, mit `cache_ttl`, einer Probe oder einem `off_peak_window` | Abfragen lesen die Quelle nie; allein der Runner aktualisiert das Replikat, mit einem Off-Peak-Fenster nur, solange es offen ist | Nur die geplanten Aktualisierungen |
-| Aktualitäts-Gate | `freshness_gate: true` an einer Quelle | Jeder Lesezugriff wird zuerst gegen `change_signal` und `cache_ttl` der Quelle geprüft; ein Urteil „veraltet“ aktualisiert vor dem Lesen | Eine Aktualisierung im Lesepfad, wenn veraltet |
-| Läuft nie ab | `cache_ttl: -1` an einer Quelle oder Tabelle | Einmal geladen; jeder Lesezugriff wird aus dem Replikat beantwortet, und das Lesen einer noch nicht geladenen Tabelle wird mit ihrem Namen abgelehnt | Nur das eine Laden. Eine Quelle, deren Tabellen alle geladen sind, wird nie wieder angebunden, geprüft oder gelesen und braucht keine Anmeldedaten |
+| Aktualitäts-Gate | `freshness_gate: true` an einer Quelle oder an einer Tabelle: das eigene `true` oder `false` einer Tabelle hat Vorrang vor dem ihrer Quelle | Jeder Lesezugriff wird zuerst gegen `change_signal` und `cache_ttl` der Quelle geprüft; ein Urteil „veraltet“ aktualisiert vor dem Lesen | Eine Aktualisierung im Lesepfad, wenn veraltet |
+| Läuft nie ab | `cache_ttl: -1` an einer Quelle oder Tabelle | Einmal geladen; jeder Lesezugriff wird aus dem Replikat beantwortet, und das Lesen einer noch nicht geladenen Tabelle wird abgelehnt | Nur das eine Laden. Eine Quelle, deren Tabellen alle geladen sind, wird nie wieder angebunden, geprüft oder gelesen und braucht keine Anmeldedaten |
 
 Eine Probe, die nichts zum Vergleichen hat (kein Watermark, Sentinel oder keine Probe-Abfrage), fällt auf die TTL zurück.
 
@@ -135,9 +138,9 @@ Dass der Feed existiert, genügt nicht. Provisa folgt ihm nur für eine Tabelle,
 
 - **Eine WebSocket-Quelle.** Ihr Stream wird auf dieselbe Weise angewendet.
 - **Eine Tabelle mit `change_signal: debezium`** (an der Tabelle oder ihrer Quelle) an einer Quelle, deren `cdc`-Block den Kafka-Transport und das Topic-Präfix des Connectors nennt. Der erste Lesevorgang baut das Replikat auf; danach wird jedes Änderungsereignis auf dem Topic `{topic_prefix}.{schema}.{table}` per Primärschlüssel angewendet, Löschungen eingeschlossen, und der Offset wird erst festgeschrieben, wenn die Änderung angekommen ist.
-- **Eine Tabelle einer solchen Quelle mit `change_signal: kafka`**. Ihre Änderungen werden aus dem Delta-Topic gelesen, das ihr `live.kafka.topic` nennt, über denselben Transport, und auf dieselbe Weise angewendet; eine Tabelle mit diesem Signal, die kein Topic nennt, wird beim Speichern der Tabelle oder ihrer Quelle und beim Laden der Konfiguration namentlich abgelehnt.
+- **Eine Tabelle einer solchen Quelle mit `change_signal: kafka`**. Ihre Änderungen werden aus dem Delta-Topic gelesen, das ihr `live.kafka.topic` nennt, über denselben Transport, und auf dieselbe Weise angewendet; eine Tabelle mit diesem Signal, die kein Topic nennt, wird beim Speichern der Tabelle oder ihrer Quelle und beim Laden der Konfiguration abgelehnt.
 - **Eine MongoDB- oder Cosmos-DB-Tabelle mit `change_signal: native`** (an der Tabelle oder ihrer Quelle). Jeder Änderungsschub im Change-Stream fordert einen Neuaufbau des Replikats an.
-- **Eine PostgreSQL-Tabelle mit `change_signal: native`** (an der Tabelle oder ihrer Quelle). Provisa liest die logische Replikation der Datenbank aus einem eigenen Slot, `provisa_<source id>`, über eine gleichnamige Publikation, die die nativen Tabellen der Quelle aufführt. Kafka ist nicht beteiligt. Jeder Änderungsschub an einer Tabelle fordert einen Neuaufbau ihres Replikats an. Die Datenbank braucht dasselbe wie für Debezium: `wal_level` auf `logical`, eine Rolle mit dem Replikationsrecht, die die Publikation anlegen darf, und einen Primärserver statt eines Lesereplikats; einer Quelle, der etwas davon fehlt, wird beim Speichern und beim Laden der Konfiguration namentlich abgelehnt. Slot und Publikation entstehen, wenn ihnen die erste Tabelle folgt, und werden entfernt, wenn die letzte damit aufhört oder die Quelle gelöscht wird. Beim Start prüft ein Server jede registrierte PostgreSQL-Quelle und entfernt einen Provisa-Slot, dem keine native Tabelle folgt; so hält ein Slot, der von einer Konfigurationsänderung ohne laufenden Server übrig blieb, das WAL der Quelle nicht weiter fest.
+- **Eine PostgreSQL-Tabelle mit `change_signal: native`** (an der Tabelle oder ihrer Quelle). Provisa liest die logische Replikation der Datenbank aus einem eigenen Slot, `provisa_<source id>`, über eine gleichnamige Publikation, die die nativen Tabellen der Quelle aufführt. Kafka ist nicht beteiligt. Jeder Änderungsschub an einer Tabelle fordert einen Neuaufbau ihres Replikats an. Die Datenbank braucht dasselbe wie für Debezium: `wal_level` auf `logical`, eine Rolle mit dem Replikationsrecht, die die Publikation anlegen darf, und einen Primärserver statt eines Lesereplikats; eine Quelle, der etwas davon fehlt, wird beim Speichern und beim Laden der Konfiguration abgelehnt. Slot und Publikation entstehen, wenn ihnen die erste Tabelle folgt, und werden entfernt, wenn die letzte damit aufhört oder die Quelle gelöscht wird. Beim Start prüft ein Server jede registrierte PostgreSQL-Quelle und entfernt einen Provisa-Slot, dem keine native Tabelle folgt; so hält ein Slot, der von einer Konfigurationsänderung ohne laufenden Server übrig blieb, das WAL der Quelle nicht weiter fest.
 
 Eine per Push versorgte Tabelle braucht einen deklarierten Primärschlüssel; eine ohne wird übersprungen und protokolliert.
 

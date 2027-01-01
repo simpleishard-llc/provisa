@@ -190,6 +190,12 @@ Quatro direitos governam os próprios ambientes.
 | `environment_management` | Org admin | Criar, excluir e proteger qualquer ambiente |
 | `environment_data` | Org admin | As escolhas de dados de um ambiente, como o modo de dados e os vínculos de fontes |
 
+Uma alteração em um ambiente consulta as funções atribuídas a você no ambiente que ela altera, seja qual for o ambiente que atende sua requisição. Fazer deploy em `prod`, desfazer uma alteração ali ou aprovar uma mesclagem nele exige `environment_management` em `prod`, mesmo quando você trabalha a partir de `dev`. Uma mesclagem que se aplica na hora precisa desse direito no seu destino, ou de ser dono do destino. Uma mesclagem que aguarda aprovação não precisa de direito nenhum no seu destino. Criar um ambiente, e a integração com o repositório, consultam suas funções em `prod`.
+
+Um token de acesso pessoal atua apenas no ambiente em que foi emitido, independentemente do que você tenha em outros. Fazer deploy em `prod` exige um token emitido em `prod`, assim como criar um ambiente, buscar do remoto e o restante da integração com o repositório. Um token propõe uma mesclagem a partir do próprio ambiente ou para ele, e aplica uma mesclagem apenas no seu próprio. Só um token da origem pode pedir para aposentar essa origem. O token de uma sandbox de demonstração atua em todos os ambientes da sua sandbox.
+
+Um deploy cujo `ref` nomeia o branch de outro ambiente também precisa do direito de navegar nesse branch: `environment_management` ali, ou ser dono desse ambiente.
+
 `prod` não precisa de direito nenhum. Ele atende toda requisição que não nomeia ambiente, e recusá-lo seria recusar toda requisição.
 
 A verificação acontece onde o ambiente é escolhido, antes de chegar a qualquer rota. Como o ambiente é fixado no middleware, uma única verificação cobre HTTP, GraphQL, SQL e os protocolos de rede de uma vez. Um login que não tem função no ambiente que nomeia é recusado ali, então os ambientes em que você pode entrar são aqueles em que você está atribuído.

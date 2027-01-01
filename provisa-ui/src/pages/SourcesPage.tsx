@@ -24,7 +24,7 @@ import {
 import React, { useCallback, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Badge, Button, Group, Table, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Badge, Group, Table, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/admin/FilterInput";
 import { TipSurface } from "../components/Tip";
@@ -47,23 +47,19 @@ import {
 import { useGovdataSubjects } from "../hooks/useGovdataSubjects";
 import { schemasForSubjects } from "./sources/govdataSubjects";
 import { useAuth } from "../context/AuthContext";
-import { SchemaDiscovery } from "../components/SchemaDiscovery";
 import { TagControl } from "../components/TagControl";
 import { refusalError, requestFailed, serverMessage } from "../i18n/serverMessage";
 import { showLogNotes } from "./sources/logNotes";
-import { TableMappingBuilder } from "../components/TableMappingBuilder";
-import type { TableMapping } from "../components/TableMappingBuilder";
 import type { Source } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { cdcTransportApplicable, sourceChangeSignals } from "../liveCapability";
 import {
+  BACKEND_TYPE,
   BRAND_CARRIER,
   brandSetupDefaults,
   CATEGORIES,
   DB_DESCRIPTION_TYPES,
-  DISCOVERABLE_TYPES,
   FILE_SOURCES,
-  MAPPING_TYPES,
   SOURCE_TYPES,
 } from "./sources/constants";
 import {
@@ -72,6 +68,7 @@ import {
   pickerTypeLabel,
   reachInfoFor,
   reachSuffix,
+  withoutFreshness,
   carrierOf,
   sourceTypeLabel,
 } from "./sources/sourceHelpers";
@@ -83,6 +80,7 @@ import { hasSetupFlow } from "./sources/descriptor";
 import { salesforceMappingJson } from "./sources/salesforce";
 import { quickbooksMappingJson } from "./sources/quickbooks";
 import { useDbtSourceForm, warehousesToCreate } from "./sources/dbt";
+import { DbtWarehousesNotice, type DbtWarehousesCreated } from "./sources/DbtWarehousesNotice";
 import { cloudopsMappingJson } from "./sources/cloudops";
 import { sparqlCredentials, sparqlMappingJson } from "./sources/sparqlReasoner";
 import { GOOGLE_WORKSPACE, gwMapping } from "./sources/googleWorkspace";
@@ -100,6 +98,7 @@ import { QDRANT, qdrantHints } from "./sources/qdrant";
 import { CODE_SOURCE_TYPES, codeMappingJson } from "./sources/codeSource";
 import { SPARK, sparkHints } from "./sources/spark";
 import { fetchConnectors, type Connector } from "../api/connectors";
+import { changesTables } from "../api/servedTables";
 import {
   connectorChose,
   connectorFields,
@@ -125,6 +124,7 @@ import { HIVESERVER2, hiveserver2Hints } from "./sources/hiveserver2";
 import { WEBSOCKET, websocketHints } from "./sources/websocket";
 import { RSS, rssHints } from "./sources/rss";
 import { sparqlHints } from "./sources/sparqlGraph";
+import { NEO4J, neo4jHints } from "./sources/neo4j";
 import { SHAREPOINT, sharepointMapping } from "./sources/sharepoint";
 import { SPLUNK, splunkMapping } from "./sources/splunk";
 import { GOOGLE_SHEETS, googleSheetsMapping } from "./sources/googleSheets";
@@ -152,10 +152,10 @@ import {
   type SourceSeed,
 } from "./sources/sourceSeed";
 import { duplicateRemote, duplicateSeed } from "./sources/sourceDuplicate";
-import { PanelWorking } from "./sources/PanelWorking";
 import { SourceSetupStepper } from "./sources/SourceSetupStepper";
 import { PanelBody, PanelStrip } from "../components/list/PanelBody";
 import { PanelActions, SplitPane } from "../components/list/SplitPane";
+import { usePanelLeave } from "../components/list/panelLeave";
 import { useRememberedDetail } from "../components/list/useDetailParam";
 import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
 import { CountStrip } from "../components/list/CountStrip";
@@ -383,7 +383,8 @@ export function SourcesPage() {
       : emptySourceForm(),
   );
   // Whether the server says a source of this kind states its Cache TTL itself (REQ-1907).
-  const cacheTtlRequired = useCacheTtlRequired(form.type);
+  // Asked of the type the picker's entry registers as (REQ-2492).
+  const cacheTtlRequired = useCacheTtlRequired(BACKEND_TYPE[form.type]);
   // REQ-824: source-level CDC transport (Debezium), entered once per source
   const [cdc, setCdc] = useState<CdcState>({ ...EMPTY_CDC });
   const [authType, setAuthType] = useState("none");
@@ -396,10 +397,6 @@ export function SourcesPage() {
   const heldForm = heldBy ? { ...form, ...fixedFormValues(heldBy) } : form;
   const [sourceReach, setSourceReach] = useState<SourceReach | null>(null);
   const domainsEnabled = settings?.naming.use_domains !== false;
-  const [discoverSourceId, setDiscoverSourceId] = useState<string | null>(null);
-  const [discoverSourceType, setDiscoverSourceType] = useState<string | null>(null);
-  const [mappingSourceId, setMappingSourceId] = useState<string | null>(null);
-  const [mappingSourceType, setMappingSourceType] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [spAuthType, setSpAuthType] = useState("CLIENT_CREDENTIALS");
   const [spCertPath, setSpCertPath] = useState("");
@@ -436,6 +433,7 @@ export function SourcesPage() {
       { replace: true },
     );
   };
+  const leave = usePanelLeave();
   const updateExpanded = (v: string | null) => (v === null ? detail.close() : detail.open(v));
 
   // A new source's description is filled from what it is until one is typed; a registered source
@@ -525,12 +523,12 @@ export function SourcesPage() {
   }, [activeOrgId]);
 
   // The page loader is for the first load only. A refetch (after a save, a registration, a
-  // delete) keeps the page mounted, so an open Schema Discovery panel keeps what is typed and
-  // discovered in it (REQ-150); the refetched rows replace the old ones in place.
+  // delete) keeps the page mounted, so an open setup keeps what is typed and discovered in it
+  // (REQ-150); the refetched rows replace the old ones in place.
   const loading = sourcesLoading || (settingsLoading && settings === null);
 
   // Type dropdown annotated + gated by the current engine's reach (REQ-947): each option shows
-  // LIVE / REPLICA, and a type the engine cannot reach is disabled with the engine(s) that can.
+  // LIVE / PUSH / PULL (REQ-2492), and a type the engine cannot reach is disabled with the engine(s) that can.
   const typeSelectData = (): PickerGroup[] => [
     ...(connectors.length > 0
       ? [
@@ -557,7 +555,8 @@ export function SourcesPage() {
             label: `${pickerTypeLabel(s)}${reachSuffix(info)}`,
             // REQ-1938: the picker shows the plain name with a reach icon instead of the suffix.
             name: pickerTypeLabel(s),
-            reach: info,
+            // Unlabelled until the engine's reach is read (REQ-2492).
+            reach: info.tag === null ? undefined : { tag: info.tag, liveEngines: info.liveEngines },
             disabled: !info.selectable,
           };
         }),
@@ -591,8 +590,11 @@ export function SourcesPage() {
       log: undefined, // REQ-2451: another type's log is read by other settings
       ...(offered ? connectorFormValues(offered) : {}),
     };
+    // REQ-2492: a pushed type keeps no replica or freshness setting from the type it replaces.
+    const reached =
+      reachInfoFor(picked, sourceReach).tag === "push" ? withoutFreshness(pickedForm) : pickedForm;
     // REQ-1923: Wikidata fills its endpoint and scheduled replication.
-    setForm(type === WIKIDATA ? wikidataPreset(pickedForm) : pickedForm);
+    setForm(type === WIKIDATA ? wikidataPreset(reached) : reached);
     // REQ-229: hive_s3 DECLARES S3 storage — the Storage Authentication select offers only "aws"
     // for this type (SourceFormFields.tsx), so default straight to it instead of "none".
     // REQ-1923: SAP takes no anonymous caller; its form starts at the first auth it takes.
@@ -804,10 +806,6 @@ export function SourcesPage() {
       );
     }
     setSetup(null);
-    setDiscoverSourceId(null);
-    setDiscoverSourceType(null);
-    setMappingSourceId(null);
-    setMappingSourceType(null);
     setEditingSourceId(null);
     setShowForm(true);
   };
@@ -911,17 +909,24 @@ export function SourcesPage() {
                                                     }) // REQ-1739
                                                   : form.type === "sparql"
                                                     ? sparqlHints(authFields) // REQ-1740
-                                                    : // A type with no dedicated branch above has no UI field this form could
-                                                      // ever reconstruct its federation_hints from -- falling through to {}
-                                                      // unconditionally wiped them on every edit (confirmed: kaggle_owner/
-                                                      // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
-                                                      // the next edit of that same csv/parquet source). Preserve verbatim
-                                                      // instead when editing such a type; a brand-new source has nothing yet.
-                                                      editingSourceId && editingSourceHintsJson
-                                                      ? (JSON.parse(
-                                                          editingSourceHintsJson,
-                                                        ) as Record<string, string>)
-                                                      : {};
+                                                    : form.type === NEO4J
+                                                      ? neo4jHints(
+                                                          authFields,
+                                                          editingSourceId
+                                                            ? editingSourceHintsJson
+                                                            : null,
+                                                        ) // REQ-295
+                                                      : // A type with no dedicated branch above has no UI field this form could
+                                                        // ever reconstruct its federation_hints from -- falling through to {}
+                                                        // unconditionally wiped them on every edit (confirmed: kaggle_owner/
+                                                        // kaggle_ref, stashed on create by KaggleFormSection, silently lost on
+                                                        // the next edit of that same csv/parquet source). Preserve verbatim
+                                                        // instead when editing such a type; a brand-new source has nothing yet.
+                                                        editingSourceId && editingSourceHintsJson
+                                                        ? (JSON.parse(
+                                                            editingSourceHintsJson,
+                                                          ) as Record<string, string>)
+                                                        : {};
       // REQ-147: a Kafka source always says, so one moved back to a plain cluster holds no settings.
       const federationHintsJson =
         form.type === KAFKA || Object.keys(federationHints).length > 0
@@ -1130,6 +1135,8 @@ export function SourcesPage() {
   const [refreshingSourceId, setRefreshingSourceId] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [keptTables, setKeptTables] = useState<KeptTable[]>([]);
+  // REQ-2234: the warehouse sources the last dbt source created beside itself, each set up in turn.
+  const [dbtWarehouses, setDbtWarehouses] = useState<DbtWarehousesCreated | null>(null);
 
   // OpenAPI-specific state
   const [openapiSpecPath, setOpenapiSpecPath] = useState("");
@@ -1174,7 +1181,7 @@ export function SourcesPage() {
             : sourceType === "grpc"
               ? `/admin/grpc-remote/refresh/${sourceId}`
               : `/admin/sources/graphql-remote/${sourceId}/refresh`;
-      const resp = await fetch(url, { method: "POST" });
+      const resp = await changesTables(fetch(url, { method: "POST" }));
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("Schema refresh", resp.status)));
@@ -1239,20 +1246,23 @@ export function SourcesPage() {
     e.preventDefault();
     setError(null);
     try {
-      for (const warehouse of warehousesToCreate(dbt.preview, dbt.fills)) {
+      const warehouses = warehousesToCreate(dbt.preview, dbt.fills);
+      for (const warehouse of warehouses) {
         const created = await createSource(warehouse);
         if (!created.success) throw refusalError(created);
       }
-      const resp = await fetch("/admin/dbt/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...dbt.specBody(),
-          source_id: form.id,
-          description: form.description,
-          command_line: dbt.commandLine,
+      const resp = await changesTables(
+        fetch("/admin/dbt/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...dbt.specBody(),
+            source_id: form.id,
+            description: form.description,
+            command_line: dbt.commandLine,
+          }),
         }),
-      });
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("dbt register", resp.status)));
@@ -1261,6 +1271,9 @@ export function SourcesPage() {
       const created = editingSourceId ? null : form.id.trim();
       handleCancelForm();
       load();
+      if (warehouses.length > 0) {
+        setDbtWarehouses({ dbtSource: form.id.trim(), warehouses: warehouses.map((w) => w.id) });
+      }
       if (created) await openCreated(created);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1278,26 +1291,28 @@ export function SourcesPage() {
         form.type in BRAND_CARRIER &&
         !brandCredentialTyped(form.type, authFields);
       if (!keepsStored) {
-        const resp = await fetch("/admin/openapi/register", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            form.type in BRAND_CARRIER
-              ? // REQ-1923: a branded source sends its brand, its setup and a credential; the
-                // spec and the address are the brand's, and no tables are registered by adding it.
-                openapiBrandRegistration(form.id, form.type, brandSetup, authFields)
-              : {
-                  ...(openapiSpecMode === "inline"
-                    ? { spec_content: openapiSpecInline }
-                    : { spec_path: openapiSpecPath }),
-                  base_url: openapiBaseUrl || undefined,
-                  source_id: form.id,
-                  domain_id: "",
-                  auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
-                  cache_ttl: parseInt(openapiCacheTtl, 10) || 300,
-                },
-          ),
-        });
+        const resp = await changesTables(
+          fetch("/admin/openapi/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(
+              form.type in BRAND_CARRIER
+                ? // REQ-1923: a branded source sends its brand, its setup and a credential; the
+                  // spec and the address are the brand's, and no tables are registered by adding it.
+                  openapiBrandRegistration(form.id, form.type, brandSetup, authFields)
+                : {
+                    ...(openapiSpecMode === "inline"
+                      ? { spec_content: openapiSpecInline }
+                      : { spec_path: openapiSpecPath }),
+                    base_url: openapiBaseUrl || undefined,
+                    source_id: form.id,
+                    domain_id: "",
+                    auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
+                    cache_ttl: parseInt(openapiCacheTtl, 10) || 300,
+                  },
+            ),
+          }),
+        );
         if (!resp.ok) {
           const body = await resp.json().catch(() => ({ detail: resp.statusText }));
           throw new Error(serverMessage(body, requestFailed("OpenAPI register", resp.status)));
@@ -1326,26 +1341,28 @@ export function SourcesPage() {
       // itself with the real SourceType, "grpc_remote" — the same pattern
       // register_graphql_remote_source uses), so there is no separate createSource call here,
       // matching handleGraphqlRegister just above.
-      const resp = await fetch("/admin/grpc-remote/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          source_id: form.id,
-          proto_path: grpcProtoPath,
-          server_address: grpcServerAddress,
-          namespace: grpcNamespace,
-          domain_id: "",
-          import_paths: grpcImportPaths
-            ? grpcImportPaths
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : [],
-          tls: grpcTls,
-          auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
-          cache_ttl: parseInt(grpcCacheTtl, 10) || 300,
+      const resp = await changesTables(
+        fetch("/admin/grpc-remote/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            source_id: form.id,
+            proto_path: grpcProtoPath,
+            server_address: grpcServerAddress,
+            namespace: grpcNamespace,
+            domain_id: "",
+            import_paths: grpcImportPaths
+              ? grpcImportPaths
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              : [],
+            tls: grpcTls,
+            auth_config: authType !== "none" ? { type: authType, ...authFields } : null,
+            cache_ttl: parseInt(grpcCacheTtl, 10) || 300,
+          }),
         }),
-      });
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("gRPC register", resp.status)));
@@ -1370,33 +1387,35 @@ export function SourcesPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const resp = await fetch("/admin/sources/graphql-remote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          form.type in BRAND_CARRIER
-            ? {
-                // REQ-1923: a branded source sends its brand and a credential; the endpoint
-                // is the brand's, and no tables are registered by adding it.
-                source_id: form.id,
-                brand: form.type,
-                setup: brandSetup,
-                namespace: gqlNamespace,
-                domain_id: "",
-                auth: { type: "bearer", token: authFields.token ?? "" },
-                description: form.description,
-              }
-            : {
-                source_id: form.id,
-                url: form.host,
-                namespace: gqlNamespace,
-                domain_id: "",
-                auth: authType !== "none" ? { type: authType, ...authFields } : null,
-                cache_ttl: parseInt(gqlCacheTtl, 10) || 300,
-                description: form.description,
-              },
-        ),
-      });
+      const resp = await changesTables(
+        fetch("/admin/sources/graphql-remote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            form.type in BRAND_CARRIER
+              ? {
+                  // REQ-1923: a branded source sends its brand and a credential; the endpoint
+                  // is the brand's, and no tables are registered by adding it.
+                  source_id: form.id,
+                  brand: form.type,
+                  setup: brandSetup,
+                  namespace: gqlNamespace,
+                  domain_id: "",
+                  auth: { type: "bearer", token: authFields.token ?? "" },
+                  description: form.description,
+                }
+              : {
+                  source_id: form.id,
+                  url: form.host,
+                  namespace: gqlNamespace,
+                  domain_id: "",
+                  auth: authType !== "none" ? { type: authType, ...authFields } : null,
+                  cache_ttl: parseInt(gqlCacheTtl, 10) || 300,
+                  description: form.description,
+                },
+          ),
+        }),
+      );
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         throw new Error(serverMessage(body, requestFailed("GraphQL register", resp.status)));
@@ -1441,6 +1460,7 @@ export function SourcesPage() {
       handleCancelForm();
       detail.open(id, { tab: "settings" });
     },
+    onNewSource: openEmptyForm,
     cdc,
     setCdc,
     domainsEnabled,
@@ -1519,12 +1539,17 @@ export function SourcesPage() {
     rssUseSsl,
     setRssUseSsl,
     // REQ-1780/1783: kaggle has no createSource of its own to run on the outer form's submit (it
-    // is not a real SourceType) — KaggleFormSection stages+registers its own csv/parquet
-    // Sources/Tables and calls this when done, same close+refresh handleOpenapiRegister/
-    // handleGrpcRegister already do for their own server-side-registration types.
-    onKaggleSourcesRegistered: () => {
+    // is not a real SourceType) — KaggleFormSection stages the dataset, creates its one `files`
+    // source and calls this when done: the form closes and that source's setup opens (REQ-2234),
+    // as for every other type.
+    onKaggleSourceCreated: async (sourceId) => {
       handleCancelForm();
       load();
+      try {
+        await openCreated(sourceId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     },
   };
 
@@ -1569,30 +1594,6 @@ export function SourcesPage() {
   const sourceActions = (s: Source) => (
     <PanelActions>
       <Group gap="xs" wrap="nowrap">
-        {DISCOVERABLE_TYPES.has(s.type) && (
-          <Button
-            data-testid={`sources-discover-${s.id}`}
-            onClick={() => {
-              setDiscoverSourceId(s.id);
-              setDiscoverSourceType(s.type);
-              setMappingSourceId(null);
-            }}
-          >
-            {t("sourcesPage.discover")}
-          </Button>
-        )}
-        {MAPPING_TYPES.has(s.type) && (
-          <Button
-            data-testid={`sources-map-table-${s.id}`}
-            onClick={() => {
-              setMappingSourceId(s.id);
-              setMappingSourceType(s.type);
-              setDiscoverSourceId(null);
-            }}
-          >
-            {t("sourcesPage.mapTable")}
-          </Button>
-        )}
         {(s.type === "graphql" ||
           s.type === "openapi" ||
           s.type === "grpc" ||
@@ -1609,6 +1610,7 @@ export function SourcesPage() {
             named
           >
             <ActionIcon
+              data-changes="true"
               aria-label={t("sourcesPage.refreshSchema")}
               data-testid={`sources-refresh-schema-${s.id}`}
               loading={refreshingSourceId === s.id}
@@ -1683,6 +1685,8 @@ export function SourcesPage() {
       // REQ-2234: no way back of its own: Finish later is in the setup's command bar (the head).
       <div className="split-pane__working">
         <SourceSetupStepper
+          // One source's setup opened from another's starts afresh.
+          key={selectedSource.id}
           sourceId={selectedSource.id}
           outcomes={selectedSource.setupOutcomes}
           open
@@ -1699,47 +1703,6 @@ export function SourcesPage() {
           }}
         />
       </div>
-    ) : discoverSourceId && discoverSourceType ? (
-      <PanelWorking
-        back={t("sourcesPage.backToSource")}
-        onBack={() => {
-          setDiscoverSourceId(null);
-          setDiscoverSourceType(null);
-        }}
-        testId="sources-working-back"
-      >
-        <SchemaDiscovery
-          sourceId={discoverSourceId}
-          sourceType={discoverSourceType}
-          onClose={() => {
-            setDiscoverSourceId(null);
-            setDiscoverSourceType(null);
-          }}
-          onRegistered={load}
-        />
-      </PanelWorking>
-    ) : mappingSourceId && mappingSourceType ? (
-      <PanelWorking
-        back={t("sourcesPage.backToSource")}
-        onBack={() => {
-          setMappingSourceId(null);
-          setMappingSourceType(null);
-        }}
-        testId="sources-working-back"
-      >
-        <TableMappingBuilder
-          sourceType={mappingSourceType}
-          onCancel={() => {
-            setMappingSourceId(null);
-            setMappingSourceType(null);
-          }}
-          onSave={(_mapping: TableMapping) => {
-            setMappingSourceId(null);
-            setMappingSourceType(null);
-            load();
-          }}
-        />
-      </PanelWorking>
     ) : null;
   const panelBody: React.ReactNode =
     working ??
@@ -1946,18 +1909,24 @@ export function SourcesPage() {
     ) : null);
   const panelIsReadOnly = working === null && !showForm && editingSourceId === null;
   const panelTitle =
-    showForm && !editingSourceId
-      ? t("sourcesPage.panelNewSource")
-      : (selectedSource?.id ?? discoverSourceId ?? mappingSourceId ?? "");
-  const closePanel = () => {
+    showForm && !editingSourceId ? t("sourcesPage.panelNewSource") : (selectedSource?.id ?? "");
+  // What the panel is working on, dropped: its source's read is what is left.
+  const endPanelWork = () => {
     setSetup(null);
-    setDiscoverSourceId(null);
-    setDiscoverSourceType(null);
-    setMappingSourceId(null);
-    setMappingSourceType(null);
     if (showForm || editingSourceId) handleCancelForm();
+  };
+  const closePanel = () => {
+    endPanelWork();
     updateExpanded(null);
   };
+  /** Another source's setup, opened from a link outside the panel: as a row, it asks first when
+   *  what the panel holds would be lost. */
+  const openSetupOf = (id: string) =>
+    leave.guard(() => {
+      endPanelWork();
+      updateExpanded(id);
+      setSetup({ sourceId: id, step: null });
+    });
 
   return (
     <div className="page page-sticky-head">
@@ -2032,9 +2001,15 @@ export function SourcesPage() {
         </Alert>
       )}
       <KeptTablesNotice kept={keptTables} onClose={() => setKeptTables([])} />
+      <DbtWarehousesNotice
+        created={dbtWarehouses}
+        onOpen={openSetupOf}
+        onClose={() => setDbtWarehouses(null)}
+      />
 
       <SplitPane
         outOfList={detail.outOfList}
+        leave={leave}
         testId="sources-split"
         storageKey="provisa.sources.detailWidth"
         title={panelTitle}

@@ -107,16 +107,15 @@ describe("the section's list", () => {
     }
   });
 
-  it("groups Explore as asking, query languages, APIs and notebooks", () => {
+  it("groups Explore as query languages, APIs and notebooks", () => {
     const { list } = listAt("/graph");
     const groups = within(list).getAllByRole("group");
     expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
-      "Ask",
       "Query languages",
       "APIs",
       "Notebooks",
     ]);
-    expect(hrefs(groups[1])).toEqual(["/query", "/graph", "/sparql", "/sql"]);
+    expect(hrefs(groups[0])).toEqual(["/query", "/graph", "/sparql", "/sql"]);
   });
 
   // REQ-1559 (amended 2026-12-19, DATA RAIL DIVIDERS): Sources, Tables and Relations; Views,
@@ -158,7 +157,7 @@ describe("the section's list", () => {
           "/admin/package-registries",
           "/admin/container-registries",
         ],
-        ["/admin/import", "/admin/tags", "/admin/classification-kinds"],
+        ["/admin/migrations", "/admin/tags", "/admin/classification-kinds"],
         [
           "/admin/reports",
           "/admin/observability",
@@ -276,7 +275,13 @@ describe("the section's list", () => {
     const sql = listAt("/sql");
     expect(within(sql.list).getByTestId("page-help")).toBeInTheDocument();
     sql.unmount();
-    // /lineage keeps its title, so its help is in the title, not the list (7521ca3f1f).
-    expect(within(listAt("/lineage").list).queryByTestId("page-help")).toBeNull();
+    // REQ-2277 (amended 2026-12-24): no page of Data or Context has a title, work surfaces included.
+    for (const path of ["/lineage", "/context/health", "/context/ontology"]) {
+      const { list, unmount } = listAt(path);
+      expect(within(list).getAllByTestId("page-help"), path).toHaveLength(1);
+      unmount();
+    }
+    // An Admin tab keeps its title, so its help is in the title, not the list.
+    expect(within(listAt("/admin/tags").list).queryByTestId("page-help")).toBeNull();
   });
 });

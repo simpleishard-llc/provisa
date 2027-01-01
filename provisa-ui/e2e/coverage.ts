@@ -169,6 +169,8 @@ export const test = base.extend<{
     // starts the tour regardless of the flag.
     await page.addInitScript(
       ([seenKey, resetKey]) => {
+        // A sandboxed frame of no origin has no storage, and is none of the app's pages.
+        if (window.origin === "null") return;
         sessionStorage.setItem(resetKey, "true");
         localStorage.setItem(seenKey, "true");
       },

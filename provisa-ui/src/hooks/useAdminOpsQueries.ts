@@ -50,6 +50,7 @@ import {
   DeleteScheduledTasks,
 } from "./admin.graphql";
 import { useBulkDelete } from "./useBulkDelete";
+import { useShownTableQueries } from "./useTableQueries";
 
 export function useMVList() {
   const { data, loading, error, refetch } = useQuery<{ mvList: MVInfo[] }>(MV_LIST_QUERY, {
@@ -175,9 +176,10 @@ export function useToggleMV() {
 
 /** REQ-2109: how often a table's version log is captured, and how late a row it reads may be. */
 export function useUpdateVersionLog() {
+  const refetchTables = useShownTableQueries();
   const [updateVersionLog, { loading }] = useMutation<{ updateVersionLog: MutationResult }>(
     UpdateVersionLog,
-    { refetchQueries: [{ query: MV_LIST_QUERY }] },
+    { refetchQueries: () => [{ query: MV_LIST_QUERY }, ...refetchTables()] },
   );
   return {
     updateVersionLog: async (mvId: string, refreshInterval: number, allowedLateness: number) => {
@@ -208,18 +210,19 @@ export function useToggleScheduledTask() {
 }
 
 /** A trigger's definition, as it is created or updated: a cron schedule, or a table and the event
- * of it that fires it; and a webhook, a SQL statement or a command to run. */
+ * of it that fires it; and a webhook, a SQL statement or a command to run, or an agent to start. */
 export interface CreateScheduledTaskInput {
   id: string;
   name: string;
   cron?: string;
   onTable?: string;
   onEvent?: string;
-  kind: "webhook" | "sql" | "command";
+  kind: "webhook" | "sql" | "command" | "agent";
   webhookName?: string;
   argsJson?: string;
   sql?: string;
   command?: string;
+  agent?: string;
   role?: string;
 }
 
@@ -235,6 +238,7 @@ function taskVariables(input: CreateScheduledTaskInput) {
     argsJson: input.argsJson ?? null,
     sql: input.sql ?? null,
     command: input.command ?? null,
+    agent: input.agent ?? null,
     role: input.role ?? null,
   };
 }

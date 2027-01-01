@@ -15,11 +15,12 @@ windows that are open and how long each has left, stop one early, and permit the
 debug-trace hint per role. One scope rule covers opening, stopping and listing (REQ-1327): a window
 over an org as a whole is load on the deployment, so it is the platform's (the deployment check); a
 window naming a role or source in an org, and the per-role hint, are that org's administrator's
-(``org_settings`` in that org). The listing shows each caller the windows of its own reach: the
+(``org_settings`` in that org, as prod defines and assigns it: the settings are the org's, kept
+beside every environment, REQ-1539). The listing shows each caller the windows of its own reach: the
 platform sees the org-wide windows, an org admin sees its own org's windows and hint roles.
 """
 
-# Requirements: REQ-1910, REQ-1327
+# Requirements: REQ-1910, REQ-1327, REQ-1503, REQ-1539
 
 from __future__ import annotations
 
@@ -99,25 +100,31 @@ async def _read(db, reach: _Reach) -> dict:
     }
 
 
-def _org_settings_org(request: Request) -> str | None:  # REQ-1327
+async def _org_settings_org(request: Request) -> str | None:  # REQ-1327, REQ-1503, REQ-1539
     """The org the caller administers here: the org it is acting in, when it holds ``org_settings``
-    — org_settings held in the org one is acting in reaches no other."""
+    — org_settings held in the org one is acting in reaches no other. The right is prod's
+    (``env_rights.org_rights``), whichever environment serves the request, and a token issued for
+    another environment is refused. None for a request on the platform plane, which acts in no
+    org."""
     from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state
+    from provisa.api.admin.env_rights import org_rights
 
-    caps = _resolved_capabilities(request.state.identity, state)
-    if Capability.ORG_SETTINGS.value in caps:
-        return getattr(request.state, "active_org_id", None)
+    org_id = getattr(request.state, "active_org_id", None)
+    if org_id is None:
+        return None
+    held = await org_rights(request, org_id)
+    if Capability.ORG_SETTINGS.value in _resolved_capabilities(held.identity, held):
+        return org_id
     return None
 
 
-def _require_org_settings_in(request: Request, org_id: str, subject: str) -> None:  # REQ-1327
+async def _require_org_settings_in(request: Request, org_id: str, subject: str) -> None:  # REQ-1327
     """Raise 403 unless the caller holds ``org_settings`` in ``org_id`` — acting in that org. A
     window naming a role or source, and the per-role hint, are the org admin's, so the platform's
     cross_org reaches no org here."""
     if is_anonymous(request):
         return  # dev mode — no auth configured
-    if _org_settings_org(request) == org_id:
+    if await _org_settings_org(request) == org_id:
         return
     raise ApiError(
         403,
@@ -128,14 +135,14 @@ def _require_org_settings_in(request: Request, org_id: str, subject: str) -> Non
     )
 
 
-def _reach(request: Request) -> _Reach:  # REQ-1327
+async def _reach(request: Request) -> _Reach:  # REQ-1327
     """What the caller's listing shows, by the rule that decides who opens a window: the platform
     (the deployment check) sees the org-wide windows of every org; an org admin (``org_settings``
     in the org it acts in) sees that org's windows and hint roles. 403 for a caller with neither."""
     if is_anonymous(request):
         return lambda _scope, _org_id: True  # dev mode — no auth configured
     platform = has_deployment_settings(request)
-    own_org = _org_settings_org(request)
+    own_org = await _org_settings_org(request)
     if not platform and own_org is None:
         raise ApiError(
             403,
@@ -167,7 +174,7 @@ async def _open_window(window_id: str) -> trace_scope.DebugWindow | None:
 async def read_debug_trace(request: Request) -> dict:  # REQ-1910
     """The open debug-trace windows and the roles permitted the per-request hint, as far as the
     caller's reach goes (REQ-1327)."""
-    reach = _reach(request)
+    reach = await _reach(request)
     return await _read(_admin_pool(), reach)
 
 
@@ -180,9 +187,10 @@ async def start_debug_window(request: Request, body: WindowBody) -> dict:  # REQ
     if body.scope == "org":
         require_deployment_settings(request)
     else:
-        _require_org_settings_in(
+        await _require_org_settings_in(
             request, body.org_id, f"a debug-trace window naming a {body.scope}"
         )
+    reach = await _reach(request)
     identity = getattr(request.state, "identity", None)
     db = _admin_pool()
     try:
@@ -196,7 +204,7 @@ async def start_debug_window(request: Request, body: WindowBody) -> dict:  # REQ
         )
     except ValueError as exc:
         raise ApiError(400, "debug_trace.invalid_window", str(exc)) from exc
-    return await _read(db, _reach(request))
+    return await _read(db, reach)
 
 
 @router.delete("/admin/platform/debug-trace/windows/{window_id}")
@@ -206,14 +214,14 @@ async def stop_debug_window(request: Request, window_id: str) -> dict:  # REQ-19
     REQ-1327: stopped by whoever may open it — an org-wide window by the platform, a window naming
     a role or source by that org's administrator. A window outside the caller's reach is reported
     as not found, as the listing does not show it."""
-    reach = _reach(request)
+    reach = await _reach(request)
     window = await _open_window(window_id)
     if window is None or not reach(window.scope, window.org_id):
         raise _window_not_found(window_id)
     if window.scope == "org":
         require_deployment_settings(request)
     else:
-        _require_org_settings_in(
+        await _require_org_settings_in(
             request, window.org_id, f"a debug-trace window naming a {window.scope}"
         )
     db = _admin_pool()
@@ -227,7 +235,10 @@ async def set_hint_role(request: Request, body: HintRoleBody) -> dict:  # REQ-19
     """Permit, or stop permitting, the per-request debug-trace hint for a role.
 
     REQ-1327: a hint names a role in an org, so it is that org's administrator's."""
-    _require_org_settings_in(request, body.org_id, "the per-request debug-trace hint for a role")
+    await _require_org_settings_in(
+        request, body.org_id, "the per-request debug-trace hint for a role"
+    )
+    reach = await _reach(request)
     identity = getattr(request.state, "identity", None)
     db = _admin_pool()
     role_id = body.role_id.strip()
@@ -236,4 +247,4 @@ async def set_hint_role(request: Request, body: HintRoleBody) -> dict:  # REQ-19
     await trace_scope.set_hint_permission(
         db, body.org_id, role_id, body.permitted, updated_by=getattr(identity, "user_id", None)
     )
-    return await _read(db, _reach(request))
+    return await _read(db, reach)

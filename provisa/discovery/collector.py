@@ -176,33 +176,31 @@ async def _fk_candidates(
             source_pools, source_type, t["source_id"], t["schema_name"], t["table_name"]
         )
         fks = (
-            [
-                {
-                    "column_name": fk.column,
-                    "referenced_table": fk.referenced_table,
-                    "referenced_column": fk.referenced_column,
-                }
-                for fk in declared.foreign
-            ]
+            declared.foreign
             if declared is not None
             else await introspect_fk_constraints(
                 source_pools, source_type, t["source_id"], t["schema_name"], t["table_name"]
             )
         )
         for fk in fks:
-            target = table_by_name.get(fk["referenced_table"])
+            target = table_by_name.get(fk.referenced_table)
             if target is None:
                 continue
+            # REQ-413: a key of several columns is one candidate over all of them, each end's
+            # columns listed in order as a relationship stores them (REQ-1586).
             candidates.append(
                 RelationshipCandidate(
                     source_table_id=t["id"],
-                    source_column=fk["column_name"],
+                    source_column=",".join(fk.columns),
                     target_table_id=target["id"],
-                    target_column=fk["referenced_column"],
+                    target_column=",".join(fk.referenced_columns),
                     cardinality="many-to-one",  # a Cardinality value (provisa.core.models)
                     confidence=1.0,
                     reasoning="Foreign key constraint",
-                    suggested_name=f"{t['table_name']}-{fk['column_name']}-to-{fk['referenced_table']}",
+                    suggested_name="-".join(
+                        (t["table_name"], *fk.columns, "to", fk.referenced_table)
+                    ),
+                    key=fk.pairs if len(fk.columns) > 1 else (),
                 )
             )
     return candidates

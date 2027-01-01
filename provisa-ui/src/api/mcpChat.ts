@@ -15,11 +15,14 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 /** REQ-1804: whether Polly (the chat assistant) has a usable vendor/model/credential. */
 export interface McpChatStatus {
   configured: boolean;
-  reason: string;
+  /** What is missing; null for a person who may not administer the organization. */
+  reason: string | null;
 }
 
-export async function fetchMcpChatStatus(): Promise<McpChatStatus> {
-  const resp = await fetch(`${API_BASE}/admin/mcp/chat/status`);
+/** Polly's, or with ``agent`` that agent's, whose model step may name its own provider (REQ-2479). */
+export async function fetchMcpChatStatus(agent?: string): Promise<McpChatStatus> {
+  const asked = agent === undefined ? "" : `?agent=${encodeURIComponent(agent)}`;
+  const resp = await fetch(`${API_BASE}/admin/mcp/chat/status${asked}`);
   if (!resp.ok) throw new Error(requestFailed("chat status", resp.status));
   return resp.json();
 }

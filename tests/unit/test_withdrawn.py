@@ -229,16 +229,13 @@ def actions(plane, monkeypatch):
 
     done: list[tuple] = []
 
-    async def _pool():
-        return plane
-
     async def _rebuild():
         done.append(("rebuild",))
 
     async def _readable(_info, _table_id):
         return None
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", plane)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(schema_mutation, "_table_unread", _readable)
     return done

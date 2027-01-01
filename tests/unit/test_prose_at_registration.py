@@ -481,9 +481,6 @@ async def org(monkeypatch, control_plane, tmp_path):
             insert(roles).values(id="agent", capabilities=[], domain_access=["support"])
         )
 
-    async def _pool():
-        return db
-
     pools = await _pools(path)
     for name, value in {
         "tenant_db": db,
@@ -494,7 +491,6 @@ async def org(monkeypatch, control_plane, tmp_path):
     }.items():
         monkeypatch.setattr(appmod.state, name, value, raising=False)
     for module in (schema_mutation, schema_mutation_ops):
-        monkeypatch.setattr(module, "_get_pool", _pool)
         monkeypatch.setattr(module, "_rebuild_schemas", _nothing)
     monkeypatch.setattr(schema_mutation_ops, "reprovision_source_after_registration", _nothing)
     monkeypatch.setattr("provisa.dq.scan.reschedule_org_checkers", _nothing)

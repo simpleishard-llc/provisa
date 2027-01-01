@@ -98,6 +98,7 @@ def _table(tid: int, domain: str, name: str, columns: tuple[str, ...], readers=t
         "columns": [
             {"column_name": c, "visible_to": list(readers), "data_type": "varchar"} for c in columns
         ],
+        "computed_columns": [],
     }
 
 
@@ -124,7 +125,7 @@ def _state(masks: dict | None = None) -> RoleState:
         for tid, d, t in ((_CUSTOMERS, "crm", "customers"), (_ACCOUNTS, "billing", "accounts"))
     ]  # fmt: skip
     entity = {"name": "party", "alias_lists": [], "value_sources": []}
-    inputs = held_inputs([entity], declared, [], [], _IDS, tables, {})
+    inputs = held_inputs([entity], declared, _IDS, tables, {})
     own = [
         {"role_id": "ruled", "table_id": _HUB, "domain_id": None, "right": "R",
          "filter_expr": sqlglot.parse_one("retired = 'false'", read="postgres")},
@@ -382,7 +383,7 @@ def _stored(state: RoleState, role_id: str, definition: str, *, history: bool = 
     if "rank_parties" in definition:
         built = "SELECT hub_key AS key FROM entities.party"
     else:
-        built = rules.with_rule_inputs(definition, kept)
+        built = rules.with_rule_inputs(definition, kept, lambda _table_id, column: column)
     con.execute(
         "CREATE TABLE sales.parties AS "
         + sqlglot.transpile(built, read="postgres", write="duckdb")[0]
@@ -513,6 +514,7 @@ def test_a_stored_view_is_read_once_it_keeps_the_names_sources():
     state.relationships, state.column_transforms = [], {}
     gov = _gov(state, "crm")
     gov.table_map = {"entities.party": _HUB, "sales.parties": _VIEW}
+    gov.all_columns[_VIEW] = [("key", "varchar"), ("name", "varchar")]
     assert rules.filters_rows(_NAMED, gov)
     node = sqlglot.parse_one("SELECT * FROM sales.parties", read="postgres").args["from_"].this
     with pytest.raises(rules.ViewAwaitsRuleRebuild):

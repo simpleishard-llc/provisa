@@ -38,6 +38,7 @@ import sqlalchemy as sa
 
 from tests.integration.worker_boot_harness import WorkerBoot, _config
 from tests.helpers import config_write_grants
+from tests.timed_answers import untimed
 
 pytestmark = [pytest.mark.integration]
 
@@ -54,6 +55,8 @@ _FUNCTIONS_SQL = [
     """CREATE FUNCTION public.relabel(i integer, r text) RETURNS TABLE(id integer, region text)
        LANGUAGE sql AS $$ UPDATE public.orders SET region = r WHERE orders.id = i
        RETURNING orders.id, orders.region $$""",
+    """CREATE FUNCTION public.relabel_all(i integer) RETURNS integer LANGUAGE sql AS
+       $$ UPDATE public.orders SET region = 'moved' RETURNING i $$""",
 ]
 
 
@@ -218,6 +221,39 @@ def _mcp(boot, role: str, sql: str) -> tuple[bool, str]:
     return asyncio.run(_call())
 
 
+def _flight(boot, role: str, text: str) -> tuple[bool, str]:
+    import pyarrow as pa
+    import pyarrow.flight as fl
+
+    client = fl.connect(f"grpc://127.0.0.1:{boot.ports['flight']}")
+    try:
+        ticket = fl.Ticket(json.dumps({"query": text, "role": role}).encode())
+        return True, json.dumps(client.do_get(ticket).read_all().to_pylist(), default=str)
+    except (fl.FlightError, pa.ArrowException) as exc:
+        return False, str(exc)
+    finally:
+        client.close()
+
+
+def _flight_sql(boot, role: str, sql: str) -> tuple[bool, str]:
+    import adbc_driver_flightsql.dbapi as flight_sql
+    import adbc_driver_manager
+
+    with (
+        flight_sql.connect(
+            f"grpc://127.0.0.1:{boot.ports['flight']}",
+            db_kwargs={"adbc.flight.sql.rpc.call_header.x-provisa-role": role},
+            autocommit=True,
+        ) as conn,
+        conn.cursor() as cursor,
+    ):
+        try:
+            cursor.execute(sql)
+            return True, json.dumps(cursor.fetch_arrow_table().to_pylist(), default=str)
+        except adbc_driver_manager.Error as exc:
+            return False, str(exc)
+
+
 def _cypher_http(boot, role: str, query: str, params: dict | None = None) -> tuple[bool, str]:
     status, body = _http(boot, role, "/data/cypher", {"query": query, "params": params or {}})
     return status == 200, body
@@ -285,7 +321,11 @@ def _grpc_typed(boot, role: str, rpc: str) -> tuple[bool, str]:
 
 def _graphql(boot, role: str, op: str, field: str) -> tuple[bool, str]:
     status, body = _http(boot, role, "/data/graphql", {"query": f"{op} {{ {field} }}"})
-    return status == 200 and '"errors"' not in body, f"{status} {body}"
+    if status != 200:  # a refused request has no document, so no timings
+        return False, f"{status} {body}"
+    # The phase timings (REQ-2441) are measured anew on each request; all else is compared.
+    document = untimed(json.loads(body))
+    return "errors" not in document, f"{status} {json.dumps(document)}"
 
 
 def _same_answer(a: tuple[bool, str], b: tuple[bool, str], name_a: str, name_b: str) -> None:
@@ -310,6 +350,37 @@ def test_sql_an_unassigned_command_reads_as_an_unknown_name(server, source, surf
     hidden = send(server, "outsider", "SELECT * FROM region_count('east')")
     unknown = send(server, "outsider", "SELECT * FROM nosuch_cmd('east')")
     _same_answer(hidden, unknown, "region_count", "nosuch_cmd")
+
+
+_EVERY_SQL = {**_SQL_SURFACES, "flight": _flight, "flight_sql": _flight_sql}
+
+
+@pytest.mark.parametrize("name", ["relabel_all", "public.relabel_all", "nosuch_fn"])
+@pytest.mark.parametrize("surface", sorted(_EVERY_SQL))
+def test_sql_a_function_not_registered_is_not_called(server, source, surface, name):
+    """A function the source holds and nobody registered, in an expression (REQ-870)."""
+    accepted, said = _EVERY_SQL[surface](
+        server, "org_admin", f"SELECT id, {name}(id) AS c FROM sales.orders"
+    )
+    assert not accepted and "V009" in said, said
+    assert source() == _SEED
+
+
+@pytest.mark.parametrize("surface", sorted(_EVERY_SQL))
+def test_sql_a_function_of_postgresql_is_called(server, source, surface):
+    accepted, said = _EVERY_SQL[surface](
+        server, "outsider", "SELECT id, upper(region) AS c FROM sales.orders WHERE id = 1"
+    )
+    assert accepted and "EAST" in said, said
+
+
+@pytest.mark.parametrize("name", ["relabel_all", "public.relabel_all"])
+@pytest.mark.parametrize("surface", ["cypher_http", "bolt", "flight"])
+def test_cypher_a_function_not_registered_is_not_called(server, source, surface, name):
+    send = {"cypher_http": _cypher_http, "bolt": _bolt, "flight": _flight}[surface]
+    accepted, said = send(server, "org_admin", f"MATCH (n:Orders) RETURN {name}(n.id) AS c")
+    assert not accepted and "relabel_all" in said.lower(), said
+    assert source() == _SEED
 
 
 @pytest.mark.parametrize("surface", ["cypher_http", "bolt"])
@@ -424,8 +495,23 @@ def test_cypher_yield_as_and_return_shape_the_rows(server, source, surface):
 
 @pytest.mark.parametrize("surface", sorted(_CYPHER))
 def test_cypher_a_return_it_cannot_apply_is_refused(server, source, surface):
-    ok, text = _CYPHER[surface](server, "reader", "CALL region_count('east') YIELD n RETURN n + 1")
-    assert not ok and "RETURN after CALL region_count" in text, text
+    for tail in ("YIELD n RETURN region", "RETURN n"):  # a column not yielded; no YIELD at all
+        ok, text = _CYPHER[surface](server, "reader", f"CALL region_count('east') {tail}")
+        assert not ok and "RETURN after CALL region_count" in text, (tail, text)
+
+
+@pytest.mark.parametrize("surface", sorted(_CYPHER))
+def test_cypher_a_return_of_an_expression_is_computed_over_the_yield(server, source, surface):
+    """REQ-2168: a RETURN of anything but names composes the call in a statement; the call is
+    admitted there as it is standing alone."""
+    call = "CALL {}('east') YIELD n RETURN n + 1"
+    ok, text = _CYPHER[surface](server, "reader", call.format("region_count"))
+    assert ok, text
+    assert _rows(surface, text) == [{"n + 1": 3}]
+    hidden = _CYPHER[surface](server, "outsider", call.format("region_count"))
+    unknown = _CYPHER[surface](server, "outsider", call.format("nosuch_cmd"))
+    _same_answer(hidden, unknown, "region_count", "nosuch_cmd")
+    assert "Unknown command" in hidden[1]
 
 
 # --- GraphQL command fields -----------------------------------------------------------------------

@@ -85,6 +85,7 @@ async def _checker_role(conn: Any, source_id: str) -> tuple[str, str]:
     user, mapped to a role as pgwire maps a sign-in (provisa.pgwire.server)."""
     import jwt
 
+    from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable
     from provisa.auth.role_mapping import resolve_role
     from provisa.auth.wiring import build_auth_provider
     from provisa.core.schema_org import sources
@@ -121,6 +122,8 @@ async def _checker_role(conn: Any, source_id: str) -> tuple[str, str]:
             identity = await validator(token)
         except (ValueError, jwt.PyJWTError):
             raise _refused(f"{cannot} with its stored credential") from None
+        except DirectoryUnreachable:
+            raise _refused(f"{cannot}: {DIRECTORY_NOT_ASKED}") from None  # REQ-2440
         roles = (resolve_role(identity, auth_config.get("role_mapping", []), default_role),)
         qualifiers = ()
     try:

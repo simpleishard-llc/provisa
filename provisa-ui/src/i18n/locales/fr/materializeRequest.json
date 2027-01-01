@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "Matérialiser une vue demande les droits create_view et materialize_view dans chaque domaine auquel elle appartient ou qu'elle lit, et vous ne les avez pas tous. L'enregistrement envoie une demande, et rien ne change avant son approbation.",
+    "asks": "Demande",
+    "create": "Créer une vue matérialisée",
+    "materialize": "Matérialiser une vue existante",
+    "query": "Modifier la requête d'une vue matérialisée",
+    "domains": "Domaines où le droit est requis"
+  }
+}

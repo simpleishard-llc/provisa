@@ -338,7 +338,7 @@ export async function registerSqlite(page: Page): Promise<Registration> {
     sourceId,
     sql: `SELECT id, name, email FROM pet_store.${registered} ORDER BY id`,
     assertRows: (rows) => {
-      expect(rows).toHaveLength(10);
+      expect(rows).toHaveLength(13);
       expect(rows[0]).toEqual(["1", "Alice Nguyen", "alice@example.com"]);
     },
     // REQ-1730: sqlite has no Trino connector, but IS reachable on Trino via landing (now that

@@ -29,6 +29,7 @@ from sqlalchemy import text
 from provisa.core.config_stamp import MODEL
 from provisa.core.meta_rls import current_meta_tenant
 from provisa.core.schema_org import (
+    glossary_term_commands,
     glossary_term_domains,
     glossary_term_edges,
     glossary_term_experts,
@@ -51,6 +52,7 @@ GLOSSARY_TABLES: tuple[str, ...] = tuple(
         glossary_term_edges,
         glossary_term_domains,
         glossary_term_experts,
+        glossary_term_commands,  # REQ-2178
     )
 )
 

@@ -45,10 +45,11 @@ const NOT_GROUPABLE = new Set([
   "degIn",
   "degOut",
   "degTotal",
+  "componentNo",
 ]);
 
-/** A frame's Group list, alphabetically: the domain, the schema levels and degrees that differ, and
- * every property any node has or its class declares, named as the Inspector names it. A name two
+/** A frame's Group list, alphabetically: the domain, the schema levels, degrees and connected
+ * components that differ, and every property any node has or its class declares, named as the Inspector names it. A name two
  * properties share stays as written, so each can be told apart. */
 export function groupOptions(
   nodes: Map<string, GNode>,
@@ -76,7 +77,7 @@ export function groupOptions(
   const virtuals = [
     "domain",
     ...(["schema_L1", "schema_L2", "schema_L3"] as const).filter((_, i) => differs(`scl${i + 1}`)),
-    ...(["degIn", "degOut", "degTotal"] as const).filter(differs),
+    ...(["degIn", "degOut", "degTotal", "componentNo"] as const).filter(differs),
   ];
   return [
     ...virtuals.map((value) => ({ value, label: value })),
@@ -99,8 +100,7 @@ export function frameCode(frame: FrameData): Record<string, unknown> {
     cache_hit?: boolean;
   };
   const stats = frame.queryStats as
-    | { total_elapsed_ms?: number; sources?: SourceEntry[]; mermaid?: string }
-    | undefined;
+    { total_elapsed_ms?: number; sources?: SourceEntry[]; mermaid?: string } | undefined;
   const sqlQueries = (stats?.sources ?? [])
     .filter((s) => s.physical_sql)
     .map((s) => ({

@@ -193,6 +193,7 @@ describe("RelationshipsPage: editing a relationship", () => {
       within(screen.getByTestId("relationships-list")).getByText("shop_access.customer_id"),
     );
     fireEvent.click(within(panel()).getByRole("button", { name: "Edit" }));
+    fireEvent.click(within(panel()).getByTestId("relationship-section-meaning"));
     fireEvent.click(within(panel()).getByTestId("relationship-same-entity"));
     fireEvent.click(within(panel()).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(UPSERT.upsertRelationship).toHaveBeenCalledTimes(1));

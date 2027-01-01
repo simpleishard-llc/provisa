@@ -7,8 +7,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-# REQ-2404: provisa._encoders.http_graphql (rust/ops/http_graphql), the HTTP adapter of GraphQL and SQL. All
-# but Adapter are missing on Windows, where there is no listener for one to answer on.
+# REQ-2404: provisa._encoders.http_graphql (rust/ops/http_graphql), the HTTP adapter of GraphQL, SQL and Cypher.
+# All but Adapter, Rates and Sessions are missing on Windows, where there is no listener for one to answer on.
 
 from typing import Any, Literal, final
 
@@ -18,6 +18,7 @@ from provisa._encoders.freshness import Rule, Table
 from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
 from provisa._encoders.redis import Store
+from provisa._encoders.sqliteexec import File
 from provisa._encoders.token import Principals, Watch
 
 _Address = tuple[str, int]
@@ -30,24 +31,45 @@ _Written = tuple[_Parts, _Parts]
 #: Its facts table, its key, the reader's rule, whether the read is load-protected, the store read,
 #: and the parts of its old copy's warning.
 _Replica = tuple[Table, list[str], Rule, bool, str, list[str]]
+#: A stretch of a field's query stats as JSON has it, or the name of the value that stands there;
+#: for ``joined``, the relationships whose rows it counts.
+_StatsPiece = tuple[Literal["text", "elapsed", "elapsed whole", "rows", "joined"], str, list[str]]
+#: A field's entries of the stats' sources, and its part of their diagram.
+_FieldStats = tuple[list[_StatsPiece], list[_StatsPiece]]
+
+@final
+class Run:
+    """What gives a kept statement's rows, whichever front writes them."""
+
+    @staticmethod
+    def lent(lender: Lender[Any]) -> Run:
+        """On a connection ``lender`` lends: a PostgreSQL source's, or the PostgreSQL engine's."""
+
+    @staticmethod
+    def of_file(file: File) -> Run:
+        """From a SQLite ``file``, which the adapter reads itself (REQ-2444); its statement is
+        written with ``$1``, ``$2`` ... for its values. No Cypher or SPARQL answer is written of
+        one (ValueError)."""
 
 @final
 class Field:
     """One root field of a kept read. ``open`` is its place in the document, ``"name":``;
+    ``run`` what gives its rows (``kept_reads.run_of``);
     ``columns`` what ``json.graphql.encode_field`` takes; ``read`` each result column's type oid
-    and its kind for the reader; ``to_one`` the JSON of the warning of each nested path that matched
+    and its kind for the reader, None for a file's; ``to_one`` the JSON of the warning of each nested path that matched
     several rows for one parent; ``cut_at`` the row limit at which Python looks for another row;
     ``replicas`` the replicas its statement reads, each with what a request of it asks the replica
     facts and the warning of its old copy, cut where that says the time (REQ-2404);
-    ``record`` the AuditRecord its own read is recorded with, None when nobody would read it."""
+    ``record`` the AuditRecord its own read is recorded with, None when nobody would read it;
+    ``stats`` its part of the query stats, None for a role that may not be shown them."""
 
     def __new__(
         cls,
         open: bytes,
         template: Template,
-        lender: Lender[Any],
+        run: Run,
         columns: list[Any],
-        read: list[tuple[int, int]],
+        read: list[tuple[int, int]] | None,
         *,
         kind: Literal["rows", "one", "aggregate"],
         limit: int | None,
@@ -56,13 +78,14 @@ class Field:
         cut_at: int | None,
         replicas: list[_Replica],
         record: object | None,
+        stats: _FieldStats | None,
     ) -> Field: ...
     @staticmethod
     def of_statement(
         open: bytes,
         template: Template,
-        lender: Lender[Any],
-        columns: list[tuple[str, bool]],
+        run: Run,
+        columns: list[tuple[str, bool, bool]],
         read: list[tuple[int, int]],
         *,
         exact: bool,
@@ -71,8 +94,82 @@ class Field:
         record: object | None,
     ) -> Field:
         """The rows of a SQL statement, as the data route's response writes them. ``columns``: each
-        one's name and whether its values are written as integers; ``exact``: a decimal is the
-        string of its digits (REQ-2171)."""
+        one's name, whether its values are written as integers, and whether as the JSON their text
+        holds (REQ-1965); ``exact``: a decimal is the string of its digits (REQ-2171)."""
+
+    @staticmethod
+    def of_cypher(
+        open: bytes,
+        template: Template,
+        run: Run,
+        columns: list[tuple[str, str]],
+        read: list[tuple[int, int]],
+        *,
+        exact: bool,
+        numbers: Numbers,
+        cut_at: int | None,
+        list_limit: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+    ) -> Field | None:
+        """The rows of a Cypher statement, as the graph route's response writes them, or None when
+        a column is of a type only Python writes. ``columns``: each one's name and what it holds:
+        ``value``, ``money``, ``numbers`` (nodes' ids), ``node``, ``edge``, ``path``, ``either``
+        a node or a relationship, ``json`` (a value read from it) or ``properties``. ``numbers``: what each is registered by (REQ-394): an answer with
+        one it does not hold is Python's, and so is one with a list of ``list_limit`` entries, which
+        may have been cut (REQ-005)."""
+
+    @staticmethod
+    def of_sparql(
+        template: Template,
+        run: Run,
+        form: Literal["SELECT", "ASK"],
+        format: Literal["json", "xml", "csv", "tsv"],
+        base: str,
+        variables: list[str],
+        columns: list[str],
+        read: list[tuple[int, int]],
+        *,
+        cut_at: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+    ) -> Field | None:
+        """The rows of a SPARQL SELECT or ASK, written in ``format`` as the endpoint writes them
+        with rdflib, the whole document; or None when a column is of a type only Python reads.
+        ``columns``: each one's name, a variable's or the column that says a row was cut."""
+
+    @staticmethod
+    def of_rest(
+        template: Template,
+        run: Run,
+        columns: list[Any],
+        read: list[tuple[int, int]],
+        *,
+        alias: str | None,
+        to_one: dict[str, str],
+        cut_at: int | None,
+        list_limit: int | None,
+        replicas: list[_Replica],
+        record: object | None,
+    ) -> Field:
+        """The answer of a REST read of a table (REQ-222), all but its last brace: its rows, or the
+        aggregate named ``alias``. ``list_limit``: as :meth:`of_cypher`'s. The rest as the
+        constructor's."""
+
+    @staticmethod
+    def of_document(
+        template: Template,
+        run: Run,
+        document: object,
+        read: list[tuple[int, int]],
+        *,
+        to_one: dict[str, str],
+        cut_at: int | None,
+        list_limit: int | None,
+        record: object | None,
+    ) -> Field:
+        """The whole answer of a JSON:API or OData read, written by ``document``
+        (``provisa._encoders.json.Document``). The rest as :meth:`of_rest`'s."""
 
     @staticmethod
     def by_python(
@@ -85,6 +182,7 @@ class Field:
         cut_at: int | None,
         replicas: list[_Replica],
         record: object | None,
+        stats: _FieldStats | None,
     ) -> Field:
         """A root field whose statement the source's Python driver runs (REQ-2404): each run is
         taken from ``line`` by a thread of Python's, given ``reader`` (what runs the statement and
@@ -124,9 +222,11 @@ class Job:
         """More of the field's text; ``read``: the rows the source has given so far. False when
         the request no longer waits for it."""
 
-    def done(self, text: bytes, read: int, rows: int, warnings: list[str]) -> bool:
-        """The end of the field's text: the rows the source gave, those written, and the JSON of
-        each warning the answer must carry."""
+    def done(
+        self, text: bytes, read: int, rows: int, warnings: list[str], joined: dict[str, int]
+    ) -> bool:
+        """The end of the field's text: the rows the source gave, those written, the JSON of each
+        warning the answer must carry, and the rows written of each relationship."""
 
     def expired(self) -> bool:
         """The request's time ran out."""
@@ -159,6 +259,30 @@ class Line:
     def closed(self) -> bool: ...
 
 @final
+class Numbers:
+    """The numbers an org's nodes and relationships are registered by (REQ-394), as Python has read
+    them: at most 100,000 of each, learned again past that."""
+
+    def __new__(cls) -> Numbers: ...
+    def learn(self, nodes: dict[str, int], edges: dict[str, int]) -> None:
+        """Holds each one's number, by its identity."""
+
+@final
+class Sessions:
+    """The graph sessions that hold nothing (REQ-2176), as this worker's copies of them say."""
+
+    def __new__(cls) -> Sessions: ...
+    def empty(self, schema: str, user_id: str, until: float) -> None:
+        """``user_id``'s session in the org ``schema`` holds nothing; its last-use mark is fresh
+        ``until``, in seconds since 1970, and past that it is Python's to read."""
+
+    def forget(self, schema: str, user_id: str) -> None:
+        """Nothing is known of that session."""
+
+    def clear(self) -> None:
+        """Nor of any."""
+
+@final
 class Org:
     """One org's kept reads: at most ``entries`` in at most ``bytes``, the least recently used
     going first."""
@@ -167,7 +291,16 @@ class Org:
     def publish(self, epochs: Epochs) -> None:
         """The versions in force from now on. A read kept under any other is served no more."""
 
-    def holds(self, path: str, headers: _Headers, body: bytes, role: str | None) -> bool:
+    def end_sources(self, source_ids: list[str]) -> None:
+        """What decided the reads run on ``source_ids`` has changed: they are served no more."""
+
+    def end_tables(self, table_ids: list[int]) -> None:
+        """The rows held hot of ``table_ids`` for every read have changed: the reads of them, those
+        the response cache answers among them, are served no more (REQ-2404)."""
+
+    def holds(
+        self, scheme: str, path: str, headers: _Headers, body: bytes, role: str | None
+    ) -> bool:
         """Whether the ``POST`` to ``path`` of ``headers`` and ``body`` has a read here that can be
         served.
         ``role``: its principal's; None on a deployment with no authentication, where it is the
@@ -176,6 +309,7 @@ class Org:
     def keep(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -183,8 +317,10 @@ class Org:
         bound: list[str],
         fields: list[Field],
         *,
-        statement: tuple[bytes, list[tuple[str, str]]] | None = None,
+        statement: tuple[bytes, list[tuple[str, str]], bool, bytes] | None = None,
+        session: tuple[Sessions, str] | None = None,
         epochs: Epochs,
+        tables: list[int],
         source_id: str,
         pool: str,
         valid_until: float | None,
@@ -195,9 +331,15 @@ class Org:
         trace: object | None,
     ) -> bool:
         """Keep a read for this request and those that differ in the variables ``bound`` alone (a
-        SQL request's: its placeholders', ``$1`` on). ``statement``: of a SQL read, whose one field
-        is its statement: what of the document follows the rows, and the role's own value of each
-        session variable the statement reads, for a caller whose session holds none.
+        SQL request's: its placeholders', ``$1`` on). ``statement``: of a SQL or Cypher read, whose
+        one field is its statement and whose ``open`` is all of the document before the rows: what
+        follows them but its last brace; the role's own value of each session variable the
+        statement reads, for a caller whose session holds none; whether the document says its
+        warnings; and its end, written after the rows and the tail (a SPARQL answer's is its
+        field's own). ``path``: the request's target, a ``GET``'s query string with it. ``session``: of a Cypher read, served only to a caller whose graph session, kept
+        in that org schema, is known to hold nothing.
+        ``tables``: the registered tables and views it reads, whose hot rows' change ends it
+        (:meth:`end_tables`).
         ``valid_until``: seconds since the epoch at which it is served no more (None: never).
         ``record``: the AuditRecord of the whole request; ``trace``: what its server span is
         written from (``Adapter.take_traces``). False when ``epochs`` are no longer in force, or
@@ -206,6 +348,7 @@ class Org:
     def keep_cached(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -215,7 +358,9 @@ class Org:
         names: list[bytes],
         records: list[object | None],
         *,
+        stats: bool,
         epochs: Epochs,
+        tables: list[int],
         role_limit_ms: int | None,
         rate: tuple[str, int] | None,
         record: object | None,
@@ -225,11 +370,13 @@ class Org:
         """Keep a read the response cache answers, for requests of this one's text and variables:
         ``answers`` holds it at ``entry`` (provisa/cache/parts.py), and Python answers while it
         does not. ``names`` and ``records``: each root field's ``"name":`` and AuditRecord, as
-        ``Field``'s. The rest, and what is returned, as ``keep``'s."""
+        ``Field``'s; ``stats``: whether the role may be shown the query stats. The rest, and what
+        is returned, as ``keep``'s."""
 
     def keep_encoded(
         self,
         adapter: Adapter,
+        scheme: str,
         path: str,
         headers: _Headers,
         body: bytes,
@@ -238,15 +385,19 @@ class Org:
         entry: str,
         field: str,
         *,
+        around: list[bytes],
+        session: tuple[Sessions, str] | None = None,
         epochs: Epochs,
+        tables: list[int],
         role_limit_ms: int | None,
         rate: tuple[str, int] | None,
         record: object | None,
         queue: Queue,
         trace: object | None,
     ) -> bool:
-        """``keep_cached`` for a SQL read: its answer is the one kept encoded as ``field`` beside
-        ``entry`` (provisa/cache/encoded.py), its rows, columns and types with the fact ``rows``."""
+        """``keep_cached`` for a SQL or Cypher read: its answer is the one kept encoded as ``field``
+        beside ``entry`` (provisa/cache/encoded.py), with the fact ``rows``; ``around``: what of the
+        document stands before each of its parts, and after the last. ``session``: as ``keep``'s."""
 
     def __len__(self) -> int: ...
 
@@ -288,8 +439,11 @@ class Front:
     the model stamp its runtime was loaded at. ``secured``: the kept principals, the access stamps
     this worker reads and the authentication settings' generation; None when every caller is
     ``anonymous`` in ``home``. ``batch_rows``: the rows Python reads of a statement before it
-    answers; nothing of an answer is sent before they are read. ``graphql`` and ``sql``: how the
-    requests to ``/data/graphql`` and to ``/data/sql`` are answered."""
+    answers; nothing of an answer is sent before they are read. ``graphql``, ``sql`` and
+    ``cypher``: how the requests to ``/data/graphql``, ``/data/sql`` and ``/data/cypher`` are
+    answered; ``sparql``: those to ``/data/sparql``, in each form of answer (JSON, XML, CSV,
+    TSV); ``rest``: those of a table under ``/data/rest``;
+        ``jsonapi`` and ``odata``: those under ``/data/jsonapi`` and ``/data/odata``."""
 
     def __new__(
         cls,
@@ -300,6 +454,11 @@ class Front:
         anonymous: str,
         graphql: Answers,
         sql: Answers,
+        cypher: Answers,
+        sparql: list[Answers],
+        rest: Answers,
+        jsonapi: Answers,
+        odata: Answers,
         batch_rows: int,
         dated: bool,
         access_log: bool,
@@ -307,6 +466,17 @@ class Front:
     ) -> Front: ...
 
 @final
+class Opening:
+    """A connection a read waits for in its lender's line, that psycopg's pool is to open."""
+
+    @property
+    def lender(self) -> Lender[Any]:
+        """Who is to lend it, once it is given one (``give_back``)."""
+
+    def failed(self, said: str, error: BaseException) -> bool:
+        """None was opened: the read raises ``error``, as Python's own does. False when it waits no
+        more, and nobody is told."""
+
 class Adapter:
     """One worker's adapter. ``secret`` begins the name of each failure it hands to Python."""
 
@@ -346,13 +516,16 @@ class Adapter:
         wait, with the seconds it waited: Python tells it what the pool says to such a borrower
         (:meth:`Job.raised`)."""
 
+    def take_openings(self) -> list[Opening]:
+        """Each connection a read waits for, that psycopg's pool is to open."""
+
     def take_returned(self, timeout_s: float) -> list[Any]:
         """The connections to give back to psycopg's pool, waiting at most ``timeout_s`` for
         one."""
 
-    def take_log(self) -> list[tuple[str, int, str, int]]:
-        """Each request answered since the last call: the client's address and port, the path, the
-        status."""
+    def take_log(self) -> list[tuple[str, int, str, str, int]]:
+        """Each request answered since the last call: the client's address and port, the method,
+        the target, the status."""
 
     def take_traces(
         self,
@@ -363,6 +536,7 @@ class Adapter:
             _Address,
             str | None,
             str | None,
+            str | None,
             int,
             int,
             list[int],
@@ -371,10 +545,13 @@ class Adapter:
         ]
     ]:
         """Each request answered since the last call whose read was kept with a ``trace``: that,
-        the client's and the server's addresses, the Host and User-Agent sent, when it began and
+        the client's and the server's addresses, the Host, the User-Agent and a ``GET``'s query string as sent, when it began and
         how long it took in nanoseconds, how long each root field's read did, the rows its audit
         record counts, and for an answer the response cache gave how long finding it and writing
         it took, without the time it was being sent."""
+
+    def take_passes(self) -> list[tuple[str, int]]:
+        """How many requests were left to Python since the last call, by why."""
 
     def take_cut(self) -> list[tuple[str, str]]:
         """Each root field whose rows failed part way since the last call, and why."""
@@ -398,3 +575,140 @@ def written(query: str) -> list[tuple[int, int]]:
     """Where each value written in ``query`` stands, in order: the start and the end of its text,
     in characters. The adapter reads the one numbered ``n`` as the variable named ``str(n)``
     (REQ-1877)."""
+
+def rest_filter(target: str) -> tuple[str, list[tuple[int, int]]] | None:
+    """The ``filter`` of the REST read ``target`` asks for, and where each value in it that a kept
+    read may bind stands, in order: the start and the end of its text, in characters. The adapter
+    reads the one numbered ``n`` as the variable named ``str(n)``. None when it reads no such
+    request."""
+
+# -- a kept Bolt RUN (provisa/bolt/kept.py) --------------------------------------------------------
+
+def bolt_bindable(message: bytes) -> list[str] | None:
+    """The names of the parameters of the RUN ``message`` (packed, whole) whose values a kept read
+    may bind; None for a message the adapter does not read."""
+
+def bolt_holds(org: Org, message: bytes, ops: bool, role: str) -> bool:
+    """Whether the RUN ``message`` has a read in ``org`` that can be served to ``role``; ``ops``: over
+    a database that shows the domains of the operation too."""
+
+def bolt_keep(
+    org: Org,
+    adapter: Adapter,
+    message: bytes,
+    *,
+    ops: bool,
+    role: str,
+    bound: list[str],
+    template: Template,
+    run: Run,
+    columns: list[tuple[str, str]],
+    read: list[tuple[int, Any]],
+    offsets: bool,
+    numbers: Numbers,
+    facts: object,
+    limit: tuple[int, object | None] | None,
+    constants: list[tuple[str, str]],
+    replicas: list[_Replica],
+    record: object | None,
+    queue: Queue,
+    session: tuple[Sessions, str],
+    epochs: Epochs,
+    tables: list[int],
+    source_id: str,
+    pool: str,
+    role_limit_ms: int | None,
+) -> bool:
+    """Keep in ``org`` the read the RUN ``message`` was answered by. ``bound``: the parameters
+    ``template`` binds anew. ``columns``: each one's name and what it holds
+    (``answer.columns_of``); ``read``: its type oid and its kind for the reader; ``offsets``:
+    whether an instant is told by its offset. ``facts``: given back with each answer
+    (``BoltAnswer.facts``). ``limit``: the rows a client may have where the statement asks for one
+    more, and the AuditRecord of an answer cut there. The rest as ``Org.keep``. False when it is
+    not kept: one of its columns is only Python's to write, or it is no such message."""
+
+@final
+class BoltStop:
+    """Ends one RUN from another thread, for as long as its rows are read."""
+
+    def __new__(cls) -> BoltStop: ...
+    def cancel(self) -> None:
+        """Its deadline has passed. Returns at once."""
+
+#: ``Adapter.take_failure``'s, and ``unwritten``: later rows of an answer begun are only Python's
+#: to write.
+_BoltFailure = tuple[int, str, str, str, list[tuple[int, bytes]], BaseException | None]
+
+@final
+class BoltGrants:
+    """What one sign-in's RUNs are answered from: each database Python resolved for it, by the name
+    it was given (None: none)."""
+
+    def __new__(cls) -> BoltGrants: ...
+    def __len__(self) -> int: ...
+    def clear(self) -> None: ...
+    def grant(
+        self,
+        database: str | None,
+        org: Org,
+        *,
+        role: str,
+        user_id: str,
+        graph_user: str,
+        session: dict[str, str],
+        ops: bool,
+    ) -> None:
+        """A RUN of ``database`` reads ``org`` as ``role``. ``user_id``: whom its audit records
+        name; ``graph_user``: whose graph session it reads; ``session``: the session variables it
+        binds."""
+
+    def run(
+        self,
+        adapter: Adapter,
+        message: bytes,
+        *,
+        begins: str | None,
+        major: int,
+        left_s: float,
+        stop: BoltStop,
+        register: Any,
+    ) -> tuple[BoltAnswer | None, str | None, _BoltFailure | None]:
+        """The answer to the RUN ``message`` of a kept read, why it is Python's, or how its read
+        failed: one of the three. ``begins``: the database its transaction's BEGIN named;
+        ``major``: the version of Bolt spoken; ``register(nodes, edges)``: gives the numbers of
+        those that have none (``assembler.registered_numbers``), on this thread. The GIL is let go
+        while it is read."""
+
+@final
+class BoltAnswer:
+    """An answer begun: its rows as RECORD messages in their chunks, a few at a time."""
+
+    @property
+    def facts(self) -> Any:
+        """What its read was kept with."""
+
+    @property
+    def warnings(self) -> list[str]:
+        """What it warns of, each the JSON of an entry of ``extensions.warnings``."""
+
+    @property
+    def rows(self) -> int | None:
+        """How many it has, when the first batch was all of them."""
+
+    def take(self, most: int) -> tuple[bytes, int, bool, bool, _BoltFailure | None]:
+        """At most ``most`` of its records, how many, whether more are left, whether the row limit
+        left rows out, and the failure that ended it in place of all of them. Fewer than ``most``
+        do not mean the end. RuntimeError once it has ended."""
+
+    def skip(self, most: int) -> tuple[bytes, int, bool, bool, _BoltFailure | None]:
+        """:meth:`take`, of rows its client wants none of."""
+
+    def read_whole(self) -> None:
+        """Read what is left of it now, to be taken later: its connection is given back."""
+
+    def expired(self) -> None:
+        """Its deadline has passed: it ends, and its audit record says so. Nothing once it has
+        ended."""
+
+    def close(self) -> None:
+        """No more of it is read. Its audit record counts the rows given."""

@@ -344,11 +344,13 @@ async def remove_gone(
     *,
     what: str,
     add: Callable[[list[Key]], Awaitable[None]] | None = None,
+    believe_no_rows: bool = False,
 ) -> int:
     """Remove from ``copy``, through ``remove``, every key ``source`` no longer holds, and answer
     how many. The changed rows are applied before this is called: the counts prove nothing
     otherwise. ``what`` names the table in the refusal of a source that answers no rows
-    (:class:`SourceAnsweredNoRows`).
+    (:class:`SourceAnsweredNoRows`); ``believe_no_rows`` takes that answer as every row deleted
+    (REQ-926: an empty answer is believed the second time, ``replica_state.believes_no_rows``).
 
     A caller that cannot say the added rows were applied gives ``add`` (REQ-2282): counts that
     agree then prove nothing, as one key added hides one deleted, so every range's keys are
@@ -357,7 +359,7 @@ async def remove_gone(
     there = await source.count()
     if held == 0 or (held == there and add is None):
         return 0
-    if there == 0:
+    if there == 0 and not believe_no_rows:
         raise SourceAnsweredNoRows(what, held)
     every = max(RANGE_KEYS, -(-held // MAX_RANGES))
     bounds = (await copy.bounds(every))[: MAX_RANGES - 1]

@@ -22,9 +22,7 @@
 // source withdraws it, and an untouched column sends nothing. Amended 2026-12-08 (ALIAS LISTS FROM A
 // PAIR OF COLUMNS): its alias lists are added and removed here. Amended 2026-12-09 (ONE ALIASES
 // SECTION): its typed entries and alias tables are one Aliases fold (AliasesFields); the typed
-// entries an edit changes are removed and added when it is saved. Amended 2026-12-20 (THE MDM
-// ADAPTER IS BACK IN SCOPE): its cross-reference adapters are added and removed here
-// (CrosswalkFields).
+// entries an edit changes are removed and added when it is saved.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -53,12 +51,12 @@ import {
   typedAliasChanges,
   type AliasListDraft,
 } from "../../components/entities/aliasLists";
-import { CrosswalkFields, CrosswalksTitle } from "../../components/entities/CrosswalkFields";
-import { crosswalkInput, type CrosswalkDraft } from "../../components/entities/crosswalks";
 import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
 import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
 import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
 import {
+  ATTRIBUTE,
+  ATTRIBUTE_CHOICE,
   UNDECIDED,
   cleanChoice,
   groundingKey,
@@ -128,12 +126,12 @@ export function EntityEditForm({
   // REQ-2374: none picked blocks by the roles' defaults.
   const [blockingKeys, setBlockingKeys] = useState<string[]>([...(entity.blocking_keys ?? [])]);
   const [blockLimit, setBlockLimit] = useState<number | string>(entity.block_size_limit);
+  const [hubLimit, setHubLimit] = useState<number | string>(entity.hub_size_limit);
   const [canonical, setCanonical] = useState<string[]>(
     entity.canonical.map((c) => groundingKey(c)),
   );
   const [closed, setClosed] = useState(entity.closed);
   const [aliasLists, setAliasLists] = useState<AliasListDraft[]>(entity.alias_lists);
-  const [crosswalks, setCrosswalks] = useState<CrosswalkDraft[]>(entity.crosswalks);
   const [aliases, setAliases] = useState(entity.aliases);
   const held = Object.fromEntries(
     entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
@@ -155,12 +153,16 @@ export function EntityEditForm({
   const shownRules = Object.fromEntries(kinds.map((k) => [k, rulesOf(k)]));
   const required = useKindRulesRequired(kinds, shownRules);
 
-  // A canonical source is a name or identifier grounding. One in a domain the steward cannot
-  // reach is kept in its place, unnamed.
+  // A canonical source is a name or identifier grounding (a keyed entity's, its authoritative key),
+  // by the roles as chosen here: one save sets a column's role and makes it canonical. One in a
+  // domain the steward cannot reach is kept in its place, unnamed.
+  const canonicalRoles = entity.kind === "keyed" ? ["key"] : ["name", "identifier"];
+  const takesCanonical = (choice: GroundingChoice) =>
+    canonicalRoles.includes(roleChoice(choice)?.role ?? "");
   const shown = new Set(entity.groundings.map((g) => groundingKey(g)));
   const canonicalOptions = [
     ...entity.groundings
-      .filter((g) => g.role === "name" || g.role === "identifier")
+      .filter((g) => takesCanonical(choices[groundingKey(g)]))
       .map((g) => ({ id: groundingKey(g), label: placeOf(g) })),
     ...entity.canonical
       .filter((c) => !shown.has(groundingKey(c)))
@@ -170,6 +172,8 @@ export function EntityEditForm({
         disabled: true,
       })),
   ];
+  // A column whose role is changed to another is canonical no more.
+  const picked = canonical.filter((key) => canonicalOptions.some((o) => o.id === key));
   const places = new Map(
     [...entity.groundings, ...entity.canonical].map((c) => [
       groundingKey(c),
@@ -203,6 +207,8 @@ export function EntityEditForm({
         await updateEntity(entity.name, { normalization });
       }
       let requested = 0;
+      // A role sent for approval is not held yet, so its column can not be canonical yet either.
+      const awaiting = new Set<string>();
       for (const g of entity.groundings) {
         const key = groundingKey(g);
         const next = choices[key];
@@ -212,8 +218,15 @@ export function EntityEditForm({
         if (next === null) {
           await withdrawGroundingRole(g.table_id, g.column_name);
         } else {
-          const done = await confirmGroundingRole(g.table_id, g.column_name, cleanChoice(next));
-          if (done.requested !== undefined) requested += 1;
+          const done = await confirmGroundingRole(
+            g.table_id,
+            g.column_name,
+            next === ATTRIBUTE ? ATTRIBUTE_CHOICE : cleanChoice(next),
+          );
+          if (done.requested !== undefined) {
+            requested += 1;
+            if (!takesCanonical(held[key])) awaiting.add(key);
+          }
         }
       }
       await updateEntity(entity.name, {
@@ -225,12 +238,12 @@ export function EntityEditForm({
         blocking_keys: blockingKeys.length > 0 ? blockingKeys : null,
         // A field cleared while typing changes no limit.
         ...(typeof blockLimit === "number" ? { block_size_limit: blockLimit } : {}),
+        ...(typeof hubLimit === "number" ? { hub_size_limit: hubLimit } : {}),
         // Every key picked is an option, and every option is a place.
-        canonical: canonical.map((key) => places.get(key)!),
+        canonical: picked.filter((key) => !awaiting.has(key)).map((key) => places.get(key)!),
         closed,
         attribute_survivorship: attributeRules,
         alias_lists: aliasLists.map(aliasListInput),
-        crosswalks: crosswalks.map(crosswalkInput),
       });
       const { removed, added } = typedAliasChanges(entity.aliases, aliases);
       for (const alias of removed) await removeEntityAlias(entity.name, alias);
@@ -353,6 +366,22 @@ export function EntityEditForm({
               data-testid="entity-block-size-limit"
             />
           </FormField>
+          {/* REQ-2375: a hub row past the limit is held on Context Health, never merged unasked. */}
+          <FormField
+            help={t("entitiesPage.hubSizeLimitHelp")}
+            docs="ontology/#the-same-entity-in-several-tables"
+            size="short"
+          >
+            <NumberInput
+              label={t("entitiesPage.hubSizeLimitLabel")}
+              min={2}
+              step={100}
+              allowDecimal={false}
+              value={hubLimit}
+              onChange={setHubLimit}
+              data-testid="entity-hub-size-limit"
+            />
+          </FormField>
         </FieldGroup>
         {/* REQ-2374: none picked is the roles' defaults: a name's phonetic key and first word. */}
         <FormField
@@ -378,7 +407,7 @@ export function EntityEditForm({
             label={t("entitiesPage.canonicalTitle")}
             ariaLabel={t("entitiesPage.canonicalTitle")}
             options={canonicalOptions}
-            value={canonical}
+            value={picked}
             onChange={setCanonical}
           />
         </FormField>
@@ -408,17 +437,6 @@ export function EntityEditForm({
               lists={aliasLists}
               onChange={setAliasLists}
             />
-          </FormFold>
-        </FormFolds>
-        {/* REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE, THE WIZARD STAYS
-            DEFERRED): an MDM hub's cross-reference tables, declared directly. */}
-        <FormFolds id="entity-edit-crosswalks-fold">
-          <FormFold
-            value="crosswalks"
-            title={<CrosswalksTitle />}
-            defaultOpen={crosswalks.length > 0}
-          >
-            <CrosswalkFields crosswalks={crosswalks} onChange={setCrosswalks} />
           </FormFold>
         </FormFolds>
         {entity.attributes.length > 0 && (

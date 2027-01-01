@@ -24,7 +24,8 @@ Two credential presentations, as for the local-accounts provider:
 * ``Authorization: Basic`` -- API clients, pgwire and Bolt, which carry a username and password.
 * ``Authorization: Bearer <session token>`` -- the browser, after ``POST /auth/login``. The
   account and its groups are re-read from the directory when the token comes back, so a user
-  removed from the directory, or from a group, loses that access before the token expires.
+  removed from the directory, disabled in it, or removed from a group, loses that access before
+  the token expires. No password is at hand then, so the entry itself says whether it is disabled.
 
 A refused password, an unknown user and an empty password are all ``ValueError`` (a 401). A
 directory that cannot be reached, a service account that cannot bind and a filter that matches
@@ -36,102 +37,76 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
-import ssl
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from ldap3 import SUBTREE, Connection, Server, Tls
-from ldap3.core.exceptions import LDAPCommunicationError
-from ldap3.utils.conv import escape_filter_chars
+from ldap3 import Connection
+from ldap3.core.exceptions import LDAPException
 
+from provisa.auth.ldap_directory import (
+    LdapDirectory,
+    LdapEntry,
+    LdapSearchSettings,
+    LdapUnreachable,
+    let_go,
+    first_value,
+    within_budget,
+)
 from provisa.auth.models import AuthIdentity, AuthProvider, DirectoryUnreachable
+from provisa.auth.owner_sign_ins import SignInKept
 from provisa.auth.session_token import SessionTokens
 from provisa.auth.token_check import proven_until
 
-# Requirements: REQ-1265
-
-# Seconds allowed for the TCP connect and for each directory response.
-_CONNECT_TIMEOUT = 10
-_RECEIVE_TIMEOUT = 10
+# Requirements: REQ-1265, REQ-2440
 
 
-class _Unreachable(DirectoryUnreachable, RuntimeError):  # REQ-812
-    """The directory could not be bound or secured, so it could not be asked: a RuntimeError, as
-    a deployment fault is at sign-in."""
+def _is_true(value: bytes) -> bool:
+    return value.lower() == b"true"
 
 
-@dataclass(frozen=True)
-class LdapSettings:  # REQ-1265
-    """The ``auth.ldap`` block.
+#: What says on its own entry that an administrator disabled an account, by the attribute each
+#: directory keeps it in. A lock-out after wrong passwords is none: anyone can cause one.
+_DISABLED: Mapping[str, Callable[[bytes], bool]] = {
+    "userAccountControl": lambda flags: bool(int(flags) & 0x2),  # Active Directory
+    "msDS-UserAccountDisabled": _is_true,  # Active Directory Lightweight Directory Services
+    "nsAccountLock": _is_true,  # 389 Directory Server, FreeIPA
+    "pwdAccountLockedTime": lambda at: at == b"000001010000Z",  # OpenLDAP: locked for good
+    "loginDisabled": _is_true,  # eDirectory
+}
 
-    server_url: ``ldap://host:389`` or ``ldaps://host:636``.
-    bind_dn / bind_password: the service account that searches for users and groups.
-    user_base_dn: the subtree users are searched under.
-    user_filter: the search filter for one user; ``{username}`` is the escaped login name,
-        e.g. ``(uid={username})`` or ``(sAMAccountName={username})``.
+#: The attribute every Active Directory account has, and one its administrator may keep from the
+#: service account.
+_AD_NAME, _AD_FLAGS = "sAMAccountName", "userAccountControl"
+
+
+@dataclass(frozen=True, kw_only=True)
+class LdapSettings(LdapSearchSettings):  # REQ-1265
+    """The ``auth.ldap`` block: where the directory is (:class:`LdapSearchSettings`), and what is
+    read of the person who signs in.
+
     user_id_attribute: the attribute whose value is the stable user id, e.g. ``uid`` or
         ``entryUUID``.
     email_attribute / display_name_attribute: read when set; the identity carries no email or
         display name otherwise.
-    group_base_dn / group_filter / group_name_attribute: set together or not at all. The filter
-        takes ``{user_dn}`` and ``{username}``, e.g. ``(member={user_dn})``. Without them the
-        identity carries no groups.
-    start_tls: upgrade an ``ldap://`` connection with StartTLS before any bind.
-    ca_cert_file: a CA bundle for a directory whose certificate the system store does not trust.
     """
 
-    server_url: str
-    bind_dn: str
-    bind_password: str
-    user_base_dn: str
-    user_filter: str
+    block = "auth.ldap"
+
     user_id_attribute: str
     email_attribute: str | None = None
     display_name_attribute: str | None = None
-    group_base_dn: str | None = None
-    group_filter: str | None = None
-    group_name_attribute: str | None = None
-    start_tls: bool = False
-    ca_cert_file: str | None = None
-
-    def __post_init__(self) -> None:
-        if "{username}" not in self.user_filter:
-            raise ValueError("auth.ldap.user_filter must contain {username}")
-        group_fields = (self.group_base_dn, self.group_filter, self.group_name_attribute)
-        if any(group_fields) and not all(group_fields):
-            raise ValueError(
-                "auth.ldap.group_base_dn, group_filter and group_name_attribute are set "
-                "together or not at all"
-            )
-        if self.start_tls and self.server_url.lower().startswith("ldaps://"):
-            raise ValueError("auth.ldap.start_tls applies to an ldap:// server_url, not ldaps://")
 
 
-@dataclass(frozen=True)
-class _Entry:
-    dn: str
-    attributes: dict
-
-
-def _first(value) -> str | None:
-    """An attribute's single value. ldap3 hands back a list for a multi-valued attribute."""
-    if isinstance(value, (list, tuple)):
-        return str(value[0]) if value else None
-    return None if value is None else str(value)
-
-
-class LdapAuthProvider(AuthProvider):  # REQ-1265
+class LdapAuthProvider(LdapDirectory, AuthProvider):  # REQ-1265
     """Authenticates a username and password against an LDAP directory."""
 
     provider_name: str = "ldap"
     rereads = True  # REQ-812: the directory is searched again for the entry and its groups
 
     def __init__(self, settings: LdapSettings, session_secret: str | None = None) -> None:
-        self._settings = settings
+        super().__init__(settings)
+        self._settings: LdapSettings = settings
         self._sessions = SessionTokens(session_secret, audience=self.provider_name)
-        tls = None
-        if settings.start_tls or settings.server_url.lower().startswith("ldaps://"):
-            tls = Tls(validate=ssl.CERT_REQUIRED, ca_certs_file=settings.ca_cert_file)
-        self._server = Server(settings.server_url, tls=tls, connect_timeout=_CONNECT_TIMEOUT)
 
     @property
     def auth_scheme(self) -> str:
@@ -148,86 +123,49 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
 
     # -- directory access (blocking; called through asyncio.to_thread) ------------------------
 
-    def _connect(self, dn: str, password: str) -> Connection:
-        """A connection that has attempted its bind; the caller reads ``bound``."""
-        conn = Connection(
-            self._server,
-            user=dn,
-            password=password,
-            receive_timeout=_RECEIVE_TIMEOUT,
-            raise_exceptions=False,
-        )
-        if self._settings.start_tls:
-            conn.open()
-            if not conn.start_tls():
-                raise _Unreachable(f"LDAP StartTLS failed: {conn.result}")
-        conn.bind()
-        return conn
-
-    def _service_connection(self) -> Connection:
-        conn = self._connect(self._settings.bind_dn, self._settings.bind_password)
-        if not conn.bound:
-            raise _Unreachable(
-                f"LDAP service account {self._settings.bind_dn!r} could not bind: "
-                f"{conn.result.get('description')}"
-            )
-        return conn
-
     def _user_attributes(self) -> list[str]:
         s = self._settings
         return [a for a in (s.user_id_attribute, s.email_attribute, s.display_name_attribute) if a]
 
-    def _find_user(self, service: Connection, username: str) -> _Entry:
-        s = self._settings
-        service.search(
-            search_base=s.user_base_dn,
-            search_filter=s.user_filter.replace("{username}", escape_filter_chars(username)),
-            search_scope=SUBTREE,
-            attributes=self._user_attributes(),
-        )
-        entries = [e for e in service.response or [] if e.get("type") == "searchResEntry"]
-        if not entries:
+    def _signing_in(self, service: Connection, username: str, *also: str) -> LdapEntry:
+        """The entry of ``username``, with the attributes ``also`` beside the identity's."""
+        user = self._find_user(service, username, [*self._user_attributes(), *also])
+        if user is None:
             raise ValueError("Invalid credentials")
-        if len(entries) > 1:
-            raise RuntimeError(
-                f"auth.ldap.user_filter matched {len(entries)} entries for one username; "
-                "it must identify exactly one"
+        return user
+
+    def _enabled(self, service: Connection, username: str) -> LdapEntry:  # REQ-2440
+        """The entry of ``username``, whom no bind proves now: refused, as a bind is, when it says
+        its account is disabled."""
+        # A directory's own schema names what it knows; ldap3 refuses to ask for anything else.
+        schema = service.server.schema
+        asked = [
+            name
+            for name in (*_DISABLED, _AD_NAME)
+            if schema is None or name in schema.attribute_types
+        ]
+        user = self._signing_in(service, username, *asked)
+        held = {name: user.raw_attributes.get(name) or [] for name in (*_DISABLED, _AD_NAME)}
+        if held[_AD_NAME] and not held[_AD_FLAGS]:
+            raise LdapUnreachable(
+                f"the directory gives the service account no {_AD_FLAGS} of {user.dn!r}, which "
+                "says whether the account is disabled: let auth.ldap.bind_dn read it"
             )
-        return _Entry(dn=entries[0]["dn"], attributes=dict(entries[0]["attributes"]))
+        if any(says(value) for name, says in _DISABLED.items() for value in held[name]):
+            raise ValueError("Invalid credentials")
+        return user
 
-    def _groups(self, service: Connection, user: _Entry, username: str) -> list[str]:
+    def _identity(self, user: LdapEntry, username: str, groups: list[str]) -> AuthIdentity:
         s = self._settings
-        if not s.group_base_dn:
-            return []
-        assert s.group_filter is not None and s.group_name_attribute is not None
-        service.search(
-            search_base=s.group_base_dn,
-            search_filter=s.group_filter.replace("{user_dn}", escape_filter_chars(user.dn)).replace(
-                "{username}", escape_filter_chars(username)
-            ),
-            search_scope=SUBTREE,
-            attributes=[s.group_name_attribute],
-        )
-        names = []
-        for entry in service.response or []:
-            if entry.get("type") != "searchResEntry":
-                continue
-            name = _first(entry["attributes"].get(s.group_name_attribute))
-            if name:
-                names.append(name)
-        return sorted(names)
-
-    def _identity(self, user: _Entry, username: str, groups: list[str]) -> AuthIdentity:
-        s = self._settings
-        user_id = _first(user.attributes.get(s.user_id_attribute))
+        user_id = first_value(user.attributes.get(s.user_id_attribute))
         if not user_id:
             raise RuntimeError(
                 f"LDAP entry {user.dn!r} has no {s.user_id_attribute!r} attribute "
                 "(auth.ldap.user_id_attribute)"
             )
-        email = _first(user.attributes.get(s.email_attribute)) if s.email_attribute else None
+        email = first_value(user.attributes.get(s.email_attribute)) if s.email_attribute else None
         display_name = (
-            _first(user.attributes.get(s.display_name_attribute))
+            first_value(user.attributes.get(s.display_name_attribute))
             if s.display_name_attribute
             else None
         )
@@ -242,30 +180,36 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
         )
 
     def _authenticate_blocking(self, username: str, password: str) -> AuthIdentity:
+        return within_budget(lambda: self._authenticated(username, password))
+
+    def _authenticated(self, username: str, password: str) -> AuthIdentity:
         # RFC 4513 5.1.2: a bind with a DN and an empty password is an "unauthenticated bind",
         # which a directory may accept. It proves nothing about the user, so it never reaches one.
         if not username or not password:
             raise ValueError("Invalid credentials")
         service = self._service_connection()
         try:
-            user = self._find_user(service, username)
+            user = self._signing_in(service, username)
             as_user = self._connect(user.dn, password)
             try:
                 if not as_user.bound:
                     raise ValueError("Invalid credentials")
             finally:
-                as_user.unbind()
+                let_go(as_user)
             return self._identity(user, username, self._groups(service, user, username))
         finally:
-            service.unbind()
+            let_go(service)
 
     def _lookup_blocking(self, username: str) -> AuthIdentity:
+        return within_budget(lambda: self._looked_up(username))
+
+    def _looked_up(self, username: str) -> AuthIdentity:
         service = self._service_connection()
         try:
-            user = self._find_user(service, username)
+            user = self._enabled(service, username)
             return self._identity(user, username, self._groups(service, user, username))
         finally:
-            service.unbind()
+            let_go(service)
 
     # -- the provider interface ---------------------------------------------------------------
 
@@ -300,11 +244,33 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
         """The directory entry behind ``identity`` and its groups, read again."""
         try:
             now = await asyncio.to_thread(self._lookup_blocking, identity.raw_claims["username"])
-        except LDAPCommunicationError as down:
+        except LDAPException as down:
             raise DirectoryUnreachable(f"the LDAP directory could not be reached: {down}") from down
         if now.user_id != identity.user_id:
             raise ValueError("Invalid credentials")  # the login name is another account now
         return now
+
+    def kept_of(self, identity: AuthIdentity) -> SignInKept:  # REQ-1263
+        """The login name: the directory is searched by it, and a user id does not say it."""
+        return SignInKept(
+            login_name=identity.raw_claims["username"], roles=(), lists=None, issued=None, ends=None
+        )
+
+    async def owner_now(self, user_id: str) -> AuthIdentity | None:  # REQ-1263
+        """The directory entry of ``user_id``, asked for now by the name they last signed in by;
+        None when they have not signed in since those are kept."""
+        kept = await self.last_sign_in(user_id)
+        if kept is None:
+            return None
+        return await self.reread(
+            AuthIdentity(
+                user_id=user_id,
+                email=None,
+                display_name=None,
+                roles=[],
+                raw_claims={"username": kept.login_name},
+            )
+        )
 
     async def validate_token(self, token: str) -> AuthIdentity:
         """Validate an ``Authorization: Basic`` credential -- b64(username:password)."""
@@ -313,4 +279,4 @@ class LdapAuthProvider(AuthProvider):  # REQ-1265
             username, password = decoded.split(":", 1)
         except (ValueError, binascii.Error, UnicodeDecodeError):
             raise ValueError("Invalid credentials")
-        return await self.authenticate(username, password)
+        return await self._signed_in(await self.authenticate(username, password))

@@ -43,6 +43,7 @@ def _column(name: str, data_type: str, kind: str | None = None) -> dict:
     return {
         "column_name": name,
         "data_type": data_type,
+        "embedding": False,
         "native_type": None,
         "native_filter_type": kind,
         "native_filter_required": False,
@@ -129,10 +130,26 @@ async def _qdrant():
 
 
 async def _code():
+    import pyarrow as pa
+
+    from provisa.codesource.arrow_rows import IR_KEY
     from provisa.codesource.table import read
 
-    export = SimpleNamespace(name="amounts", kind="table", loader=False, takes=None)
-    worker = SimpleNamespace(rows_each=lambda *_a, **_kw: iter([_ROWS]))
+    # A worker's decimals travel as their text, marked as numeric.
+    sent = pa.schema(
+        [
+            pa.field("id", pa.utf8()),
+            *(pa.field(n, pa.utf8(), metadata={IR_KEY: b"numeric"}) for n in ("fine", "wide")),
+        ]
+    )
+    stream = pa.BufferOutputStream()
+    with pa.ipc.new_stream(stream, sent) as writer:
+        rows = [{name: str(value) for name, value in row.items()} for row in _ROWS]
+        writer.write_table(pa.Table.from_pylist(rows, schema=sent))
+    ipc = stream.getvalue().to_pybytes()
+
+    export = SimpleNamespace(name="amounts", kind="table", loader=False, takes=None, relation=None)
+    worker = SimpleNamespace(batches_each=lambda *_a, **_kw: iter([ipc]))
     prepared = SimpleNamespace(manifest=SimpleNamespace(exports=[export]), worker=lambda: worker)
     with (
         _registered(type=SimpleNamespace(value="python"), mapping={}),
@@ -141,8 +158,8 @@ async def _code():
         patch("provisa.codesource.table.export_of", return_value="amounts"),
         patch("provisa.codesource.table.call_arguments", return_value=([], [])),
         patch("provisa.codesource.table.landed_context", return_value={}),
-        patch("provisa.codesource.arrow_rows.row_schema", return_value=None),
-        patch("provisa.codesource.arrow_rows.schema_text", return_value=""),
+        patch("provisa.codesource.table.row_schema", return_value=sent),
+        patch("provisa.codesource.table.schema_text", return_value=""),
     ):
         return await read(_state(), _table(), None)
 

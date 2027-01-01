@@ -339,10 +339,11 @@ def test_a_numeric_past_a_doubles_range_is_refused_by_name(svc):
     never sent as an infinity."""
     for text in ("1E+400", "-1e309", "123456789e400"):
         with pytest.raises(
-            ValueError, match=r'column "price": value .* is out of range for type double precision'
+            ValueError,
+            match=r'^column "price" \(double\): value is out of range for type double precision$',
         ):
             rust_encode(svc.wire, "Orders", [one("price", pa.array([text]))])
-        with pytest.raises(ValueError, match=r'column "ratio".*out of range'):
+        with pytest.raises(ValueError, match=r'^column "ratio" \(float\): .*out of range'):
             rust_encode(svc.wire, "Orders", [one("ratio", pa.array([text]))])
         compare(svc, "Orders", one("price", pa.array([text])))
     # the infinities PostgreSQL names are sent as the infinities they are

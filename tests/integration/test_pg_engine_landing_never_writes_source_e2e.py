@@ -35,6 +35,7 @@ import os
 import subprocess
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -411,6 +412,7 @@ async def test_every_store_write_refuses_a_view_over_the_source(databases):
     engine = SimpleNamespace(engine=SimpleNamespace(materialize_store=lambda: dsn))
     backend = SimpleNamespace(dialect="postgres")
     cache_table = build_row_cache_table("src_public", "orders", _REPLICA_COLUMNS, ("id",))
+    now = datetime.now(UTC)
     row_target = (engine, backend, None, "src_public", "orders")
     writes = {
         "ensure_table": lambda: store_writer.ensure_table(dsn, **target),
@@ -423,10 +425,10 @@ async def test_every_store_write_refuses_a_view_over_the_source(databases):
             *row_target, _REPLICA_COLUMNS
         ),
         "row cache: land": lambda: query_residency._land_row_cache(
-            *row_target, cache_table, ["id"], _REPLICA_COLUMNS, rows, 60
+            *row_target, cache_table, ["id"], _REPLICA_COLUMNS, rows, 60, now
         ),
         "row cache: tombstone": lambda: query_residency._tombstone_row_cache(
-            *row_target, cache_table, ["id"], [(1,)]
+            *row_target, cache_table, ["id"], [(1,)], now
         ),
     }
     for name, write in writes.items():

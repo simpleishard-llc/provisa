@@ -167,8 +167,10 @@ def fetch(code: Code, registries: Sequence[Resolved], http: Http, dest: Path) ->
 
 def check_lockfile(root: Path) -> None:
     """Code that requires other modules carries the go.sum they are checked against. Provisa's
-    services are not one of them: they come from Provisa, and nothing checks them."""
+    services are not one of them: they come from Provisa, and nothing checks them. Code that
+    replaces a module with a directory outside it is refused (:func:`build.check_replacements`)."""
     check_go_line(root)
+    build.check_replacements(root)
     required = build.directives((root / "go.mod").read_text(), "require")
     others = any(words[0] != reader.SERVICES_MODULE for words in required)
     if others and not (root / "go.sum").is_file():

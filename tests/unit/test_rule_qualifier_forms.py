@@ -329,3 +329,56 @@ async def test_an_action_rule_by_the_actions_name_reads_what_it_saves(rule):
     )
     rows, _ = await govern_action_rows(actions.ROWS, actions.FN, "analyst", state)
     assert [r["id"] for r in rows] == [3]
+
+
+#: Rules that read ``s.trips`` through a column alias list, each with the ids it admits: a listed
+#: name is the table's column at its place in the list, as PostgreSQL reads it, so ``t(fare, id)``
+#: reads ``id`` as ``t.fare`` and ``fare`` as ``t.id``.
+_LISTED = [
+    ("id NOT IN (SELECT t.fare FROM s.trips AS t(fare, id) WHERE t.id > 15)", [1]),
+    ("id NOT IN (SELECT fare FROM s.trips AS t(fare, id) WHERE id > 15)", [1]),
+    ("id NOT IN (SELECT t.Fare FROM s.trips AS t(Fare, Id) WHERE t.Id > 15)", [1]),
+    ("EXISTS (SELECT 1 FROM s.trips AS trips(a) WHERE trips.a = 2)", [1, 2]),
+    ("id IN (SELECT t.a FROM s.trips AS t(a) WHERE t.a = 2)", [2]),
+    (
+        "EXISTS (SELECT 1 FROM s.zones z JOIN s.trips AS t(a, b) ON t.a = z.id"
+        " WHERE t.b = 20 AND z.id = trips.id)",
+        [2],
+    ),
+]
+
+
+@pytest.mark.parametrize(("rule", "ids"), _LISTED)
+def test_the_save_takes_a_column_alias_list(rule, ids):
+    del ids
+    assert _saved(rule) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("rule", "ids"), _LISTED)
+async def test_a_listed_name_reads_the_column_at_its_place(monkeypatch, clickhouse, rule, ids):  # noqa: F811
+    physical = await _physical(monkeypatch, rule)
+    assert _on_duckdb(physical) == ids
+    assert source._on_clickhouse(clickhouse, physical) == [str(i) for i in ids]
+
+
+#: A listed name that is also the published name of another column is still the column at its
+#: place in the list: ``t.cost`` here is ``fare``, published as ``cost``, by place, not by name.
+_LISTED_PUBLISHED = [
+    ("id NOT IN (SELECT t.fare FROM s.trips AS t(fare, cost) WHERE t.cost > 15)", [1]),
+    ("id NOT IN (SELECT t.cost FROM s.trips AS t(cost, fare) WHERE t.fare > 15)", [1]),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("rule", "ids"), _LISTED_PUBLISHED)
+async def test_a_listed_name_is_read_by_place_over_a_published_name(
+    monkeypatch,
+    clickhouse,  # noqa: F811
+    rule,
+    ids,
+):
+    assert _published_saved(rule, "cost") is None
+    physical = await _published_physical(monkeypatch, rule, "cost")
+    assert _on_duckdb(physical) == ids
+    assert source._on_clickhouse(clickhouse, physical) == [str(i) for i in ids]

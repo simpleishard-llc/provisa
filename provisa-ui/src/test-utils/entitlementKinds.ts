@@ -22,6 +22,7 @@ export const SERVER_KINDS: EntitlementKinds = {
     { kind: "relationships", semantic: true, tree_depth: null },
     { kind: "commands", semantic: true, tree_depth: null },
     { kind: "data_products", semantic: true, tree_depth: null },
+    { kind: "agents", semantic: true, tree_depth: null },
     { kind: "sources", semantic: false, tree_depth: null },
     { kind: "environments", semantic: false, tree_depth: null },
     { kind: "roles", semantic: false, tree_depth: null },

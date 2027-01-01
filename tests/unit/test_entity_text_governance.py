@@ -65,8 +65,11 @@ def test_a_scanned_column_is_an_input_of_its_domains_link_table():
     # A role not served the text reads none of its mentions.
     rules = with_link_rules([], _tables(), [inp], _roles("reader", "outsider"))
     by_role = {r["role_id"]: _sql(r["filter_expr"]) for r in rules}
-    assert "outsider" in by_role and "sales_notes.body" in by_role["outsider"]
-    assert "reader" not in by_role
+    assert by_role["outsider"] == (
+        "(source_ref IN ('sales_notes.body')) AND (source_ref <> 'sales_notes.body')"
+    )
+    # A reader of the text reads its mentions, and nothing drawn from another source.
+    assert by_role["reader"] == "source_ref IN ('sales_notes.body')"
 
 
 def test_a_role_sees_a_column_or_table_name_only_where_it_is_served_one():

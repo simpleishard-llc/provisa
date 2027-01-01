@@ -38,7 +38,7 @@ _ADMIN = "org_admin"
 _ROWS = [("us", 10), ("us", 30), ("eu", 7)]
 
 
-def _config(pg) -> dict:
+def _config(pg, *added: dict) -> dict:
     return {
         "federation_engine": "pg",
         "auth": {
@@ -73,6 +73,7 @@ def _config(pg) -> dict:
                      "visible_to": [_ADMIN]},
                     {"name": "region", "data_type": "varchar", "visible_to": [_ADMIN]},
                     {"name": "amount", "data_type": "integer", "visible_to": [_ADMIN]},
+                    *added,
                 ],
             }
         ],
@@ -93,6 +94,20 @@ def _read(srv) -> list[dict]:
     )
     assert response.status_code == 200, f"{response.text}\n{srv.dump_stderr_debug()[-6000:]}"
     return response.json()["data"]["sql"]
+
+
+def _read_added(srv) -> list | None:
+    """The added column as it reads; None while the copy that has it is still being built."""
+    response = _post(
+        srv,
+        "/data/sql",
+        {"sql": 'SELECT note FROM "shop"."orders" ORDER BY id', "role": _ADMIN},
+    )
+    if response.status_code in (503, 504):
+        assert response.json()["code"] in ("query.replica_not_landed", "data.replica_building")
+        return None
+    assert response.status_code == 200, f"{response.text}\n{srv.dump_stderr_debug()[-6000:]}"
+    return [row["note"] for row in response.json()["data"]["sql"]]
 
 
 def _landed(srv) -> bool:
@@ -166,6 +181,55 @@ def test_a_landed_never_expiring_source_is_never_contacted_again(source_pg):
                 assert f":{source_port}" not in log and f"port={source_port}" not in log, log[
                     -6000:
                 ]
+            finally:
+                second.stop_process()
+    finally:
+        store.stop()
+
+
+def test_a_landed_never_expiring_table_that_gains_a_column_is_built_again(source_pg):
+    """The copy lacks the column, on every worker, and its expiry never comes: the model asks for
+    one more build, which connects the source the server had kept unconnected."""
+    from tests.integration.isolated_server import IsolatedServer
+
+    with psycopg.connect(source_pg.dsn(), autocommit=True) as conn:
+        conn.execute("ALTER TABLE orders ADD COLUMN note text")
+        conn.execute("UPDATE orders SET note = 'n' || id")
+    store = start_local_postgres(fdws=True)
+    try:
+        with tempfile.TemporaryDirectory() as workdir:
+            path = Path(workdir) / "config.yaml"
+            path.write_text(yaml.safe_dump(_config(source_pg)))
+
+            def _server() -> IsolatedServer:
+                return IsolatedServer(
+                    f"{_NAME}_gains",
+                    engine="pg",
+                    config=str(path),
+                    env={"PROVISA_MATERIALIZE_URL": store.dsn(), "PROVISA_ENGINE_URL": store.dsn()},
+                )
+
+            first = _server()
+            try:
+                first.start()
+                deadline = time.monotonic() + 120
+                while not _landed(first):
+                    assert time.monotonic() < deadline, first.dump_stderr_debug()[-6000:]
+                    time.sleep(1)
+            finally:
+                first.stop_process()
+
+            note = {"name": "note", "data_type": "varchar", "visible_to": [_ADMIN]}
+            path.write_text(yaml.safe_dump(_config(source_pg, note)))
+            second = _server()
+            try:
+                second.start()
+                deadline = time.monotonic() + 120
+                while (notes := _read_added(second)) is None:
+                    assert time.monotonic() < deadline, second.dump_stderr_debug()[-6000:]
+                    time.sleep(1)
+                assert notes == ["n1", "n2", "n3"]
+                assert [r["amount"] for r in _read(second)] == [10, 30, 7]
             finally:
                 second.stop_process()
     finally:

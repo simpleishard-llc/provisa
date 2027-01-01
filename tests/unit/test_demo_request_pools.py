@@ -56,6 +56,7 @@ def _middleware(pools: dict[str, RequestThreadPool]) -> RequestThreadMiddleware:
         ("GET", "/public/demos/weblogs/status", "control"),
         ("GET", "/sandboxes/limits", "control"),
         ("POST", "/sandboxes/closing", "control"),
+        ("POST", "/sandboxes/queried", "control"),
         ("POST", "/public/demos/weblogs", "open"),
         ("POST", "/sandboxes/weblogs", "open"),
         ("POST", "/data/sql", "data"),

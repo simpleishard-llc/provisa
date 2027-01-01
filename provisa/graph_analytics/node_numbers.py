@@ -39,7 +39,8 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
-from provisa.gql.translator_types import NODE_NUMBER
+from provisa.gql import virtual
+from provisa.gql.translator_types import NODE_NUMBER, ROW_IDENTITY
 from provisa.graph_analytics import nodes
 
 #: What marks a returned identity as one to answer as its node's number, and as that number's text.
@@ -83,6 +84,25 @@ def used(tree: exp.Expr) -> bool:
     return any(_is_number(n) for n in tree.find_all(exp.Anonymous))
 
 
+def in_write(statement: exp.Expr) -> bool:
+    """Whether :func:`put_in_write` puts anything in ``statement``, a translated write."""
+    return used(statement) or ROW_IDENTITY in statement.meta
+
+
+def _reads_a_list(condition: exp.Expr) -> bool:
+    return condition.find(exp.Lambda) is not None
+
+
+def _a_lambdas_parameter(column: exp.Column) -> bool:
+    """Whether ``column`` names a parameter of a lambda it stands in, not a column."""
+    within = column.find_ancestor(exp.Lambda)
+    while within is not None:
+        if any(p.name == column.name for p in within.expressions):
+            return True
+        within = within.find_ancestor(exp.Lambda)
+    return False
+
+
 # --- the answer ---------------------------------------------------------------------------------
 
 
@@ -113,6 +133,16 @@ def _replaced(value: Any, ids: dict[str, int]) -> Any:
     return value
 
 
+async def numbers_of(state: Any, identities: Collection[str]) -> dict[str, int]:
+    """The number of each node known by one of ``identities``, registered where it is not yet."""
+    # A virtual node (REQ-2168) is registered nowhere: its number is made from what it is.
+    ids = {i: virtual.number_of(i) for i in identities if virtual.is_identity(i)}
+    registered = [i for i in identities if i not in ids]
+    if registered:
+        ids.update(await nodes.ids_of(state, registered))
+    return ids
+
+
 async def numbered(
     rows: list[dict[str, Any]], columns: frozenset[str], state: Any
 ) -> list[dict[str, Any]]:
@@ -121,7 +151,7 @@ async def numbered(
     if not columns or not rows:
         return rows
     held = {i for row in rows for c in columns for i in _marked(row.get(c))}
-    ids = await nodes.ids_of(state, held) if held else {}
+    ids = await numbers_of(state, held)
 
     def value(column: str, given: Any) -> Any:
         if column not in columns:
@@ -187,6 +217,20 @@ def _is_text(node: exp.Expr | None) -> bool:
     return isinstance(node, exp.Cast) and node.to.is_type(*exp.DataType.TEXT_TYPES)
 
 
+_JSON_TYPES = (exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+
+
+def _is_json(node: exp.Expr | None) -> bool:
+    """Whether ``node`` is a cast to JSON, or to a list of it: a returned map, or list of maps,
+    answered as its JSON (gql.translator._answer_maps)."""
+    if not isinstance(node, exp.Cast):
+        return False
+    to = node.to
+    if to.is_type(exp.DataType.Type.ARRAY) and to.expressions:
+        to = to.expressions[0]
+    return to.is_type(*_JSON_TYPES)
+
+
 def _alike(items: list[exp.Expr]) -> bool:
     """Whether a list's items are of one type once each id is a string: ids alone, or JSON."""
     return (
@@ -212,6 +256,7 @@ def _held_only(item: exp.Expr) -> bool:
                     and all(isinstance(e, exp.Array) for e in above.expressions)
                 )
                 or (_is_text(above) and node is number)
+                or _is_json(above)
                 or (isinstance(above, exp.Lambda) and above.this is node)
                 or _called(above) in _HOLDER_CALLS
                 or (_called(above) in _ITEM_CALLS and isinstance(node, exp.Lambda))
@@ -238,6 +283,25 @@ def _mark(item: exp.Expr) -> exp.Expr:
         )
 
     return item.transform(marked)
+
+
+def whole_numbers(tree: exp.Expr, columns: frozenset[str]) -> frozenset[str]:
+    """The columns of ``columns`` (:attr:`Put.columns`) each of whose values is one node's number:
+    a surface that says a column's type before it has read a node tells them by it."""
+    found = set()
+    for select in _parts(tree):
+        for item in select.expressions:
+            value = item.unalias()
+            while isinstance(value, exp.Paren):
+                value = value.this
+            if (
+                item.alias_or_name in columns
+                and isinstance(value, exp.DPipe)
+                and isinstance(value.this, exp.Literal)
+                and value.this.this == MARK
+            ):
+                found.add(item.alias_or_name)
+    return frozenset(found)
 
 
 def _in_columns(tree: exp.Expr) -> tuple[set[str], set[str]]:
@@ -604,7 +668,8 @@ class _Putting:
         if null:
             tests.append(exp.Null())
         if not tests:
-            if isinstance(test, exp.In) and not values:
+            listed = isinstance(test, exp.In) or isinstance(_bare(test.expression), exp.Any)
+            if listed and not values:
                 tests.append(exp.false())  # IN [] is false, of null too
             elif filters:
                 tests.append(exp.false())
@@ -775,7 +840,8 @@ class _Putting:
             """``tree`` with each column, bare in a write, of the relation the read names."""
             held = tree.copy()
             for column in held.find_all(exp.Column):
-                column.set("table", exp.to_identifier("_written"))
+                if not _a_lambdas_parameter(column):
+                    column.set("table", exp.to_identifier("_written"))
             return held
 
         query = (
@@ -843,6 +909,69 @@ class _Putting:
         return await rows(tree, [self.given[n - 1] for n in bound], self.role, self.state)
 
 
+#: Between the identities of one row of :func:`matched_for`; no identity holds it.
+_UNIT = "\x1f"
+
+
+def _names(condition: exp.Expr, relations: Collection[str]) -> bool:
+    return any(c.table.lower() in relations for c in condition.find_all(exp.Column))
+
+
+async def matched_for(
+    call: exp.Table, count: int, state: Any, role: str, given: Sequence[Any]
+) -> list[list[str]]:
+    """The nodes the statement matched for ``call``, a command's place in it, whose rows it joins
+    by the identities of ``count`` nodes (REQ-2448): the identities of each distinct group of
+    them, read as the role from the relations before the call. A condition that reads the call's
+    own rows, or a relation after it, is the statement's to apply."""
+    from provisa.gql.translator_types import CALL_NODE
+    from provisa.graph_analytics import projection  # it reads this module
+
+    source: exp.Expr = call
+    if isinstance(call.parent, exp.From) and isinstance(call.parent.parent, exp.Select):
+        source = call.parent.parent.parent or call  # the call filtered by its own WHERE
+    join = source.parent
+    assert isinstance(join, exp.Join), "a call given nodes is joined to the rows that hold them"
+    select = join.parent
+    assert isinstance(select, exp.Select), "a join is a SELECT's"
+    joins = select.args["joins"]
+    before = joins[: next(i for i, j in enumerate(joins) if j is join)]
+    later = {j.this.alias_or_name.lower() for j in joins[len(before) :]}
+    asked = {
+        c.this.name: c.expression for c in _conjuncts(join.args["on"]) if isinstance(c, exp.EQ)
+    }
+    identities = [asked[f"{CALL_NODE}{n}"] for n in range(count)]
+    whole = identities[0].copy()
+    for identity in identities[1:]:
+        whole = exp.DPipe(
+            safe=True,
+            this=exp.DPipe(safe=True, this=whole, expression=exp.Literal.string(_UNIT)),
+            expression=exp.paren(identity.copy()),
+        )
+    query = exp.select(exp.alias_(whole, "identity", quoted=True)).distinct()
+    query.set("from_", select.args["from_"].copy())
+    query.set("joins", [j.copy() for j in before])
+    where = select.args.get("where")
+    for condition in _conjuncts(where.this if where is not None else None):
+        if not _names(condition, later):
+            query.where(condition.copy(), copy=False)
+    ctes = _visible_ctes(select)
+    if ctes:
+        recursive = any(
+            c.parent.args.get("recursive") for c in ctes if isinstance(c.parent, exp.With)
+        )
+        query.set("with_", exp.With(expressions=[c.copy() for c in ctes], recursive=recursive))
+    names = [str(n) for n in range(1, len(given) + 1)]
+    label_map = projection.caller_graph(state, role)
+    params = dict(zip(names, given, strict=True))
+    placed = await put(query, state, role, label_map, names, params, landed=True)
+    bound = [params[n] for n in placed.ordered_params]
+    reading = _Putting(placed.tree, state, role, label_map, bound, True)
+    held = placed.tree.args.pop("with_", None)
+    found = await reading._paged(placed.tree, held.expressions if held is not None else [])
+    return [i.split(_UNIT) for i in found]
+
+
 async def rows(tree: exp.Expr, values: list[Any], role: str, state: Any) -> list[Sequence[Any]]:
     """The rows of ``tree``, a semantic statement, read as ``role`` through the one pipeline."""
     from provisa.compiler.directives import NO_CACHE_HINT
@@ -851,7 +980,7 @@ async def rows(tree: exp.Expr, values: list[Any], role: str, state: Any) -> list
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
     plan = await _govern_and_route_compiled(
-        entry_statement(tree, [bindable(v) for v in values]),
+        entry_statement(tree, [bindable(v) for v in values], cypher=True),
         role,
         state=state,
         cache_hint=NO_CACHE_HINT,
@@ -987,9 +1116,20 @@ def _under_group(number: exp.Expr, select: exp.Select, grouped: list[exp.Expr]) 
     return False
 
 
+def _reads_key(node: exp.Expr) -> bool:
+    """Whether ``node`` reads one key of a map, or of its JSON, as the translator writes it."""
+    if not isinstance(node, exp.Anonymous) or len(node.expressions) != 2:
+        return False
+    at = node.expressions[1]
+    called = node.name.upper()
+    return called in ("JSON_EXTRACT", "JSON_EXTRACT_SCALAR", "ELEMENT_AT") and (
+        isinstance(at, exp.Literal) and at.is_string
+    )
+
+
 def _held_values(node: exp.Expr, given: Sequence[Any]) -> list[Any] | None:
-    """Every value ``node`` may be, and maybe others, where the statement holds them all: a gds
-    procedure's rows, an UNWIND of a parameter or a list; else None."""
+    """Every value ``node`` may be, and maybe others, where it is a value the statement holds: of a
+    gds procedure's rows, or of an UNWIND of a parameter or a list; else None."""
     from provisa.graph_analytics import as_node
 
     out: list[Any] = []
@@ -1004,6 +1144,18 @@ def _held_values(node: exp.Expr, given: Sequence[Any]) -> list[Any] | None:
             out.append(value)
 
     if node.find(exp.Query) is not None:
+        return None
+    # A value of the relation itself, or a field of one. What an expression makes of them
+    # (``x + 1``, ``list[i]``) is none of the values held.
+    value_of = node
+    while True:
+        if isinstance(value_of, (exp.Paren, exp.Cast, exp.JSONExtract, exp.JSONExtractScalar)):
+            value_of = value_of.this
+        elif _reads_key(value_of):
+            value_of = value_of.expressions[0]
+        else:
+            break
+    if not isinstance(value_of, exp.Column):
         return None
     for column in node.find_all(exp.Column):
         select = column.find_ancestor(exp.Select)
@@ -1080,19 +1232,23 @@ async def put_in_write(
     with every ``id(n)`` of its WHERE in place; the values it binds then, by position.
 
     Compared with values the statement gives, it is a test of the row's key, as in a read, and
-    nothing is read. For any other use (``<``, arithmetic, against a column), the nodes the
-    condition is true of are read as the role, and the write is of those by their keys."""
+    nothing is read. For any other use (``<``, arithmetic, against a column), and where the WHERE
+    reads a list (a quantifier, a comprehension: ROW_IDENTITY), the nodes the condition is true of
+    are read as the role, and the write is of those by their keys."""
     putting = _Putting(statement, state, role, label_map, list(bound), True)
     condition = statement.args["where"].this.copy()
     asked: set[int] = set()
     while (number := _next(statement, asked)) is not None:
         if not await putting.compare(number):
             asked.add(id(number))
-    if used(statement):
-        identity = next(n for n in condition.find_all(exp.Anonymous) if _is_number(n))
-        key = identity.expressions[0].copy()
+    if used(statement) or _reads_a_list(statement.args["where"]):
+        numbered = next((n for n in condition.find_all(exp.Anonymous) if _is_number(n)), None)
+        # The identity of the rows written: an id(n)'s own, or the one a list's write carries.
+        key = (
+            numbered.expressions[0] if numbered is not None else statement.meta[ROW_IDENTITY]
+        ).copy()
         found = await putting.matched(statement.this, key, condition)
-        kept = [c.copy() for c in _conjuncts(condition) if not used(c)]
+        kept = [c.copy() for c in _conjuncts(condition) if not used(c) and not _reads_a_list(c)]
         only = putting.is_one_of(key, found) or exp.false()
         statement.set("where", exp.Where(this=exp.and_(*kept, only)))
     return [bound[n - 1] for n in renumbered(statement)]

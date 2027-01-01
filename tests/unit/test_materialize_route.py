@@ -192,6 +192,7 @@ class TestSinkTierSelection:
         uploads = self._uploads(monkeypatch)
         state = MagicMock()
         state.federation_engine.writes_result.side_effect = lambda fmt: fmt == "parquet"
+        state.federation_engine.bound.side_effect = physical_bound
         await run_materialize(
             state, _SELECT_1, Delivery(output_format="csv", config=_cfg()), [], authorization=AUTH
         )
@@ -206,6 +207,7 @@ class TestSinkTierSelection:
         calls = self._local(monkeypatch)
         state = MagicMock()
         state.federation_engine.writes_result.return_value = True
+        state.federation_engine.bound.side_effect = physical_bound
         config = RedirectConfig(
             enabled=True,
             threshold=1000,

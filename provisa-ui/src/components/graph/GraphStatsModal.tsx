@@ -12,6 +12,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Card, Group, Loader, SimpleGrid, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { componentNumbers } from "./graph-components";
 import type { GNode, GEdge } from "./graph-model";
 import { Tip } from "../Tip";
 
@@ -105,39 +106,16 @@ function computeInstant(
   };
 }
 
-async function computeComponents(
+function computeComponents(
   nodes: Map<string, GNode>,
   edges: Map<string, GEdge>,
-): Promise<{ componentCount: number; largestComponentSize: number }> {
-  const { adj } = buildAdjacency(nodes, edges);
-  const visited = new Set<number>();
-  let componentCount = 0;
-  let largestComponentSize = 0;
-  const ids = [...adj.keys()];
-
-  for (let i = 0; i < ids.length; i++) {
-    const start = ids[i];
-    if (visited.has(start)) continue;
-    componentCount++;
-    let size = 0;
-    const queue = [start];
-    visited.add(start);
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      size++;
-      for (const nb of adj.get(cur) ?? []) {
-        if (!visited.has(nb)) {
-          visited.add(nb);
-          queue.push(nb);
-        }
-      }
-    }
-    if (size > largestComponentSize) largestComponentSize = size;
-    // yield to event loop every 500 nodes to stay responsive
-    if (i % 500 === 499) await new Promise((r) => setTimeout(r, 0));
-  }
-
-  return { componentCount, largestComponentSize };
+): { componentCount: number; largestComponentSize: number } {
+  const numbers = [...componentNumbers(nodes, edges).values()];
+  return {
+    componentCount: new Set(numbers).size,
+    // Component 1 is the largest.
+    largestComponentSize: numbers.filter((n) => n === 1).length,
+  };
 }
 
 async function computeDiameter(
@@ -257,11 +235,8 @@ export function GraphStatsPanel({ nodes, edges, queryStats }: Props) {
     setTimeout(() => {
       if (ctrl.signal.aborted) return;
       setInstant(computeInstant(nodes, edges));
+      setComponents(computeComponents(nodes, edges));
     }, 0);
-
-    computeComponents(nodes, edges).then((r) => {
-      if (!ctrl.signal.aborted) setComponents(r);
-    });
 
     computeDiameter(nodes, edges, ctrl.signal).then((r) => {
       if (!ctrl.signal.aborted) {

@@ -45,7 +45,12 @@ HOST = f"{ROOT}/host/host"
 
 
 def layers(
-    plan: Plan, root: Path, target: CodeRuntimeResolver, arch: str, workdir: Path, run: Runner
+    plan: Plan,
+    root: Path,
+    target: CodeRuntimeResolver,
+    arch: str,
+    workdir: Path,
+    run: Runner | None,
 ) -> ImageParts:
     machine = static_target("", arch)
     toolchain = ensure_toolchain(plan.cache_root, [machine])

@@ -288,8 +288,8 @@ def test_nothing_in_the_product_writes_a_part_through_a_view():
     mutators = {"pop", "update", "clear", "setdefault", "popitem"}
     offenders = []
     for path in sorted(_PROVISA.rglob("*.py")):
+        rel = path.relative_to(_PROVISA.parent)
         for node in ast.walk(ast.parse(path.read_text())):
-            where = f"{path.relative_to(_PROVISA.parent)}:{getattr(node, 'lineno', 0)}"
             targets: list[ast.AST] = []
             if isinstance(node, ast.Assign):
                 targets = list(node.targets)
@@ -299,16 +299,18 @@ def test_nothing_in_the_product_writes_a_part_through_a_view():
                 targets = list(node.targets)
             for target in targets:
                 if isinstance(target, ast.Subscript) and _is_part(target.value):
-                    offenders.append(f"{where} writes {_part_of(target.value)}[...]")
+                    offenders.append(f"{rel}:{node.lineno} writes {_part_of(target.value)}[...]")
                 elif _is_part(target):
-                    offenders.append(f"{where} replaces .{_part_of(target)}")
+                    offenders.append(f"{rel}:{node.lineno} replaces .{_part_of(target)}")
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr in mutators
                 and _is_part(node.func.value)
             ):
-                offenders.append(f"{where} calls .{_part_of(node.func.value)}.{node.func.attr}()")
+                offenders.append(
+                    f"{rel}:{node.lineno} calls .{_part_of(node.func.value)}.{node.func.attr}()"
+                )
     assert offenders == [], "\n".join(offenders)
 
 

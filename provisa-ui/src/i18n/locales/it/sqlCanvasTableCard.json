@@ -4,7 +4,10 @@
     "toggleColumn": "Attiva/disattiva selezione della colonna {{columnName}}",
     "connectColumn": "Avvia relazione da {{columnName}}",
     "allColumns": "Tutte le colonne ({{selected}} di {{total}})",
+    "aliasTitle": "Alias nell'SQL: {{alias}}",
     "unjoined": "{{tables}} non è unita alle altre tabelle",
-    "joinsUnavailable": "Non è stato possibile leggere i join che questo ruolo può scrivere: {{reason}}"
+    "joinsUnavailable": "Non è stato possibile leggere i join che questo ruolo può scrivere: {{reason}}",
+    "notConnected": "Non collegata",
+    "notConnectedMeans": "Ogni riga di questa tabella viene abbinata a ogni riga delle altre finché non viene unita."
   }
 }

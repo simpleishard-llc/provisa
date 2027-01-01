@@ -329,7 +329,7 @@ Le query ad hoc sulle tabelle remote sono consentite sui soli diritti dell'utent
 
 **Colonne di tipo OBJECT.** Quando una colonna corrisponde a un OBJECT GQL inline non governato o a un tipo oggetto OpenAPI, il suo tipo Provisa è `jsonb`. La colonna memorizza l'intero blob JSON annidato. Quando sono dichiarati sottocampi (`gql_object_fields` oppure `object_fields`), la mappa `gql_object_columns` viene popolata al momento della costruzione dello schema. Il generatore SQL utilizza questa mappa per emettere espressioni di estrazione `->>` per i sottocampi quando una query li seleziona.
 
-**Argomenti obbligatori come parametri di filtro nativo.** I campi di query radice con argomenti non nulli e privi di valore predefinito iniettano colonne aggiuntive sulla tabella registrata. Queste colonne portano `native_filter_type: query_param`. Il traduttore Cypher riscrive `WHERE n.id = $val` in `WHERE n._nf_id = $val`, e l'executor GraphQL le recupera come variabili da passare all'endpoint remoto.
+**Argomenti obbligatori come parametri di filtro nativo.** I campi di query radice con argomenti non nulli e privi di valore predefinito iniettano colonne aggiuntive sulla tabella registrata. Queste colonne portano `native_filter_type: query_param`. In Cypher, `WHERE n.id = $val` dà all'argomento il suo valore, e l'executor GraphQL lo passa all'endpoint remoto come variabile.
 
 ---
 

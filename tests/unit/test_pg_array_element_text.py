@@ -118,8 +118,10 @@ async def test_an_empty_array_is_empty_and_a_null_one_null(
     "native",
     ["geometry[]", "geography[]", "geometry(Point,4326)[]", "geography(Polygon,4326)[]"],
 )
-def test_a_postgis_array_is_read_as_a_text_array(native: str) -> None:
-    """The embedded server has no PostGIS: tests/integration/test_postgis_arrays_e2e.py reads the
-    values."""
-    assert 'CAST("r"."v" AS TEXT[])' in _read(native)
+def test_a_postgis_array_is_read_as_its_elements_wkt(native: str) -> None:
+    """REQ-1867: each element in its WKT, as the scalar column of its type is read. The embedded
+    server has no PostGIS: tests/integration/test_postgis_arrays_e2e.py reads the values."""
+    read = _read(native)
+    assert 'UNNEST("r"."v") WITH ORDINALITY' in read and "ST_ASTEXT(x)" in read
+    assert "TEXT[]" not in read
     assert "TEXT[]" not in _read("inet[]")

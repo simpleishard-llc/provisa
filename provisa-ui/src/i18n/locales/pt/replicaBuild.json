@@ -54,6 +54,7 @@
       "mailboxes_failed": "Caixas de correio cuja leitura falhou no meio: {{total}}. O que foi lido delas é mantido e a leitura continua na próxima atualização. São: {{accounts}}",
       "place_not_kept": "Esta réplica está completa, mas o ponto alcançado pela leitura não pôde ser mantido, então a próxima verificação de alterações pedirá a leitura novamente: {{reason}}",
       "indexes_not_planned": "Esta réplica está completa e legível, mas seus índices não puderam ser planejados, então ela é lida sem eles até ser construída novamente: {{reason}}",
+      "source_answered_no_rows": "A origem respondeu a esta atualização sem linhas enquanto a cópia contém algumas, então a cópia é mantida. Se a próxima atualização também for respondida sem linhas, a cópia é esvaziada. Para esvaziá-la agora, construa a cópia novamente a partir desta página.",
       "andMore": "{{ids}} e mais {{more}}",
       "other": "A última compilação registrou: {{code}}"
     },

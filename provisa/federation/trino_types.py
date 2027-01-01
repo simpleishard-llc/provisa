@@ -20,9 +20,12 @@ core catalog code stay off the lifecycle module, which reaches the executor and 
 from __future__ import annotations
 
 import trino
+import trino.types
 
 TrinoConnection = trino.dbapi.Connection
 TrinoConnectionError = trino.exceptions.TrinoConnectionError
 TrinoQueryError = trino.exceptions.TrinoQueryError
 TrinoUserError = trino.exceptions.TrinoUserError
 TrinoError = trino.exceptions.Error
+#: The value of a ROW: a tuple with its fields' names and types.
+TrinoRow = trino.types.NamedRowTuple

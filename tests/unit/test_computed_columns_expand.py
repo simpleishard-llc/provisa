@@ -22,23 +22,37 @@ DuckDB, lowered as every surface lowers a governed statement.
 
 from __future__ import annotations
 
+import copy
 from collections import defaultdict
+from dataclasses import replace
 from types import SimpleNamespace
 
 import duckdb
 import pytest
 import sqlglot
+import sqlglot.expressions as exp
 
 from provisa.api.admin.db_queries import fetch_tables
+from provisa.api.app_loaders import _with_ruled_masks
+from provisa.compiler import schema_service
+from provisa.compiler.computed_expand import expanded, type_of
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_rewrite import join_operand
 from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import build_governance_context, governed_tree
 from tests.sql_text import apply_governance, statement_tree
 from provisa.executor.explain import computed_placements
-from provisa.security.masking import MaskingRule, MaskType
+from provisa.core.repositories.computed_column import ComputedRead
+from provisa.security.column_rules import (
+    TAG,
+    ColumnRule,
+    hide_ruled_tables,
+    with_computed_rules,
+)
+from provisa.security.masking import MaskingRule, MaskType, reader_masks
 from provisa.transpiler.computed_pushdown import computed_reads, inexact
 from provisa.transpiler.router import Route, decide_route
 from provisa.transpiler.transpile import transpile_to_duckdb
@@ -101,8 +115,8 @@ def _column(name: str, data_type: str) -> ColumnMetadata:
     return ColumnMetadata(column_name=name, data_type=data_type, is_nullable=True)
 
 
-def _model(masks: dict | None = None, hidden: str | None = None):
-    tables = [dict(t) for t in TABLES]
+def _model(masks: dict | None = None, hidden: str | None = None, given: list[dict] = TABLES):
+    tables = [dict(t) for t in given]
     if hidden is not None:
         tables[0] = dict(tables[0])
         tables[0]["columns"] = [
@@ -235,6 +249,71 @@ def test_read_across_a_join():
     assert _run(_model(), sql) == [(10, "Ada Lovelace"), (12, "Ada Lovelace")]
 
 
+def _joined_on(key: str, computed: dict, other_type: str, monkeypatch):
+    """The join of ``orders.<key>`` to a computed column ``key`` of people, compiled with an engine
+    that holds no catalog for the source: it is asked nothing (a GraphQL source on Trino)."""
+
+    class _NoCatalog:
+        def introspect_by_catalog(self, catalog, schema, table):
+            raise AssertionError(f"the engine was asked for {catalog}.{schema}.{table}")
+
+    monkeypatch.setattr(schema_service, "_state", SimpleNamespace(federation_engine=_NoCatalog()))
+    monkeypatch.setattr(schema_service, "_cache", {})
+    si = SchemaInput(
+        tables=[
+            _table(1, "people", ["id", "first_name", "last_name", "contact"], [computed]),
+            _table(2, "orders", ["id", key], []),
+        ],
+        # Both ways round: the computed column is the join's source, then its target.
+        relationships=[
+            {
+                "id": f"r{source}",
+                "source_table_id": source,
+                "target_table_id": 3 - source,
+                "source_column": key,
+                "target_column": key,
+                "cardinality": "many-to-one",
+                "alias": f"R{source}",
+                "graphql_alias": f"r{source}",
+            }
+            for source in (1, 2)
+        ],
+        column_types={
+            1: [
+                _column("id", "integer"),
+                _column("first_name", "varchar"),
+                _column("last_name", "varchar"),
+                _column("contact", "json"),
+            ],
+            2: [_column("id", "integer"), _column(key, other_type)],
+        },
+        naming_rules=[],
+        role=ROLE,
+        domains=[{"id": "shop", "description": "Shop"}],
+    )
+    by_field = {field: join for (_type, field), join in build_context(si).joins.items()}
+    return by_field["r1"].source_column_type, by_field["r2"].target_column_type
+
+
+@pytest.mark.parametrize(
+    ("key", "expression", "other_type"),
+    [
+        ("full_name", "first_name || ' ' || last_name", "varchar"),
+        ("email", "contact->>'email'", "varchar"),
+        ("letters", "length(first_name)", "integer"),
+        ("half", "id / 2.0::float8", "double"),
+    ],
+)
+def test_a_join_on_it_takes_its_type_from_the_model_not_the_engine(
+    key, expression, other_type, monkeypatch
+):
+    """No engine catalog holds a computed column: its type is its expression's, and it is compared
+    with a column of the like type without a cast."""
+    for told in _joined_on(key, {"name": key, "expression": expression}, other_type, monkeypatch):
+        side = exp.column(key)
+        assert join_operand(side, told, other_type) is side, told
+
+
 def test_a_star_reads_it_like_any_column():
     rows = _run(_model(), "SELECT * FROM shop.people ORDER BY id")
     assert rows[0] == (1, "Ada", "Lovelace", "Ada Lovelace", "ADA LOVELACE", "Ada")
@@ -256,6 +335,105 @@ def test_a_role_not_served_an_input_is_not_served_the_column():
     with pytest.raises(PermissionError):
         apply_governance("SELECT full_name FROM shop.people", gov)
     del ctx, tables
+
+
+# --- under a rule on the column itself (REQ-2278) -------------------------------------------------
+
+_CHAINS = {"customer": ["customer"], "clerk": ["clerk"]}
+PARTIAL = {"type": "regex", "pattern": "^(.).*$", "replace": "$1**"}
+
+
+def _refusals(model, sql: str) -> list[str]:
+    ctx, gov, _con, tables = model
+    return [v.code for v in validate_sql(sql, ctx, gov, ROLE, tables)]
+
+
+def _ruled(action: str, mask: dict | None = None, also: tuple = ()):
+    """The rules a pii rule for ``customer`` on full_name puts on people's computed columns, as the
+    build evaluates them; ``also``: others it is on too, with a mask of their own."""
+    rule = ColumnRule(id=1, key=(TAG, "pii"), role_id="customer", action=action, mask=mask)
+    named: dict = {("column", 1, "full_name"): (rule,)}
+    named.update({("column", 1, c): (replace(rule, mask=PARTIAL),) for c in also})
+    return with_computed_rules(named, TABLES)
+
+
+async def _masks(monkeypatch, ruled) -> dict:
+    """The masks the loader makes of ``ruled``."""
+    stored = {"id": "integer", "first_name": "varchar", "last_name": "varchar"}
+
+    async def _reads(_conn, table_ids):
+        assert table_ids == {1}
+        trees = expanded("people", TABLES[0]["computed_columns"], list(stored))
+        return {(1, n): ComputedRead(tree, type_of(tree, stored)) for n, tree in trees}
+
+    monkeypatch.setattr("provisa.core.repositories.computed_column.computed_reads", _reads)
+    masked = await _with_ruled_masks(None, [], ruled, {1: []}, {})
+    return reader_masks(masked, "customer", ["customer"])
+
+
+@pytest.mark.asyncio
+async def test_a_mask_rule_on_it_masks_it(monkeypatch):
+    model = _model(await _masks(monkeypatch, _ruled("mask", mask=PARTIAL)))
+    rows = _run(model, "SELECT id, first_name, full_name, shouted FROM shop.people ORDER BY id")
+    # What it is made of is read as it was; what is made of it is hidden whole.
+    assert rows == [(1, "Ada", "A**", "****"), (2, "Alan", "A**", "****")]
+    assert _run(model, "SELECT * FROM shop.people ORDER BY id")[0][3:5] == ("A**", "****")
+
+
+@pytest.mark.asyncio
+async def test_what_is_made_of_it_is_hidden_whole_whatever_its_own_mask(monkeypatch):
+    model = _model(await _masks(monkeypatch, _ruled("mask", also=("shouted",))))
+    assert _run(model, "SELECT shouted FROM shop.people ORDER BY id") == [("****",), ("****",)]
+
+
+@pytest.mark.asyncio
+async def test_a_masked_one_is_filtered_on_as_a_masked_column_is(monkeypatch):
+    hidden = MaskingRule(mask_type=MaskType.constant, value="****")
+    stored = _model({(1, "customer"): {"first_name": (hidden, "varchar")}})
+    on_stored = _refusals(stored, "SELECT id FROM shop.people WHERE first_name = 'Ada'")
+    computed = _model(await _masks(monkeypatch, _ruled("mask")))
+    on_computed = _refusals(computed, "SELECT id FROM shop.people WHERE full_name = 'Ada Lovelace'")
+    assert on_computed == on_stored != []
+
+
+@pytest.mark.asyncio
+async def test_a_masked_one_is_joined_on_as_the_role_reads_it(monkeypatch):
+    ctx, gov, con, _tables = _model(await _masks(monkeypatch, _ruled("mask")))
+    sql = "SELECT o.id FROM shop.orders o JOIN shop.people p ON o.buyer = p.full_name"
+    lowered = lower_to_catalog_physical(apply_governance(sql, gov), ctx)
+    assert con.execute(transpile_to_duckdb(lowered, generated=False)).fetchall() == []
+
+
+def test_a_hide_rule_on_it_hides_it_and_what_is_made_of_it():
+    tables = copy.deepcopy(TABLES)
+    hide_ruled_tables(tables, _ruled("hide"), _CHAINS)
+    model = _model(given=tables)
+    [row] = [r for r in _run(model, "SELECT * FROM shop.people") if r[0] == 1]
+    assert row == (1, "Ada", "Lovelace")
+    for name in ("full_name", "shouted", "given"):
+        with pytest.raises(PermissionError):
+            apply_governance(f"SELECT {name} FROM shop.people", model[1])
+        assert _refusals(model, f"SELECT {name} FROM shop.people") == ["V003"]
+
+
+def test_hiding_one_leaves_the_others_served():
+    tables = copy.deepcopy(TABLES)
+    rule = ColumnRule(id=1, key=(TAG, "pii"), role_id="customer", action="hide", mask=None)
+    hide_ruled_tables(tables, {("column", 1, "shouted"): (rule,)}, _CHAINS)
+    model = _model(given=tables)
+    assert _refusals(model, "SELECT id, full_name, given FROM shop.people") == []
+    assert _run(model, "SELECT given FROM shop.people WHERE id = 1") == [("Ada",)]
+    assert _refusals(model, "SELECT shouted FROM shop.people") == ["V003"]
+    assert _refusals(model, "SELECT p.shouted FROM shop.people AS p") == ["V003"]
+
+
+def test_one_made_from_served_columns_is_read_beside_a_hidden_column():
+    tables = copy.deepcopy(TABLES)
+    tables[0]["computed_columns"].append({"name": "loud", "expression": "upper(first_name)"})
+    model = _model(hidden="last_name", given=tables)
+    assert _refusals(model, "SELECT loud, p.loud FROM shop.people AS p") == []
+    assert _run(model, "SELECT loud FROM shop.people WHERE id = 1") == [("ADA",)]
+    assert _refusals(model, "SELECT full_name FROM shop.people") == ["V003"]
 
 
 # --- pushed to the source, or computed by the engine ----------------------------------------------

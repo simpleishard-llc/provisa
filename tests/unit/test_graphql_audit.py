@@ -357,6 +357,40 @@ def test_an_action_field_request_is_one_row_the_actions_governed_statement(audit
     ]
 
 
+@pytest.mark.parametrize("left", [True, False], ids=["a write's", "the pipeline's"])
+def test_a_refusal_after_an_audited_statement_is_one_denial(audited, monkeypatch, left):
+    """REQ-1386: a write refused after another statement of the request wrote its row is the
+    request's row; so is a refusal the pipeline records of a statement the request runs (the
+    approval hook's denial of an action's governed statement): one refusal is one row."""
+    import sqlglot
+    from graphql import parse
+
+    from provisa.api.data import endpoint
+    from provisa.audit.context import note_statement_audited
+    from provisa.audit.pipeline import write_denial, write_refusals_recorded
+
+    async def _refuse(*args, **kwargs):
+        note_statement_audited()
+        state = audited.harness.state
+        if not left:
+            await write_denial("SELECT * FROM send_invoice", "analyst", None, None, state)
+            raise PermissionError("role may not call send_invoice")
+        tree = sqlglot.parse_one("DELETE FROM orders")
+        with write_refusals_recorded("DELETE FROM orders", "analyst", tree, None, state):
+            raise PermissionError("role may not write orders")
+
+    monkeypatch.setattr(
+        endpoint, "parse_query", lambda schema, query, variables=None, *, ctx: parse(query)
+    )
+    monkeypatch.setattr(endpoint, "_handle_mutation", _refuse)
+    mutation = "mutation { delete_orders { affected_rows } }"
+    with pytest.raises(PermissionError):
+        audited.call(mutation)
+    assert [(r["query_text_enc"].decode(), r["status_code"]) for r in audited.rows()] == [
+        (mutation, 403)
+    ]
+
+
 def test_a_query_records_the_rows_it_returned(audited):
     audited.call(_QUERY)
     (row,) = audited.rows()
@@ -497,6 +531,56 @@ def test_table_ids_follow_relationships_fragments_and_mutation_roots():
     assert document_table_ids("{ orders { ", _CTX) == ()  # does not parse: reached no table
 
 
+class _CountedJoins(dict):
+    """A context's joins, counting the lookups in them: one per field read under a table."""
+
+    looked_up = 0
+
+    def get(self, key, default=None):
+        self.looked_up += 1
+        return super().get(key, default)
+
+
+def test_each_fragment_is_read_once_per_document():
+    levels = 10
+    joins = _CountedJoins(_CTX.joins)
+    ctx = CompilationContext(tables=_CTX.tables, joins=joins)
+    document = " ".join(
+        [
+            "{ orders { ...F0 ...F0 } }",
+            *(f"fragment F{n} on Orders {{ id ...F{n + 1} ...F{n + 1} }}" for n in range(levels)),
+            f"fragment F{levels} on Orders {{ customer }}",
+        ]
+    )
+    assert document_table_ids(document, ctx) == (7, 9)
+    assert joins.looked_up == levels + 1  # each fragment's one field, once
+
+
+def test_fragments_that_spread_each_other_still_answer_their_tables():
+    assert document_table_ids(
+        "{ orders { ...F } } fragment F on Orders { ...G customer { name } } "
+        "fragment G on Orders { ...F }",
+        _CTX,
+    ) == (7, 9)
+
+
+def test_a_fragment_spread_under_two_tables_answers_the_tables_of_both():
+    regions = _table(11, "regions", "Regions")
+    to_region = JoinMeta(
+        source_column="region_id",
+        target_column="id",
+        source_column_type="integer",
+        target_column_type="integer",
+        target=regions,
+        cardinality="many-to-one",
+    )
+    ctx = CompilationContext(
+        tables=_CTX.tables, joins={**_CTX.joins, ("Customers", "region"): to_region}
+    )
+    document = "{ orders { ...F } customers { ...F } } fragment F on Any { region { id } }"
+    assert document_table_ids(document, ctx) == (7, 9, 11)
+
+
 # -- Guaranteed (REQ-2410): the request is recorded before any of it runs ---------------------------
 
 
@@ -578,3 +662,28 @@ def test_a_request_whose_statement_has_a_row_of_its_own_still_has_an_outcome(
     monkeypatch.setattr(endpoint, "_handle_query", _action)
     guaranteed.audited.call(_QUERY)
     assert [row["id"] for row in guaranteed.audited.rows()] == [500]
+
+
+def test_a_refusal_answered_by_its_own_code_is_one_denial_naming_its_tables(audited, monkeypatch):
+    """REQ-1386: the complexity guard's refusal of a field's statement is answered 413, and the
+    request's one row is its denial (403), naming the table the statement read though the
+    document's field names none."""
+    from types import SimpleNamespace as _Score
+
+    from provisa.api.data import endpoint
+    from provisa.audit.pipeline import write_denial
+    from provisa.compiler.complexity import ComplexityLimitExceeded
+
+    async def _over_the_limit(*args, **kwargs):
+        await write_denial(
+            "SELECT * FROM customers", "analyst", None, None, audited.harness.state, named=[9]
+        )
+        raise ComplexityLimitExceeded(_Score(score=9, describe=lambda: "9 joins"), 1, "role")  # type: ignore[arg-type]
+
+    monkeypatch.setattr(endpoint, "_handle_query", _over_the_limit)
+    query = "{ send_invoice(id: 1) { ok } }"
+    with pytest.raises(ComplexityLimitExceeded):
+        audited.call(query)
+    assert [
+        (r["query_text_enc"].decode(), r["status_code"], r["table_ids"]) for r in audited.rows()
+    ] == [(query, 403, [9])]

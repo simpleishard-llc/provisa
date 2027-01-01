@@ -70,7 +70,7 @@ def test_a_meta_role_holds_its_members_ancestors_and_its_derived_roles(monkeypat
         roles={"analyst": {"id": "analyst", "capabilities": [], "domain_access": ["*"]}},
         role_build_inputs={
             "role_chains": {"analyst": ["analyst", "developer"]},
-            "tables": [{"id": 1, "source_id": "pg", "columns": [col]}],
+            "tables": [{"id": 1, "source_id": "pg", "columns": [col], "computed_columns": []}],
             "withdrawn_tables": [],
             "metrics": [],
             "functions": [],

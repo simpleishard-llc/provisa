@@ -222,6 +222,7 @@ export function OrgBrandingSettings({
             </FileButton>
             {hasLogo && (
               <Button
+                data-changes="true"
                 variant="light"
                 color="red"
                 size="compact-sm"

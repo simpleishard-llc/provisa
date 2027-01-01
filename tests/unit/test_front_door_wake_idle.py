@@ -84,6 +84,7 @@ def _load_proxy(tmp_path, monkeypatch, config):
 
     calls: list[tuple[str, str]] = []
     status = {"value": "RUNNING"}
+    obeys = {"value": True}  # False: Google accepts a suspend and does not do it
     # Uptime is read off the instance's own lastStartTimestamp, in wall-clock time, so the
     # fixture holds how long the box has been up and renders the timestamp from it.
     uptime = {"seconds": 10 * 24 * 3600.0}
@@ -93,6 +94,8 @@ def _load_proxy(tmp_path, monkeypatch, config):
 
     def _compute_api(method, path):
         calls.append((method, path))
+        if method == "POST" and path.endswith("/suspend") and obeys["value"]:
+            status.update(value="SUSPENDED")
         now = datetime.datetime.now(datetime.timezone.utc)
         started = now - datetime.timedelta(seconds=uptime["seconds"])
         found = {"status": status["value"], "lastStartTimestamp": started.isoformat()}
@@ -105,9 +108,14 @@ def _load_proxy(tmp_path, monkeypatch, config):
     monkeypatch.setattr(module, "_compute_api", _compute_api)
     module.calls = calls  # pyright: ignore[reportAttributeAccessIssue]
     module.set_status = lambda v: status.update(value=v)  # pyright: ignore[reportAttributeAccessIssue]
+    module.set_obeys = lambda v: obeys.update(value=v)  # pyright: ignore[reportAttributeAccessIssue]
     module.set_uptime = lambda s: uptime.update(seconds=s)  # pyright: ignore[reportAttributeAccessIssue]
     module.set_resumed = lambda s: resumed.update(seconds=s)  # pyright: ignore[reportAttributeAccessIssue]
     module._status_cache = ("", 0.0)  # pyright: ignore[reportAttributeAccessIssue]
+    limits = tmp_path / "cost-guard.json"
+    limits.write_text(json.dumps({"daily_max_hours": {"coordinator": 8, "sandbox": 6}}))
+    monkeypatch.setattr(module, "GUARD_CONFIG_PATH", limits)
+    monkeypatch.setattr(module, "GUARD_STATE_PATH", tmp_path / "state.json")
     return module
 
 
@@ -411,7 +419,7 @@ def test_a_raw_client_is_held_while_a_page_wakes_the_coordinator(proxy, monkeypa
     monkeypatch.setattr(proxy, "trigger_wake", lambda: woke.append(True))
     monkeypatch.setattr(proxy, "waking_from_idle", lambda: True)
     monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: next(accepted))
-    monkeypatch.setattr(proxy, "_splice", lambda c, b, a: spliced.append(b))
+    monkeypatch.setattr(proxy, "_splice", lambda c, b, a, _peer: spliced.append(b))
     monkeypatch.setattr(proxy.time, "sleep", lambda s: None)
     proxy.set_status("SUSPENDED")
 
@@ -532,7 +540,7 @@ def test_the_page_and_the_api_answer_say_which(proxy, monkeypatch, waking, headi
 
     monkeypatch.setattr(proxy.ssl, "SSLContext", lambda *_a: _Ctx())
     monkeypatch.setattr(proxy, "_drain", lambda _tls: None)
-    proxy._serve_wake_response(object(), 443)
+    proxy._serve_wake_response(object(), 443, "10.9.0.7")
     body = json.loads(sent[0].split(b"\r\n\r\n", 1)[1])
     assert body["code"] == code
 
@@ -594,7 +602,7 @@ def test_an_admitted_client_gets_the_waking_page_that_may_wake_the_coordinator(p
     admitted browser is answered with the page, whose wake POST is honoured."""
     answered: list[int] = []
     monkeypatch.setattr(proxy, "_https_ready", lambda p: False)
-    monkeypatch.setattr(proxy, "_serve_wake_response", lambda c, p: answered.append(p))
+    monkeypatch.setattr(proxy, "_serve_wake_response", lambda c, p, _peer: answered.append(p))
 
     proxy._handle(_FakeClient(), 443, "10.9.0.4")
 
@@ -913,7 +921,7 @@ def _wake_answer(
 
     def serve():
         raw, _ = srv.accept()
-        proxy._serve_wake_response(raw, 443)
+        proxy._serve_wake_response(raw, 443, "10.9.0.7")
 
     _threading.Thread(target=serve, daemon=True).start()
 
@@ -1183,7 +1191,9 @@ def test_any_visitor_gets_the_page_that_wakes_the_public_coordinator(
     answered: list[int] = []
     monkeypatch.setattr(public_proxy, "trigger_wake", lambda: woke.append(True))
     monkeypatch.setattr(public_proxy, "_https_ready", lambda p: False)
-    monkeypatch.setattr(public_proxy, "_serve_wake_response", lambda c, p: answered.append(p))
+    monkeypatch.setattr(
+        public_proxy, "_serve_wake_response", lambda c, p, _peer: answered.append(p)
+    )
 
     public_proxy._handle(_FakeClient(), 443, peer)
 
@@ -1309,7 +1319,7 @@ def test_a_probe_on_any_port_of_a_sleeping_coordinator_wakes_nothing(
 ):
     monkeypatch.setattr(proxy, "_https_ready", lambda p: False)
     monkeypatch.setattr(proxy, "_backend_connect", lambda p, timeout=None: None)
-    monkeypatch.setattr(proxy, "_serve_wake_response", lambda c, p: None)
+    monkeypatch.setattr(proxy, "_serve_wake_response", lambda c, p, _peer: None)
     monkeypatch.setattr(proxy, "_refuse_raw", lambda c, p: None)
     monkeypatch.setattr(proxy.time, "sleep", lambda s: None)
 
@@ -1412,3 +1422,122 @@ def test_the_waking_page_posts_the_wake_from_its_own_origin(proxy):
     assert 'method:"POST"' in html
     # Relative, so the browser sends its own Origin: the front door checks it against the Host.
     assert "http://" not in html and "https://" not in html
+
+
+# --- what keeps it awake, and what a visitor is told past the day's hours (REQ-2006) ------------
+
+
+def test_a_scanners_probe_does_not_keep_the_coordinator_awake(proxy, monkeypatch):
+    _clock(monkeypatch, proxy, 100_000.0)
+    proxy._last_activity = 1.0
+
+    proxy._splice(_dead_pair(), _dead_pair(), True, "10.9.0.7")
+    assert not proxy.note_traffic("10.9.0.7", 400)
+
+    assert proxy._last_activity == 1.0
+
+
+def test_an_address_that_ran_the_page_or_moved_real_traffic_does(proxy, monkeypatch):
+    _clock(monkeypatch, proxy, 100_000.0)
+    proxy.note_traffic("10.9.0.8", 0, ran_page=True)
+    proxy.note_traffic("10.9.0.9", proxy.VISITOR_BYTES)
+
+    for peer in ("10.9.0.8", "10.9.0.9"):
+        proxy._last_activity = 1.0
+        proxy._splice(_dead_pair(), _dead_pair(), True, peer)
+        assert proxy._last_activity == 100_000.0
+
+
+def test_an_address_is_a_visitor_for_its_window_only(proxy, monkeypatch):
+    _clock(monkeypatch, proxy, 100_000.0)
+    proxy.note_traffic("10.9.0.9", proxy.VISITOR_BYTES)
+    _clock(monkeypatch, proxy, 100_000.0 + proxy.VISITOR_WINDOW_SECONDS + 1)
+
+    assert not proxy.note_traffic("10.9.0.9", 0)
+
+
+def _hours(proxy, **ran):
+    """The guard's counted hours: each machine ran that many, ending now."""
+    now = time.time()
+    proxy.GUARD_STATE_PATH.write_text(
+        json.dumps({name: [[now - hours * 3600, now]] for name, hours in ran.items()})
+    )
+
+
+def _post_wake(proxy, page="/"):
+    host = "cloud.example"
+    return proxy._wake_request(
+        443,
+        f"POST {proxy.WAKE_PATH}?for={page} HTTP/1.1\r\nHost: {host}\r\n"
+        f"Origin: https://{host}\r\n\r\n".encode(),
+        "10.9.0.7",
+    )
+
+
+def test_past_the_days_hours_a_visitor_is_told_and_nothing_is_woken(proxy):
+    proxy.set_status("SUSPENDED")
+    _hours(proxy, coordinator=8)
+
+    code, answer = _post_wake(proxy)
+
+    assert code == "503 Service Unavailable"
+    assert answer["code"] == "front_door.coordinator_out_of_hours"
+    assert not [c for c in proxy.calls if c[0] == "POST"]
+    opens = datetime.datetime.fromisoformat(answer["params"]["opens_at"])
+    hours = (opens.timestamp() - time.time()) / 3600
+    # It ran the last 8 hours: half an hour of them is more than a day old 16.5 hours from now.
+    assert 16.3 < hours < 16.7
+
+
+def test_inside_the_days_hours_the_page_wakes_it(proxy):
+    proxy.set_status("SUSPENDED")
+    _hours(proxy, coordinator=7)
+
+    assert _post_wake(proxy) == ("202 Accepted", {"status": "waking"})
+    assert ("POST", "instances/coordinator/resume") in proxy.calls
+
+
+def test_a_demos_page_also_needs_the_sandbox_vms_hours(proxy):
+    proxy.set_status("SUSPENDED")
+    _hours(proxy, coordinator=1, sandbox=6)
+
+    assert _post_wake(proxy, "/demos/x")[0] == "503 Service Unavailable"
+    assert _post_wake(proxy)[0] == "202 Accepted"
+
+
+# --- a suspend that is accepted and not done ----------------------------------------------------
+
+
+def _ticking(proxy, monkeypatch):
+    clock = {"at": 100_000.0}
+    own = {
+        **vars(proxy.time),
+        "monotonic": lambda: clock["at"],
+        "sleep": lambda s: clock.update(at=clock["at"] + s),
+    }
+    monkeypatch.setattr(proxy, "time", SimpleNamespace(**own))
+    proxy._last_activity = clock["at"] - proxy.IDLE_STOP_SECONDS - 1
+    proxy._last_start_call = 0.0
+    proxy._active_conns = 0
+
+
+def _posts(proxy):
+    return [path for method, path in proxy.calls if method == "POST"]
+
+
+def test_a_coordinator_that_does_not_suspend_is_stopped(proxy, monkeypatch):
+    _ticking(proxy, monkeypatch)
+    proxy.set_obeys(False)
+
+    proxy.reap_idle()
+
+    assert _posts(proxy) == ["instances/coordinator/suspend", "instances/coordinator/stop"]
+
+
+def test_one_that_a_visitor_came_back_to_meanwhile_is_left(proxy, monkeypatch):
+    _ticking(proxy, monkeypatch)
+    monkeypatch.setattr(proxy, "went_down", lambda: proxy._touch())
+
+    proxy.reap_idle()
+
+    assert _posts(proxy) == ["instances/coordinator/suspend"]

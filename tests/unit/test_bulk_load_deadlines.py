@@ -20,6 +20,7 @@ import sqlite3
 import sys
 import threading
 import time
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -31,6 +32,8 @@ from provisa.executor.drivers.row_load import RowLoad, RowsMayRemain
 from provisa.executor.pool import SourcePool
 
 _BUDGET = 1.0
+#: How long a held budget waits for its statement to start (``clock_held``).
+_HELD_S = 60.0
 _ROWS = [["1", "x"], ["2", "y"]]
 
 
@@ -59,10 +62,26 @@ def _unhurried() -> None:
         time.sleep(0.01)
 
 
-def _load_until_deadline(driver: Any, dialect: str) -> None:
+def _once(call: Callable[[], None]) -> Callable[[], None]:
+    """``call``, made only the first time: a clock started again would run a spent budget anew."""
+    made = threading.Event()
+
+    def first() -> None:
+        if not made.is_set():
+            made.set()
+            call()
+
+    return first
+
+
+def _load_until_deadline(
+    driver: Any, dialect: str, *, clock_held: Callable[[Callable[[], None]], None] | None = None
+) -> None:
     """A load through ``driver`` on a request's thread, under a budget its statement outruns. The
     statement is written before the budget starts, so that no part of it goes to loading the SQL
-    writer."""
+    writer. ``clock_held``: given the call that starts the budget's clock, so that the whole budget
+    goes to the statement the test names and none to the driver's work before it (a connection, a
+    lock, the worker pausing)."""
     pools = SourcePool()
 
     async def _prepare() -> RowLoad:
@@ -82,7 +101,12 @@ def _load_until_deadline(driver: Any, dialect: str) -> None:
     with connection_loop() as request_thread:
         load = request_thread.run(_prepare())
         with pytest.raises((TimeoutError, RowsMayRemain)):
-            with request_deadline.within(_BUDGET):
+            # Held, the budget is _HELD_S until its clock starts and _BUDGET from then. Not a
+            # stopped clock: the watchdog would still hold the expiry it was stopped at, and one
+            # within a millisecond of the restarted one ends the cancel's grace early.
+            with request_deadline.within(_BUDGET if clock_held is None else _HELD_S) as budget:
+                if clock_held is not None:
+                    clock_held(_once(lambda: budget._restart_clock(_BUDGET)))  # noqa: SLF001
                 request_thread.run(driver.load(load))
 
 
@@ -276,8 +300,18 @@ def test_a_sqlalchemy_load_is_interrupted_and_leaves_no_row(tmp_path):
     event.listen(
         driver._engine, "handle_error", lambda ctx: failed.append(str(ctx.original_exception))
     )
+
+    def from_the_insert(start_clock: Callable[[], None]) -> None:
+        # The budget is the INSERT's: a pause of the worker before it starts (run 52075021145)
+        # would end the load before there is a statement to interrupt.
+        def started(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+            if statement.lstrip().upper().startswith("INSERT"):
+                start_clock()
+
+        event.listen(driver._engine, "before_cursor_execute", started)
+
     try:
-        _load_until_deadline(driver, "sqlite")
+        _load_until_deadline(driver, "sqlite", clock_held=from_the_insert)
     finally:
         driver._engine.dispose()
     assert failed == ["interrupted"]

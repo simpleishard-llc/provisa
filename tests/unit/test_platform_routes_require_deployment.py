@@ -36,6 +36,7 @@ from provisa.api.admin import environments_router as er
 from provisa.api.admin import lifecycle_router as lr
 from provisa.api.admin import mail_router as mailr
 from provisa.api.admin import maintenance_router as mr
+from provisa.api.admin.env_rights import EnvRights
 from provisa.api.errors import ApiError
 from provisa.core import trace_scope as ts
 
@@ -85,6 +86,11 @@ def _request(monkeypatch, caps: set[str]):
     monkeypatch.setattr(
         "provisa.api.admin.capabilities._resolved_capabilities", lambda _identity, _state: caps
     )
+
+    async def _org_rights(request, _org_id):
+        return EnvRights(request.state.identity, {})
+
+    monkeypatch.setattr("provisa.api.admin.env_rights.org_rights", _org_rights)
     return SimpleNamespace(
         state=SimpleNamespace(
             identity=SimpleNamespace(user_id="caller@example.com"), active_org_id="root"

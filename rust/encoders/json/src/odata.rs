@@ -22,7 +22,8 @@ pub enum Edm {
     Decimal,
     Double,
     Guid,
-    Int,
+    /// Edm.Int16, Edm.Int32, Edm.Int64 or Edm.SByte, by its name.
+    Int(&'static str),
     Single,
     String,
     TimeOfDay,
@@ -38,12 +39,41 @@ impl Edm {
             "Edm.Decimal" => Edm::Decimal,
             "Edm.Double" => Edm::Double,
             "Edm.Guid" => Edm::Guid,
-            "Edm.Int16" | "Edm.Int32" | "Edm.Int64" | "Edm.SByte" => Edm::Int,
+            "Edm.Int16" => Edm::Int("Edm.Int16"),
+            "Edm.Int32" => Edm::Int("Edm.Int32"),
+            "Edm.Int64" => Edm::Int("Edm.Int64"),
+            "Edm.SByte" => Edm::Int("Edm.SByte"),
             "Edm.Single" => Edm::Single,
             "Edm.String" => Edm::String,
             "Edm.TimeOfDay" => Edm::TimeOfDay,
             other => return err(format!("KeyError: {other:?}")),
         })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Edm::Binary => "Edm.Binary",
+            Edm::Boolean => "Edm.Boolean",
+            Edm::Date => "Edm.Date",
+            Edm::DateTimeOffset => "Edm.DateTimeOffset",
+            Edm::Decimal => "Edm.Decimal",
+            Edm::Double => "Edm.Double",
+            Edm::Guid => "Edm.Guid",
+            Edm::Int(name) => name,
+            Edm::Single => "Edm.Single",
+            Edm::String => "Edm.String",
+            Edm::TimeOfDay => "Edm.TimeOfDay",
+        }
+    }
+}
+
+/// A property's refusal as it is told: the property and its type (an Edm type, or the entity an
+/// expansion holds) ahead of what was refused, in words that never hold the value, for the message
+/// reaches a client and the log (REQ-2087).
+fn named<'a>(field: &'a str, of_type: &'a str) -> impl Fn(Error) -> Error + 'a {
+    move |e| match e {
+        Error::Value(m) => Error::Value(format!("field '{field}' ({of_type}): {m}")),
+        other => other,
     }
 }
 
@@ -137,10 +167,32 @@ fn fromhex(s: &[u8]) -> Res<Vec<u8>> {
     Ok(out)
 }
 
+/// `what` of a value of a type it does not take, named by its type: never the value (REQ-2087).
 fn type_error<T>(what: &str, p: &P) -> Res<T> {
-    let mut t = Vec::new();
-    pywrite::py_repr(&mut t, p);
-    err(format!("{what}: {}", String::from_utf8_lossy(&t)))
+    err(format!("{what}: a {}", py_type(p)))
+}
+
+/// The name of the Python type `p` is read as.
+fn py_type(p: &P) -> &'static str {
+    match p {
+        P::None => "NoneType",
+        P::Bool(_) => "bool",
+        P::Int(_) | P::BigInt(_) => "int",
+        P::Float(_) | P::Float4(_) | P::JNum(_) => "float",
+        P::Str(_) => "str",
+        P::Bytes(_) => "bytes",
+        P::Dec(_) | P::DecSpecial(_) => "Decimal",
+        P::Date(_) | P::InfDate(_) => "date",
+        P::Dt(_) | P::InfDt(..) => "datetime",
+        P::Time(_) | P::TimeTz(..) => "time",
+        P::Td(_) => "timedelta",
+        P::Iv(..) => "interval",
+        P::Mdn(..) => "MonthDayNano",
+        P::Uuid(_) => "UUID",
+        P::List(_) => "list",
+        P::Tuple(_) => "tuple",
+        P::Dict(_) => "dict",
+    }
 }
 
 /// Python's numeric text for `float()`, `int()` and `Decimal()`: whitespace stripped, `_`
@@ -167,7 +219,7 @@ fn numeric_text(s: &[u8]) -> Option<String> {
 
 /// `float(s)` of text.
 fn float_of_text(s: &[u8]) -> Res<f64> {
-    let bad = || err(format!("could not convert string to float: {:?}", String::from_utf8_lossy(s)));
+    let bad = || err("could not convert string to float");
     let Some(t) = numeric_text(s) else { return bad() };
     let l = t.to_ascii_lowercase();
     let (sign, body) = match l.strip_prefix('-') {
@@ -216,7 +268,7 @@ fn float_of_text(s: &[u8]) -> Res<f64> {
 
 /// `int(s)` of text.
 fn int_of_text(s: &[u8]) -> Res<P<'static>> {
-    let bad = || err(format!("invalid literal for int() with base 10: {:?}", String::from_utf8_lossy(s)));
+    let bad = || err("invalid literal for int() with base 10");
     let Some(t) = numeric_text(s) else { return bad() };
     let (neg, body) = match t.strip_prefix('-') {
         Some(b) => (true, b),
@@ -524,7 +576,7 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
             pywrite::py_str(&mut t, p);
             P::Str(Cow::Owned(t))
         }
-        Edm::Int => to_int(p)?,
+        Edm::Int(_) => to_int(p)?,
         Edm::String => match p {
             P::Str(s) => P::Str(Cow::Owned(s.to_vec())),
             P::Dict(_) | P::List(_) => {
@@ -545,7 +597,7 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
                 // Engine text: a time of day.
                 P::Str(s) => match iso_time(s) {
                     Some((us, n)) if n == s.len() => us,
-                    _ => return err(format!("Invalid isoformat string: {:?}", String::from_utf8_lossy(s))),
+                    _ => return err("Invalid isoformat string"),
                 },
                 other => return type_error("is no Edm.TimeOfDay", other),
             };
@@ -561,7 +613,7 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
 pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
     match (p, edm) {
         (P::None, _) => out.extend_from_slice(b"null"),
-        (P::Int(i), Edm::Int | Edm::Decimal) => out.extend_from_slice(itoa::Buffer::new().format(*i).as_bytes()),
+        (P::Int(i), Edm::Int(_) | Edm::Decimal) => out.extend_from_slice(itoa::Buffer::new().format(*i).as_bytes()),
         (P::Str(s), Edm::String) => pywrite::write_text(out, s)?,
         (P::Dec(d), Edm::Decimal) => text::decimal_f(out, d),
         (P::Float(f), Edm::Double) if f.is_finite() => fmt::write_f64(out, *f),
@@ -599,7 +651,9 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
 /// 64 bits, a lone surrogate or nesting past orjson's limit raise.
 fn orjson_default_str(out: &mut Vec<u8>, p: &P, depth: usize) -> Res<()> {
     match p {
-        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Uuid(_) | P::InfDate(_) | P::InfDt(..) => pywrite::write(out, p, depth)?,
+        P::None | P::Bool(_) | P::Float(_) | P::Float4(_) | P::Uuid(_) | P::TimeTz(..) | P::InfDate(_) | P::InfDt(..) => {
+            pywrite::write(out, p, depth)?
+        }
         P::Int(i) => {
             if *i < i64::MIN as i128 || *i > u64::MAX as i128 {
                 return err("JSONEncodeError: Integer exceeds 64-bit range");
@@ -790,7 +844,7 @@ fn iso_time(s: &[u8]) -> Option<(i64, usize)> {
 
 /// `datetime.fromisoformat(s)` (Python 3.12).
 pub fn fromisoformat(s: &[u8]) -> Res<Dt> {
-    let bad = || Error::Value(format!("Invalid isoformat string: {:?}", String::from_utf8_lossy(s)));
+    let bad = || Error::Value("Invalid isoformat string".into());
     let (days, dlen) = iso_date(s).ok_or_else(bad)?;
     if dlen == s.len() {
         return Ok(Dt { local_us: days as i128 * 86_400_000_000, offset: None, tz: Tz::Naive });
@@ -908,11 +962,11 @@ impl Writer<'_> {
             let edm = edm.ok_or_else(|| Error::Value(format!("KeyError: '{name}'")))?;
             let v = get(values, name)?;
             key(out, name.as_bytes())?;
-            write_edm(out, v, edm, depth)?;
+            write_edm(out, v, edm, depth).map_err(named(name, edm.name()))?;
         }
         for plan in &e.plans {
             let mut b = Vec::new();
-            let link = self.expanded(&mut b, values, e, plan, depth)?;
+            let link = self.expanded(&mut b, values, e, plan, depth).map_err(named(&plan.name, &plan.target.name))?;
             key(out, plan.name.as_bytes())?;
             out.extend_from_slice(&b);
             if let Some(l) = link {
@@ -977,12 +1031,12 @@ impl Writer<'_> {
         for name in &e.fields {
             let edm = *e.types.get(name).ok_or_else(|| Error::Value(format!("KeyError: '{name}'")))?;
             let mut b = Vec::new();
-            write_edm(&mut b, get(values, name)?, edm, depth)?;
+            write_edm(&mut b, get(values, name)?, edm, depth).map_err(named(name, edm.name()))?;
             set(name.as_bytes().to_vec(), b);
         }
         for plan in &e.plans {
             let mut b = Vec::new();
-            let link = self.expanded(&mut b, values, e, plan, depth)?;
+            let link = self.expanded(&mut b, values, e, plan, depth).map_err(named(&plan.name, &plan.target.name))?;
             set(plan.name.as_bytes().to_vec(), b);
             if let Some(l) = link {
                 let mut lb = Vec::new();
@@ -1025,7 +1079,7 @@ impl Writer<'_> {
                 address.push_str(k);
                 address.push('=');
             }
-            key_literal(&mut address, get(values, k)?, edm)?;
+            key_literal(&mut address, get(values, k)?, edm).map_err(named(k, edm.name()))?;
         }
         address.push(')');
         Ok(format!("{}/{}/{}{}", self.root, quote(&address), plan.name, plan.link_query))

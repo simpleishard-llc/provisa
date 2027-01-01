@@ -41,6 +41,8 @@ from provisa.api._pg_catalog_views import (
 )
 from provisa.compiler.sql_literals import sql_literal
 from provisa.compiler.sql_types import TEXT_TYPES
+from provisa.core.derived_tags import PARAMETERIZED, TAGGED_KINDS
+from provisa.core.domain_policy import INTERNAL_DOMAIN_IDS
 from provisa.core.models import DERIVED_SOURCE_ID, DERIVED_TAGS, SYSTEM_TAGS
 from provisa.dq.contract import CHECKERS
 from provisa.security.rights import GOVERNANCE_META_COLUMNS, META_DOMAIN_ID  # noqa: E402,F401
@@ -67,6 +69,15 @@ def _system_tag_rows_sql() -> str:
 # REQ-1443: the checker source types, as a SQL IN-list. Built from the constant so the view and
 # provisa.core.derived_tags cannot disagree about what a data-quality source is.
 _CHECKER_TYPES_SQL = ", ".join(f"'{name}'" for name in sorted(CHECKERS))
+
+# REQ-1443 (amended 2026-12-23): the tag of a generated view by its recorded kind, and the kinds
+# that carry one, from the same constant provisa.core.derived_tags reads.
+_GENERATED_TAG_SQL = (
+    "CASE rt.generated_kind "
+    + " ".join(f"WHEN '{kind}' THEN '{tag}'" for kind, tag in sorted(TAGGED_KINDS.items()))
+    + " END"
+)
+_TAGGED_KINDS_SQL = ", ".join(f"'{kind}'" for kind in sorted(TAGGED_KINDS))
 
 
 def _sensitive_assignments_sql() -> str:
@@ -166,23 +177,20 @@ def _output_columns(ddl: str) -> list[str]:
     return [e.output_name for e in select.expressions]
 
 
-def _tag_instances_sql() -> str:
-    """REQ-2208 (THE TAGS REPORT): one row per tag on an object -- assigned, inherited from a
-    glossary term, or derived from the object's registered state -- and one per required tag an
-    object of a kind it applies to does not carry. Each row's citation measures
-    and status are computed here, when it is read: nothing of them is stored.
+# Provisa's own domains, and the empty id single-domain mode keeps tables under.
+_OWN_DOMAINS_SQL = ", ".join(sql_literal(d, "postgres") for d in ("", *INTERNAL_DOMAIN_IDS))
 
-    Its read columns state who may read the row as the tag admin's read of an assignment does
-    (provisa.api.admin.schema_query._readable_assignments), for the compiler to apply
-    (provisa.compiler.stage2, TAG_ROW_VIEWS): ``read_all_domains``, every domain of which the
-    reader must reach (NULL: the object is not there); ``read_any_domains``, one of which it must
-    reach when any is named (a source's allowed domains); ``read_term_domains``, read as a glossary
-    term is (a term's, or a library document's, domains); ``read_roles``, the roles a metric is
-    granted to."""
+
+def _tagged_objects_sql() -> str:
+    """The queries naming every object a tag may be on: ``objects``, each with its domain and what
+    states who may read a row about it, and ``all_domains``, the domains of which a reader must
+    reach every one."""
     all_domains = _domains_of(
         """
                 SELECT 'table:' || CAST(id AS TEXT) AS object_key, domain_id
                 FROM registered_tables
+                UNION ALL
+                SELECT 'domain:' || id, id FROM domains
                 UNION ALL
                 SELECT 'relationship:' || r.id, rt.domain_id
                 FROM relationships r
@@ -214,13 +222,7 @@ def _tag_instances_sql() -> str:
                 JOIN registered_tables rt ON rt.id = ta.table_id
                 WHERE rr.table_id IS NULL AND rr.domain_id IS NULL AND rr.action_name IS NULL"""
     )
-    return f"""
-        CREATE OR REPLACE VIEW tag_instances AS
-        WITH defs AS (
-            {_tag_definitions_sql()}
-        ),
-        cited AS ({_citation_states_sql()}),
-        all_domains AS ({all_domains}
+    return f"""all_domains AS ({all_domains}
         ),
         term_domains AS ({_term_domains_sql()}
         ),
@@ -236,6 +238,11 @@ def _tag_instances_sql() -> str:
                    CAST(NULL AS TEXT) AS read_term_domains, CAST(NULL AS TEXT) AS read_roles
             FROM sources s
             WHERE NOT s.retired
+            UNION ALL
+            SELECT 'domain', FALSE, 'domain:' || dm.id, dm.id, CAST(NULL AS INTEGER), dm.id,
+                   CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT), CAST(NULL AS TEXT)
+            FROM domains dm
+            WHERE NOT dm.retired
             UNION ALL
             SELECT 'table', rt.withdrawn, 'table:' || CAST(rt.id AS TEXT), CAST(rt.id AS TEXT), rt.id, rt.domain_id,
                    CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT), CAST(NULL AS TEXT)
@@ -289,6 +296,12 @@ def _tag_instances_sql() -> str:
             FROM metrics m
             WHERE NOT m.retired
             UNION ALL
+            SELECT 'agent', FALSE, 'agent:' || a.name, a.name, CAST(NULL AS INTEGER), a.domain_id,
+                   CAST(NULL AS TEXT), '|', CAST(NULL AS TEXT),
+                   (SELECT '|' || STRING_AGG(x, '|') || '|'
+                    FROM jsonb_array_elements_text(CAST(a.roles AS JSONB)) x)
+            FROM agents a
+            UNION ALL
             SELECT 'document', FALSE, 'document:' || CAST(d.id AS TEXT), CAST(d.id AS TEXT), CAST(NULL AS INTEGER),
                    CAST(NULL AS TEXT), CAST(NULL AS TEXT), '|', dd.domains, CAST(NULL AS TEXT)
             FROM reference_documents d
@@ -300,7 +313,59 @@ def _tag_instances_sql() -> str:
             FROM reference_document_tags dt
             LEFT JOIN document_domains dd ON dd.document_id = dt.document_id
             WHERE dt.object_type = 'section'
+        )"""
+
+
+#: Each object's ``read_all_domains`` (:func:`_tag_instances_sql`); a column's are its table's.
+_ALL_DOMAINS_JOIN = """LEFT JOIN all_domains ad
+              ON ad.object_key = CASE WHEN {kind} = 'column'
+                                      THEN 'table:' || CAST(o.table_id AS TEXT)
+                                      ELSE {key} END"""
+
+
+def _tag_objects_sql() -> str:
+    """REQ-2208: one row per object a tag may be on: its identity, its domain, and the columns a
+    row about it is read by (:func:`_tag_instances_sql`). Internal, read by the views of tag
+    assignments. Registered in no catalog."""
+    all_domains_of = _ALL_DOMAINS_JOIN.format(kind="o.object_kind", key="o.object_key")
+    return f"""
+        CREATE OR REPLACE VIEW tag_objects AS
+        WITH {_tagged_objects_sql()}
+        SELECT o.object_key, o.object_id, o.domain_id,
+               COALESCE(ad.domains, '|') AS read_all_domains, o.read_any_domains,
+               o.read_term_domains, o.read_roles
+        FROM objects o
+        {all_domains_of}
+    """
+
+
+#: REQ-2208: what a view of tag assignments reads of each one's object, and the row is read by
+#: (rights.TAG_ROW_VIEWS): NULL when the object is not there. Last in each view, so an existing
+#: one is replaced in place.
+_TAGGED_OBJECT_COLUMNS = """o.object_id, o.domain_id AS object_domain_id,
+               o.read_all_domains, o.read_any_domains, o.read_term_domains, o.read_roles"""
+
+
+def _tag_instances_sql() -> str:
+    """REQ-2208 (THE TAGS REPORT): one row per tag on an object -- assigned, inherited from a
+    glossary term, or derived from the object's registered state -- and one per required tag an
+    object of a kind it applies to does not carry. Each row's citation measures
+    and status are computed here, when it is read: nothing of them is stored.
+
+    Its read columns state who may read the row as the tag admin's read of an assignment does
+    (provisa.api.admin.schema_query._readable_assignments), for the compiler to apply
+    (provisa.compiler.stage2, TAG_ROW_VIEWS): ``read_all_domains``, every domain of which the
+    reader must reach (NULL: the object is not there); ``read_any_domains``, one of which it must
+    reach when any is named (a source's allowed domains); ``read_term_domains``, read as a glossary
+    term is (a term's, or a library document's, domains); ``read_roles``, the roles a metric
+    or an agent (REQ-2465) is granted to."""
+    return f"""
+        CREATE OR REPLACE VIEW tag_instances AS
+        WITH defs AS (
+            {_tag_definitions_sql()}
         ),
+        cited AS ({_citation_states_sql()}),
+        {_tagged_objects_sql()},
         instances AS (
             SELECT 'assigned' AS via, ta.object_type AS object_kind, ta.object_key,
                    ta.tag_id, ta.base_tag_id, ta.reason, ta.expires_on, ta.purpose,
@@ -341,6 +406,8 @@ def _tag_instances_sql() -> str:
             FROM defs d
             JOIN objects o ON d.applies_to @> jsonb_build_array(o.object_kind)
             WHERE d.required AND NOT o.withdrawn
+              -- Provisa's own domains are not the organization's to tag
+              AND NOT (o.object_kind = 'domain' AND o.object_id IN ({_OWN_DOMAINS_SQL}))
               -- A TAG IS OFFERED BY DOMAIN: required only on objects of the tag's allowed
               -- domains (none: every domain), as assignTag places an object
               -- (domain_guard.tag_target_domains): a source open to every domain is in all of
@@ -404,10 +471,7 @@ def _tag_instances_sql() -> str:
                    o.read_roles
             FROM tag_rows i
             LEFT JOIN objects o ON o.object_key = i.object_key
-            LEFT JOIN all_domains ad
-              ON ad.object_key = CASE WHEN i.object_kind = 'column'
-                                      THEN 'table:' || CAST(o.table_id AS TEXT)
-                                      ELSE i.object_key END
+            {_ALL_DOMAINS_JOIN.format(kind="i.object_kind", key="i.object_key")}
             LEFT JOIN objects t ON t.object_key = i.term_key
             LEFT JOIN defs d ON d.id = i.base_tag_id
             LEFT JOIN definition_cites dc ON dc.tag_id = i.base_tag_id
@@ -993,6 +1057,15 @@ def _is_required_parameter_sql(alias: str) -> str:
     )
 
 
+def _requires_parameters_sql(alias: str) -> str:
+    """REQ-1986, REQ-1443: whether a read of the registered_tables row ``alias`` must give a
+    parameter (provisa.core.parameters.required_parameters)."""
+    return (
+        "EXISTS (SELECT 1 FROM table_columns p"
+        f" WHERE p.table_id = {alias}.id AND {_is_required_parameter_sql('p')})"
+    )
+
+
 def _passes_through_sql(alias: str) -> str:
     """REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): whether the table_columns row ``alias`` is
     a base column passed through unchanged, by the model's column lineage: the one edge the model
@@ -1049,17 +1122,27 @@ def _table_limits_sql() -> str:
 def _table_details_sql() -> str:
     """REQ-2190: what a registered table's catalog entry holds that registered_tables_meta does
     not list: its modeling role and history, and its comment -- its description with the suffix
-    provisa.core.modeling_tags.append_modeling_tag writes, the role, the history and the tag ids
-    in code-point order. REQ-1986: a table that requires parameters states it in that comment,
-    after its description: which, of what type, opaque or a real column, and that it gives no
-    row count, profile or sample without them."""
-    return """
+    provisa.core.modeling_tags.append_modeling_tag writes, the role, the history and the tag ids,
+    a generated view's own and that of a table requiring parameters (REQ-1443) among them, in
+    code-point order. REQ-1986: a table that
+    requires parameters states it in that comment, after its description: which, of what type,
+    opaque or a real column, and that it gives no row count, profile or sample without them."""
+    return (
+        """
         CREATE OR REPLACE VIEW table_details AS
         WITH limits AS ({limits}),
         table_tags AS (
             SELECT table_id, STRING_AGG(tag_id, ', ' ORDER BY tag_id COLLATE "C") AS tags
-            FROM tag_assignments
-            WHERE object_type = 'table' AND table_id IS NOT NULL
+            FROM (
+                SELECT table_id, tag_id FROM tag_assignments
+                WHERE object_type = 'table' AND table_id IS NOT NULL
+                UNION ALL
+                SELECT rt.id, {generated_tag} FROM registered_tables rt
+                WHERE rt.generated_kind IN ({tagged_kinds})
+                UNION ALL
+                SELECT rt.id, '{parameterized}' FROM registered_tables rt
+                WHERE {requires_parameters}
+            ) AS carried
             GROUP BY table_id
         ),
         suffixes AS (
@@ -1081,6 +1164,11 @@ def _table_details_sql() -> str:
                END AS comment
         FROM suffixes
     """.replace("{limits}", _table_limits_sql())
+        .replace("{generated_tag}", _GENERATED_TAG_SQL)
+        .replace("{tagged_kinds}", _TAGGED_KINDS_SQL)
+        .replace("{parameterized}", PARAMETERIZED)
+        .replace("{requires_parameters}", _requires_parameters_sql("rt"))
+    )
 
 
 def _column_details_sql() -> str:
@@ -1120,10 +1208,13 @@ def _table_keys_sql() -> str:
     on every build.
 
     A foreign key is a registered many-to-one or one-to-one relationship whose target columns are
-    a key of its target, as PostgreSQL requires of one: relationships hold one column each, so the
-    relationships between two tables that cover the target's composite primary key once are one
-    foreign key, its columns in the primary key's order; any other is one foreign key where its
-    target column is a one-column key. A relationship to any other column is a semantic join,
+    a key of its target, as PostgreSQL requires of one. A relationship over several columns (each
+    end a comma-separated list of as many columns, every source column registered) whose target
+    columns are the target's composite primary key or one of its composite unique keys is one
+    foreign key, its columns in the relationship's order. Relationships of one column each
+    between two tables that cover the target's composite primary key once are one foreign key too,
+    its columns in the primary key's order, unless a relationship over several columns joins the
+    same pairs; any other is one foreign key where its target column is a one-column key. A relationship to any other column is a semantic join,
     and no key. Each row names its columns' aliases, so a reader needs no join to table_columns,
     which a relationship would have to approve (REQ-603). A table's link to its registration is
     the foreign key slot 1024 holds, as catalog_constraints publishes it.
@@ -1181,6 +1272,31 @@ def _table_keys_sql() -> str:
               AND r.cardinality IN ('many-to-one', 'one-to-one')
             GROUP BY r.source_table_id, r.source_column, r.target_table_id, r.target_column
         ),
+        pairs AS (
+            SELECT r.id AS relationship_id, r.source_table_id, r.target_table_id,
+                   TRIM(p.source_column) AS source_column, TRIM(p.target_column) AS target_column,
+                   CAST(p.position AS INTEGER) AS position,
+                   CARDINALITY(STRING_TO_ARRAY(r.source_column, ',')) AS size
+            FROM relationships r
+            JOIN served s ON s.id = r.source_table_id
+            JOIN served t ON t.id = r.target_table_id
+            CROSS JOIN LATERAL UNNEST(STRING_TO_ARRAY(r.source_column, ','),
+                                      STRING_TO_ARRAY(r.target_column, ','))
+                WITH ORDINALITY AS p(source_column, target_column, position)
+            JOIN table_columns sc
+              ON sc.table_id = r.source_table_id AND sc.column_name = TRIM(p.source_column)
+              AND NOT sc.retired
+            WHERE r.target_column IS NOT NULL AND NOT r.retired
+              AND r.source_table_id IN (SELECT table_id FROM wanted)
+              AND r.cardinality IN ('many-to-one', 'one-to-one')
+              AND CARDINALITY(STRING_TO_ARRAY(r.source_column, ',')) > 1
+              AND CARDINALITY(STRING_TO_ARRAY(r.source_column, ','))
+                  = CARDINALITY(STRING_TO_ARRAY(r.target_column, ','))
+              AND NOT EXISTS (
+                  SELECT 1 FROM table_columns w
+                  WHERE w.table_id = r.source_table_id AND w.column_name = r.source_column
+                    AND NOT w.retired)
+        ),
         primary_keys AS (
             SELECT c.table_id, c.column_name,
                    CAST(ROW_NUMBER() OVER (PARTITION BY c.table_id ORDER BY c.id) AS INTEGER)
@@ -1189,7 +1305,8 @@ def _table_keys_sql() -> str:
             JOIN served s ON s.id = c.table_id
             WHERE c.is_primary_key AND NOT c.retired
               AND c.table_id IN (SELECT table_id FROM wanted
-                                 UNION SELECT target_table_id FROM links)
+                                 UNION SELECT target_table_id FROM links
+                                 UNION SELECT target_table_id FROM pairs)
         ),
         primary_sizes AS (
             SELECT table_id, COUNT(*) AS size FROM primary_keys GROUP BY table_id
@@ -1203,9 +1320,40 @@ def _table_keys_sql() -> str:
                 SELECT 1 FROM unique_keys o
                 WHERE o.table_id = u.table_id AND o.slot = u.slot AND o.position > 1)
         ),
+        target_keys AS (
+            SELECT table_id, 0 AS slot, column_name FROM primary_keys
+            UNION ALL
+            SELECT table_id, slot, column_name FROM unique_keys
+        ),
+        target_key_sizes AS (
+            SELECT table_id, slot, COUNT(*) AS size FROM target_keys GROUP BY table_id, slot
+        ),
+        stored_composites AS (
+            SELECT DISTINCT p.relationship_id
+            FROM pairs p
+            JOIN target_keys k
+              ON k.table_id = p.target_table_id AND k.column_name = p.target_column
+            JOIN target_key_sizes z
+              ON z.table_id = k.table_id AND z.slot = k.slot AND z.size = p.size
+            GROUP BY p.relationship_id, k.slot, p.size
+            HAVING COUNT(DISTINCT p.source_column) = p.size
+               AND COUNT(DISTINCT p.target_column) = p.size
+        ),
+        stored_pairs AS (
+            SELECT p.* FROM pairs p
+            JOIN stored_composites c ON c.relationship_id = p.relationship_id
+        ),
+        links_apart AS (
+            SELECT l.* FROM links l
+            WHERE NOT EXISTS (
+                SELECT 1 FROM stored_pairs p
+                WHERE p.source_table_id = l.source_table_id
+                  AND p.target_table_id = l.target_table_id
+                  AND p.source_column = l.source_column AND p.target_column = l.target_column)
+        ),
         composites AS (
             SELECT l.source_table_id, l.target_table_id, MIN(l.relationship_id) AS relationship_id
-            FROM links l
+            FROM links_apart l
             JOIN primary_sizes z ON z.table_id = l.target_table_id AND z.size >= 2
             LEFT JOIN primary_keys p
               ON p.table_id = l.target_table_id AND p.column_name = l.target_column
@@ -1213,9 +1361,13 @@ def _table_keys_sql() -> str:
             HAVING COUNT(p.column_name) = z.size AND COUNT(DISTINCT p.column_name) = z.size
         ),
         foreign_keys AS (
-            SELECT l.source_table_id AS table_id, l.target_table_id, c.relationship_id,
+            SELECT source_table_id AS table_id, target_table_id, relationship_id,
+                   source_column, target_column, position
+            FROM stored_pairs
+            UNION ALL
+            SELECT l.source_table_id, l.target_table_id, c.relationship_id,
                    l.source_column, l.target_column, p.position
-            FROM links l
+            FROM links_apart l
             JOIN composites c
               ON c.source_table_id = l.source_table_id AND c.target_table_id = l.target_table_id
             JOIN primary_keys p
@@ -1223,7 +1375,7 @@ def _table_keys_sql() -> str:
             UNION ALL
             SELECT l.source_table_id, l.target_table_id, l.relationship_id,
                    l.source_column, l.target_column, 1
-            FROM links l
+            FROM links_apart l
             JOIN single_column_keys k
               ON k.table_id = l.target_table_id AND k.column_name = l.target_column
             WHERE NOT EXISTS (
@@ -1333,6 +1485,18 @@ _META_TABLE_VIEWS: dict[str, str] = {
         JOIN sources s ON s.id = rt.source_id
         WHERE s.type IN ({_CHECKER_TYPES_SQL}) AND rt.dq_contract IS NOT NULL
               AND NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)
+        UNION ALL
+        SELECT {_GENERATED_TAG_SQL}, 'table', rt.source_id, rt.id, rt.table_name, rt.domain_id,
+               'table:' || CAST(rt.id AS TEXT), CAST(rt.tenant_id AS TEXT)
+        FROM registered_tables rt
+        WHERE rt.generated_kind IN ({_TAGGED_KINDS_SQL})
+              AND NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)
+        UNION ALL
+        SELECT '{PARAMETERIZED}', 'table', rt.source_id, rt.id, rt.table_name, rt.domain_id,
+               'table:' || CAST(rt.id AS TEXT), CAST(rt.tenant_id AS TEXT)
+        FROM registered_tables rt
+        WHERE {_requires_parameters_sql("rt")}
+              AND NOT rt.retired AND NOT rt.withdrawn AND rt.source_id NOT IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)
     """,
     # REQ-1443 clause 10: a checker table's rules, one row per check of its contract in the order
     # authored -- parsed once at registration (provisa.dq.registration) and stored on the table.
@@ -1366,19 +1530,27 @@ _META_TABLE_VIEWS: dict[str, str] = {
         FROM metrics
         WHERE NOT retired
     """,
-    # REQ-2125: product_id is the tagged data product, when the object is one.
-    "tag_assignments": """
+    # REQ-2125: product_id is the tagged data product, when the object is one. REQ-1375: domain_id is
+    # the tagged domain, when the object is one.
+    # REQ-2208: each object a tag may be on, with what a row about it is read by; read by
+    # tag_assignments and tag_expiry.
+    "tag_objects": _tag_objects_sql(),
+    "tag_assignments": f"""
         CREATE OR REPLACE VIEW tag_assignments_meta AS
-        SELECT id, tag_id, base_tag_id, object_type, source_id, table_id, column_name,
-               relationship_id, command_name, object_key, reason, expires_on,
+        SELECT ta.id, ta.tag_id, ta.base_tag_id, ta.object_type, ta.source_id, ta.table_id,
+               ta.column_name, ta.relationship_id, ta.command_name, ta.object_key, ta.reason,
+               ta.expires_on,
                -- the column identity the tag graph joins on, shared with
                -- table_columns and glossary_term_refs. NULL for a non-column assignment,
                -- which is what makes the join select only the column-level tags.
-               CAST(table_id AS TEXT) || ':' || column_name AS column_key,
-               tenant_id,
-               product_id,
-               term_id  -- the glossary term, when the object is one
-        FROM tag_assignments
+               CAST(ta.table_id AS TEXT) || ':' || ta.column_name AS column_key,
+               ta.tenant_id,
+               ta.product_id,
+               ta.term_id,  -- the glossary term, when the object is one
+               ta.domain_id,  -- the domain, when the object is one
+               {_TAGGED_OBJECT_COLUMNS}
+        FROM tag_assignments ta
+        LEFT JOIN tag_objects o ON o.object_key = ta.object_key
     """,
     # REQ-2145: every tag each column carries, its own and its glossary term's, each saying where
     # it comes from -- computed here, never copied into tag_assignments. natural_language reaches
@@ -1428,16 +1600,18 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # REQ-1375: the management report — every assignment with a planned end date, with its
     # state derived at query time. expires_on is an ISO date string, so lexicographic
     # comparison with CURRENT_DATE (cast to text) is correct on every dialect.
-    "tag_expiry": """
+    "tag_expiry": f"""
         CREATE OR REPLACE VIEW tag_expiry AS
-        SELECT id, tag_id, object_type, source_id, table_id, column_name,
-               relationship_id, command_name, object_key, reason, expires_on,
-               CASE WHEN expires_on < CAST(CURRENT_DATE AS TEXT)
+        SELECT ta.id, ta.tag_id, ta.object_type, ta.source_id, ta.table_id, ta.column_name,
+               ta.relationship_id, ta.command_name, ta.object_key, ta.reason, ta.expires_on,
+               CASE WHEN ta.expires_on < CAST(CURRENT_DATE AS TEXT)
                     THEN 'expired' ELSE 'expiring' END AS status,
-               CAST(table_id AS TEXT) || ':' || column_name AS column_key,
-               tenant_id
-        FROM tag_assignments
-        WHERE expires_on IS NOT NULL
+               CAST(ta.table_id AS TEXT) || ':' || ta.column_name AS column_key,
+               ta.tenant_id,
+               {_TAGGED_OBJECT_COLUMNS}
+        FROM tag_assignments ta
+        LEFT JOIN tag_objects o ON o.object_key = ta.object_key
+        WHERE ta.expires_on IS NOT NULL
     """,
     # REQ-2125: dq_contract tells a product's checker members from its output tables, and
     # checked_table_id names the table a checker's contract scans, as the model build resolved
@@ -1447,7 +1621,9 @@ _META_TABLE_VIEWS: dict[str, str] = {
     # source (provisa.profiler.schema.result_table_name). Both are last, so an existing view is
     # replaced in place. REQ-2132: latest_outcome and latest_run_at are a checker's latest scan.
     # REQ-1986: requires_parameters states that a read of the table must give a parameter.
-    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view.
+    # REQ-2174 (amended 2026-12-17, VIEWS IN GRAPHS): passes_through, for a view; (amended
+    # 2026-12-05, PARAMETERIZED TABLES IN GRAPHS): parameterized. Both are conditions of the query a
+    # graph opens as (REQ-2136).
     "registered_tables": """
         CREATE OR REPLACE VIEW registered_tables_meta AS
         SELECT rt.id, rt.source_id, rt.domain_id, rt.schema_name, rt.table_name,
@@ -1476,27 +1652,31 @@ _META_TABLE_VIEWS: dict[str, str] = {
                -- Whether a read of the table must give a parameter; with one, the
                -- table gives no row count, profile or sample. Which parameters, of what type and
                -- kind, is in table_columns_meta. Last, so the view is replaced in place.
-               EXISTS (SELECT 1 FROM table_columns p
-                       WHERE p.table_id = rt.id AND {required_parameter}) AS requires_parameters,
+               {requires_parameters} AS requires_parameters,
                -- withdrawn, itself or through its source; who reads its row is the
                -- statement's governance (compiler/stage2: a role holding table registration in
                -- its domain, and no other). Last, so the view is replaced in place.
                (rt.withdrawn OR rt.source_id IN (SELECT ws.id FROM sources ws WHERE ws.withdrawn)) AS withdrawn,
                -- For a view (a __derived__ table), whether every column of it passes a base column through unchanged, by
                -- the model's column lineage (lineage_edges.passthrough), so the view is where none
-               -- of its values originates; NULL for any other table. Last, so the view is replaced
-               -- in place.
+               -- of its values originates; FALSE for any other table, never NULL, so a condition
+               -- on it keeps every base table. Last, so the view is replaced in place.
                CASE WHEN rt.source_id = '{derived}'
                     THEN EXISTS (SELECT 1 FROM table_columns c
                                  WHERE c.table_id = rt.id AND NOT c.retired)
                          AND NOT EXISTS (
                              SELECT 1 FROM table_columns c
                              WHERE c.table_id = rt.id AND NOT c.retired
-                               AND NOT {passes_through_c}) END AS passes_through
+                               AND NOT {passes_through_c}) ELSE FALSE END AS passes_through,
+               -- Whether the table has a parameter, required or not (a column with a native
+               -- filter). Last, so the view is replaced in place.
+               EXISTS (SELECT 1 FROM table_columns p
+                       WHERE p.table_id = rt.id AND p.native_filter_type IS NOT NULL
+                         AND NOT p.retired) AS parameterized
         FROM registered_tables rt
         -- A retired table is not listed.
         WHERE NOT rt.retired
-    """.replace("{required_parameter}", _is_required_parameter_sql("p"))
+    """.replace("{requires_parameters}", _requires_parameters_sql("rt"))
     .replace("{passes_through_c}", _passes_through_sql("c"))
     .replace("{derived}", DERIVED_SOURCE_ID),
     # REQ-2248: the relationships of the model, as registered_tables_meta lists its tables: a
@@ -1605,9 +1785,10 @@ _META_TABLE_VIEWS: dict[str, str] = {
                     THEN tc.native_filter_type NOT IN ({real_column_kinds}) END
                    AS parameter_opaque,
                -- For a view's (a __derived__ table's) column, whether it passes a base column through unchanged, by the
-               -- model's column lineage (lineage_edges.passthrough); NULL for a column of any
-               -- other table. Last, so the view is replaced in place.
-               CASE WHEN rt.source_id = '{derived}' THEN {passes_through_tc} END
+               -- model's column lineage (lineage_edges.passthrough); FALSE for a column of any
+               -- other table, never NULL, so a condition on it keeps every base column. Last, so
+               -- the view is replaced in place.
+               CASE WHEN rt.source_id = '{derived}' THEN {passes_through_tc} ELSE FALSE END
                    AS passes_through
         -- registered_tables first: schema.sql locks it before table_columns (lock order).
         -- A withdrawn or retired table's columns are not listed, nor a retired column.
@@ -1662,7 +1843,11 @@ _META_TABLE_VIEWS: dict[str, str] = {
                inline_return_type,
                arguments,
                visible_to,
-               domain_id, description, created_at, updated_at
+               domain_id, description, created_at, updated_at,
+               (hints->>'deterministic')::boolean AS deterministic,
+               (hints->>'idempotent')::boolean AS idempotent,
+               (hints->>'reversible')::boolean AS reversible,
+               (hints->>'reaches_outside')::boolean AS reaches_outside
         FROM tracked_webhooks
     """,
     "tracked_functions": """
@@ -1671,7 +1856,11 @@ _META_TABLE_VIEWS: dict[str, str] = {
                arguments,
                return_schema,
                visible_to,
-               domain_id, description, created_at, updated_at
+               domain_id, description, created_at, updated_at,
+               (hints->>'deterministic')::boolean AS deterministic,
+               (hints->>'idempotent')::boolean AS idempotent,
+               (hints->>'reversible')::boolean AS reversible,
+               (hints->>'reaches_outside')::boolean AS reaches_outside
         FROM tracked_functions
     """,
     # REQ-1634: data-product membership, many-to-many: one row per product and member table, and

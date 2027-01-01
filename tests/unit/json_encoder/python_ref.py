@@ -10,7 +10,7 @@
 
 """The reference side of the differential: the JSON surfaces' Python path (oracle.py, the old path
 frozen and corrected where a defect was fixed), from Arrow batches to the response body, as each
-router called it; each body is what the product's AppJSONResponse renders (json_response.dumps)."""
+router called it; each body is written by the frozen Python writer (python_writer.dumps)."""
 
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ import io
 from collections.abc import Sequence
 from typing import Any
 
-from provisa.api.json_response import dumps
 from provisa.compiler.sql_types import ColumnRef
 from tests.unit.json_encoder import oracle
+from tests.unit.json_encoder.python_writer import dumps
 
 
 def _body(doc: Any, columns: list[ColumnRef]) -> bytes:  # noqa: ANN401

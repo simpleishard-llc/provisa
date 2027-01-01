@@ -33,6 +33,7 @@ export const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  attribute: false,
   references: null,
   ...over,
 });

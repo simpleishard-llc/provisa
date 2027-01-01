@@ -34,6 +34,8 @@ from provisa.compiler.cte_utils import (
     names_a_cte_in_scope,
 )
 from provisa.compiler.relation_columns import UNKNOWN, RegisteredColumns, columns_given
+from provisa.pgcatalog_core.pg17_procs import PROCS
+from provisa.transpiler.node_names import pg_call_name
 
 
 class NameNotBound(PermissionError):  # REQ-2204
@@ -88,11 +90,23 @@ class _Held(list[_Relation]):
 class _Scope:
     """What a reference finds at one statement around it: ``shown``, the relations PostgreSQL
     reads it at there; ``held``, every one of that statement, any of which an engine might;
-    ``rows``, the names of rows that are no relation of it."""
+    ``rows``, the names of rows that are no relation of it; ``before``, the relations of a FROM
+    written before the reference, where another engine shows it more of them than PostgreSQL;
+    ``joined``, those a join gives no column of (``cte_utils.gives_columns``), which a qualifier
+    past its ON may still name: ClickHouse reads them there."""
 
     shown: list[_Relation]
     held: _Held
     rows: frozenset[str] = frozenset()
+    before: list[_Relation] | None = None
+    joined: list[_Relation] = field(default_factory=list)
+
+    @property
+    def seen(self) -> list[_Relation]:
+        """The relations an engine may read the reference at there."""
+        if self.held.write:
+            return self.held
+        return self.shown if self.before is None else self.before
 
 
 @dataclass(eq=False)
@@ -155,7 +169,7 @@ def _exposed(node: exp.Expr) -> tuple[exp.Identifier | None, str]:
     return None, ""
 
 
-def _is_comma(join: exp.Join) -> bool:
+def is_comma(join: exp.Join) -> bool:
     """Whether ``join`` is a comma of FROM, which ends the join a later ON may read."""
     return not any(join.args.get(k) for k in ("on", "using", "kind", "side", "method"))
 
@@ -174,6 +188,7 @@ class _Walk:
             node, around = self._due.pop()
             if isinstance(node, exp.Column):
                 (self.reads if node.args.get("table") else self.bare).append(_Read(node, around))
+                self._children(node, around)  # a star's REPLACE, the arguments of a call
             elif isinstance(node, exp.Select):
                 self._select(node, around)
             elif isinstance(node, exp.Merge):
@@ -228,8 +243,11 @@ class _Walk:
         else:
             given = [self._relation(item, held)]
             if isinstance(item, (exp.Subquery, exp.Values)):
-                lateral = _Around(_Scope([], held), around)
-            self._children(item, lateral, but=("joins", "alias"))
+                lateral = _Around(_Scope([], held, before=list(before)), around)
+            self._children(item, lateral, but=("joins", "alias", "pivots"))
+        # A PIVOT reads the columns of the item it is written on.
+        for pivot in item.args.get("pivots") or []:
+            self._due.append((pivot, _Around(_Scope([*before, *given], held), around)))
         self._joined(item.args.get("joins"), given, before, held, around)
         return given
 
@@ -245,8 +263,9 @@ class _Walk:
         side = list(given)  # what an ON reads: its own join's two sides, not past a comma
         for join in joins or []:
             read = self._item(join.this, [*before, *given], held, around)
-            both = read if _is_comma(join) else [*side, *read]
-            self._children(join, _Around(_Scope(both, held), around), but=("this",))
+            both = read if is_comma(join) else [*side, *read]
+            condition = _Scope(both, held, before=[*before, *given, *read])
+            self._children(join, _Around(condition, around), but=("this",))
             if gives_columns(join):  # else nothing past its ON reads what it joined
                 side = both
                 given.extend(read)
@@ -262,7 +281,8 @@ class _Walk:
             given.extend(self._item(lateral, given, held, around))
         # A CTE of the statement reads none of its FROM; a row lock's names are no columns.
         self._under(node, "with_", around)
-        inside = _Around(_Scope(given, held), around)
+        joined = [r for r in held if not any(r is g for g in given)]
+        inside = _Around(_Scope(given, held, joined=joined), around)
         self._children(node, inside, but=("with_", "from_", "joins", "laterals", "locks"))
 
     def _under(self, node: exp.Expr, key: str, around: _Around | None) -> None:
@@ -279,8 +299,13 @@ class _Walk:
             given.extend(self._item(item, given, held, around))
         self._joined(node.args.get("joins"), given, [], held, around)
         self._under(node, "with_", around)
-        inside = _Around(_Scope([target, *given], held), around)
-        self._children(node, inside, but=("this", "with_", "from_", "using", "joins"))
+        inside = _Scope([target, *given], held)
+        self._under(node, "returning", _Around(replace(inside, rows=_RETURNED), around))
+        self._children(
+            node,
+            _Around(inside, around),
+            but=("this", "with_", "from_", "using", "joins", "returning"),
+        )
 
     def _merge(self, node: exp.Merge, around: _Around | None) -> None:
         held = self._statement(node)
@@ -295,7 +320,8 @@ class _Walk:
             if not when.args.get("matched"):
                 shown = [target] if when.args.get("source") else source
             self._children(when, _Around(_Scope(shown, held), around))
-        self._children(node, both, but=("this", "using", "with_", "whens"))
+        self._under(node, "returning", _Around(replace(both.scope, rows=_RETURNED), around))
+        self._children(node, both, but=("this", "using", "with_", "whens", "returning"))
 
     def _insert(self, node: exp.Insert, around: _Around | None) -> None:
         """Only ON CONFLICT and RETURNING read the target; the query inserted does not."""
@@ -305,11 +331,14 @@ class _Walk:
         inside = _Scope([target], held)
         # ON CONFLICT reads the row as it was proposed too.
         self._under(node, "conflict", _Around(replace(inside, rows=_PROPOSED), around))
-        self._under(node, "returning", _Around(inside, around))
+        self._under(node, "returning", _Around(replace(inside, rows=_RETURNED), around))
         self._children(node, around, but=("this", "conflict", "returning"))
 
 
 _PROPOSED = frozenset({"excluded"})
+#: What a write's RETURNING reads the row by, before the write and after it (PostgreSQL 18); a
+#: relation of the name it is shown is read first (:func:`_bind`).
+_RETURNED = frozenset({"old", "new"})
 
 
 def _is_group(item: exp.Subquery) -> bool:
@@ -351,6 +380,8 @@ def _bind(read: _Read) -> _Relation | None:
         if named:
             read.crossed = [] if said.quoted else passed
             return named[0]
+        if name in scope.rows:
+            return None  # a row of the write, not a relation (_named_in_a_write)
         alike = alike or here
         passed += here
     # PostgreSQL finds none. A later step quotes a table's name and its references as each is
@@ -401,7 +432,8 @@ def _named_in_a_write(read: _Read, registered: RegisteredColumns) -> None:
                 and not names_a_cte_in_scope(node)
             ):
                 continue  # a table's own columns are read through the table
-            if columns_given(node, registered).has_name(name):
+            given = columns_given(node, registered)
+            if given.has_name(name) or name in given.several:
                 return
     raise NameNotBound(
         f"[V006] {_said(read.column)!r} names no relation of the statement: a column is qualified "
@@ -565,6 +597,11 @@ def _columns_named(node: exp.Expr) -> bool:
     return isinstance(body, (exp.Subquery, exp.Values))
 
 
+def names_its_column(node: exp.Expr) -> bool:
+    """Whether ``node``'s alias is the name of its one column too."""
+    return not _columns_named(node) and _one_column(node)
+
+
 def _one_column(node: exp.Expr) -> bool:
     """Whether ``node`` is a function of one column, which has the alias's name."""
     body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
@@ -573,14 +610,61 @@ def _one_column(node: exp.Expr) -> bool:
     return isinstance(body, exp.GenerateSeries) and not node.args.get("ordinality")
 
 
-def _rename(relation: _Relation, name: str) -> None:
-    """``relation`` read by ``name``; the column of a function of one keeps the name it had."""
-    node = relation.node
+#: The types PostgreSQL's functions return that may be a row: ``record``, and those its arguments
+#: say. ``upper`` and ``lower`` give the second of a range alone, whose bounds are values.
+_MAY_BE_ROWS = frozenset({2249, 2283, 5077})
+#: The functions of one value a row that name its column themselves, by their one OUT argument,
+#: whatever alias they are read under (``jsonb_array_elements(..) AS t`` gives ``t.value``).
+_NAMED_COLUMN: dict[str, str] = {
+    p[1]: p[21][p[20].index("o")]
+    for p in PROCS
+    if p[17] not in _MAY_BE_ROWS and p[20] is not None and p[20].count("o") == 1
+}
+#: The functions that give one value a row, whatever their arguments, in a column that has the name
+#: they are read under: PostgreSQL's, by its catalog, and DuckDB's ``range``.
+_OF_ONE_VALUE = (
+    frozenset(p[1] for p in PROCS)
+    - {p[1] for p in PROCS if p[17] in _MAY_BE_ROWS}
+    - _NAMED_COLUMN.keys()
+) | {"upper", "lower", "range"}
+
+
+def names_first_column(node: exp.Expr) -> bool:
+    """Whether ``node``'s alias is the name of its first column too: a function of one value a
+    row, beside which ``WITH ORDINALITY`` puts the row's number."""
+    if _columns_named(node):
+        return False
+    body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
+    if isinstance(body, exp.Unnest):
+        return len(body.expressions) == 1
+    if isinstance(body, exp.GenerateSeries):
+        return True
+    return _catalog_function(node) in _OF_ONE_VALUE
+
+
+def names_own_column(node: exp.Expr) -> str | None:
+    """The name of ``node``'s one column where it is a function that names it itself, whatever its
+    alias (:data:`_NAMED_COLUMN`)."""
+    return None if _columns_named(node) else _NAMED_COLUMN.get(_catalog_function(node))
+
+
+def _catalog_function(node: exp.Expr) -> str:
+    """The name of the function ``node``, an item of FROM, calls, one of no other schema than
+    PostgreSQL's own; else ""."""
+    body = node.this if isinstance(node, (exp.Table, exp.Lateral)) else node
+    if not isinstance(body, exp.Func) or node.text("db").lower() not in ("", "pg_catalog"):
+        return ""
+    return pg_call_name(body)
+
+
+def rename_item(node: exp.Expr, was: str, name: str) -> None:
+    """``node``, an item of FROM read by ``was``, read by ``name``; the column of a function that
+    had its name keeps it."""
     ident = exp.to_identifier(name, quoted=True)
     alias = node.args.get("alias")
     columns = list(alias.args.get("columns") or []) if isinstance(alias, exp.TableAlias) else []
-    if not columns and not _columns_named(node):
-        columns = [exp.to_identifier(relation.name, quoted=True)]
+    if not columns and names_first_column(node):
+        columns = [exp.to_identifier(was, quoted=True)]
     if isinstance(alias, exp.TableAlias):
         alias.set("this", ident)
         alias.set("columns", columns)
@@ -617,6 +701,68 @@ def _spelled(read: _Read, relation: _Relation) -> None:
             read.column.set("table", ident.copy())
     elif said.name != relation.name:
         read.column.set("table", exp.to_identifier(relation.name))
+
+
+def shown_to_each(tree: exp.Expr) -> Iterator[tuple[exp.Column, list[list[exp.Expr]]]]:
+    """Each qualified column reference of ``tree``, with the FROM items, a write's target among
+    its own, that PostgreSQL shows it at each statement around it, nearest first."""
+    for read in _Walk(tree).reads:
+        yield read.column, [[r.node for r in scope.shown] for scope in read.around or ()]
+
+
+@dataclass(frozen=True, eq=False)
+class ItemsShown:
+    """The FROM items of one statement around a column reference, a write's target among its own:
+    ``shown``, those PostgreSQL shows it; ``seen``, those any engine does; ``named``, those a
+    qualifier may name, the relation of a SEMI or ANTI join among them; ``held``, them all.
+    ``write``: whether the statement is a write."""
+
+    shown: list[exp.Expr]
+    seen: list[exp.Expr]
+    named: list[exp.Expr]
+    held: list[exp.Expr]
+    write: bool
+
+
+def items_around_each(tree: exp.Expr) -> dict[int, list[ItemsShown]]:  # REQ-039
+    """For each column reference of ``tree``, qualified or not, by its ``id``: the FROM items of
+    each statement around it, nearest first. An item reads those written before it, never one
+    after it; a CTE, none of the statement it is written in."""
+    walk = _Walk(tree)
+    made: dict[int, ItemsShown] = {}
+
+    def items(scope: _Scope) -> ItemsShown:
+        if id(scope) not in made:
+            seen = scope.seen
+            shown, seen, named, held = (
+                [r.node for r in of]
+                for of in (scope.shown, seen, [*seen, *scope.joined], scope.held)
+            )
+            made[id(scope)] = ItemsShown(shown, seen, named, held, scope.held.write)
+        return made[id(scope)]
+
+    return {
+        id(read.column): [items(scope) for scope in read.around or ()]
+        for read in (*walk.reads, *walk.bare)
+    }
+
+
+def rows_shown(tree: exp.Expr) -> dict[int, list[tuple[str, exp.Expr]]]:
+    """By the id of each column reference of ``tree``, qualified or not: each relation PostgreSQL
+    shows it, nearest first, with the name it is read by, as PostgreSQL folds it. A write's
+    ``excluded``, ``old`` and ``new`` are rows of its target."""
+    walk = _Walk(tree)
+    return {
+        id(read.column): [
+            named
+            for scope in read.around or ()
+            for named in (
+                *((r.name, r.node) for r in scope.shown),
+                *((row, r.node) for row in sorted(scope.rows) for r in scope.shown if r.target),
+            )
+        ]
+        for read in (*walk.reads, *walk.bare)
+    }
 
 
 def bind_written_columns(tree: exp.Expr, registered: RegisteredColumns) -> None:  # REQ-2204
@@ -682,7 +828,7 @@ def _bind_columns(tree: exp.Expr, registered: RegisteredColumns | None) -> None:
             if relation.key in repeated and relation not in names.given:
                 _folded(relation)
     for relation, name in names.given.items():
-        _rename(relation, name)
+        rename_item(relation.node, relation.name, name)
     renamed = {relation.key for relation in names.given}
     for read in walk.bare:
         if read.relation is not None and folded(read.column.name) in renamed:

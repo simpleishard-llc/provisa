@@ -23,6 +23,7 @@ ops_http_graphql = { path = "../http_graphql" }
 # Windows has neither SO_REUSEPORT nor a socket pair: the listener is not built there, and the
 # Python server keeps the socket (provisa/api/http_listener.py).
 [target.'cfg(unix)'.dependencies]
+ops_runtime = { path = "../runtime" }
 socket2 = { version = "0.6", features = ["all"] }
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

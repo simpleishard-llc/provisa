@@ -335,6 +335,7 @@ export function EnvSwitcher() {
         {/* REQ-1543/REQ-1552: the change was made here, so the way back is here. REQ-1553: and
             each direction is offered only where there is something that way. */}
         <Menu.Item
+          data-changes="true"
           leftSection={<Undo2 size={14} aria-hidden />}
           disabled={stepping || standingAt?.can_undo !== true}
           closeMenuOnClick={false}
@@ -344,6 +345,7 @@ export function EnvSwitcher() {
           {t("envSwitcher.undo", { env: active })}
         </Menu.Item>
         <Menu.Item
+          data-changes="true"
           leftSection={<Redo2 size={14} aria-hidden />}
           disabled={stepping || standingAt?.can_redo !== true}
           closeMenuOnClick={false}

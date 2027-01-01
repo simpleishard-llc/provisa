@@ -33,7 +33,7 @@ import {
   useDirection,
   type FloatingPosition,
 } from "@mantine/core";
-import type { CyInstance } from "../graph/cytoscape-types";
+import type { CyElement, CyInstance } from "../graph/cytoscape-types";
 import { TIP_MAX_WIDTH, TipSurface } from "../Tip";
 import { arrangeLayered, nodesWithEdges, placeIsolatedGrid } from "./arrange";
 import {
@@ -48,6 +48,7 @@ import { exportJpeg, exportJson, exportPng, exportSvg } from "./exportImage";
 import { flowLayout, flowParts, foldsLast, labelsAtTargets, layerGap, packUnder } from "./flow";
 import { GraphControls, type GraphCommandButton, type GraphCopy } from "./GraphControls";
 import { GraphLegend } from "./GraphLegend";
+import { BoxToggles, type GraphBox } from "./BoxToggles";
 import { GroupResize } from "./GroupResize";
 import { runLanes, type LanesOptions } from "./lanes";
 import {
@@ -59,10 +60,12 @@ import {
   type Neighbourhood,
 } from "./marks";
 import { GRAPH_NODE_CAPS, graphNodeCount, type CappedGraph } from "./cap";
-import { graphElements, typesDrawn, type Detail, type GraphSpec } from "./model";
+import { graphElements, standingsDrawn, typesDrawn, type Detail, type GraphSpec } from "./model";
 import { readPlaces, standPlaces, type GraphPlaces, type Pt, type StandPlaces } from "./places";
+import { usePlacesChanged } from "./usePlacesChanged";
 import { GROUPED_ELK_LAYOUT } from "./presets";
 import { graphStylesheet } from "./stylesheet";
+import { drawNames, lineLength } from "./names";
 import { bendPairs } from "./pairs";
 import { applyTaxiLanes, clearTaxiLanes } from "./taxi";
 import { linePath } from "./linePath";
@@ -135,10 +138,17 @@ export interface ProvisaGraphProps {
   /** The groups drawn collapsed; a click on a group toggles it. */
   collapsed?: ReadonlySet<string>;
   onCollapsedChange?: (next: Set<string>) => void;
+  /** REQ-2459: the boxes that expand and collapse by a control of their own on the box; a click on
+   * one, expanded (a group) or not, is a node's click and opens its detail. */
+  boxes?: readonly GraphBox[];
+  onToggleBox?: (id: string) => void;
   /** The node picked (its detail open). */
   selected?: string | null;
   onNodeClick?: (id: string, data: (key: string) => unknown) => void;
   onEdgeClick?: (id: string, data: (key: string) => unknown) => void;
+  /** Whether a click on this node or line opens something: the pointer is shown over it, and over
+   * nothing else. Cytoscape's stylesheet takes no cursor, so the canvas's container carries it. */
+  opens?: (kind: "node" | "edge", id: string, data: (key: string) => unknown) => boolean;
   /** A fold node clicked: what it stands for is to be drawn. */
   onMore?: (id: string, data: (key: string) => unknown) => void;
   /** A node or a group double-clicked (a click toggles a group, so a double click opens it). */
@@ -166,6 +176,8 @@ export interface ProvisaGraphProps {
   places?: StandPlaces | null;
   /** Set to a reader of the graph's places, for a save; it reads null before the canvas is. */
   placesRef?: MutableRefObject<(() => GraphPlaces | null) | null>;
+  /** What ``placesRef`` reads changed: a layout ended, or something was moved. Kept stable. */
+  onPlaces?: () => void;
   /** The reader edited the arrangement: moved, resized or collapsed something. */
   onArrange?: () => void;
   /** The view's header row (its menus), above the canvas. */
@@ -223,6 +235,7 @@ function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
 
 const NO_IDS: string[] = [];
 const NO_GROUPS: ReadonlySet<string> = new Set();
+const NO_BOXES: readonly GraphBox[] = [];
 
 /** REQ-2368: the graph, or -- capped and holding more nodes than its kind's cap -- its header over
  * a canvas that draws nothing and says so. The library is never started for a graph over the cap. */
@@ -277,9 +290,12 @@ function GraphCanvas({
   options,
   collapsed = NO_GROUPS,
   onCollapsedChange,
+  boxes = NO_BOXES,
+  onToggleBox,
   selected = null,
   onNodeClick,
   onEdgeClick,
+  opens,
   onMore,
   onDoubleClick,
   hover: hoverProp,
@@ -294,6 +310,7 @@ function GraphCanvas({
   command = null,
   places = null,
   placesRef,
+  onPlaces,
   onArrange,
   header,
   overlay,
@@ -318,19 +335,27 @@ function GraphCanvas({
   const typeName = useCallback((type: NodeType) => t(`provisaGraph.type.${type}`), [t]);
   const elements = useMemo(() => graphElements(graph, detail), [graph, detail]);
 
+  const [ownHover, setOwnHover] = useState<GraphHover | null>(null);
+  const hover = hoverProp === undefined ? ownHover : hoverProp;
+
   // Read when an event comes, so the drawing is not rebuilt when a handler changes.
   const latest = useRef({
     onNodeClick,
     onEdgeClick,
+    opens,
     onMore,
     onDoubleClick,
     onHover,
     onArrange,
     onCollapsedChange,
     collapsed,
+    boxes,
     options,
     places,
     opensOn,
+    selected,
+    hover,
+    neighbourhood,
     focused,
     onFocused,
     filter,
@@ -339,15 +364,20 @@ function GraphCanvas({
     latest.current = {
       onNodeClick,
       onEdgeClick,
+      opens,
       onMore,
       onDoubleClick,
       onHover,
       onArrange,
       onCollapsedChange,
       collapsed,
+      boxes,
       options,
       places,
       opensOn,
+      selected,
+      hover,
+      neighbourhood,
       focused,
       onFocused,
       filter,
@@ -355,8 +385,6 @@ function GraphCanvas({
   });
 
   // ── hover ────────────────────────────────────────────────────────────────────────────────
-  const [ownHover, setOwnHover] = useState<GraphHover | null>(null);
-  const hover = hoverProp === undefined ? ownHover : hoverProp;
   const setHover = useCallback((h: GraphHover | null) => {
     setOwnHover(h);
     latest.current.onHover?.(h);
@@ -406,14 +434,39 @@ function GraphCanvas({
     marked.current.filter = filter !== null;
     markFilter(cy as unknown as CyInstance, filter);
   }, []);
-  /** The marks a draw starts without: the focus, the filter. */
+  /** Lights what is hovered or picked with what it brings forward, and fades the rest; a line
+   * hovered lights itself and its two ends. */
+  const applyHover = useCallback((cy: Core) => {
+    const { selected, opensOn, hover, neighbourhood } = latest.current;
+    const c = cy as unknown as CyInstance;
+    const near = (id: string) => (neighbourhood ? neighbourhood(id) : nearOf(c, id));
+    // The node the graph is about is selected as it opens, and reaches most of what is drawn: its
+    // selection is its border alone, and its paths are lit while it is hovered.
+    const picked = selected === opensOn ? null : selected;
+    const focus = hover?.kind === "node" ? hover.id : hover ? null : picked;
+    let lit: Neighbourhood | null = null;
+    if (focus !== null) lit = near(focus);
+    else if (hover) {
+      const e = cy.getElementById(hover.id);
+      lit = {
+        nodes: e.empty()
+          ? new Set()
+          : new Set([String(e.data("source")), String(e.data("target"))]),
+        links: new Set([hover.id]),
+      };
+    }
+    markHover(c, selected, lit);
+  }, []);
+  /** The marks a draw starts without: the focus, the filter, the selection and hover. A drawing is
+   * shown with them on it. */
   const applyMarks = useCallback(
     (cy: Core) => {
       marked.current = { focus: false, filter: false };
       applyFocus(cy, latest.current.focused);
       applyFilter(cy, latest.current.filter);
+      applyHover(cy);
     },
-    [applyFocus, applyFilter],
+    [applyFocus, applyFilter, applyHover],
   );
 
   // ── laying out ───────────────────────────────────────────────────────────────────────────
@@ -518,10 +571,25 @@ function GraphCanvas({
     cy.on("tap", "edge", (evt: EventObject) =>
       latest.current.onEdgeClick?.(evt.target.id(), (k) => evt.target.data(k)),
     );
+    // The pointer over what a click opens, and over nothing else.
+    cy.on("mouseover", "node, edge", (evt: EventObject) => {
+      const ele = evt.target as { id(): string; isEdge(): boolean; data(k: string): unknown };
+      const opensIt = latest.current.opens?.(ele.isEdge() ? "edge" : "node", ele.id(), (k) =>
+        ele.data(k),
+      );
+      canvas.container.style.cursor = opensIt ? "pointer" : "";
+    });
+    cy.on("mouseout", "node, edge", () => {
+      canvas.container.style.cursor = "";
+    });
     cy.on("dbltap", 'node[kind = "node"], node[kind = "group"]', (evt: EventObject) =>
       latest.current.onDoubleClick?.(evt.target.id(), (k) => evt.target.data(k)),
     );
     cy.on("tap", 'node[kind = "group"]', (evt: EventObject) => {
+      if (latest.current.boxes.some((b) => b.id === evt.target.id())) {
+        latest.current.onNodeClick?.(evt.target.id(), (k) => evt.target.data(k));
+        return;
+      }
       const change = latest.current.onCollapsedChange;
       if (!change) return;
       const id = evt.target.id() as string;
@@ -637,15 +705,18 @@ function GraphCanvas({
           placed,
         );
       } else if (preset === "force") {
-        // A move turns the line between a pair of nodes, which decides which way its lines bend.
-        cy.on("dragfree", 'node[kind = "node"]', () => bendPairs(c));
+        // A move turns the lines of the node moved, and their names go with them.
+        cy.on("dragfree", 'node[kind = "node"], node[kind = "more"]', () => drawNames(c, false));
         laying.run(
-          cy.layout({ name: "fcose", animate: false, padding: 24 } as Parameters<
-            typeof cy.layout
-          >[0]),
+          cy.layout({
+            name: "fcose",
+            animate: false,
+            padding: 24,
+            idealEdgeLength: (e: CyElement) => lineLength(String(e.data("label") ?? "")),
+          } as unknown as Parameters<typeof cy.layout>[0]),
           () => {
-            // The lines between one pair of nodes bend apart, their labels clear of each other.
-            bendPairs(c);
+            // Every name on its own line, where it can be read.
+            drawNames(c, true);
             fitClear(cy as unknown as CyInstance);
             finish();
           },
@@ -736,27 +807,10 @@ function GraphCanvas({
     const cy = cyRef.current;
     if (cy) applyFilter(cy, filter);
   }, [filter, drawnAt, applyFilter]);
-  // What is hovered or picked is lit with what it brings forward, and the rest fades; a line
-  // hovered lights itself and its two ends.
   useEffect(() => {
     const cy = cyRef.current;
-    if (!cy) return;
-    const c = cy as unknown as CyInstance;
-    const near = (id: string) => (neighbourhood ? neighbourhood(id) : nearOf(c, id));
-    const focus = hover?.kind === "node" ? hover.id : hover ? null : selected;
-    let lit: Neighbourhood | null = null;
-    if (focus !== null) lit = near(focus);
-    else if (hover) {
-      const e = cy.getElementById(hover.id);
-      lit = {
-        nodes: e.empty()
-          ? new Set()
-          : new Set([String(e.data("source")), String(e.data("target"))]),
-        links: new Set([hover.id]),
-      };
-    }
-    markHover(c, selected, lit);
-  }, [selected, hover, neighbourhood, drawnAt]);
+    if (cy) applyHover(cy);
+  }, [selected, opensOn, hover, neighbourhood, drawnAt, applyHover]);
 
   // ── the layered options that move nothing ────────────────────────────────────────────────
   const showOrphans = options?.showOrphans ?? true;
@@ -844,6 +898,7 @@ function GraphCanvas({
     placesRef.current = () =>
       placedRef.current === null ? null : readPlaces(placedRef.current as unknown as CyInstance);
   }, [placesRef]);
+  usePlacesChanged(placedRef, drawnAt, onPlaces);
 
   // ── the card ─────────────────────────────────────────────────────────────────────────────
   useLayoutEffect(() => {
@@ -903,6 +958,7 @@ function GraphCanvas({
   /** A group's card is always its name: a view's card is for nodes and lines. */
   const isGroup = (id: string) => groupIds.includes(id);
   const drawnTypes = useMemo(() => typesDrawn(graph), [graph]);
+  const drawnStandings = useMemo(() => standingsDrawn(graph), [graph]);
   const own = tip && hoverCard && !isGroup(tip.h.id) ? hoverCard(tip.h) : undefined;
   const body = !tip ? null : own !== undefined ? (
     own
@@ -969,6 +1025,14 @@ function GraphCanvas({
             {hint && !bare && <div className="pg-hint">{hint}</div>}
           </div>
         )}
+        {boxes.length > 0 && onToggleBox && !layingOut && (
+          <BoxToggles
+            cyRef={cyRef as MutableRefObject<CyInstance | null>}
+            boxes={boxes}
+            drawnAt={drawnAt}
+            onToggle={onToggleBox}
+          />
+        )}
         {preset === "layered" && onCollapsedChange && (
           <GroupResize
             cyRef={cyRef as MutableRefObject<CyInstance | null>}
@@ -993,7 +1057,7 @@ function GraphCanvas({
               commands={commands}
               testId={testId}
             />
-            <GraphLegend types={drawnTypes} typeName={typeName} />
+            <GraphLegend types={drawnTypes} standings={drawnStandings} typeName={typeName} />
           </>
         )}
         {tip && body && (

@@ -28,6 +28,8 @@ rust/encoders/target/
 rust/encoders/json/target/
 provisa/_encoders*.so
 provisa/_encoders*.pyd
+provisa/provisa-connectors
+provisa/provisa-connectors.exe
 # The ui-build stage builds the UI from provisa-ui's sources and lockfile; a checkout's own build
 # output, its generated offline docs site and its test output stay out of the context
 provisa-ui/dist/

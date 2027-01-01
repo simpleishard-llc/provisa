@@ -40,12 +40,14 @@ _FRONTS = (
 
 
 def _core_files() -> list[Path]:
-    return sorted(_CORE.glob("*.rs"))
+    return sorted(_CORE.rglob("*.rs"))
 
 
 def test_the_core_is_a_module_of_its_own():
     names = {path.name for path in _core_files()}
-    assert {"mod.rs", "run.rs", "source.rs", "out.rs", "record.rs", "org.rs"} <= names, names
+    assert {"mod.rs", "run.rs", "source.rs", "out.rs", "record.rs", "org.rs", "call.rs"} <= names, (
+        names
+    )
 
 
 @pytest.mark.parametrize("pattern", _FRONTS)

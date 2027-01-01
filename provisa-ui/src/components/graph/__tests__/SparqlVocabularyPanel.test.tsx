@@ -65,6 +65,35 @@ describe("the SPARQL vocabulary", () => {
   });
 });
 
+it("names a class term with a space as the term is named, and picks it by its IRI", () => {
+  const onPick = vi.fn();
+  const record = `${BASE}/vocab/term/personnel%20record`;
+  const file = `${BASE}/vocab/term/personnel%20file`;
+  const cls = { kind: "term" as const, labels: [], parameterized: false, parameterized_labels: [] };
+  render(
+    <SparqlVocabularyPanel
+      vocabulary={{
+        ...vocabulary,
+        classes: [
+          { ...cls, iri: record, superclasses: [] },
+          { ...cls, iri: file, superclasses: [record] },
+        ],
+      }}
+      error={null}
+      onPick={onPick}
+      colorOverrides={{}}
+      checkedDomains={new Set()}
+    />,
+  );
+  const pill = screen.getByTestId("sparql-class-term:personnel record");
+  expect(pill).toHaveTextContent(/^personnel record$/);
+  expect(screen.getByTestId("sparql-class-term:personnel file")).toHaveTextContent(
+    "personnel file⊂ term:personnel record",
+  );
+  fireEvent.click(pill);
+  expect(onPick).toHaveBeenCalledWith({ kind: "class", iri: record });
+});
+
 const two: SparqlVocabulary = {
   base: BASE,
   prefixes: { hr: `${BASE}/hr/`, ops: `${BASE}/ops/`, rel: `${BASE}/vocab/rel/` },

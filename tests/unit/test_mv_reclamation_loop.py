@@ -231,3 +231,116 @@ def test_the_server_gates_the_sweep_on_attach_if_serving():
     loop = src[src.index("reclamation_loop(") : src.index('name="mv-reclamation"')]
     assert "engine_serving=" in loop
     assert "attach_if_serving" in src[: src.index('name="mv-reclamation"')]
+
+
+# --- a sweep of two schemas: the views', and the replicas schema entity views are stored in --------
+
+
+class _TwoSchemaEngine(RendersTrees):
+    """A store holding tables in several schemas, which a drop removes."""
+
+    engine = SimpleNamespace(catalog_qualified=True)
+    dialect = "trino"
+
+    def __init__(self, held: dict[str, set[str]]) -> None:
+        self.held = held
+
+    def engine_physical(self, tree):
+        return tree
+
+    async def execute_engine(self, statement, *, authorization=None):
+        del authorization
+        sql = self.ran(statement)
+        if sql.startswith("SHOW TABLES"):
+            (schema,) = [s for s in self.held if s in sql]
+            return SimpleNamespace(rows=[(t,) for t in sorted(self.held[schema])])
+        for schema, tables in self.held.items():
+            for table in sorted(tables):
+                if sql == f'DROP TABLE IF EXISTS "c"."{schema}"."{table}"':
+                    tables.remove(table)
+        return SimpleNamespace(rows=[])
+
+
+_VIEWS, _REPLICAS = "org_a_mv_cache", "org_a_replicas"
+_HUB = "__derived____entities__entity_pet"
+_COPY = "pet-store-sqlite__pet_store__pets"
+_OBSERVATIONS = "__derived____pet-store__entity_observations"
+
+
+def _view(mv_id: str, schema: str, table: str, grace: int) -> MVDefinition:
+    return MVDefinition(
+        id=mv_id,
+        source_tables=["t"],
+        target_catalog="c",
+        target_schema=schema,
+        target_table=table,
+        orphan_grace_period=grace,
+    )
+
+
+async def _sweeps(engine, reg, before_each) -> None:
+    """One sweep of the loop for each of ``before_each``, called as that sweep begins."""
+    import asyncio
+
+    steps = iter(before_each)
+
+    def should_run() -> bool:
+        step = next(steps, None)
+        if step is None:
+            raise asyncio.CancelledError
+        step()
+        return True
+
+    with pytest.raises(asyncio.CancelledError):
+        await refresh.reclamation_loop(
+            lambda: [(engine, reg)], check_interval=0, should_run=should_run
+        )
+
+
+async def test_the_sweep_keeps_the_copies_and_entity_tables_of_the_replicas_schema():
+    """An entity view is stored in the replicas schema, beside every copy of a source table. The
+    sweep judged that schema by the views alone: each copy in use was an orphan, dropped once the
+    grace period passed. Its copies are convergence's to drop (REQ-1915)."""
+    reg = MVRegistry()
+    reg.register(_view("orders", _VIEWS, "mv_orders", 0))
+    reg.register(_view("hub", _REPLICAS, _HUB, 0))
+    engine = _TwoSchemaEngine(
+        {_VIEWS: {"mv_orders", "mv_removed"}, _REPLICAS: {_HUB, _COPY, _OBSERVATIONS}}
+    )
+    await _sweeps(engine, reg, [lambda: None])
+    # The orphan of the views' schema is dropped.
+    assert engine.held == {_VIEWS: {"mv_orders"}, _REPLICAS: {_HUB, _COPY, _OBSERVATIONS}}
+
+
+async def test_an_orphans_age_is_kept_while_other_schemas_are_swept(monkeypatch):
+    """Each schema's sweep forgot the orphans of every other, so with two schemas none of them
+    ever reached the grace period. The same name in two schemas is two orphans, each of its age."""
+    other = "org_b_mv_cache"
+    reg = MVRegistry()
+    reg.register(_view("orders", _VIEWS, "mv_orders", 100))
+    reg.register(_view("b", other, "mv_b", 100))
+    engine = _TwoSchemaEngine({_VIEWS: {"mv_orders", "mv_removed"}, other: {"mv_b"}})
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(refresh.time, "time", lambda: clock["now"])
+
+    def later_the_other_has_one_too() -> None:
+        clock["now"] = 1050.0
+        engine.held[other].add("mv_removed")
+
+    seen: list[dict[str, set[str]]] = []
+
+    def at(now: float):
+        def step() -> None:
+            seen.append({schema: set(tables) for schema, tables in engine.held.items()})
+            clock["now"] = now
+
+        return step
+
+    await _sweeps(
+        engine, reg, [lambda: None, later_the_other_has_one_too, at(1100.0), at(1150.0), at(1151.0)]
+    )
+    assert seen == [
+        {_VIEWS: {"mv_orders", "mv_removed"}, other: {"mv_b", "mv_removed"}},
+        {_VIEWS: {"mv_orders"}, other: {"mv_b", "mv_removed"}},
+        {_VIEWS: {"mv_orders"}, other: {"mv_b"}},
+    ]

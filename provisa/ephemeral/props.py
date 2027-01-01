@@ -35,14 +35,17 @@ from __future__ import annotations
 
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.compiler.temp_tables import TempSession
 from provisa.cypher import counters
 from provisa.cypher.parser import CypherParseError
 from provisa.ephemeral import read as session_read
 from provisa.ephemeral import store
-from provisa.ephemeral.write import Read, Write
+from provisa.ephemeral.write import Read, Write, bound_as
+
+if TYPE_CHECKING:
+    from provisa.ephemeral.judge import Judge
 
 
 @dataclass(frozen=True)
@@ -136,7 +139,7 @@ def _governed_property(nm: Any, prop: str) -> bool:
     return (
         prop.lower() in {name.lower() for name in names}
         or prop == NODE_KEY_PROPERTY
-        or nm.parameter_column(prop) is not None
+        or nm.written_parameter(prop) is not None
     )
 
 
@@ -262,6 +265,19 @@ def _as_map(value: Any, var: str) -> dict[str, Any]:
     )
 
 
+def _written_map(item: PropItem) -> list[tuple[str, str]] | None:
+    """The entries of a map the item writes as a literal (``SET v += {k: e}``), each key with its
+    expression as written; None for any other item. Each is read as a value of its own: read as
+    one map, a date or a duration among them would be its text."""
+    from provisa.ephemeral.pattern import create_of
+
+    if item.property is not None or item.value is None or not item.value.startswith("{"):
+        return None
+    read = create_of(f"CREATE (_m {item.value})")
+    assert read is not None, "a map literal is a node pattern's properties"
+    return read.pattern.nodes[0].properties
+
+
 def refuse_unstorable(prop: str, value: Any) -> None:
     """Refuse a property value Cypher does not store: a map, or a list holding a map or a list."""
     if isinstance(value, dict) or (
@@ -283,19 +299,25 @@ async def write_props(
     read: Read,
     governed_write: Write,
     keep: tuple[str, ...] | None = None,
+    judge: Judge | None = None,
 ) -> tuple[Propertied, list[dict[str, Any]]] | None:
     """Run ``statement`` when it is a property SET or REMOVE of the session's objects, or of
-    properties the session holds of model nodes, and with ``keep`` (the variables a read after it
+    properties the session holds of model nodes, or any after another write, and with ``keep`` (the variables a read after it
     names) give each row's bindings of them (then.Bound); None when it is anything else, or a SET
-    of model nodes' governed columns alone (the governed path's)."""
+    of model nodes' governed columns alone (the governed path's). ``judge``: what judges the
+    clauses after it before its first write."""
     from provisa.ephemeral.delete import _node_properties
-    from provisa.ephemeral.then import bound_value
+    from provisa.ephemeral.then import bound_value, rel_ids_read
 
     clause = prop_clause(statement)
     if clause is None:
         return None
+    # A SET after another write is over the rows that write gave, which only this reads: each
+    # model node it writes a column of is then one governed SET, by its key.
+    after_a_write = rel_ids_read(session)
     if (
         clause.verb == "SET"
+        and not after_a_write
         and not session_read.involved(session)
         and not _names_unknown_label(statement, label_map)
         and _governed_alone(clause, label_map)
@@ -305,10 +327,14 @@ async def write_props(
     keep = keep or ()
     named = sorted({item.variable for item in clause.items})
     variables = sorted(set(named) | set(keep))
-    returned = [f"{v} AS _v_{v}" for v in variables]
+    returned = [f"{v} AS {bound_as(v)}" for v in variables]
+    maps = {i: m for i, item in enumerate(clause.items) if (m := _written_map(item)) is not None}
     returned += [
-        f"{item.value} AS _s{i}" for i, item in enumerate(clause.items) if item.value is not None
+        f"{item.value} AS _s{i}"
+        for i, item in enumerate(clause.items)
+        if item.value is not None and i not in maps
     ]
+    returned += [f"{e} AS _s{i}_{j}" for i, m in maps.items() for j, (_, e) in enumerate(m)]
     answer = await read(f"{clause.prefix} RETURN {', '.join(returned)}".strip(), params)
     nodes: dict[str, dict[str, Any]] = {}
     rels: dict[str, dict[str, Any]] = {}
@@ -319,13 +345,16 @@ async def write_props(
     session_items: set[int] = set()
     written = 0
     for row in answer:
-        objects = {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in named}
+        objects = {var: bound_value(row[bound_as(var)], label_map, graph) for var in named}
         for i, item in enumerate(clause.items):
             var = item.variable
             held = objects[var]
             if held is None:
                 continue  # a null object takes no property
-            value = None if item.value is None else row[f"_s{i}"]
+            if i in maps:
+                value = {k: row[f"_s{i}_{j}"] for j, (k, _) in enumerate(maps[i])}
+            else:
+                value = None if item.value is None else row[f"_s{i}"]
             if held[0] == "n" and held[1] in graph.node_keys:
                 target = nodes.setdefault(held[1], {})
             elif held[0] == "r":
@@ -336,7 +365,7 @@ async def write_props(
                 if _governed_item(nm, item, value):
                     governed[i] = var
                     if item.property is not None:
-                        read_as = (nm, _node_properties(row[f"_v_{var}"]))
+                        read_as = (nm, _node_properties(row[bound_as(var)]))
                         given_to = columns.setdefault((type_name, held[1]), (read_as, {}))
                         given_to[1][item.property] = value
                     continue
@@ -351,7 +380,7 @@ async def write_props(
                 updates = dict(given)
                 if not item.merge:
                     # SET v = e: every property e does not hold is cleared.
-                    held_now = {**_held_properties(row[f"_v_{var}"]), **target}
+                    held_now = {**_held_properties(row[bound_as(var)]), **target}
                     updates = {k: None for k in held_now if k not in given} | updates
             for prop, v in updates.items():
                 refuse_unstorable(prop, v)
@@ -364,8 +393,15 @@ async def write_props(
             f"a property its table declares is a governed column, written only by SET"
         )
     by_name = all(clause.items[i].property is not None for i in governed)
-    if governed and not session_items and not (by_name and _reads_held(clause, session)):
+    if (
+        governed
+        and not session_items
+        and not (by_name and (after_a_write or _reads_held(clause, session)))
+    ):
         return None
+    bound_rows = [
+        {var: bound_value(row[bound_as(var)], label_map, graph) for var in keep} for row in answer
+    ]
     if governed:
         if nodes or rels or governed.keys() & session_items:
             raise CypherParseError(
@@ -377,13 +413,12 @@ async def write_props(
                 f"A SET of a map writes governed columns of {model} beside the session's own "
                 f"properties: name each governed column, n.key = value"
             )
+        if judge is not None:
+            await judge.rest(bound_rows)
         # The governed columns first: refused, nothing is written in the session.
         await _write_governed(columns, governed_write)
     if nodes or rels or held_of:
         await store.set_properties(state, session, nodes, rels, held_of)
     # Each property a SET writes or a REMOVE clears, as Neo4j's properties-set counts it.
     counters.count(properties_set=written)
-    bound_rows = [
-        {var: bound_value(row[f"_v_{var}"], label_map, graph) for var in keep} for row in answer
-    ]
     return Propertied(written), bound_rows

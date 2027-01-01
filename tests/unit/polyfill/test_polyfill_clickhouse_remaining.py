@@ -304,14 +304,24 @@ def test_a_cached_arrow_replay_names_float_and_nested_lists_as_arrays():
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "answer"),
     [
-        'SELECT pg_catalog."array_agg"(c1 ORDER BY c1) AS v FROM (VALUES (3::integer), '
-        "((-7)::integer)) AS t(c1)",
-        "SELECT array_agg(x ORDER BY y DESC) AS v FROM t",
+        (
+            'SELECT pg_catalog."array_agg"(c1 ORDER BY c1) AS v FROM (VALUES (3::integer), '
+            "((-7)::integer)) AS t(c1)",
+            "[-7,3]",
+        ),
+        (
+            "SELECT array_agg(x ORDER BY y DESC) AS v FROM (VALUES (1, 1), (2, 2)) AS t(x, y)",
+            "[2,1]",
+        ),
     ],
 )
-def test_an_ordered_array_agg_is_refused_by_name_on_clickhouse(sql):
-    """Run 43382046085: ClickHouse has no ORDER BY in an aggregate's call (Code 62)."""
-    with pytest.raises(RowRefused, match="array_agg"):
-        _clickhouse(sql)
+def test_an_ordered_array_agg_answers_in_its_order_on_clickhouse(sql, answer):
+    """Run 43382046085: ClickHouse has no ORDER BY in an aggregate's call (Code 62), so its values
+    are sorted by their keys (REQ-2474; refused by name before)."""
+    import chdb
+
+    written = _clickhouse(sql)
+    assert "ORDER BY" not in written
+    assert chdb.query(written, "TabSeparated").bytes().decode().strip() == answer

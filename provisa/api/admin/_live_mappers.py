@@ -59,6 +59,7 @@ def table_model_from_input(inp, columns, alias):  # REQ-929, REQ-982
         change_signal=inp.change_signal,
         probe_query=inp.probe_query,
         probe_type=inp.probe_type,
+        freshness_command=inp.freshness_command,  # REQ-858
         load_protected=inp.load_protected,  # REQ-1141
         off_peak_window=inp.off_peak_window,  # REQ-1141
         off_peak_tz=inp.off_peak_tz,  # REQ-1141
@@ -72,6 +73,7 @@ def table_model_from_input(inp, columns, alias):  # REQ-929, REQ-982
         arguments=dict(inp.arguments or {}),  # REQ-2061
         landing_filter=inp.landing_filter or None,  # REQ-2062
         read_wait=inp.read_wait,  # REQ-2224
+        freshness_gate=inp.freshness_gate,  # REQ-860
         view_metrics=view_metrics,  # REQ-1318
         materialize=inp.materialize,
         mv_refresh_interval=inp.mv_refresh_interval,

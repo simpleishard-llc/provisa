@@ -21,6 +21,7 @@
     "statementsImported_other": "{{count}} istruzioni importate.",
     "errorsSuffix_one": " ({{count}} errore: {{first}})",
     "errorsSuffix_many": " ({{count}} di errori: {{first}})",
-    "errorsSuffix_other": " ({{count}} errori: {{first}})"
+    "errorsSuffix_other": " ({{count}} errori: {{first}})",
+    "keptAsText": "Mantenute come testo, perché Neo4j non ha un tipo per esse: {{names}}"
   }
 }

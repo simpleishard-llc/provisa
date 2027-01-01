@@ -252,16 +252,14 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         JOIN registered_tables rt ON rt.id = r.table_id
         LEFT JOIN table_columns tc ON tc.table_id = r.table_id AND tc.column_name = r.column_name
     """,
-    # REQ-2281 rule 2 (confirmed edges only) and rule 3 (alias appended last).
+    # REQ-2281 rule 2: confirmed edges only.
     "_term_edges": """
         CREATE OR REPLACE VIEW _term_edges_ontology AS
         SELECT e.id, e.from_term_id, e.to_term_id, e.rel_type,
                f.name AS from_term, t.name AS to_term,
                e.tenant_id,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.from_term_id) AS from_term_domains,
-               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains,
-               -- Last, so CREATE OR REPLACE VIEW only appends a column.
-               e.alias
+               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains
         FROM glossary_term_edges e
         JOIN glossary_terms f ON f.id = e.from_term_id
         JOIN glossary_terms t ON t.id = e.to_term_id

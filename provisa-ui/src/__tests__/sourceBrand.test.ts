@@ -67,6 +67,19 @@ describe("branded source types", () => {
     expect(sourceTypeLabel("openapi", JSON.stringify({ brand }))).toBe(label);
   });
 
+  // REQ-2495: Looker, read for its metadata, carried by the OpenAPI source with an API key pair.
+  it("offers Looker under Enterprise, carried by the OpenAPI source with client credentials", () => {
+    expect(SOURCE_TYPES.find((s) => s.value === "looker")).toMatchObject({
+      label: "Looker",
+      category: "Enterprise",
+    });
+    expect(backendType("looker")).toBe("openapi");
+    expect(carrierOf("looker")).toBe("openapi");
+    expect(BRAND_AUTH.looker).toBe("client_credentials");
+    expect(BRAND_SETUP.looker.map((f) => [f.name, f.required])).toEqual([["base_url", true]]);
+    expect(sourceTypeLabel("openapi", JSON.stringify({ brand: "looker" }))).toBe("Looker");
+  });
+
   it("shows a files source staged from a Kaggle dataset as Kaggle", () => {
     const staged = '{"kaggle_owner":"abecklas","kaggle_ref":"fifa-world-cup"}';
     expect(sourceTypeLabel("files", staged)).toBe("Kaggle");
@@ -105,6 +118,7 @@ describe("branded source types", () => {
           label: "DuckDB",
           live_source_types: [],
           reachable_source_types: ["graphql_remote"],
+          source_type_reach: { graphql_remote: "pull" },
         },
       ],
     };

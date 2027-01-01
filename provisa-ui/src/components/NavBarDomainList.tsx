@@ -21,13 +21,15 @@ interface Props {
   domains: readonly string[];
   checkedDomains: ReadonlySet<string>;
   onToggle: (domainId: string) => void;
+  /** Whether a press saves the choice (an agent's own setting): Polly asks before she makes one. */
+  saves: boolean;
 }
 
 function byName(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-export function NavBarDomainList({ domains, checkedDomains, onToggle }: Props) {
+export function NavBarDomainList({ domains, checkedDomains, onToggle, saves }: Props) {
   const { t } = useTranslation();
   const business = domains.filter((d) => !isInternalDomain(d)).sort(byName);
   const system = domains.filter(isInternalDomain).sort(byName);
@@ -36,6 +38,7 @@ export function NavBarDomainList({ domains, checkedDomains, onToggle }: Props) {
     <Stack gap={4} px="sm" pb="xs">
       {ids.map((d) => (
         <Checkbox
+          data-changes={saves ? "true" : "false"}
           key={d}
           label={d}
           data-testid={`navbar-domain-item-${d}`}

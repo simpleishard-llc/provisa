@@ -109,6 +109,7 @@ def _governed(sql: str, *, two_steps: bool):
     return _CompiledWrite(
         governed_semantic=governed_semantic,
         tree=sqlglot.parse_one(governed_semantic, read="postgres"),
+        parsed=sqlglot.parse_one(sql, read="postgres"),
         role_id="writer",
         table_ids=(1,),
         gov_ctx=gov,
@@ -119,7 +120,7 @@ def _governed(sql: str, *, two_steps: bool):
 async def _plan(sql: str, *, two_steps: bool, reads: list):
     from provisa.pgwire import _pipeline
 
-    async def _read(tree):
+    async def _read(tree, _values):
         reads.append(tree)
         return stand_in_plan(sources=frozenset({"shop"}), audit="its own")
 
@@ -176,7 +177,7 @@ async def test_the_terminal_reads_the_keys_then_writes_by_key(monkeypatch):
     )
     routed: list[tuple[str, list | None]] = []
 
-    async def _read(_tree):
+    async def _read(_tree, _values):
         return stand_in_plan(sources=frozenset({"shop"}), audit=None)
 
     async def _write(statement, values):
@@ -248,3 +249,42 @@ async def test_a_compiled_write_to_a_code_table_is_planned_on_its_governed_tree(
     assert plan.governed_tree is governed.tree
     assert plan.sql == governed.governed_semantic and plan.source_id == "codes"
     assert plan.code_write == (bound, None)
+
+
+@pytest.mark.parametrize(
+    ("sql", "params", "rows", "written"),
+    [
+        (
+            "UPDATE sales.orders SET region = $1 WHERE id > $2",
+            ["new", 1],
+            [(2, "new"), (9, "new")],
+            ('SET "region" = $2 WHERE ("id" IN ($3, $4)) AND "id" > $1', [1, "new", 2, 9]),
+        ),
+        (
+            "UPDATE sales.orders SET region = $1 WHERE id > $2 RETURNING id, region || $3 AS t",
+            ["new", 1, "!"],
+            [(2, "new")],
+            (
+                'SET "region" = $3 WHERE ("id" IN ($4)) AND "id" > $1 '
+                'RETURNING "id", "region" || $2 AS "t"',
+                [1, "!", "new", 2],
+            ),
+        ),
+        (
+            "DELETE FROM sales.orders WHERE id > $1",
+            [1],
+            [(2,), (9,)],
+            ('WHERE ("id" IN ($2, $3)) AND "id" > $1', [1, 2, 9]),
+        ),
+    ],
+)
+def test_a_write_by_key_binds_the_callers_values_then_the_keys(sql, params, rows, written):
+    """REQ-1366: the caller's ``$n`` left in a write by key was bound to a key read, so the write
+    missed rows and told nobody."""
+    from provisa.pgwire.keyed_writes import split, writes
+
+    two = split(sqlglot.parse_one(sql, read="postgres"), ["id"])
+    ((statement, values),) = writes(two, rows, params)
+    text = statement.sql(dialect="postgres", identify=True).replace('"orders".', "")
+    assert text.endswith(written[0]), text
+    assert values == written[1]

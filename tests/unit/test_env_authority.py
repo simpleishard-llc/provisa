@@ -30,6 +30,7 @@ def test_the_grant_is_the_developer_role_minus_every_data_right():
         "full_results",
         "usage",
         "dq_read",
+        "chat",  # REQ-2469: given and withheld alone; owning an environment gives none
     }
     assert auth.ENVIRONMENT_OWNER_CAPABILITIES < _DEVELOPER
 
@@ -155,6 +156,7 @@ class TestTheGrantReachesTheCapabilityCheck:
             display_name=None,
             roles=["analyst"],
             acting_roles=["analyst"],
+            acts_as_all=True,
         )
 
     @staticmethod

@@ -41,6 +41,9 @@ class FakeState(RoleState):
 
     def __init__(self):
         super().__init__()
+        self.auth_config = None
+        self.auth_middleware_active = False
+        self.admin_db = None  # no control plane: no other worker shares one
         self.org_id = "default"
         self.schemas = {}
         self.contexts = {}

@@ -32,6 +32,12 @@ from provisa.api.errors import ApiError
 from provisa.core.schema_org import sources
 from provisa.source_adapters.registry import get_adapter
 from provisa.api.admin.capabilities import require_capability_request
+from provisa.api.admin.defined_tables import (
+    DefinedTable,
+    mapping_entry,
+    refuse_registered,
+    with_entry,
+)
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -254,6 +260,46 @@ async def discover_source_schema(
         columns=columns,
         unique_constraints=unique_constraints,
     )
+
+
+@router.post("/tables/{source_id}")
+async def define_source_table(
+    request: Request, source_id: str, body: DefinedTable
+) -> dict[str, str]:  # REQ-251, REQ-2234
+    """Write the table a person defined to the source's mapping, so that it can be registered."""
+    require_capability_request(request, "source_registration")
+    from types import SimpleNamespace
+
+    from provisa.api.admin.schema_query import _engine_reaches_live
+    from provisa.api.app import state
+    from provisa.api.source_commands import save_mapping
+    from provisa.core.repositories import source as source_repo
+    from provisa.core.schema_org import registered_tables
+
+    if state.model_db is None:
+        raise ApiError(503, "discovery.database_not_connected", "Database not connected")
+    async with state.model_db.acquire() as conn:
+        conn = cast("Connection", conn)
+        row = await source_repo.get(conn, source_id)
+        if row is None:
+            raise ApiError(
+                404,
+                "discovery.source_not_found",
+                f"Source '{source_id}' not found",
+                source_id=source_id,
+            )
+        listed = await conn.execute_core(
+            select(registered_tables.c.table_name).where(registered_tables.c.source_id == source_id)
+        )
+        registered = {r.table_name for r in listed.fetchall()}
+    entry = mapping_entry(row["type"], body, live=_engine_reaches_live(state, row["type"]))
+    refuse_registered(entry["name"], registered)
+    await save_mapping(
+        SimpleNamespace(context={"request": request}),
+        dict(row),
+        with_entry(dict(row["mapping"] or {}), entry),
+    )
+    return {"source_id": source_id, "table": entry["name"]}
 
 
 async def _call_discover(

@@ -43,7 +43,11 @@ const stable = vi.hoisted(() => ({
     actingRoles: "analyst",
   },
 }));
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: stable.t }) }));
+vi.mock("react-i18next", async (importOriginal) => ({
+  // The app's i18n, which the explorer's frames read a refusal through, starts with the library's.
+  ...(await importOriginal<typeof import("react-i18next")>()),
+  useTranslation: () => ({ t: stable.t }),
+}));
 vi.mock("../pageChunks", () => ({ prefetchAllPageChunks: () => Promise.resolve() }));
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),

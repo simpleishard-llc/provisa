@@ -94,12 +94,21 @@ def columns_for(
     """A table's columns besides ``keys`` once ``rows`` (column -> value) are written: those it
     ``held`` widened by the values, then each new one in order of arrival."""
     types: dict[str, str | None] = {name: kind for name, kind in held}
+    #: Each new column one write gives integers and floats: JSON, each value as it was given, as
+    #: in Neo4j (REQ-347); a column already holding one widens to double (REQ-2176).
+    numbers: dict[str, set[str]] = {}
+    was = set(types)
     for row in rows:
         for name, value in row.items():
             if name in keys:
                 continue
             given = value_type(value)
+            if given in _NUMBERS and name not in was:
+                numbers.setdefault(name, set()).add(given)
             types[name] = widened(types.get(name), for_engine(given, engine) if given else None)
+    for name, given in numbers.items():
+        if given == _NUMBERS:
+            types[name] = JSON
     return [(name, kind) for name, kind in types.items() if kind is not None]
 
 

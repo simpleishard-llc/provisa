@@ -16,14 +16,15 @@ A real Provisa server, on the DuckDB engine and on the pg engine, registers a Po
 own setting puts on its replica (``replicate: 0``), refreshed on a 2s cache_ttl; the source
 declares no freshness guarantee. A restricted role (served the ids, not the amounts) reads it
 once, which lands it. The source table is then renamed away, so every refresh fails. The read past
-the TTL asks for the refresh; once its failure is recorded, the same read is answered from the
-copy with the warning, over SQL on HTTP and GraphQL, in the body's ``extensions.warnings`` and in
-the ``X-Provisa-Warnings`` header.
+the TTL asks for the refresh; once its failure is recorded, and the server's freshness reader has
+seen it (REQ-2404, amended 2026-12-24: it looks at a refresh under way once a second), the same
+read is answered from the copy with the warning, over SQL on HTTP and GraphQL, in the body's
+``extensions.warnings`` and in the ``X-Provisa-Warnings`` header.
 
 Before the amendment the read failed with the build's own cause (REQ-1661, 2026-09-30).
 """
 
-# Requirements: REQ-860, REQ-1661, REQ-1350
+# Requirements: REQ-860, REQ-1661, REQ-1350, REQ-2404
 
 from __future__ import annotations
 
@@ -53,6 +54,9 @@ _AMOUNTS = 'SELECT id, amount FROM "shop"."orders" ORDER BY id'
 _GRAPHQL = {"query": "{ orders { id } }"}
 _HEADERS = {"X-Provisa-Role": _READER}
 _OLD = [1, 2]
+#: How long past the second within which the freshness reader sees a failure a read may still go
+#: unwarned: a loaded machine's delay, not the product's.
+_MACHINE_SLACK_S = 4.0
 
 
 def _config(engine: str, pg) -> dict:
@@ -198,6 +202,23 @@ def _failed_build(srv) -> str | None:
         engine.dispose()
 
 
+def _first_warned(srv) -> httpx.Response:
+    """The first answer that carries a warning, of reads made after the failure was recorded. Until
+    the freshness reader has looked at the record, once a second (REQ-2404), a read is answered
+    from the copy without one; a read begun later than that fails the test."""
+    from provisa.federation.replica_state_view import EVERY_TICKS, TICK_S
+
+    seen_by = time.monotonic() + TICK_S * EVERY_TICKS + _MACHINE_SLACK_S
+    while True:
+        begun = time.monotonic()
+        answer = _sql(srv, _SQL)
+        assert _ids(answer) == _OLD
+        if "X-Provisa-Warnings" in answer.headers:
+            return answer
+        assert begun < seen_by, "the failed refresh was recorded, and reads are still not warned"
+        time.sleep(0.1)
+
+
 def _assert_warned(entries: list[dict], response: httpx.Response, error: str) -> None:
     """The answer says, once, that the table was read from its copy and as of when; never the
     build's own error."""
@@ -212,8 +233,6 @@ def _assert_warned(entries: list[dict], response: httpx.Response, error: str) ->
 
 
 def test_a_failed_refresh_is_answered_from_the_old_copy_with_a_warning(server, source_pg):
-    from provisa.federation.query_residency import _BUILD_POLL_S
-
     deadline = time.monotonic() + 120
     while True:
         first = _sql(server, _SQL)
@@ -235,15 +254,10 @@ def test_a_failed_refresh_is_answered_from_the_old_copy_with_a_warning(server, s
     # This read asks for the refresh and, without the freshness guarantee, is answered from the
     # copy held while it runs (REQ-860, amended 2026-11-09).
     assert _ids(_sql(server, _SQL)) == _OLD
-    asked_at = time.monotonic()
     error = _failed_build(server)
     assert error is not None, "the failing refresh was never recorded as failed"
-    # A reader reuses its process's copy of a record that shows a build running for
-    # _BUILD_POLL_S without reading it again (query_residency._joins).
-    time.sleep(max(0.0, asked_at + _BUILD_POLL_S - time.monotonic()))
 
-    after = _sql(server, _SQL)
-    assert _ids(after) == _OLD
+    after = _first_warned(server)
     _assert_warned(json.loads(after.headers["X-Provisa-Warnings"]), after, error)
 
     graphql = httpx.post(

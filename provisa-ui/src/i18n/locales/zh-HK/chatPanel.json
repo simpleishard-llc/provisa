@@ -9,7 +9,30 @@
       "profile": "對 orders 表進行剖析",
       "fakes": "為測試數據給 customers 表設定虛構姓名"
     },
-    "toggleTooltip": "Polly，你的數據助手",
+    "screenSuggestion": {
+      "filterSort": "篩選或排序這些結果",
+      "explainQuery": "解釋這個查詢"
+    },
+    "listSuggestion": {
+      "sources": "哪些數據來源需要關注？",
+      "tables": "哪些表格沒有描述？",
+      "relationships": "哪些表格沒有關係？",
+      "views": "每個檢視顯示甚麼？",
+      "glossary": "哪些詞彙表詞語沒有定義？",
+      "metrics": "每個指標量度甚麼？",
+      "dataProducts": "哪些數據產品有發現？",
+      "roles": "每個角色可以看到甚麼？",
+      "commands": "每個命令做甚麼？",
+      "team": "哪些成員擁有哪些角色？",
+      "rls": "哪些表格有行級安全規則？",
+      "entities": "哪些實體沒有描述？",
+      "tags": "哪些標籤用得最多？",
+      "classification": "哪些分類類型已停用？",
+      "documents": "每份文件講的是甚麼？",
+      "sync": "每個目錄上次同步是甚麼時候？",
+      "requests": "哪些要求在等待審查？"
+    },
+    "toggleTooltip": "Polly，你的數據助手。拖曳即可移動。",
     "notSetUpTitle": "Polly 尚未設定",
     "needsVendor": "Polly 需要先設定 LLM 供應商和憑證才能對話。",
     "needsVendorReason": "Polly 需要先設定 LLM 供應商和憑證才能對話（{{reason}}）。",
@@ -31,6 +54,8 @@
     "confirm": "確認",
     "confirmed": "已確認，請繼續。",
     "cancelled": "已取消。",
+    "refused": "已拒絕：{{reason}}",
+    "refusedBefore": "上次被拒絕：{{reason}}",
     "chooseFile": "要傳送的檔案",
     "graphCaption": "節點：{{nodes}} · 關係：{{relationships}}",
     "downloadPng": "下載 PNG",
@@ -68,6 +93,36 @@
       "done": "已完成",
       "failed": "失敗",
       "unfinished": "未完成"
+    },
+    "commandResult": "指令結果：{{name}}",
+    "hint": {
+      "reshape": {
+        "tip": "Polly 可以替你篩選和排序這些結果。",
+        "request": "幫我篩選和排序這些結果。"
+      },
+      "filterSample": {
+        "tip": "Polly 可以將此篩選套用到全部資料，而不只是已載入的列。",
+        "request": "將我的篩選套用到全部資料，而不只是已載入的列。"
+      },
+      "askAgain": {
+        "tip": "Polly 可以和你一起逐步解決這個問題。",
+        "request": "幫我得到這個問題的答案：{{question}}"
+      }
+    },
+    "retry": "重試",
+    "editResend": "編輯並重新傳送",
+    "openInEditor": "在 {{language}} 編輯器中開啟",
+    "openQuery": "在其編輯器中開啟查詢",
+    "insertAtCursor": "在游標處插入",
+    "followUp": {
+      "label": "後續步驟",
+      "chart": "繪製圖表",
+      "applyAll": "套用到全部資料",
+      "saveView": "儲存為檢視",
+      "run": "執行",
+      "explain": "解釋",
+      "fix": "修正",
+      "dismiss": "隱藏建議"
     }
   }
 }

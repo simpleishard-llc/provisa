@@ -33,8 +33,10 @@ async def preview_neo4j(conn: "Connection", source_id: str, cypher: str) -> "Que
 
     from provisa.api.admin.types import QueryPreviewColumnType, QueryPreviewType
     from provisa.api_source.persist import data_type_for_api_column
+    from provisa.federation.source_vault import calling_vault
     from provisa.neo4j.persist import neo4j_config_from_source
     from provisa.neo4j.preview import Neo4jNodeObjectError, preview_query, validate_shape
+    from provisa.neo4j.refusal import login_refused
     from provisa.neo4j.source import infer_columns
 
     from provisa.api.admin._query_api_registration import source_row
@@ -47,15 +49,24 @@ async def preview_neo4j(conn: "Connection", source_id: str, cypher: str) -> "Que
         host=row["host"],
         port=row["port"],
         database=row["database"],
-        base_url=None,
+        base_url=row["base_url"],
+        hints=row["federation_hints"],
+        username=row["username"],
+        password=row["password_ref"],
     )
     try:
-        rows = await preview_query(
-            base_url=api_source.base_url, database=cfg.database, cypher=cypher
-        )
+        async with calling_vault(api_source.base_url, cfg.auth):  # REQ-1695
+            rows = await preview_query(
+                base_url=api_source.base_url, database=cfg.database, cypher=cypher, auth=cfg.auth
+            )
         validate_shape(rows)
     except Neo4jNodeObjectError as exc:
         return QueryPreviewType(error=str(exc))
+    except KeyError as exc:  # a reference in the login or address names nothing
+        return QueryPreviewType(error=str(exc.args[0]))
+    except httpx.HTTPStatusError as exc:
+        refused = login_refused(source_id, exc.response)
+        return QueryPreviewType(error=str(refused) if refused else describe_http_failure(exc))
     except httpx.HTTPError as exc:
         return QueryPreviewType(error=describe_http_failure(exc))
     except ValueError as exc:

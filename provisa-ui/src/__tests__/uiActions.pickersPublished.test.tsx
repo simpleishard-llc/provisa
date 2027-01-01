@@ -38,7 +38,8 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
 
 import { KaggleFormSection } from "../pages/sources/KaggleFormSection";
 
-const pace = () => ({ confirm: vi.fn(), paceMs: 0, waitMs: 1000 });
+// A choice outside a form asks first (REQ-2471 review 3); the person says yes.
+const pace = () => ({ confirm: vi.fn(async () => true), paceMs: 0, waitMs: 1000 });
 
 async function read(): Promise<Screen> {
   const out = await readScreen(100);
@@ -152,7 +153,7 @@ describe("Polly and the pickers built on Combobox", () => {
     ]);
     render(
       <FormLayout>
-        <KaggleFormSection onSourcesRegistered={vi.fn()} />
+        <KaggleFormSection onSourceCreated={vi.fn()} />
       </FormLayout>,
     );
     fireEvent.change(screen.getByTestId("kaggle-token-input"), { target: { value: "t" } });

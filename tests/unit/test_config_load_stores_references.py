@@ -29,6 +29,7 @@ SECRETS = {
     "IT_PG_HOST": "db-host-51ab02.internal",
     "IT_API_TOKEN": "api-tok-77e0d4",
     "IT_GRAPH_TOKEN": "graph-tok-c41b90",
+    "IT_GRAPH_PASSWORD": "graph-pw-7d20e5",
     "IT_SPARQL_TOKEN": "sparql-tok-0d2e6a",
     "IT_HINT_KEY": "hint-key-3ab915",
     "IT_HOOK_TOKEN": "hook-tok-5c2f08",
@@ -144,6 +145,8 @@ def _config(spec_path: str):
                     "port": 7474,
                     "database": "neo4j",
                     "base_url": "https://u:${env:IT_GRAPH_TOKEN}@neo.test:7473",
+                    "username": "reader",
+                    "password": "${env:IT_GRAPH_PASSWORD}",
                 },
                 {
                     "id": "kg",

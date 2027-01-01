@@ -41,15 +41,15 @@ class _Pool:
         yield object()
 
 
-async def _resolve(rows):
+async def _resolve(monkeypatch, rows):
     asked: list[tuple] = []
 
     async def registered(conn, source_id, schema_name, table_name):
         asked.append((source_id, schema_name, table_name))
         return rows
 
+    monkeypatch.setattr("provisa.api.app.state.model_db", _Pool())
     with (
-        patch.object(schema_query, "_get_pool", new=AsyncMock(return_value=_Pool())),
         patch("provisa.core.repositories.table.registered_columns", new=registered),
         patch.object(
             schema_query,
@@ -64,8 +64,8 @@ async def _resolve(rows):
 
 
 @pytest.mark.asyncio
-async def test_a_derived_view_lists_the_columns_it_is_registered_with():
-    columns, asked = await _resolve(_ROWS)
+async def test_a_derived_view_lists_the_columns_it_is_registered_with(monkeypatch):
+    columns, asked = await _resolve(monkeypatch, _ROWS)
     assert asked == [(DERIVED_SOURCE_ID, "views", "dim_pet")]
     assert [(c.name, c.data_type, c.comment, c.is_primary_key) for c in columns] == [
         ("id", "bigint", "Pet id", True),
@@ -75,6 +75,6 @@ async def test_a_derived_view_lists_the_columns_it_is_registered_with():
 
 
 @pytest.mark.asyncio
-async def test_a_derived_view_not_registered_lists_none():
-    columns, _ = await _resolve([])
+async def test_a_derived_view_not_registered_lists_none(monkeypatch):
+    columns, _ = await _resolve(monkeypatch, [])
     assert columns == []

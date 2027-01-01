@@ -37,6 +37,9 @@ from tests.bound_statements import authored
 
 _BUDGET = 0.4
 _HELD = 10.0
+# For a statement sent over HTTP: a request that ends before it has sent one has nothing to cancel,
+# and the first read of a process imports its client and builds its TLS context before it sends.
+_SENT_BUDGET = 2.0
 
 
 class _Statement:
@@ -56,14 +59,14 @@ class _Statement:
         raise RuntimeError("cancelled by the driver")
 
 
-def _ends_early(run: Any) -> None:
+def _ends_early(run: Any, budget: float = _BUDGET) -> None:
     """``run`` (a coroutine function, or a plain one) as a request whose deadline passes."""
     with pytest.raises(TimeoutError):
         if asyncio.iscoroutinefunction(run):
             with connection_loop() as loop:
-                loop.run(run(), timeout=_BUDGET)
+                loop.run(run(), timeout=budget)
         else:
-            with request_deadline.within(_BUDGET):
+            with request_deadline.within(budget):
                 run()
 
 
@@ -157,6 +160,8 @@ _COUNTING = (
 @pytest.mark.parametrize("read", ["execute", "open_stream"])
 def test_a_sqlite_statement_is_interrupted(read, tmp_path):
     from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
+
+    (tmp_path / "a.db").touch()  # REQ-1660: a read makes no file
 
     async def run() -> None:
         driver = SQLAlchemyDriver("sqlite")
@@ -573,10 +578,12 @@ def test_a_firebird_statement_is_cancelled_on_its_attachment(monkeypatch):
 
 
 @contextmanager
-def _neo4j():
+def _neo4j(*, unlisted_looks: int = 0):
     """Neo4j's transaction API: a ``RETURN held`` statement runs until its transaction is
-    terminated, found by the parameters it carries."""
+    terminated, found by the parameters it carries. The first ``unlisted_looks`` looks for it
+    come before Neo4j lists it."""
     statement = _Statement()
+    looks: list[str] = []
     running: dict[str, dict] = {}
     seen: list[dict] = []
 
@@ -591,7 +598,9 @@ def _neo4j():
             cypher, parameters = sent["statement"], sent["parameters"]
             rows: list[str] = []
             if cypher.startswith("SHOW TRANSACTIONS"):
-                rows = [t for t, p in running.items() if parameters["of"] in p.values()]
+                looks.append(parameters["of"])
+                if len(looks) > unlisted_looks:
+                    rows = [t for t, p in running.items() if parameters["of"] in p.values()]
             elif cypher.startswith("TERMINATE TRANSACTIONS"):
                 rows = parameters["ids"]
                 statement.cancel(*rows)
@@ -658,8 +667,23 @@ def test_a_neo4j_statement_is_terminated(reader):
         async def run() -> None:
             await read()
 
-        _ends_early(run)
+        _ends_early(run, _SENT_BUDGET)
         # The request has its answer while the cancel is on its way.
+        assert statement.cancelled.wait(_HELD)
+        assert statement.by == ["neo4j-transaction-7"]
+
+
+@pytest.mark.parametrize("reader", [_read_table, _read_driver, _read_preview])
+def test_a_neo4j_statement_not_listed_yet_is_terminated_once_it_is(reader):
+    """A request can end while its statement is on its way to Neo4j: the first looks find no
+    transaction, and the statement starts after them."""
+    with _neo4j(unlisted_looks=3) as (port, statement, _seen):
+        read = reader(port)
+
+        async def run() -> None:
+            await read()
+
+        _ends_early(run, _SENT_BUDGET)
         assert statement.cancelled.wait(_HELD)
         assert statement.by == ["neo4j-transaction-7"]
 

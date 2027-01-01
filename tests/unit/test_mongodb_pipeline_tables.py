@@ -323,6 +323,7 @@ def _state_table(required_by_steward: bool = True) -> dict:
             "native_filter_required": False,
             "required_by_steward": steward,
             "path": None,
+            "embedding": False,
         }
 
     return {
@@ -338,12 +339,14 @@ def _state_table(required_by_steward: bool = True) -> dict:
                 "data_type": "varchar",
                 "native_filter_type": None,
                 "path": None,
+                "embedding": False,
             },
             {
                 "column_name": "score",
                 "data_type": "double",
                 "native_filter_type": None,
                 "path": None,
+                "embedding": False,
             },
             param("query_vector", "array(double)", required_by_steward),
             param("k", "integer"),
@@ -584,3 +587,62 @@ def test_sql_gives_a_query_vector_as_an_array_literal():
         -0.25,
         1.0,
     ]
+
+
+@pytest.mark.parametrize(
+    ("engine", "typed"), [("postgres", "vector"), ("duckdb", "vector"), ("trino", "json")]
+)
+def test_an_embedding_a_read_lands_is_a_vector_where_the_engine_searches_one(engine, typed):
+    """REQ-424: PostgreSQL casts no JSON to a vector, so a search of a landed JSON column failed."""
+    from provisa.mongodb.pipeline_table import landed_columns
+
+    column = {"column_name": "vec", "data_type": "json", "native_filter_type": None}
+    state = SimpleNamespace(federation_engine=SimpleNamespace(dialect=engine))
+    columns = [{**column, "embedding": True}, {**column, "column_name": "doc", "embedding": False}]
+    assert landed_columns(state, columns) == [("vec", typed), ("doc", "json")]
+
+
+_EMBEDDED = [
+    {"column_name": "id", "data_type": "integer", "native_filter_type": None, "embedding": False},
+    {"column_name": "vec", "data_type": "json", "native_filter_type": None, "embedding": True},
+]
+_VECTORS = [{"id": 1, "vec": [1.0, 0.5]}, {"id": 2, "vec": "[1.0, 0.5]"}, {"id": 3, "vec": None}]
+_FLOATS = [(1, [1.0, 0.5]), (2, [1.0, 0.5]), (3, None)]
+
+
+async def test_a_postgresql_store_lands_an_embedding_a_read_gives_as_its_floats(control_plane):
+    """REQ-424: landed as JSON, the cast a search of it makes was refused by PostgreSQL."""
+    import sqlalchemy as sa
+
+    from provisa.federation import store_writer
+    from provisa.mongodb.pipeline_table import landed_columns
+
+    state = SimpleNamespace(federation_engine=SimpleNamespace(dialect="postgres"))
+    columns = landed_columns(state, _EMBEDDED)
+    await store_writer.land(
+        control_plane.url, schema="landed", table="docs", columns=columns, rows=_VECTORS
+    )
+    engine = control_plane.engine()
+    with engine.connect() as conn:
+        read = sa.text("SELECT id, CAST(vec AS REAL[]) FROM landed.docs ORDER BY id")
+        assert [tuple(r) for r in conn.execute(read)] == _FLOATS
+    engine.dispose()
+
+
+def test_a_duckdb_store_lands_an_embedding_a_read_gives_as_its_floats():
+    import duckdb
+
+    from provisa.federation.store_connection import land_duckdb_native
+    from provisa.mongodb.pipeline_table import landed_columns
+
+    state = SimpleNamespace(federation_engine=SimpleNamespace(dialect="duckdb"))
+    with duckdb.connect() as con:
+        land_duckdb_native(
+            con,
+            catalog="memory",
+            schema="landed",
+            table="docs",
+            columns=landed_columns(state, _EMBEDDED),
+            rows=_VECTORS,
+        )
+        assert con.execute("SELECT id, vec FROM landed.docs ORDER BY id").fetchall() == _FLOATS

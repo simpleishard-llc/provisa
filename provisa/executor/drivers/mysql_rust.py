@@ -29,7 +29,7 @@ import contextlib
 import logging
 import struct
 from collections.abc import Iterator, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pymysql
 import pymysql.converters
@@ -44,9 +44,13 @@ from provisa.executor.drivers.mysql import (
     _STRICT_MODES,
     CONVERSIONS,
 )
+from provisa.executor.drivers.procedures import Ending
 from provisa.executor.drivers.row_load import BatchLimits, RowLoad, RowsMayRemain
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import FORMAT, BoundStatement
+
+if TYPE_CHECKING:
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 log = logging.getLogger(__name__)
 
@@ -143,6 +147,15 @@ def trusted_authorities() -> list[bytes]:
     return context.get_ca_certs(binary_form=True)
 
 
+def _left_open(lent: Any, autocommitted: bool) -> bool:  # noqa: ANN401 -- a mysqlexec.Lent
+    """Whether a procedure left the connection in a transaction, or with its autocommit turned off,
+    which holds the next statement in one all the same. The server is asked: an error tells no
+    status."""
+    with _translated():
+        lent.ping()
+    return lent.in_transaction or (autocommitted and not lent.autocommit)
+
+
 class MyRows(Sequence[tuple]):  # REQ-2415
     """A batch of a MySQL read held as the Rust driver holds it: ``my_result``, the server's
     bytes, never turned into Python rows unless its rows are read. An encoder reads ``my_result``
@@ -176,6 +189,7 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
     generated_keys = "last_insert_id"  # REQ-2167
     #: REQ-913: PyMySQL's ``%s`` by occurrence, written in by PyMySQL's escaping.
     bind_style = FORMAT
+    runs_kept_reads = True  # REQ-2404
 
     def __init__(self, require_ssl: bool = False) -> None:
         self._pool: Any = None
@@ -247,12 +261,12 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
         raise told
 
     @contextlib.contextmanager
-    def _borrow(self) -> Iterator[Any]:
+    def _borrow(self, ending: Ending | None = None) -> Iterator[Any]:
         """A connection for one statement. Taking it and giving it back are each a section the
         request's deadline does not interrupt (REQ-1905), as BlockingPool.connection's; one whose
         statement the deadline's raise cut short, or a cancel was sent for, is closed
-        (``request_deadline.spoiled``). Any other goes back, and the pool keeps it only when it can
-        serve the next statement."""
+        (``request_deadline.spoiled``), and so is one a procedure's ``ending`` did not settle. Any
+        other goes back, and the pool keeps it only when it can serve the next statement."""
         shield = request_deadline.shielded()
         lent = None
         failure: BaseException | None = None
@@ -269,7 +283,7 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
                 shield.settle()
                 if lent is None:
                     pass  # nothing was taken
-                elif request_deadline.spoiled(failure):
+                elif request_deadline.spoiled(failure) or (ending and not ending.settled):
                     lent.discard()
                 else:
                     lent.give_back()
@@ -291,6 +305,29 @@ class MySQLRustDriver(DirectDriver):  # REQ-2415
     async def execute(self, statement: BoundStatement) -> QueryResult:
         with self._borrow() as lent:
             answer = self._run(lent, statement_text(statement, lent.no_backslash_escapes))
+        return self._result(answer)
+
+    # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """The call and the read of its OUT variables, on the one connection that holds them. The
+        procedure's later result sets are read and dropped by the connection. One the procedure
+        left in a transaction is closed, which rolls it back."""
+        ending = Ending(call)
+        with self._borrow(ending) as lent:
+            autocommitted = lent.autocommit
+
+            def run(statement: BoundStatement) -> Any:  # noqa: ANN401 — a RawResult or a Done
+                return self._run(lent, statement_text(statement, lent.no_backslash_escapes))
+
+            with ending.checked(lambda: _left_open(lent, autocommitted)):
+                for statement in call.first(self.bind_style):
+                    run(statement)
+                answer = run(call.statement(self.bind_style))
+                if isinstance(answer, _mysqlexec().Done):
+                    last = call.last(self.bind_style)
+                    if last is None:
+                        return QueryResult(rows=[], column_names=[])
+                    answer = run(last)
         return self._result(answer)
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.

@@ -15,6 +15,7 @@ PROVISA_LEAK_PROBE=1 -- no deployment sets it, and without it the route is not t
 
 from __future__ import annotations
 
+import threading
 import tracemalloc
 
 import pytest
@@ -175,6 +176,49 @@ def test_what_grew_lists_only_growth_when_more_shrank_than_grew(monkeypatch):
     assert kept and after["grew"] and all(g["size_diff"] > 0 for g in after["grew"])
 
 
+def _blocks(number: int) -> list[bytes]:
+    return [bytes(100) for _ in range(number)]
+
+
+def test_each_reading_of_what_grew_is_one_pass_over_the_traced_blocks(monkeypatch):
+    """Five passes a reading, two of them over the reading before it, were 88 s of a server of
+    765 MiB traced: 32 readings outlasted the leak loop's hour (run 51655053875)."""
+    passes: list[str] = []
+    for walk in ("_group_by", "filter_traces"):
+        real = getattr(tracemalloc.Snapshot, walk)
+
+        def _counted(self, *args, _real=real, _walk=walk):
+            passes.append(_walk)
+            return _real(self, *args)
+
+        monkeypatch.setattr(tracemalloc.Snapshot, walk, _counted)
+    last: list = []
+    tracemalloc.start(1)
+    try:
+        for _ in range(3):
+            leak_probe._grew(last, 5)
+    finally:
+        tracemalloc.stop()
+    assert len(passes) == 3, passes
+
+
+def test_a_reading_leaves_out_its_own_blocks_and_the_tracers():
+    last: list = []
+    tracemalloc.start(1)
+    try:
+        leak_probe._grew(last, 5)
+        kept = _blocks(1_000)
+        held, grew = leak_probe._grew(last, 1_000_000)
+    finally:
+        tracemalloc.stop()
+    here = [g for g in grew if g["site"].startswith(__file__)]
+    assert len(kept) == 1_000 and sum(g["count_diff"] for g in here) >= 1_000, grew
+    assert held >= sum(g["size_diff"] for g in here) >= 100_000
+    # What the first reading left for the second is no growth of the program.
+    own = (leak_probe.__file__, tracemalloc.__file__, "<unknown>")
+    assert not [g for g in grew if g["site"].startswith(own)]
+
+
 def test_a_kept_object_is_named_by_what_keeps_it():
     """REQ-2006: an org runtime no longer served is told with the chain that holds it."""
     from provisa.core import held_sizes
@@ -227,10 +271,35 @@ def test_an_object_held_where_the_collector_does_not_see_is_told():
     assert any(t.startswith("unseen x1") and t.endswith("Surface") for t in told), told
 
 
-def test_a_widely_held_object_is_traced_in_the_time_one_pass_takes():
+class _Passes:
+    """The collector as the probe asks it, with how often and about how many objects."""
+
+    def __init__(self):
+        self.collector = leak_probe.gc
+        self.listed = 0  # how often every object was listed
+        self.asked = 0  # how many objects' references were read, one at a time or together
+
+    def __getattr__(self, name):
+        return getattr(self.collector, name)
+
+    def get_objects(self):
+        self.listed += 1
+        return self.collector.get_objects()
+
+    def get_referents(self, *objects):
+        self.asked += len(objects)
+        return self.collector.get_referents(*objects)
+
+    def get_referrers(self, *objects):
+        self.listed += 1  # it goes over the whole heap
+        return self.collector.get_referrers(*objects)
+
+
+def test_a_widely_held_object_is_traced_in_the_time_one_pass_takes(monkeypatch):
     """Each level of the walk asked the collector about every object found at the last one, and it
     compares each reference of the heap with each of them, so a level of thousands took
     minutes of a long test process (run 49303137468: killed at 300 s)."""
+    from provisa.core import held_sizes
 
     class Runtime:
         pass
@@ -239,26 +308,242 @@ def test_a_widely_held_object_is_traced_in_the_time_one_pass_takes():
     near = [[kept] for _ in range(4000)]
     far = [[holder] for holder in near]
     heap = [[i, [i]] for i in range(300_000)]
-    asked: list[int] = []
-    referrers = leak_probe.gc.get_referrers
+    passes = _Passes()
+    monkeypatch.setattr(leak_probe, "gc", passes)
+    told = leak_probe.holders(kept, ignore=(near, far))
+    assert told[-1].startswith("unseen x") and told[-1].endswith("Runtime"), told
+    monkeypatch.setitem(held_sizes.__dict__, "_far_of_test", far)
+    chain = leak_probe.holders(kept, ignore=(near,))
+    assert chain[:-1] == ["builtins.list"] * 3, chain
+    assert chain[-1] == "module provisa.core.held_sizes['_far_of_test']"
+    assert heap and passes.listed <= 4, passes.listed
+    assert passes.asked <= 4 * len(leak_probe.gc.get_objects())
 
-    class Collector:
-        get_objects = staticmethod(leak_probe.gc.get_objects)
-        get_referents = staticmethod(leak_probe.gc.get_referents)
 
-        @staticmethod
-        def get_referrers(*objects):
-            asked.append(len(objects))
-            return referrers(*objects)
+def test_many_kept_objects_are_told_in_the_passes_one_takes(monkeypatch):
+    """Runs 51633745189 and 51634207943: each runtime earlier tests had left was walked up from on
+    its own, a pass over the heap for each level of each, and the shard hung. However many there
+    are, two passes answer, and each is still told with what holds it."""
+    import threading
 
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(leak_probe, "gc", Collector)
-        walked, held_by, _ = leak_probe._walk(kept, 3, (near, far))
-    found = {id(holder) for holder in walked}
-    assert all(id(holder) in found for holder in near + far)
-    place = next(i for i, holder in enumerate(walked) if holder is far[0])
-    assert walked[held_by[place]] is near[0] and walked[held_by[held_by[place]]] is kept
-    assert heap and max(asked) < 1000, asked
+    from provisa.core import held_sizes
+
+    class Runtime:
+        pass
+
+    class Surface:
+        def __init__(self, *runtimes):
+            self.runtimes = runtimes
+
+    go, held = threading.Event(), threading.Event()
+
+    def _hold(surfaces):  # each in a variable of a running function, which no referrer names
+        surface = surfaces.pop()
+        if surfaces:
+            _hold(surfaces)
+        else:
+            held.set()
+            go.wait()
+        del surface
+
+    kept = [Runtime() for _ in range(80)]
+    monkeypatch.setitem(
+        held_sizes.__dict__, "_kept_of_test", {f"org{i}": Surface(kept[i]) for i in range(40)}
+    )
+    # The last two are one surface's.
+    hidden = [Surface(kept[i]) for i in range(40, 78)] + [Surface(*kept[78:])]
+    thread = threading.Thread(target=_hold, args=(hidden,))
+    thread.start()
+    held.wait()
+    passes = _Passes()
+    monkeypatch.setattr(leak_probe, "gc", passes)
+    try:
+        told = leak_probe._all_holders(kept, (), threading.Event())
+    finally:
+        go.set()
+        thread.join()
+    for i, chain in enumerate(told[:40]):
+        assert f"dict[40]['org{i}']" in chain, chain
+        assert chain[-1] == "module provisa.core.held_sizes['_kept_of_test']"
+    for chain in told[40:]:
+        assert chain[1].endswith("Surface.runtimes"), chain
+        assert chain[-1].startswith("unseen x1") and chain[-1].endswith("Surface"), chain
+    assert passes.listed == 2
+    assert passes.asked <= 2 * len(leak_probe.gc.get_objects())
+
+
+def test_an_object_only_cycles_and_a_hidden_holder_keep_is_told_with_every_hidden_holder():
+    """What two running functions hold is told with both, the nearer first, through a cycle."""
+    import threading
+
+    class Runtime:
+        pass
+
+    class Near:
+        def __init__(self, runtime):
+            self.runtime = runtime
+            runtime.near = self
+
+    class Far:
+        def __init__(self, near):
+            self.near = near
+
+    go, held = threading.Event(), threading.Barrier(3)
+
+    def _hold(box):
+        one = box.pop()
+        held.wait()
+        go.wait()
+        del one
+
+    boxes = [[Near(Runtime())]]
+    boxes.append([Far(boxes[0][0])])
+    runtimes = [boxes[0][0].runtime]
+    threads = [threading.Thread(target=_hold, args=(box,)) for box in boxes]
+    for thread in threads:
+        thread.start()
+    held.wait()
+    try:
+        (told,) = leak_probe._all_holders(runtimes, (), threading.Event())
+    finally:
+        go.set()
+        for thread in threads:
+            thread.join()
+    assert [t.rsplit(".", 1)[-1] for t in told if t.startswith("unseen x1: ")] == ["Near", "Far"]
+    assert told[0].endswith("Near.runtime") and told[1].endswith("Far.near"), told
+
+
+def test_an_object_the_collector_lists_no_more_is_still_told_with_what_holds_it(monkeypatch):
+    """A collection stops listing a tuple of plain values, which a sample may have taken before."""
+    import gc
+
+    from provisa.core import held_sizes
+
+    kept = tuple([1, 2])
+    gc.collect()
+    assert not gc.is_tracked(kept)
+    (told,) = leak_probe._all_holders([kept], (), leak_probe.threading.Event())
+    assert told and told[0].startswith("unseen x") and told[0].endswith("builtins.tuple"), told
+    monkeypatch.setitem(held_sizes.__dict__, "_pair_of_test", kept)
+    assert leak_probe.holders(kept) == ["module provisa.core.held_sizes['_pair_of_test']"]
+
+
+class _StoppedWalk:
+    """A heap that never ends: a walk over it is over only when it stops itself."""
+
+    def __init__(self, monkeypatch):
+        import threading
+
+        self.begun, self.ended = threading.Event(), threading.Event()
+        monkeypatch.setenv(leak_probe.ENV, "1")
+        monkeypatch.setattr(leak_probe, "_runtimes", self._runtimes)
+
+    def _runtimes(self, gone):
+        import itertools
+
+        try:
+            for _ in leak_probe._looked(itertools.count(), gone):
+                self.begun.set()
+        finally:
+            self.ended.set()
+
+
+def test_a_probe_whose_client_has_gone_stops(monkeypatch):
+    """A probe nobody waited for any more went on walking the heap in its thread, and each one
+    after it was slower still. The disconnect is what a server hears of it."""
+    import asyncio
+
+    walk = _StoppedWalk(monkeypatch)
+    app, sent = _app(), []
+
+    async def _ask():
+        asked = iter([{"type": "http.request", "body": b"", "more_body": False}])
+
+        async def _receive():
+            for message in asked:
+                return message
+            await asyncio.to_thread(walk.begun.wait)
+            return {"type": "http.disconnect"}
+
+        async def _send(message):
+            sent.append(message)
+
+        await app(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/debug/leak-probe",
+                "query_string": b"runtimes=true",
+                "headers": [],
+            },
+            _receive,
+            _send,
+        )
+
+    asyncio.run(_ask())
+    assert walk.ended.wait(30)
+    assert sent[0]["status"] == 499
+
+
+def test_a_probe_whose_test_timed_out_stops(monkeypatch):
+    """A test's time limit is a signal's exception in the main thread: the client's call is
+    cancelled there, and the walk in the probe's thread ends with it."""
+    import signal
+    import threading
+
+    class OutOfTime(Exception):
+        pass
+
+    def _time_out(*_):
+        raise OutOfTime
+
+    walk = _StoppedWalk(monkeypatch)
+    before = signal.signal(signal.SIGUSR1, _time_out)
+    main = threading.main_thread().ident
+    assert main is not None and threading.current_thread() is threading.main_thread()
+
+    def _signal():
+        walk.begun.wait()
+        signal.pthread_kill(main, signal.SIGUSR1)
+
+    limit = threading.Thread(target=_signal)
+    limit.start()
+    try:
+        with pytest.raises(OutOfTime):
+            TestClient(_app()).get("/debug/leak-probe?runtimes=true")
+    finally:
+        limit.join()
+        signal.signal(signal.SIGUSR1, before)
+    assert walk.ended.wait(30)
+
+
+def test_a_probe_that_waited_for_the_thread_is_not_begun_once_its_client_has_gone(monkeypatch):
+    import asyncio
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi import HTTPException, Request
+
+    begun = []
+    free = threading.Event()
+
+    async def _ask(worker):
+        messages = [{"type": "http.request", "body": b"", "more_body": False}]
+
+        async def _receive():
+            return messages.pop() if messages else {"type": "http.disconnect"}
+
+        with pytest.raises(HTTPException) as refused:
+            await leak_probe._asked(Request({"type": "http"}, _receive), worker, begun.append)
+        assert refused.value.status_code == 499
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        worker.submit(free.wait)
+        try:
+            asyncio.run(_ask(worker))
+        finally:
+            free.set()
+    assert begun == []
 
 
 def test_runtimes_answers_the_ones_kept_after_they_are_served_no_more(monkeypatch):
@@ -317,7 +602,7 @@ def test_the_objects_new_since_they_were_marked_are_told_with_what_holds_them(mo
     assert client.get("/debug/leak-probe?objects=mark").json()["marked"] > 0
     monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
     grown = client.get("/debug/leak-probe?objects=grown").json()
-    named = next(t for t in grown["types"] if t.endswith("Entry"))
+    named = f"{__name__}.{Entry.__qualname__}"
     assert 4500 < grown["types"][named] <= 5000  # a few are at a freed object's address
     assert any("held_sizes['_entries_of_test']" in chain for chain in grown["held_by"]), grown
 
@@ -392,7 +677,7 @@ def test_a_count_answers_each_types_objects_with_no_walk_to_their_holders(monkey
     before = client.get("/debug/leak-probe?objects=count").json()["types"]
     monkeypatch.setitem(held_sizes.__dict__, "_entries_of_test", [Entry() for _ in range(5000)])
     after = client.get("/debug/leak-probe?objects=count").json()["types"]
-    named = next(t for t in after if t.endswith("Entry"))
+    named = f"{__name__}.{Entry.__qualname__}"  # a library's type may end in Entry too
     assert after[named] - before.get(named, 0) == 5000
     assert not walked
 
@@ -469,3 +754,75 @@ def test_runtimes_answers_the_after_answer_passes_not_ended(monkeypatch):
     assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before + 1
     asyncio.run(build_after_answer.run(held))
     assert client.get("/debug/leak-probe?runtimes=true").json()["after_answer_passes"] == before
+
+
+def test_runtimes_answers_the_ones_whose_build_is_due_or_running(monkeypatch):
+    """REQ-1914: a save is answered before the rebuild it asks for begins, and that build's pass is
+    published at its end: until then no pass and no old model says the process is not settled."""
+    import asyncio
+
+    from provisa.api import app as app_module
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
+    from provisa.core import config_stamp
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    registry = OrgRegistry()
+    monkeypatch.setattr(app_module.state, "org_registry", registry)
+    stored = {config_stamp.BUILD: 7}
+
+    async def read(_db):
+        return dict(stored)
+
+    monkeypatch.setattr(config_stamp, "read", read)
+    runtime = OrgRuntime("duebytest")
+    runtime.model_db = object()
+    runtime.build_stamp = 7
+    registry.set("duebytest", runtime)
+    client = TestClient(_app())
+
+    def due() -> list[str]:
+        return client.get("/debug/leak-probe?runtimes=true").json()["builds_due"]
+
+    assert due() == []
+    stored[config_stamp.BUILD] = 8  # saved, and not built yet
+    assert due() == ["duebytest/prod"]
+    runtime.build_stamp = 8
+    assert due() == []
+
+    async def while_it_builds() -> list[str]:
+        async with lock:  # its stamp is set before the build ends
+            return await asyncio.to_thread(due)
+
+    token = set_current_org("duebytest")
+    try:
+        lock = app_module._rebuild_lock()
+    finally:
+        reset_current_org(token)
+    assert asyncio.run(while_it_builds()) == ["duebytest/prod"]
+    assert due() == []
+
+
+def test_jobs_that_came_due_together_once_do_not_read_as_growth(monkeypatch):
+    """Jobs of a scheduler come due in the same second now and then, more of them than ever
+    before: the workers and loops they leave idle are bounded, and no leak (run 51693665469: two
+    more read as 13 descriptors, 5 threads and 684,002 B)."""
+    from provisa.core.connection_loop import shutdown_background, spawn_background
+
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    shutdown_background(timeout=5)
+    try:
+        before = client.get("/debug/leak-probe").json()
+        together = threading.Barrier(6)
+
+        async def _job() -> None:
+            together.wait(10)
+
+        for job in [spawn_background(_job(), name="due-together") for _ in range(6)]:
+            job.result(10)
+        after = client.get("/debug/leak-probe").json()
+    finally:
+        shutdown_background(timeout=5)
+    assert after["loops"] == before["loops"]
+    assert after["thread_names"].get("provisa-bg", 0) == 0

@@ -1,6 +1,6 @@
 {
   "mcpServerTab": {
-    "intro": "Model Context Protocol(MCP)サーバーは、ガバナンスされたカタログ探索と SQL 実行を外部の AI エージェントに公開します。すべての呼び出しは呼び出し元のロールで制御され、サーバーが admin を既定にすることはありません。",
+    "intro": "Model Context Protocol(MCP)サーバーは、ガバナンスされたカタログ探索と SQL 実行をAI クライアントに公開します。すべての呼び出しは呼び出し元のロールで制御され、サーバーが admin を既定にすることはありません。",
     "loading": "読み込み中…",
     "statusLabel": "ステータス",
     "statusEnabled": "有効",

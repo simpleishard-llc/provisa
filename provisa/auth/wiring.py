@@ -12,15 +12,20 @@
 
 from __future__ import annotations
 
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, TypeAdapter
 
 from provisa.auth.models import AuthProvider
 from provisa.auth.superuser import resolve_superuser_config
-from provisa.core.secrets import resolve_secrets
+from provisa.core import model_epochs
+from provisa.core.assignments_source import CLAIMS
+from provisa.core.models import AuthConfig, ProvisaConfig
+from provisa.core.secrets import resolve_secrets, resolve_secrets_in_dict
 from provisa.entitlements.lists import nested_claim_name
 
-# Requirements: REQ-120, REQ-121, REQ-122, REQ-123, REQ-124, REQ-125
+# Requirements: REQ-120, REQ-121, REQ-122, REQ-123, REQ-124, REQ-125, REQ-2440
 
 
 # auth.provider: basic — reads the local_users table, which lives in the
@@ -44,10 +49,38 @@ def build_auth_provider(
 
     provider = _construct_provider(auth_config, admin_pool)
     if admin_pool is not None:
+        from provisa.auth.owner_sign_ins import OwnerSignIns
         from provisa.auth.pat import PersonalAccessTokenStore
 
         provider.pat_store = PersonalAccessTokenStore(admin_pool)
+        provider.pat_store.owners = provider
+        provider.sign_ins = OwnerSignIns(admin_pool)
+        provider.superuser = auth_config.get("superuser")
+        provider.supplies_roles = auth_config.get("assignments_source", CLAIMS) == CLAIMS
+    if auth_config.get("directory") is not None:
+        _attach_directory(provider, auth_config["directory"])
     return provider
+
+
+def _attach_directory(provider: AuthProvider, block: dict) -> None:  # REQ-2440
+    """Have ``provider`` ask the directory ``auth.directory`` names for each token's subject."""
+    from provisa.auth.directory_lookup import DirectoryLdapSettings, lookup_for
+    from provisa.security.role_probe import IDP_SIGNED
+
+    if provider.provider_name not in IDP_SIGNED:
+        # REQ-2440 asks after an identity provider's token is validated. The block waits for such a
+        # provider to be chosen, as the blocks of the providers not chosen do.
+        return
+    unknown = set(block) - {"ldap"}
+    if unknown or not block.get("ldap"):
+        raise ValueError(
+            "auth.directory takes an ldap block"
+            + (f", not {', '.join(sorted(unknown))}" if unknown else ", which is missing")
+        )
+    ldap = dict(block["ldap"])
+    if "bind_password" in ldap:
+        ldap["bind_password"] = resolve_secrets(ldap["bind_password"], credential=True)
+    provider.directory = lookup_for(_settings(DirectoryLdapSettings, ldap, "directory.ldap"))
 
 
 def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
@@ -92,7 +125,11 @@ def _construct_provider(auth_config: dict, admin_pool) -> AuthProvider:
         from provisa.auth.providers.firebase import FirebaseAuthProvider
 
         fb = auth_config.get("firebase", {})
-        return FirebaseAuthProvider(fb, entitlements_claim=nested_claim_name(fb))
+        return FirebaseAuthProvider(
+            fb,
+            entitlements_claim=nested_claim_name(fb),
+            mapped_claims=[rule["claim"] for rule in auth_config.get("role_mapping", [])],
+        )
     if provider_name == "keycloak":
         from provisa.auth.providers.keycloak import KeycloakAuthProvider
 
@@ -164,6 +201,24 @@ def _session_secret(auth_config: dict) -> str | None:  # REQ-1265
     return resolve_secrets(secret, credential=True) if secret else None
 
 
+def _as_configured(section: type[BaseModel], written: dict, name: str) -> Any:
+    """The setting ``name`` of ``written``, a part of the config file as written, as
+    ``parse_config_dict`` reads it: its references resolved, then of its field's type, and the
+    field's own default when the file does not state it. The other settings are not resolved."""
+    field = section.model_fields[name]
+    if name not in written:
+        return field.get_default(call_default_factory=True)
+    resolved = resolve_secrets_in_dict({name: written[name]})[name]
+    return TypeAdapter(field.annotation).validate_python(resolved)
+
+
+def auth_setting(auth_config: dict, name: str) -> Any:  # REQ-120
+    """The setting ``name`` of ``auth_config``, the auth in force (``state.auth_config``), which
+    holds the section as the file writes it. Not ``state.config.auth``: that is the file this
+    worker loaded, which another worker's setup may have replaced since."""
+    return _as_configured(AuthConfig, auth_config, name)
+
+
 def bind_auth_config(state, raw_auth: dict | None) -> None:  # REQ-120, REQ-1267
     """Make ``raw_auth`` (the config's ``auth`` section) the deployment's auth.
 
@@ -177,9 +232,47 @@ def bind_auth_config(state, raw_auth: dict | None) -> None:  # REQ-120, REQ-1267
     unsecured = raw_auth is None or (
         isinstance(raw_auth, dict) and raw_auth.get("provider") == "none"
     )
-    state.auth_config = None if unsecured else raw_auth
-    state.auth_middleware_active = not unsecured
+    # Between the two, a sign-in that is on with no configuration, which every surface refuses.
+    if unsecured:
+        state.auth_config = None
+        state.auth_middleware_active = False
+    else:
+        state.auth_middleware_active = True
+        state.auth_config = raw_auth
     state.auth_reconfig_generation += 1
+    model_epochs.moved()  # REQ-2404: a kept read answers nobody the auth before it admitted
+
+
+def bind_deployment_auth(state, raw: dict) -> None:  # REQ-120, REQ-1900
+    """Make the config file ``raw``, whose auth section setup wrote on another worker, this
+    worker's: its tenancy mode, which sign-in reads, then its auth (:func:`bind_auth_config`)."""
+    multitenancy = _as_configured(ProvisaConfig, raw, "multitenancy")
+    if state.config is None:  # this worker started before there was a config file
+        from provisa.core.config_loader import parse_config_dict
+
+        state.config = parse_config_dict(raw)
+    else:
+        state.config.multitenancy = multitenancy
+    state.multitenancy = multitenancy
+    if multitenancy and state.tenant_context_cache is None:
+        from provisa.core.tenant_context import TenantContextCache
+
+        state.tenant_context_cache = TenantContextCache()
+    bind_auth_config(state, raw["auth"])
+
+
+def sign_in_now(state) -> dict | None:  # REQ-120
+    """The deployment's auth, for a route answered before ``AuthMiddleware`` looks (its
+    ``_SKIP_PATHS``): None only when this worker knows that no other one's setup turned sign-in
+    on, and a 503, as the middleware's, when it cannot say."""
+    from provisa.auth import access_watch, sign_in_turned_on
+
+    if state.auth_config is None:
+        try:
+            sign_in_turned_on.confirm_off(state)
+        except access_watch.Unconfirmed as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return state.auth_config
 
 
 def resolve_default_org_id(cfg) -> str:  # REQ-1286

@@ -28,12 +28,19 @@ transport and the setting. A tighter budget inside it (a role's ``max_query_time
 :func:`within`.
 
 WHAT ENDS A REQUEST AT EXPIRY. Two things the request's own thread cannot do for itself, both
-done by the watchdog. A blocking driver call is cancelled through its driver. Inline work —
+done by the watchdog. A blocking driver call is cancelled through its driver, and again while it
+runs on, since a server drops a cancel that reaches it before the statement does. Inline work —
 rows being shaped, a response being encoded — is ended by RAISING THE TIMEOUT IN THE REQUEST'S
 OWN THREAD (``PyThreadState_SetAsyncExc``; one request, one thread, REQ-1882), again every
 :data:`_RAISE_AGAIN_S` until the request's deadline scope has ended, because a raise that lands
 where exceptions are discarded (a weakref callback, a broad ``except``) ends nothing. The raise
 lands at the thread's next bytecode; a single long C call ends when it returns.
+
+A WAITING COROUTINE IS ENDED THROUGH ITS LOOP. While no task of the loop a request's thread drives
+is at work, the thread is inside the loop itself. A raise there ends no wait: it leaves the loop
+past the request's own scope, or is swallowed with the callback that was to wake the request. So
+the task that waits (:class:`_Wait`) is cancelled instead, by its own loop, and the scope it leaves
+by raises the deadline's error in place of the cancellation, as ``asyncio.timeout`` does.
 
 A RELEASE SECTION IS NOT INTERRUPTED. Code that gives a resource back (a pooled connection, a
 lock slot, a stream's cursor) runs inside the thread's shield (:func:`shielded`): the watchdog
@@ -120,10 +127,17 @@ class DeadlinePassed(TimeoutError):
     """What the watchdog raises in a request's own thread once its deadline has passed. Raised by
     class (the interpreter builds it with no arguments), so it carries no detail: whoever ends
     the request's deadline scope reports the deadline's own error (:meth:`Deadline.expired_error`)
-    in its place."""
+    in its place. Its text is that error's all the same, for what reads it before the scope ends:
+    it is built in the thread it is raised in, which is inside the scope of the deadline that
+    passed."""
 
     def __init__(self) -> None:
-        super().__init__("the request's deadline passed")
+        passed = [dl for dl in shielded().inside if dl.fired and not dl._stopped]  # noqa: SLF001
+        super().__init__(
+            str(min(passed, key=lambda dl: dl.expires).expired_error())
+            if passed
+            else "the request's deadline passed"
+        )
 
 
 def interrupted(exc: BaseException) -> bool:
@@ -197,6 +211,8 @@ _RAISE_SOON_S = 0.002
 # time its driver's cancel is given to end it; without one, enough for a wait that was bounded
 # by this same deadline to report its own timeout.
 _CANCEL_GRACE_S = 0.25
+# A statement that still runs after that is cancelled again, each time after twice as long, up to:
+_CANCEL_AGAIN_MOST_S = 5.0
 _EXPIRY_GRACE_S = 0.05
 # How long a statement's scope, as it ends, waits for a cancel sent for it to return. Each cancel
 # bounds its own work (a side connection's connect timeout); past this the connection is closed
@@ -205,6 +221,57 @@ _CANCEL_SETTLE_S = 10.0
 
 _set_async_exc = ctypes.pythonapi.PyThreadState_SetAsyncExc
 
+#: Every loop that has a task at work at this moment, and that task: asyncio's own record, which
+#: ``asyncio.current_task`` reads. uvloop's tasks are asyncio's and are in it too.
+_at_work: dict[asyncio.AbstractEventLoop, asyncio.Task[Any]] = getattr(
+    asyncio.tasks, "_current_tasks"
+)
+
+
+class _Wait:
+    """Where a request's coroutines wait: the task a deadline's scope was entered in, or the one a
+    loop is run for inside the scope (:func:`run_until_complete`). Cancelled, by its own loop, when
+    the deadline passes while it waits."""
+
+    __slots__ = ("_asked", "_before", "ended_by", "loop", "task")
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, task: asyncio.Task[Any]) -> None:
+        self.loop = loop
+        self.task = task
+        # The first deadline that cancelled the task, how many times it was cancelled here, and how
+        # many cancellations others had asked of it before.
+        self.ended_by: Deadline | None = None
+        self._asked = 0
+        self._before = task.cancelling()
+
+    @classmethod
+    def here(cls) -> _Wait | None:
+        """The task the caller runs in; None outside a loop."""
+        loop = asyncio._get_running_loop()
+        task = None if loop is None else asyncio.current_task(loop)
+        return None if loop is None or task is None else cls(loop, task)
+
+    def end(self, dl: Deadline, shield: _ThreadShield) -> None:
+        """End the wait because ``dl`` passed. A callback of the loop, asked for by the watchdog:
+        the thread may since have left the scope, or be waiting in a section that is not
+        interrupted (:func:`to_its_end`)."""
+        if shield.lock._is_owned():  # type: ignore[attr-defined]
+            return
+        if not dl.fired or dl._stopped or shield.wait_of(dl) is not self:  # noqa: SLF001
+            return
+        if self.task.cancel():
+            self._asked += 1
+            if self.ended_by is None:
+                self.ended_by = dl
+
+    def withdraw(self) -> bool:
+        """Take back the cancellations made here. Whether they were the task's only new ones: its
+        ``CancelledError`` then stands for the deadline, and otherwise is someone else's too."""
+        asked, self._asked = self._asked, 0
+        for _ in range(asked):
+            self.task.uncancel()
+        return asked > 0 and self.task.cancelling() <= self._before
+
 
 class _ThreadShield:
     """One thread's shield: the lock the watchdog must hold to raise in this thread, and the two
@@ -212,13 +279,15 @@ class _ThreadShield:
     ``with shield.lock:`` and calling ``shield.settle()`` execute no Python frame, so there is no
     point between the end of the work and the start of the release at which a raise can land."""
 
-    __slots__ = ("inside", "lock", "raise_now", "settle")
+    __slots__ = ("inside", "lock", "raise_now", "run", "settle")
 
     def __init__(self) -> None:
         tid = ctypes.c_ulong(threading.get_ident())
         self.lock = threading.RLock()
         # The deadlines this thread is inside the scope of.
         self.inside: set[Deadline] = set()
+        # The run of a loop this thread is in (``run_until_complete``).
+        self.run: _Wait | None = None
         # Drops a raise that was set but not yet delivered (NULL clears it).
         self.settle = functools.partial(_set_async_exc, tid, None)
         self.raise_now = functools.partial(_set_async_exc, tid, ctypes.py_object(DeadlinePassed))
@@ -236,6 +305,25 @@ class _ThreadShield:
             dl = self.inside.pop()
             dl._working = None  # noqa: SLF001
             dl._depth = 0  # noqa: SLF001
+            dl._waits.clear()  # noqa: SLF001
+        self.run = None
+
+    def wait_of(self, dl: Deadline) -> _Wait | None:
+        """Where the work of ``dl`` in this thread waits, when it does; None when no loop runs it."""
+        return dl._waits[-1] if dl._waits else self.run  # noqa: SLF001
+
+    def end_work(self, dl: Deadline) -> None:
+        """End what this thread does under ``dl``, which has passed. Called by the watchdog, holding
+        the lock: no scope and no run of a loop begins or ends meanwhile."""
+        wait = self.wait_of(dl)
+        if wait is None:
+            self.raise_now()
+        # The interpreter changes threads at a call's return, a loop's turn and a function's start:
+        # there is none of them between this look and the raise, so the task is still at work.
+        elif wait.loop in _at_work:
+            self.raise_now()
+        elif not wait.loop.is_closed():
+            wait.loop.call_soon_threadsafe(wait.end, dl, self)
 
     def raise_if_due(self) -> None:
         """Raise what the watchdog could not while this thread was in a section it has just left.
@@ -248,6 +336,9 @@ class _ThreadShield:
         for dl in self.inside:
             # A stopped one has been answered: its thread is writing the timeout, or is done.
             if dl._raise_due <= now and dl.fired and not dl._stopped:  # noqa: SLF001
+                wait = self.wait_of(dl)
+                if wait is not None and wait.loop not in _at_work:
+                    continue  # in the loop itself: the watchdog ends the wait
                 # No sooner again than the watchdog would: the code this ends has that long to
                 # release and report.
                 dl._raise_due = now + _RAISE_AGAIN_S  # noqa: SLF001
@@ -484,10 +575,18 @@ class Deadline:
 
     ``transport`` and ``setting`` are what its expiry names (REQ-1905): the transport the request
     arrived on and the operator setting the timeout comes from. A deadline that names neither is
-    a budget inside a request (:func:`within`), whose owner words its own error."""
+    a budget inside a request (:func:`within`), whose owner words its own error.
+
+    ``ends_at_stop``: whether :func:`expire_all` ends it. False for work that is no request's and
+    that the process finishes, or ends itself, as it stops."""
 
     def __init__(
-        self, timeout: float, *, transport: str | None = None, setting: str | None = None
+        self,
+        timeout: float,
+        *,
+        transport: str | None = None,
+        setting: str | None = None,
+        ends_at_stop: bool = True,
     ) -> None:
         self.timeout = timeout
         self.expires = time.monotonic() + timeout
@@ -500,9 +599,10 @@ class Deadline:
         self._lock = threading.Lock()
         self._cancels: dict[int, Callable[[], None]] = {}
         self._next = 0
-        # The statements of ``_cancels`` already cancelled: none is cancelled again.
-        self._sent: set[int] = set()
-        # The cancels of ``_sent`` by statement, each set once its call has returned: the
+        # The statements of ``_cancels`` a cancel was sent for: when each is due another, should it
+        # still run then, and how long after that the next one is.
+        self._sent: dict[int, tuple[float, float]] = {}
+        # The last cancel of each of ``_sent``, set once its call has returned: the
         # statement's scope does not end before (``_registered``).
         self._firing: dict[int, threading.Event] = {}
         self._stopped = False
@@ -512,6 +612,8 @@ class Deadline:
         # scope (``_enter`` / ``_leave``), and how many scopes deep. The watchdog raises there.
         self._working: _ThreadShield | None = None
         self._depth = 0
+        # The tasks those scopes were entered in, the innermost last.
+        self._waits: list[_Wait] = []
         self._cancelled = False
         # When the next raise in the request's own thread is due: never, until ``_at_expiry`` comes
         # to its second step. It is the watchdog's or a section's the thread leaves, whichever is
@@ -524,8 +626,9 @@ class Deadline:
                 self.outer._inner.add(self)
                 if self.outer._ended is not None:  # it was ended while this one was made
                     self._ended, self.expires = self.outer._ended, time.monotonic()
-        with _live_lock:
-            _live.add(self)
+        if ends_at_stop:
+            with _live_lock:
+                _live.add(self)
         # Watched from creation: expiry is acted on whatever the request is doing at that moment.
         _watchdog.watch(self)
 
@@ -538,17 +641,26 @@ class Deadline:
         return max(0.0, self.expires - time.monotonic())
 
     def _take_cancels(self) -> list[tuple[Callable[[], None], threading.Event]]:
-        """The cancels of the statements in flight not cancelled yet, each given once: a driver's
-        cancel names the connection, and a second one can reach what runs there next. Called with
-        the lock held, as the budget is found to have ended: a statement begun after the clock
-        restarts (``_restart_clock``) is not among them. Each comes with what is set once its call
-        has returned, which the statement's scope waits for as it ends."""
+        """The cancels due: of each statement in flight not cancelled yet, and of each that still
+        runs after the time its last cancel was given to end it. A server drops a cancel that finds
+        its session between statements (PostgreSQL, DuckDB, MySQL's ``KILL QUERY``), so one sent
+        as the statement was about to begin ended nothing, and the statement would run on for as
+        long as it takes. Another reaches no other statement: a connection a cancel was sent on is
+        closed, never lent again (:func:`spoiled`), and the statement's scope does not end before
+        the cancel's call has returned.
+
+        Called with the lock held, as the budget is found to have ended: a statement begun after
+        the clock restarts (``_restart_clock``) is not among them. Each comes with what is set once
+        its call has returned."""
+        now = time.monotonic()
         due: list[tuple[Callable[[], None], threading.Event]] = []
         for key, cancel in self._cancels.items():
-            if key not in self._sent:
-                self._sent.add(key)
-                done = self._firing[key] = threading.Event()
-                due.append((cancel, done))
+            at, wait = self._sent.get(key, (now, _CANCEL_GRACE_S))
+            if at > now or (key in self._firing and not self._firing[key].is_set()):
+                continue
+            self._sent[key] = (now + wait, min(2 * wait, _CANCEL_AGAIN_MOST_S))
+            done = self._firing[key] = threading.Event()
+            due.append((cancel, done))
         return due
 
     @staticmethod
@@ -583,10 +695,14 @@ class Deadline:
         if first:
             self._fire(cancels)
             return _CANCEL_GRACE_S if in_statement else _EXPIRY_GRACE_S
-        # 2. Inline work, by raising the timeout in the request's own thread.
+        # ... and again while the statement runs on: the cancel before may have been dropped.
+        self._fire(cancels)
+        # 2. Inline work, by raising the timeout in the request's own thread, and a coroutine's
+        # wait, by cancelling its task.
         shield = self._working
         if shield is None:
-            return None  # no thread is inside the scope; one that enters later is seen then
+            # No thread is inside the scope; one that enters later is seen then.
+            return _RAISE_AGAIN_S if in_statement else None
         now = time.monotonic()
         if self._raise_due == math.inf:
             self._raise_due = now
@@ -597,7 +713,7 @@ class Deadline:
             return _RAISE_SOON_S
         try:
             if self._working is shield and not self._stopped:
-                shield.raise_now()
+                shield.end_work(self)
                 self._raise_due = now + _RAISE_AGAIN_S
         finally:
             shield.lock.release()
@@ -680,6 +796,16 @@ class Deadline:
             self.expires = min(self.expires, time.monotonic())
         return self.expired_error()
 
+    def left(self) -> TimeoutError:
+        """End the request this budget is part of because its client left during a read made
+        before Python was given the request (REQ-2404), as :class:`ClientWatch` ends it when it
+        hears of that itself. The error it ends with."""
+        request = self
+        while request.outer is not None:
+            request = request.outer
+        request.expire(CLIENT_DISCONNECTED)
+        return request.expired_error()
+
     def check(self) -> None:
         """Raise the expiry error if the budget has passed. For the points where a request can
         be ended between two pieces of its own work: a stream between batches, a transport
@@ -702,10 +828,9 @@ class Deadline:
         """End this budget NOW for ``reason``: the statement in flight is cancelled through its
         driver and every later statement of the request is refused with ``reason``. A tighter
         budget inside this one (:func:`within`, a role's ``max_query_time_ms``) ends with it: the
-        statement in flight is registered there. A budget that has cancelled its statement, by its
-        clock or by an earlier call, does not cancel it again: a driver's cancel names the
-        connection, and a second one can reach what runs there next. False when the request
-        already finished."""
+        statement in flight is registered there. A budget that has just cancelled its statement, by
+        its clock or by an earlier call, does not cancel it again: that cancel has its grace to
+        end it (:meth:`_take_cancels`). False when the request already finished."""
         with self._lock:
             if self._stopped:
                 return False
@@ -762,7 +887,7 @@ class Deadline:
         with self._lock:
             self._cancels.pop(key, None)
             sent = key in self._sent
-            self._sent.discard(key)
+            self._sent.pop(key, None)
             firing = self._firing.pop(key, None)
         if firing is not None and not firing.wait(_CANCEL_SETTLE_S):
             log.warning(
@@ -1012,14 +1137,17 @@ def unbind() -> None:
     _current.set(None)
 
 
-def _enter_scope(dl: Deadline, shield: _ThreadShield) -> None:
+def _enter_scope(dl: Deadline, shield: _ThreadShield, wait: _Wait | None = None) -> None:
     """Put the calling thread inside ``dl``'s scope, inside the shield: no raise is set while the
     scope is half entered. The deadline may already have passed — a loaded machine can hold the
     thread between creating the deadline and getting here for longer than the budget — and then
-    the watchdog raises as soon as the shield is let go."""
+    the watchdog raises as soon as the shield is let go. ``wait``: the task it is entered in."""
     with shield.lock:
         shield.settle()
         dl._enter(shield)  # noqa: SLF001
+        # Not where another thread works under the deadline: that one's wait is what it ends.
+        if wait is not None and dl._working is shield:  # noqa: SLF001
+            dl._waits.append(wait)  # noqa: SLF001
 
 
 class _Scope:
@@ -1035,10 +1163,11 @@ class _Scope:
     the block's own exception handling begins as ``__enter__`` returns.
 
     ``every_failure``: whatever the work fails with once the deadline has passed is reported as the
-    timeout (a request's own deadline); otherwise only the watchdog's raise is. ``stops``: the
-    deadline ends with the block (its owner does not outlive it)."""
+    timeout (a request's own deadline); otherwise only the watchdog's raise, and its cancelling of
+    the wait of the task the scope was entered in, are. ``stops``: the deadline ends with the block
+    (its owner does not outlive it)."""
 
-    __slots__ = ("_dl", "_every_failure", "_outer", "_shield", "_stops")
+    __slots__ = ("_dl", "_every_failure", "_outer", "_shield", "_stops", "_wait")
 
     def __init__(self, dl: Deadline, *, every_failure: bool, stops: bool) -> None:
         self._dl = dl
@@ -1046,12 +1175,14 @@ class _Scope:
         self._stops = stops
         self._shield = shielded()
         self._outer: Deadline | None = None
+        self._wait: _Wait | None = None
 
     def __enter__(self) -> Deadline:
         self._outer = _current.get()
+        self._wait = _Wait.here()
         try:
             _current.set(self._dl)
-            _enter_scope(self._dl, self._shield)
+            _enter_scope(self._dl, self._shield, self._wait)
         except BaseException as exc:
             self._end(exc)
             raise
@@ -1069,8 +1200,11 @@ class _Scope:
     def _end(self, exc: BaseException | None) -> None:
         """Leave the scope; raise the deadline's own error in place of ``exc`` when it is what
         ``exc`` stands for."""
-        dl, shield = self._dl, self._shield
+        dl, shield, wait = self._dl, self._shield, self._wait
         try:
+            wait_ended = wait is not None and wait.withdraw()
+            if isinstance(exc, asyncio.CancelledError) and wait_ended:
+                raise dl.expired_error() from exc
             if isinstance(exc, Exception):
                 let_go(exc)
                 if self._reports_timeout(exc):
@@ -1078,16 +1212,23 @@ class _Scope:
         finally:
             with shield.lock:
                 shield.settle()
+                if wait in dl._waits:  # noqa: SLF001
+                    dl._waits.remove(wait)  # noqa: SLF001
                 dl._leave(shield)  # noqa: SLF001
             _current.set(self._outer)
             if self._stops:
                 dl.stop()
 
     def _reports_timeout(self, exc: Exception) -> bool:
-        if not self._every_failure:
-            return isinstance(exc, DeadlinePassed)
+        if isinstance(exc, DeadlinePassed):
+            return True
         dl = self._dl
-        return dl.fired and not dl.ended_early and not isinstance(exc, RequestTimedOut)
+        return (
+            self._every_failure
+            and dl.fired
+            and not dl.ended_early
+            and not isinstance(exc, RequestTimedOut)
+        )
 
 
 def bound(dl: Deadline) -> contextlib.AbstractContextManager[Deadline]:
@@ -1116,6 +1257,27 @@ def release(dl: Deadline, shield: _ThreadShield) -> None:
     dl._leave(shield)  # noqa: SLF001
     _current.set(None)
     dl.stop()
+
+
+def run_until_complete[T](loop: asyncio.AbstractEventLoop, task: asyncio.Task[T]) -> T:
+    """``loop.run_until_complete(task)`` for the loop a request's thread drives, inside a scope the
+    thread may have entered before it: that deadline passing while ``task`` waits cancels it, and
+    the run ends with the deadline's own error."""
+    shield = shielded()
+    run, before = _Wait(loop, task), shield.run
+    try:
+        with shield.lock:
+            shield.settle()
+            shield.run = run
+        return loop.run_until_complete(task)
+    except asyncio.CancelledError as exc:
+        if run.withdraw() and run.ended_by is not None:
+            raise run.ended_by.expired_error() from exc
+        raise
+    finally:
+        with shield.lock:
+            shield.settle()
+            shield.run = before
 
 
 def remaining() -> float | None:
@@ -1164,13 +1326,28 @@ def request(transport: str) -> contextlib.AbstractContextManager[Deadline]:
     return _Scope(open_request(transport), every_failure=True, stops=True)
 
 
-def within(timeout: float) -> contextlib.AbstractContextManager[Deadline]:
+def no_later(timeout: float, *, transport: str, setting: str) -> Deadline:
+    """A deadline of ``timeout`` seconds, named by ``transport`` and ``setting``, that ends no
+    later than the one bound now: work a request does in parts of their own keeps what is left of
+    the request's time, never a fresh budget (REQ-2478). Where the bound deadline ends first, the
+    new one ends with it and names the timeout it is part of. Not bound."""
+    outer = _current.get()
+    if outer is None or outer.remaining() >= timeout:
+        return Deadline(timeout, transport=transport, setting=setting)
+    dl = Deadline(outer.remaining(), transport=outer.transport, setting=outer.setting)
+    dl.timeout = outer.timeout  # what its expiry names: the timeout whose rest it is
+    return dl
+
+
+def within(
+    timeout: float, *, ends_at_stop: bool = True
+) -> contextlib.AbstractContextManager[Deadline]:
     """Bind a deadline of ``timeout`` seconds for the enclosed work (the tighter of this and any
-    enclosing deadline wins)."""
+    enclosing deadline wins). ``ends_at_stop``: as :class:`Deadline` says."""
     outer = _current.get()
     if outer is not None and outer.remaining() <= timeout:
         return contextlib.nullcontext(outer)
-    return _Scope(Deadline(timeout), every_failure=False, stops=True)
+    return _Scope(Deadline(timeout, ends_at_stop=ends_at_stop), every_failure=False, stops=True)
 
 
 @contextlib.contextmanager
@@ -1228,10 +1405,11 @@ async def to_its_end[T](work: Coroutine[Any, Any, T], *, uncharged: float = 0.0)
 
 
 @contextlib.asynccontextmanager
-async def timing_out(dl: Deadline) -> AsyncGenerator[None]:
+async def timing_out(dl: Deadline) -> AsyncGenerator[asyncio.Timeout]:
     """``asyncio.timeout`` at ``dl``'s expiry, moving when its clock stops and starts
     (:func:`clock_stopped`): the coroutine timer of a request whose deadline is ``dl``. A timer set
-    once would cut off a wait that deadline has stopped its clock for."""
+    once would cut off a wait that deadline has stopped its clock for. Yields the timer, whose
+    ``expired()`` tells its own ``TimeoutError`` from one raised inside it."""
     loop = asyncio.get_running_loop()
     timer = asyncio.timeout_at(loop.time() + dl.remaining())
     entered = True
@@ -1247,7 +1425,10 @@ async def timing_out(dl: Deadline) -> AsyncGenerator[None]:
         dl._followers.append(moved)  # noqa: SLF001
     try:
         async with timer:
-            yield
+            # A wait the watchdog ends as well, or first (the deadline was ended early), is not
+            # another's cancellation to the timer.
+            with bound(dl):
+                yield timer
     finally:
         entered = False
         with dl._lock:  # noqa: SLF001

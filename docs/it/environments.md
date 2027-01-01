@@ -193,6 +193,12 @@ Quattro diritti governano gli ambienti stessi.
 | `environment_management` | Org admin | Creare, eliminare e proteggere qualsiasi ambiente |
 | `environment_data` | Org admin | Le scelte sui dati di un ambiente, come la sua modalità dati e i binding delle sorgenti |
 
+Una modifica a un ambiente interroga i ruoli assegnati a voi nell'ambiente che modifica, qualunque sia l'ambiente che serve la vostra richiesta. Distribuire in `prod`, annullarvi una modifica o approvare un merge verso di esso richiede `environment_management` in `prod`, anche quando lavorate da `dev`. Un merge che si applica subito richiede quel diritto nella sua destinazione, o la proprietà della destinazione. Un merge che attende l'approvazione non richiede alcun diritto nella sua destinazione. La creazione di un ambiente, e l'integrazione del repository, interrogano i vostri ruoli in `prod`.
+
+Un token di accesso personale agisce solo nell'ambiente in cui è stato emesso, qualunque cosa deteniate altrove. Distribuire in `prod` richiede un token emesso in `prod`, e così creare un ambiente, recuperare dal remoto e il resto dell'integrazione del repository. Un token propone un merge dal proprio ambiente o verso di esso, e applica un merge solo verso il proprio. Solo un token dell'origine può chiedere di ritirare quell'origine. Il token di una sandbox demo agisce in ogni ambiente della sua sandbox.
+
+Un deploy il cui `ref` nomina il branch di un altro ambiente richiede anche il diritto di esplorare quel branch: `environment_management` lì, o la proprietà di quell'ambiente.
+
 `prod` non richiede alcun diritto. Serve ogni richiesta che non nomina un ambiente, e rifiutarlo significherebbe rifiutare ogni richiesta.
 
 Il controllo avviene dove si sceglie l'ambiente, prima di raggiungere qualsiasi route. Poiché l'ambiente viene legato nel middleware, un solo controllo copre HTTP, GraphQL, SQL e i protocolli wire insieme. Un accesso che non detiene alcun ruolo nell'ambiente che nomina viene rifiutato lì, quindi gli ambienti in cui potete passare sono quelli in cui avete un'assegnazione.

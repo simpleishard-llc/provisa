@@ -25,7 +25,7 @@ import type { CompileResult } from "../api/admin";
 import { format as formatSql } from "sql-formatter";
 import type { GraphiQLPlugin } from "@graphiql/react";
 import CodeMirror from "@uiw/react-codemirror";
-import { sql, PostgreSQL } from "@codemirror/lang-sql";
+import { semanticSql } from "../components/semanticSql";
 import * as _neo4jCypherMod from "@neo4j-cypher/codemirror";
 import "@neo4j-cypher/codemirror/css/cypher-codemirror.css";
 import { getStored, setStored } from "../lib/browserStorage";
@@ -54,7 +54,7 @@ function SqlPanel({
   const [sqlExpanded, setSqlExpanded] = useState(true);
   const [aliasesExpanded, setAliasesExpanded] = useState(false);
   const navigate = useNavigate();
-  const sqlExtensions = useMemo(() => [sql({ dialect: PostgreSQL }), EditorView.lineWrapping], []);
+  const sqlExtensions = useMemo(() => [semanticSql(), EditorView.lineWrapping], []);
   const rawSql = compiled.semantic_sql ?? compiled.sql;
   const cmTheme = useMantineColorScheme().colorScheme === "dark" ? oneDark : undefined;
   const sqlLabel = "Semantic SQL";
@@ -286,7 +286,7 @@ function CombinedSqlPanel({
   const [copied, setCopied] = useState(false);
   const [sqlExpanded, setSqlExpanded] = useState(true);
   const navigate = useNavigate();
-  const sqlExtensions = useMemo(() => [sql({ dialect: PostgreSQL }), EditorView.lineWrapping], []);
+  const sqlExtensions = useMemo(() => [semanticSql(), EditorView.lineWrapping], []);
   const cmTheme = useMantineColorScheme().colorScheme === "dark" ? oneDark : undefined;
   const combined = compiledList
     .map((c) => {

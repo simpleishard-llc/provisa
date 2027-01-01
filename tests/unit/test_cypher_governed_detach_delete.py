@@ -78,6 +78,7 @@ def _session(monkeypatch, *, foreign_key: bool = False) -> Session:
                 join_source_column="id",
                 join_target_column="id",
                 field_name="greets",
+                registered=True,
             )
         )
     s = Session(monkeypatch, _MODEL, relationships=relationships)
@@ -151,10 +152,13 @@ def test_a_relationship_read_from_its_far_end_deletes_the_same_row(monkeypatch):
     assert _rows(s, "works_for") == [(2, 11)]
 
 
-def test_a_foreign_key_relationship_delete_is_refused_by_name(monkeypatch):
+def test_a_foreign_key_relationship_delete_is_refused_by_name_where_the_key_may_not_be_empty(
+    monkeypatch,
+):
+    # GREETS joins on the greeting's own key.
     s = _session(monkeypatch, foreign_key=True)
     s.duck.execute("UPDATE s.greeting SET id = 10")
-    with pytest.raises(CypherWriteParseError, match="GREETS is derived from a foreign key"):
+    with pytest.raises(CypherWriteParseError, match="GREETS relationship is the id.*not be empty"):
         _write(s, "MATCH (g:Greeting)-[r:GREETS]->(c:Company) DELETE r")
     assert s.sent == []
 

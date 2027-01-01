@@ -86,11 +86,11 @@
     },
     "formatByName": "Nach dem Dateinamen",
     "preset": "Log",
-    "presetHelp": "Ein Log, das Provisa kennt: sein Format oder seine Tabelle und welche seiner Spalten sagen, was wann und von wem ausgeführt wurde. Wählen Sie für jedes andere Log den ersten Eintrag.",
     "describes": "Beschreibt",
     "describesHelp": "Die ID der Datenbank, zu der das Log gehört. Wird eine Quelle unter dieser ID registriert, wird ihr das Log mit seinen Zeilen angeboten.",
-    "heldNote": "Das Log einer registrierten Quelle wird an dieser Quelle eingeschaltet:",
-    "heldLink": "Quellen",
+    "heldNote": "Eine Log-Quelle ist hauptsächlich für ein Log gedacht, das zu keiner registrierten Quelle gehört. Eine registrierte Quelle kann ihr eigenes Log erreichen, sobald dies an ihr konfiguriert ist.",
+    "databaseNote": "Dies ist das Log einer Datenbank. Hier gespeichert, ist es eine einfache Tabelle seiner Einträge. Eingeschaltet wird es an der Quelle dieser Datenbank:",
+    "newDatabaseSource": "Neue {{type}}-Quelle",
     "ownLog": "Anweisungslog dieser Quelle lesen",
     "ownLogHelp": "Was auf dieser Quelle ausgeführt wurde, wann und von wem, als eigene Tabelle. Nach dem Ausschalten bleiben die bisher gelesenen Zeilen erhalten.",
     "ownLogTable": "Log-Tabelle",
@@ -108,7 +108,6 @@
     "warehouse": "Warehouse",
     "role": "Rolle",
     "presets": {
-      "none": "Anderes: Format wählen",
       "postgresql": "PostgreSQL-Anweisungslog"
     }
   }

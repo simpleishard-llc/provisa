@@ -84,7 +84,7 @@ With a name, the launcher does four more things before it starts the backend:
 
 With `--keep-data`, step 1 is skipped. The seeder finds its marker file, prints that the demo is already seeded, and does nothing. Use it for a demo whose data takes too long to regenerate on every start.
 
-`perf` is a benchmark demo, sized for a server, not a laptop. Its compose file gives PostgreSQL 12 GB of shared buffers and Neo4j an 8 GB heap plus a 4 GB page cache, and it loads 20 million orders, which takes a long time to generate. To run it on a laptop you would need to change two things:
+`perf` is a benchmark demo, sized for a server. Its compose file gives PostgreSQL 12 GB of shared buffers and Neo4j an 8 GB heap plus a 4 GB page cache, and it loads 20 million orders, which takes a long time to generate. To run it on a laptop you would need to change two things:
 
 - **The row counts.** Set them in the environment before you start:
 
@@ -111,7 +111,7 @@ A published demo is not built on your laptop. Its authors built it once, with it
 
 A bundled demo runs only what reading it needs: its run-time compose file, `docker-compose.run.yml`. For `weblogs` that is the shop database, loaded from the dump in the bundle. The shop, nginx and the traffic generator do not run; the logs they wrote are in the bundle. Without `--keep-data`, a start removes and reloads the run-time database. The bundle's logs are never emptied.
 
-A bundle states the oldest Provisa it runs on (`requires_provisa`). If yours is older, the pull is refused by name, in the form `demo weblogs <version> needs Provisa <required> or newer; this is Provisa <yours>`. Update Provisa, or pin an older version.
+A bundle states the oldest Provisa it runs on (`requires_provisa`). If yours is older, the pull is refused, in the form `demo weblogs <version> needs Provisa <required> or newer; this is Provisa <yours>`. Update Provisa, or pin an older version.
 
 The hosted demos page works the same way: when a visitor opens a sandbox, the sandbox tier pulls the demo's latest bundle first.
 
@@ -162,7 +162,8 @@ These are the messages the scripts print, and what to do.
 | `UI dev server crashed — see .../.logs/ui.log` | The UI failed to build. Read `.logs/ui.log`, and check `node --version` against `.nvmrc`. |
 | `UI still building after 60s — continuing` | Not an error. Wait, then reload the page. |
 | `Warning: no GitHub token ... GovData subscriptions unavailable.` | Harmless. Only the optional government-data subscriptions need that token. |
-| `Stopping previous start-ui-install.sh instance` | The launcher runs one copy at a time and replaced an older one. |
+| `Stopping previous start-ui-install.sh instance` | The launcher runs one copy at a time from a checkout and replaced an older one. |
+| `Port 8001 (...) is held by a process this checkout (...) did not start; it is left running` | Another program, or another checkout's Provisa, has the port. Stop the process it names, then start again. |
 | Docker errors during `docker compose up` | The launcher stops at the first failing command. Start Docker Desktop and run the command it printed by hand to see the full error. |
 | `perf demo already seeded (...); skipping` | Normal with `--keep-data` after the first start. |
 | `rm` reports a permission error while removing `data/` | Files written by a container on Linux can belong to another user. Delete `demo/named/<name>/data` with `sudo`, then start again. |
@@ -408,7 +409,7 @@ You do not write it by hand. Build the demo in the running UI and export it.
 2. In the UI, add the database as a source (PostgreSQL, host `localhost`, port `25800`, database `retail`, user `provisa`), register its tables, and add the relationships between them. Add roles or row rules if the story needs them.
 3. Export the model. Open **Admin**, then **Maintenance**, then **Configuration File**, and choose **View / Diff**. The right pane, **Current**, is the whole live config. Copy all of it. The same text comes from `curl -s http://localhost:8001/admin/config/live` while the demo runs. In the demo this export is always on.
 4. Save it as `demo/named/retail/config.yaml`.
-5. Add what the export leaves out. It carries your tables, relationships, roles and domains, but **not the sources you added in the UI**, because sources come from the startup file, not from live state. Add each one to the `sources:` list by hand, with its connection values as `${env:...}` references:
+5. Add what the export leaves out. It carries your tables, relationships, roles and domains, but **not the sources you added in the UI**, because sources come from the startup file. Add each one to the `sources:` list by hand, with its connection values as `${env:...}` references:
 
    ```yaml
    sources:
@@ -579,7 +580,7 @@ The two combine: `./start-ui-install.sh --demo retail --source=redis`.
 
 ## Demo hygiene
 
-- **Use synthetic data only.** Never copy a customer's data into a demo, not even a sample. Generate rows from fixed lists and a seeded random generator, as `generate_postgres.py` does. Use `@example.com` addresses.
+- **Use synthetic data only.** Never copy a customer's data into a demo, even a sample. Generate rows from fixed lists and a seeded random generator, as `generate_postgres.py` does. Use `@example.com` addresses.
 - **To make a realistic demo from a customer's shape, use profiles and fakes.** Profile a table, declare fakes on its identifying columns, and generate a synthetic dataset at the volume you need. [Building test environments](test-data.md) walks through it, and [Fake methods](fake-methods.md) lists every fake. That route copies the distributions and relationships without the people.
 - **Reset between customer sessions.** Start the launcher again (every `--demo` start rebuilds the model store), and a named demo reseeds from empty unless you pass `--keep-data`. Do not pass `--keep-data` between customers if a session changed the data.
 - **Keep secrets out of files.** Write connection values as `${env:NAME}` in `config.yaml` and put the real values in the repository's `.env`, which git ignores. The launcher loads `.env` before it reads the config. Never commit a password, key or token. The `provisa`/`provisa` password in the examples protects a local container that exists only for the demo.

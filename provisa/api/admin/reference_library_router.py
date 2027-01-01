@@ -424,6 +424,32 @@ async def cited_by(
     }
 
 
+@router.get("/documents/{document_id}/terms")
+async def document_terms(document_id: int, request: Request) -> dict:
+    """What came of the document's last search for terms (REQ-2185, amended 2026-12-24): looking,
+    found and how many wait for review, or why it failed or was not run; and the terms the last
+    finished search found, each with its state. Only the scans, and only the ontology terms, the
+    caller may read."""
+    from provisa.api.engine_error_names import client_value
+    from provisa.core.glossary import readable_term
+    from provisa.term_finding import queue
+
+    scope = _read_scope(request)
+    async with _pool().acquire() as conn:
+        found = await _read_document(conn, document_id, scope)
+        scans = [
+            s
+            for s in await queue.scans(conn, document_id=document_id)
+            if readable_term(scope, frozenset(s.domains))
+        ]
+        finished = next((s for s in scans if s.status == queue.DONE), None)
+        drafts = [] if finished is None else await queue.drafts(conn, finished.id)
+        named = {t for t in map(queue.term_of, drafts) if t is not None}
+        names = await queue.term_names(conn, await _readable_terms(conn, scope, named))
+    came = queue.outcome(found.terms_note, scans[0] if scans else None, drafts, names)
+    return {**asdict(came), "reason": client_value(came.reason)}
+
+
 def _citation(c: citations.Citation) -> dict:
     return {
         "section_heading": c.section_heading,
@@ -1122,7 +1148,7 @@ def _collection(c: folders.CollectionRow) -> dict[str, Any]:
         "uri": c.uri,
         "depth": c.depth,
         "follow_schemes": list(c.follow_schemes),
-        "follow_hosts": list(c.follow_hosts),
+        "follow_host_pattern": c.follow_host_pattern,
         "sign_in": c.sign_in,
         "documents": c.documents,
     }
@@ -1283,7 +1309,7 @@ async def get_collection(collection_id: int, request: Request) -> dict:
 #: What every folder and repository is added with.
 _COMMON_FIELDS = frozenset({"kind", "title", "glob", "exclude_dirs", "domains"})
 #: What a folder's crawl is added with (REQ-2389): how deep its links are followed, and where.
-_CRAWL_FIELDS = frozenset({"depth", "follow_schemes", "follow_hosts"})
+_CRAWL_FIELDS = frozenset({"depth", "follow_schemes", "follow_host_pattern"})
 
 
 async def _new_collection(conn: Connection, body: dict) -> dict[str, Any]:
@@ -1301,7 +1327,9 @@ async def _new_collection(conn: Connection, body: dict) -> dict[str, Any]:
         crawl = {
             "depth": folders.check_depth(body.get("depth")),
             "follow_schemes": folders.check_follow_schemes(body.get("follow_schemes")),
-            "follow_hosts": folders.check_follow_hosts(body.get("follow_hosts")),
+            "follow_host_pattern": folders.check_follow_host_pattern(
+                body.get("follow_host_pattern")
+            ),
         }
         if body.get("uri") is not None:
             # REQ-2389 (amended 2026-12-18): a crawl's URI, read with no files source.
@@ -1346,7 +1374,7 @@ async def _new_collection(conn: Connection, body: dict) -> dict[str, Any]:
 @router.post("/collections")
 async def add_collection(body: dict, request: Request) -> dict:
     """Add a folder (``kind: folder``, a ``uri`` with its ``sign_in``, or a ``source_id`` and its
-    ``root``; a ``depth``, ``follow_schemes`` and ``follow_hosts`` for the links followed) or a
+    ``root``; a ``depth``, ``follow_schemes`` and ``follow_host_pattern`` for the links followed) or a
     GitHub repository (``kind: github``, ``repository``, ``ref``, ``token``), each with a
     ``glob``, ``exclude_dirs`` and ``domains``. It exists at once, scanning; each file it holds,
     and each document its links reach, becomes a document."""

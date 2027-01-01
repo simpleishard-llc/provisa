@@ -27,8 +27,10 @@ from provisa.compiler.naming import (
     lowered_catalog,
     postgraphile_served,
 )
+from provisa.compiler.drifted_columns import DriftedColumns, drifted
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
-from provisa.compiler.native_subtype import SubtypeColumns
+from provisa.compiler.native_subtype import RegisteredColumns, SubtypeColumns
+from provisa.compiler.object_columns import served_object
 from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
 from graphql import GraphQLEnumType
@@ -47,6 +49,7 @@ from provisa.security.rights import (
     writes_table,
 )
 from provisa.compiler.type_map import GraphQLFloat, registered_graphql_type
+from provisa.compiler.stated_edges import junction_read
 from provisa.compiler.sql_types import (
     is_integer_type,
     is_json_type,
@@ -73,8 +76,9 @@ def _lookup_column_type(
 ) -> str:
     """Look up a column's the engine data type.
 
-    Checks compile-time column_types first; falls back to schema_service
-    live the engine query when catalog/schema/table are provided.
+    Checks compile-time column_types first, then the table's computed columns (REQ-2378), whose
+    type is their expression's; falls back to schema_service live the engine query when
+    catalog/schema/table are provided.
     """
     from provisa.compiler.schema_gen import SchemaInput
 
@@ -83,6 +87,17 @@ def _lookup_column_type(
     for meta in col_metas:
         if meta.column_name == column_name:
             return meta.data_type
+    row = next(t for t in si.tables if t["id"] == table_id)
+    computed = row.get("computed_columns") or []
+    if any(c["name"] == column_name for c in computed):
+        from provisa.compiler.computed_expand import types_of
+
+        # The model alone tells it: no engine's catalog holds a computed column, and a source an
+        # engine reads only landed (a GraphQL API on Trino) has no catalog there to ask. An
+        # expression whose inputs do not tell its type (type_of is None) is compared as text, as
+        # any column of no known type is.
+        stored = [{"column_name": m.column_name, "data_type": m.data_type} for m in col_metas]
+        return types_of(row["table_name"], computed, stored)[column_name] or "varchar"
     if catalog and schema and table:
         from provisa.compiler import schema_service
 
@@ -106,12 +121,48 @@ def _visible_unique_constraints(
     ]
 
 
+def _published_names(t: _TableInfoProto, raw: Mapping) -> dict[str, str]:  # REQ-040
+    """The name each column of ``t`` the role is served is published under, no two alike and none
+    a computed column's of the table (naming.unique_names)."""
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    return unique_names(
+        {
+            c["column_name"]: c.get("alias") or apply_sql_name(c["column_name"])
+            for c in t.visible_columns
+        },
+        [c["name"] for c in raw.get("computed_columns") or []],
+    )
+
+
+def _withheld_names(
+    t: _TableInfoProto, raw: Mapping, published: Mapping[str, str]
+) -> dict[str, str]:  # REQ-039, REQ-040
+    """The name each column of ``t`` the role is not served is published under: none a served
+    column, a computed column or a parameter has."""
+    from provisa.compiler.naming import apply_sql_name, unique_names
+
+    return unique_names(
+        {
+            c["column_name"]: c.get("alias") or apply_sql_name(c["column_name"])
+            for c in raw["columns"]
+            if c["column_name"] not in published and not c.get("native_filter_type")
+        },
+        [
+            *published.values(),
+            *(c["name"] for c in raw.get("computed_columns") or []),
+            *(c["column_name"] for c in t.native_filter_columns),
+        ],
+    )
+
+
 def _register_table_in_ctx(
     t: _TableInfoProto,
     ctx: CompilationContext,
     si: object,  # object-ok: circular import boundary — SchemaInput imported inside function body
     physical_map: dict[tuple[str, str], str],
     declared_unique: dict[int, list[dict]],
+    raw: Mapping,
 ) -> None:
     """Register one visible table and its column metadata into ctx."""
     from provisa.compiler.naming import apply_gql_name, apply_sql_name
@@ -186,28 +237,51 @@ def _register_table_in_ctx(
     if postgraphile_served(t.gql_convention_override, t.domain_id):  # REQ-2398
         ctx.postgraphile_tables = ctx.postgraphile_tables | {t.table_id}
 
+    published = _published_names(t, raw)
+    ctx.physical_to_sql.update({(t.table_id, phys): name for phys, name in published.items()})
+    ctx.withheld_to_sql.update(
+        {(t.table_id, phys): name for phys, name in _withheld_names(t, raw, published).items()}
+    )
+
     # REQ-1319: precompile each role-visible single-table metric into its physical inline
     # SQL, so _compile_aggregate_field/_compile_group_by_field select a metric exactly like
     # a sum/avg column — the same expansion the raw-SQL pipeline applies (REQ-1317).
     from provisa.compiler.metric_expand import inline_metric_sql
 
+    _drifts = {
+        c["column_name"].lower(): found
+        for c in t.visible_columns
+        if (found := drifted(t.table_name, c)) is not None
+    }
     for m in t.metrics:
 
-        def _resolve(col_name: str, _t: "_TableInfoProto" = t, _name: str = m["name"]) -> str:
+        def _resolve(
+            said: str,
+            _t: "_TableInfoProto" = t,
+            _name: str = m["name"],
+            _columns: Mapping[str, str] = m["columns"],
+        ) -> str:
+            col_name = _columns.get(said.lower(), said)  # one the table lacks is refused below
             if col_name.lower() not in _t.column_metadata:
                 raise ValueError(
                     f"metric {_name!r}: column {col_name!r} is not a column of "
                     f"table {_t.table_name!r}"
                 )
-            return col_name
+            found = _drifts.get(col_name.lower())
+            if found is not None:  # REQ-2320: its read is refused, never the build
+                ctx.refused_metrics[(_t.table_id, _name)] = found
+            return ctx.written(_t.table_id, col_name)
 
         ctx.metric_exprs[(t.table_id, m["name"])] = inline_metric_sql(
-            m["name"], m["expression"], t.table_name, _resolve
+            m["name"], m["expression"], m["read_as"], _resolve
         )
 
     ctx.pk_columns[t.table_id] = [
         col["column_name"] for col in t.visible_columns if col.get("is_primary_key")
     ]
+    key = {col["column_name"] for col in raw["columns"] if col.get("is_primary_key")}
+    if not key <= set(ctx.pk_columns[t.table_id]):
+        ctx.partial_keys.add(t.table_id)
     ctx.write_ops[t.table_id] = t.write_ops
     if t.write_limit is not None:
         ctx.write_limits[t.table_id] = t.write_limit  # REQ-2272
@@ -254,16 +328,22 @@ def _register_table_in_ctx(
         gql = col.get("alias") or apply_gql_name(phys, getattr(t, "gql_convention_override", None))
         if gql != phys:
             ctx.exposed_to_physical[(t.table_id, gql)] = phys
-        sql_name = col.get("alias") or apply_sql_name(phys)
+        sql_name = published[phys]
         if sql_name != phys and sql_name != gql:
             ctx.exposed_to_physical[(t.table_id, sql_name)] = phys
-        ctx.physical_to_sql[(t.table_id, phys)] = sql_name
         ctx.physical_to_gql[(t.table_id, phys)] = gql
         if col.get("alias"):
             ctx.column_aliases[(t.table_id, phys)] = col["alias"]
         object_fields = col.get("object_fields")
         if object_fields and isinstance(object_fields, list):
             ctx.gql_json_columns.add((t.table_id, gql))
+            ctx.served_objects[(t.table_id, gql)] = served_object(
+                col, getattr(t, "gql_convention_override", None)
+            )
+        elif phys in (si.gql_object_columns.get(t.table_name) or {}):
+            ctx.served_objects[(t.table_id, phys)] = served_object(
+                col, getattr(t, "gql_convention_override", None)
+            )
 
     for col_name in si.gql_object_columns.get(t.table_name) or {}:
         ctx.gql_json_columns.add((t.table_id, col_name))
@@ -459,7 +539,7 @@ def _register_relationship_joins(
             continue
         # REQ-1586: a junction-backed edge is only traversable when the junction table is visible;
         # without it there is no join path at all, so the edge is not registered.
-        if rel.get("via_table_id") and rel["via_table_id"] not in table_lookup:
+        if not junction_read(rel, table_lookup, si.tables, si.role["id"]):
             continue
 
         src_info = table_lookup[src_id]
@@ -807,13 +887,38 @@ def _nested_columns(
                 col.get("array_depth") or 0,
                 col.get("element_type"),
                 col.get("native_platform") or "",
-                # REQ-2320: what its source states now, where that is not its recorded type
-                (td["table_name"], col["drifted_to"]) if col.get("drifted_to") else None,
             )
             phys = col["column_name"]
             names = out.setdefault(key, {})
             names[phys.lower()] = nested
             names[(col.get("alias") or apply_sql_name(phys)).lower()] = nested
+    return out
+
+
+def _drifted_columns(
+    si: object,  # object-ok: circular-import boundary — SchemaInput imported inside function body
+    physical_map: dict[tuple[str, str], str],
+) -> DriftedColumns:
+    """REQ-2320: every registered column whose type at its source is no longer its recorded one,
+    keyed like ``_nested_columns``. All registered tables: a drift is a fact of the table."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.compiler.schema_gen import SchemaInput
+
+    assert isinstance(si, SchemaInput)
+    out: DriftedColumns = {}
+    for td in si.tables:
+        for col in td.get("columns") or []:
+            found = drifted(td["table_name"], col)
+            if found is None:
+                continue
+            key = (
+                td["schema_name"].lower(),
+                physical_table_name(physical_map, td["source_id"], td["table_name"]).lower(),
+            )
+            phys = col["column_name"]
+            names = out.setdefault(key, {})
+            names[phys.lower()] = found
+            names[(col.get("alias") or apply_sql_name(phys)).lower()] = found
     return out
 
 
@@ -844,6 +949,28 @@ def _columns_of_subtypes(
             names[phys.lower()] = subtype
             names[(col.get("alias") or apply_sql_name(phys)).lower()] = subtype
     return out
+
+
+def _registered_columns(
+    si: object,  # object-ok: circular-import boundary — SchemaInput imported inside function body
+    physical_map: dict[tuple[str, str], str],
+) -> RegisteredColumns:
+    """REQ-2171: the stored name of every column of each registered table that its relation holds,
+    keyed like ``_columns_of_subtypes``. Two sources' tables of one schema and name are one key: with
+    other columns, neither's are known by it."""
+    from provisa.compiler.schema_gen import SchemaInput
+    from provisa.compiler.stage2 import columns_held
+
+    assert isinstance(si, SchemaInput)
+    found: dict[tuple[str, str], set[frozenset[str]]] = {}
+    for td in si.tables:
+        key = (
+            td["schema_name"].lower(),
+            physical_table_name(physical_map, td["source_id"], td["table_name"]).lower(),
+        )
+        held = columns_held(td["id"], td.get("columns") or [], si.columns_outside_relation)
+        found.setdefault(key, set()).add(frozenset(c["column_name"].lower() for c in held))
+    return {key: names.pop() for key, names in found.items() if len(names) == 1}
 
 
 @functools.lru_cache(maxsize=4096)
@@ -939,17 +1066,24 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
 
     # REQ-1093: each table's declared UNIQUE constraints, by id (_visible_unique_constraints).
     declared_unique: dict[int, list[dict]] = {}
+    raw: dict[int, dict] = {}
     for tbl in si.tables:
+        raw.setdefault(tbl["id"], tbl)
         declared_unique.setdefault(tbl["id"], tbl.get("unique_constraints", []))
     for t in tables:
-        _register_table_in_ctx(t, ctx, si, physical_map, declared_unique)
+        _register_table_in_ctx(t, ctx, si, physical_map, declared_unique, raw[t.table_id])
     marked = _mark_named_by_catalog(ctx)  # REQ-039, REQ-1366
 
     ctx.row_level_tables = si.row_level_tables
     ctx.epoch_columns = _epoch_columns(si, physical_map)
     ctx.nested_columns = _nested_columns(si, physical_map)
+    ctx.drifted_columns = _drifted_columns(si, physical_map)
     ctx.subtype_columns = _columns_of_subtypes(si, physical_map, lambda s: s.semantics is not None)
-    ctx.read_columns = _columns_of_subtypes(si, physical_map, lambda s: s.base == "text")
+    ctx.registered_columns = _registered_columns(si, physical_map)
+    # Money too: an engine may hold it in its source's text form (transpiler.pg_money).
+    ctx.read_columns = _columns_of_subtypes(
+        si, physical_map, lambda s: s.base == "text" or s.semantics == "money"
+    )
     ctx.instant_columns = _instant_columns(si, physical_map)
 
     _register_relationship_joins(si, ctx, table_lookup, physical_map, marked)
@@ -1043,8 +1177,9 @@ def _register_unserved_ends(  # REQ-440, REQ-444, REQ-1132
     domain_alias_map: dict[str, str],
 ) -> None:
     """Every registered relationship from a table the role is served to one it is served no column
-    of, in either direction -- but for one hiding its target, and one reaching a system domain the
-    role does not hold, neither of which the role is described (rights.compute_meta_row_scope)."""
+    of, in either direction -- but for one hiding its target, one hiding its ends (an entity's,
+    generated between two domains: REQ-2281), and one reaching a system domain the role does not
+    hold, none of which the role is described (rights.compute_meta_row_scope)."""
     from provisa.compiler.schema_gen import SchemaInput
 
     assert isinstance(si, SchemaInput)
@@ -1055,6 +1190,9 @@ def _register_unserved_ends(  # REQ-440, REQ-444, REQ-1132
         if len(unserved) != 1 or unserved[0] not in rows:
             continue
         (far_id,) = unserved
+        # Only a generated relationship states it; to this role it is a name nobody made.
+        if rel.get("hide_ends_meta"):
+            continue
         if far_id == rel["target_table_id"] and rel["hide_target_meta"]:
             continue
         far = rows[far_id]
@@ -1078,7 +1216,8 @@ def _register_left_out_fields(  # REQ-2426
     role cannot read its target or its junction (REQ-2426, amended 2026-12-20, EVERY RELATIONSHIP
     IS OPTIONAL, NO ATTRIBUTE): no join is registered for it (_register_relationship_joins), and a
     statement naming it has it left out rather than refused. Named as a served one is
-    (_join_field_name), from the registry rows of the ends the role is not served."""
+    (_join_field_name), from the registry rows of the ends the role is not served. One hiding its
+    ends (REQ-2281) does not exist for a role not served both: its field is an unknown one."""
     from provisa.compiler.schema_gen import SchemaInput
 
     assert isinstance(si, SchemaInput)
@@ -1088,8 +1227,10 @@ def _register_left_out_fields(  # REQ-2426
         if src_id not in table_lookup or rel.get("target_function_name"):
             continue
         via_id = rel.get("via_table_id")
-        if tgt_id in table_lookup and (not via_id or via_id in table_lookup):
+        if tgt_id in table_lookup and junction_read(rel, table_lookup, si.tables, si.role["id"]):
             continue  # followed: _register_relationship_joins registered it
+        if rel.get("hide_ends_meta") and tgt_id not in table_lookup:
+            continue
         if tgt_id not in rows or (via_id and via_id not in rows):
             continue  # an end outside the registry: no table it could reach
         target = rows[tgt_id]

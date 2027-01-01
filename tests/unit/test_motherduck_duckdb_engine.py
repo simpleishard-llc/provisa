@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from provisa.federation.connector_duckdb import DuckDBMotherDuckConnector
-from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, _CatalogGate
 
 TOKEN = "md-token-that-must-not-leak"
 
@@ -32,9 +32,14 @@ def _source(**kw: Any):
     return SimpleNamespace(**{**base, **kw})
 
 
-def test_on_duckdb_2_a_motherduck_source_is_a_replica_landed_through_its_postgres_endpoint():
+def test_on_a_duckdb_its_extension_refuses_a_motherduck_source_lands_through_its_postgres_endpoint(
+    monkeypatch,
+):
     # REQ-1998 (Amended 2026-11-06, MOTHERDUCK IS A REPLICA WHERE IT CANNOT ATTACH; MOTHERDUCK
-    # LANDS THROUGH ITS POSTGRES ENDPOINT): MotherDuck's extension does not load on DuckDB 2.0.
+    # LANDS THROUGH ITS POSTGRES ENDPOINT): MotherDuck's extension does not load on DuckDB 2.0.0.
+    import duckdb
+
+    monkeypatch.setattr(duckdb, "__version__", "2.0.0")
     from provisa.federation.engine import build_duckdb_engine
 
     engine = build_duckdb_engine()
@@ -109,12 +114,14 @@ def test_the_engine_signs_in_before_it_attaches():
         _raw_attached=set(),
         _raw_attach_lock=threading.Lock(),
         _released=set(),
+        _attached_as={},
+        _catalog_gate=_CatalogGate(),
         _raw_attach_ddl={},
         _unreachable={},
         _attach_source={},
         _ext_loaded={"motherduck"},
         _engine=SimpleNamespace(
-            connector_for=lambda _type: SimpleNamespace(extension="motherduck")
+            connector_for_source=lambda _source: SimpleNamespace(extension="motherduck")
         ),
         _catalog_of=DuckDBFederationRuntime._catalog_of,
         _file_holders={},

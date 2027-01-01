@@ -10,13 +10,14 @@
 
 """REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES), on the default demo:
 its configuration loaded into a model store, its entities and their edges built on DuckDB from its
-own SQLite files, and Cypher walking them. The demo states no term edge between its entities."""
+own SQLite files and its GraphQL server's employees, and Cypher walking them. The demo states no term edge between its entities."""
 
 # Requirements: REQ-2281
 
 from __future__ import annotations
 
 import contextlib
+import json
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,11 +28,13 @@ import pytest
 from sqlalchemy import insert, select
 from sqlglot import exp
 
+from demo.graphql_server import server as shelter
 from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import registered_tables, sources
 from provisa.entities import edge_derivation
 from tests.unit.test_demo_class_grounding import demo_environment
+from tests.helpers import KEYRING
 
 _REPO = Path(__file__).resolve().parents[2]
 _DEMO = _REPO / "config" / "provisa-install.yaml"
@@ -74,8 +77,9 @@ async def _types(db) -> set[tuple[str, str, str, bool]]:
 async def test_the_demos_table_relationships_are_its_entity_edges(demo):
     # The three ways two pets are companions stay three edges, by name.
     assert await _types(demo) == {
-        ("pet", "TREATED_BY", "vet", False),
-        ("customer", "ASKED_ABOUT", "pet", False),
+        ("pet", "TREATED_BY", "party", False),
+        ("party", "ASKED_ABOUT", "pet", False),
+        ("party", "ADOPTED", "pet", False),
         ("pet", "BONDED_PAIR", "pet", False),
         ("pet", "LITTERMATE", "pet", False),
         ("pet", "SHARES_ENCLOSURE", "pet", False),
@@ -89,7 +93,8 @@ async def test_the_demos_table_relationships_are_its_entity_edges(demo):
 
 
 def _loaded() -> duckdb.DuckDBPyConnection:
-    """The demo's SQLite files, and its view of the pets, in DuckDB under schema ``src``."""
+    """The demo's SQLite files, its GraphQL server's employees, and its views over them, in DuckDB
+    under schema ``src``."""
     con = duckdb.connect()
     con.execute("CREATE SCHEMA src")
     for name in ("pet_store.sqlite", "inquiries.sqlite"):
@@ -107,8 +112,18 @@ def _loaded() -> duckdb.DuckDBPyConnection:
                 f"INSERT INTO src.{table} VALUES ({', '.join('?' * len(columns))})", rows
             )
         held.close()
-    [pets] = [t for t in read_config_with_includes(_DEMO)["tables"] if t["table"] == "dim_pet"]
-    con.execute(f"CREATE VIEW src.dim_pet AS {pets['view_sql'].replace('pet_store', 'src')}")
+    con.execute(
+        "CREATE TABLE src.employees (id INTEGER, first_name VARCHAR, last_name VARCHAR, "
+        "hire_date VARCHAR, department VARCHAR, ssn VARCHAR, contact JSON)"
+    )
+    con.executemany(
+        "INSERT INTO src.employees VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [[*list(e.values())[:-1], json.dumps(e["contact"])] for e in shelter._EMPLOYEES],
+    )
+    for view in read_config_with_includes(_DEMO)["tables"]:
+        if view["table"] in ("dim_pet", "employee_directory"):
+            read = view["view_sql"].replace("pet_store", "src").replace("shelter", "src")
+            con.execute(f"CREATE VIEW src.{view['table']} AS {read}")
     return con
 
 
@@ -129,45 +144,62 @@ async def built(demo) -> SimpleNamespace:
         edge_plan = await load_edge_plan(conn, table_ref)
         rows = await edge_derivation.stating_relationships(conn)
     con = _loaded()
-    store = EngineStore(FakeRuntime(con), catalog=None, reason="test")
+    runtime = FakeRuntime(con)
+    # DuckDB scores the similar names a party's threshold asks for (REQ-2475).
+    runtime.engine = SimpleNamespace(backend=SimpleNamespace(matches_fuzzy=True))
+    store = EngineStore(runtime, catalog=None, reason="test")
     book, at = ScanBook(), "2026-12-23 10:00:00"
     for plan in plans:
-        await refresh_plan(plan, store, book=book, now=at, signals=Signals())
+        await refresh_plan(plan, store, book=book, now=at, signals=Signals(), keys=KEYRING)
     await refresh_edges(edge_plan, store, book=book, now=at, signals=Signals())
 
     def stored(view) -> str:
         return store.table(view.schema_name, view.table_name).sql("duckdb")
 
-    hubs = {n: stored(hub_table(n)) for n in ("pet", "vet", "customer")}
+    hubs = {n: stored(hub_table(n)) for n in ("pet", "party")}
     domains = {d.domain_id for d in edge_plan.declared}
-    edges = " UNION ALL ".join(f"SELECT * FROM {stored(edge_table(d))}" for d in sorted(domains))
-    return SimpleNamespace(con=con, hubs=hubs, edges=f"({edges})", rows=rows, store=store)
+    by_domain = {d: stored(edge_table(d)) for d in sorted(domains)}
+    edges = " UNION ALL ".join(f"SELECT * FROM {t}" for t in by_domain.values())
+    return SimpleNamespace(
+        con=con, hubs=hubs, edges=f"({edges})", by_domain=by_domain, rows=rows, store=store
+    )
 
 
-def _named(built: Any, type_name: str, a: str, b: str, where: str = "TRUE") -> list[tuple]:
+def _named(built: Any, type_name: str, a: str, b: str, edges: str | None = None) -> list[tuple]:
     return built.con.execute(
-        f"SELECT f.display_name, t.display_name FROM {built.edges} e "
+        f"SELECT f.display_name, t.display_name FROM {edges or built.edges} e "
         f"JOIN {built.hubs[a]} f ON f.hub_key = e.from_key "
         f"JOIN {built.hubs[b]} t ON t.hub_key = e.to_key "
-        f"WHERE e.type = '{type_name}' AND ({where})"
+        f"WHERE e.type = '{type_name}'"
     ).fetchall()
 
 
-async def test_each_visit_and_each_inquiry_is_one_edge(built):
+#: A vet's name as the party's record shows it: the customer list's, where it holds the vet's email.
+_VET_SHOWN = "COALESCE((SELECT u.name FROM src.users u WHERE u.email = v.email), v.name)"
+
+
+async def test_each_visit_inquiry_and_adoption_is_one_edge(built):
     """The edges are the junction tables' rows, each between the records its row names."""
     for type_name, a, b, sql in (
         (
             "TREATED_BY",
             "pet",
-            "vet",
-            "SELECT p.name, v.name FROM src.pet_visits j JOIN src.pets p ON p.id = j.pet_id "
+            "party",
+            f"SELECT p.name, {_VET_SHOWN} FROM src.pet_visits j JOIN src.pets p ON p.id = j.pet_id "
             "JOIN src.vets v ON v.id = j.vet_id",
         ),
         (
             "ASKED_ABOUT",
-            "customer",
+            "party",
             "pet",
             "SELECT u.name, p.name FROM src.inquiries j JOIN src.users u ON u.id = j.user_id "
+            "JOIN src.pets p ON p.id = j.pet_id",
+        ),
+        (
+            "ADOPTED",
+            "party",
+            "pet",
+            "SELECT u.name, p.name FROM src.adoptions j JOIN src.users u ON u.id = j.user_id "
             "JOIN src.pets p ON p.id = j.pet_id",
         ),
         (
@@ -223,12 +255,19 @@ async def test_a_role_that_cannot_read_the_junction_table_sees_none_of_its_edges
         [{"id": role, "domain_access": ["*"]} for role in unread],
     )
     for role, hidden, shown in (
-        ("nurse", ("ASKED_ABOUT", "customer", "pet"), ("TREATED_BY", "pet", "vet")),
-        ("clerk", ("TREATED_BY", "pet", "vet"), ("ASKED_ABOUT", "customer", "pet")),
+        ("nurse", ("ASKED_ABOUT", "party", "pet"), ("TREATED_BY", "pet", "party")),
+        ("clerk", ("TREATED_BY", "pet", "party"), ("ASKED_ABOUT", "party", "pet")),
     ):
-        rule = " AND ".join(r["filter_expr"].sql() for r in rules if r["role_id"] == role)
-        assert _named(built, *hidden, where=rule) == []
-        assert _named(built, *shown, where=rule) == _named(built, *shown)
+        # Each domain's edge table read under its own rule for the role.
+        held = {
+            r["table_id"]: r["filter_expr"].sql("duckdb") for r in rules if r["role_id"] == role
+        }
+        read = " UNION ALL ".join(
+            f"SELECT * FROM {t} WHERE {held.get(ids[d], 'TRUE')}"
+            for d, t in built.by_domain.items()
+        )
+        assert _named(built, *hidden, f"({read})") == []
+        assert sorted(_named(built, *shown, f"({read})")) == sorted(_named(built, *shown))
         # And the map draws it no such line.
         reader = SimpleNamespace(column=lambda t, c, role=role: names[t] != unread[role])
         drawn = {r["edge_type"] for r in readable(reader, built.rows)}  # type: ignore[arg-type]
@@ -242,14 +281,14 @@ async def test_a_role_that_cannot_read_the_junction_table_sees_none_of_its_edges
     ("cypher", "pair"),
     [
         (
-            "MATCH (p:Entities:Pet)-[:TREATED_BY]->(v:Entities:Vet) "
+            "MATCH (p:Entities:Pet)-[:TREATED_BY]->(v:Entities:Party) "
             "RETURN p.displayName AS a, v.displayName AS b",
-            ("TREATED_BY", "pet", "vet"),
+            ("TREATED_BY", "pet", "party"),
         ),
         (
-            "MATCH (c:Entities:Customer)-[:ASKED_ABOUT]->(p:Entities:Pet) "
+            "MATCH (c:Entities:Party)-[:ASKED_ABOUT]->(p:Entities:Pet) "
             "RETURN c.displayName AS a, p.displayName AS b",
-            ("ASKED_ABOUT", "customer", "pet"),
+            ("ASKED_ABOUT", "party", "pet"),
         ),
         (
             "MATCH (p:Entities:Pet)-[:LITTERMATE]->(q:Entities:Pet) "
@@ -261,8 +300,6 @@ async def test_a_role_that_cannot_read_the_junction_table_sees_none_of_its_edges
 )
 async def test_cypher_walks_the_demos_entity_edges(built, demo, cypher, pair):
     """Compiled against the demo's served schema and answered from the built edges."""
-    import json
-
     from provisa.cypher.parser import parse_cypher
     from provisa.entities.groundings import table_keys
     from provisa.gql.translator import cypher_to_sql

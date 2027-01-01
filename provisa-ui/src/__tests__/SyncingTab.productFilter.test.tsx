@@ -33,6 +33,9 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
 
 import { blankEntry, entryUpdate, fetchSyncing } from "../api/syncing";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const mockFetch = vi.mocked(fetchSyncing);
 const AT = "2026-11-22T14:00:00+00:00";
 

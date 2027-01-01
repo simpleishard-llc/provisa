@@ -34,6 +34,7 @@ TABLES = [
         "id": 1,
         "domain_id": "claims",
         "table_name": "claims",
+        "computed_columns": [],
         "alias": None,
         "columns": [
             _col("diagnosis", ["steward", "analyst", "clinical_reviewer"], "restricted"),
@@ -49,6 +50,7 @@ TABLES = [
         "id": 2,
         "domain_id": "billing",
         "table_name": "invoices",
+        "computed_columns": [],
         "alias": "inv",
         "columns": [_col("total", EVERYONE, "public"), _col("internal_note", EVERYONE)],
         "write_grants": [],
@@ -57,6 +59,7 @@ TABLES = [
         "id": 3,
         "domain_id": "hr",
         "table_name": "salaries",
+        "computed_columns": [],
         "alias": None,
         "columns": [_col("pay", EVERYONE)],
         "write_grants": [],
@@ -444,6 +447,7 @@ def test_a_meta_role_reads_the_union_with_each_member_s_mask_and_the_or_of_their
             "source_id": "pg",
             "domain_id": "sales",
             "table_name": "customers",
+            "computed_columns": [],
             "alias": None,
             "columns": [
                 {"column_name": "region", "visible_to": ["east"], "scope": "restricted"},

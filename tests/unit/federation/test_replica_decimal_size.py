@@ -91,6 +91,37 @@ def test_the_reconcile_wants_the_columns_a_build_lands(size):
     assert work[0][3] == _landing_columns(size, "duckdb")
 
 
+@pytest.mark.parametrize(("platform", "held"), [("duckdb", "vector"), ("snowflake", "text")])
+def test_the_reconcile_wants_the_embedding_column_a_build_lands(platform, held):
+    """An embedding column lands as the store holds one, whatever its registered type: typed by
+    that type alone, the worklist never gave what a build recorded, so each build was asked for
+    again as soon as it landed."""
+    from types import SimpleNamespace
+
+    from provisa.federation.replica_routing import _worklist
+    from provisa.federation.residency import resolve_landing_args
+    from tests.unit.test_native_nested_column_readers import _col
+    from tests.unit.test_reconcile_landed import _rcol, _rtbl, _src
+
+    source = _src("api", "grpc_remote")
+    registered = _rtbl("api", "docs", [{**_rcol("vec", "float[]"), "embedding": True}])
+    work = _worklist(SimpleNamespace(dialect=platform), [(source, registered)])
+    table = SimpleNamespace(
+        source_id="api",
+        schema_name="default",
+        table_name="docs",
+        change_signal=None,
+        watermark_column=None,
+        probe_type=None,
+        landing_filter=None,
+        live=None,
+        columns=[_col("vec", "float[]")],
+    )
+    table.columns[0].embedding = True
+    built = resolve_landing_args(source, table, platform=platform).columns
+    assert work[0][3] == built == [("vec", held)]
+
+
 # -- each store's DDL -----------------------------------------------------------------------------
 
 
@@ -179,7 +210,7 @@ TABLE = "pg__s__orders"
 class _ReadsStore:
     caps = EngineCaps(False, frozenset())
 
-    async def copy(self, prior_hash):
+    async def copy(self, prior_hash, *, keep_if_empty):
         raise AssertionError("this engine copies nothing")
 
     async def after_swap(self):
@@ -583,7 +614,11 @@ async def test_trino_rebuilds_a_replica_its_reconcile_recreated(monkeypatch):
     async def _rebuild(_state, key):
         rebuilt.append(key)
 
+    async def _none_recorded(_state):
+        return {}
+
     monkeypatch.setattr("provisa.federation.replica_routing.landing_worklist", _work)
+    monkeypatch.setattr("provisa.federation.replica_routing.standing_replicas", _none_recorded)
     monkeypatch.setattr("provisa.federation.store_writer.reconcile_table", _reconcile)
     monkeypatch.setattr("provisa.federation.native_backend.rebuild_emptied", _rebuild)
     await backend.reconcile_landed_tables(SimpleNamespace(org_id="acme"))

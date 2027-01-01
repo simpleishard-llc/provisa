@@ -22,6 +22,7 @@ export function KeyColumnsSelect({
   value,
   onChange,
   unpaired = null,
+  missing = false,
   testId,
 }: {
   label: string;
@@ -31,6 +32,8 @@ export function KeyColumnsSelect({
   onChange: (value: string) => void;
   /** The two ends' lengths when they differ, which the target end says (unpairedKeys). */
   unpaired?: UnpairedKeys | null;
+  /** No column is picked, and a save would be refused for it. */
+  missing?: boolean;
   testId: string;
 }) {
   const { t } = useTranslation();
@@ -50,7 +53,11 @@ export function KeyColumnsSelect({
         onOptionSubmit={() => setOpened(false)}
         searchable
         error={
-          unpaired === null ? undefined : t("addRelationshipForm.columnsUnpaired", { ...unpaired })
+          unpaired !== null
+            ? t("addRelationshipForm.columnsUnpaired", { ...unpaired })
+            : missing
+              ? t("relationshipSections.chooseColumn")
+              : undefined
         }
         data-testid={testId}
       />

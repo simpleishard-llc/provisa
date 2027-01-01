@@ -30,6 +30,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # REQ-2223: a virtual environment out of step with uv.lock stops the start here.
 "$SCRIPT_DIR/scripts/ensure-venv-in-step.sh" "$SCRIPT_DIR" || exit 1
+OWN_CHECKOUT="$SCRIPT_DIR"
+. "$SCRIPT_DIR/scripts/own-processes.sh"
 LOG_DIR="$SCRIPT_DIR/.logs"
 mkdir -p "$LOG_DIR"
 
@@ -63,6 +65,15 @@ export FLIGHT_PORT="${FLIGHT_PORT:-8815}"
 # REQ-1494: the platform fake key directory, written by this uvicorn and mounted into Trino.
 export PROVISA_FAKE_KEY_DIR="${PROVISA_FAKE_KEY_DIR:-$SCRIPT_DIR/.provisa/fake-key}"
 export PROVISA_UI_PORT="${PROVISA_UI_PORT:-3000}"
+
+# End this checkout's previous backend and UI. A port held by anything else stops the start here,
+# before the volumes below are reset.
+stop_previous_servers() {
+  own_end_recorded
+  own_free_port "$PROVISA_API_PORT" "the backend's, PROVISA_API_PORT" || return 1
+  own_free_port "$PROVISA_UI_PORT" "the UI's, PROVISA_UI_PORT" || return 1
+}
+stop_previous_servers || exit 1
 
 # Compose files for dev: core services + dev overlay (ports, kafka, mongo, elasticsearch)
 # The development stack's host mounts (docker-compose.e2e-mounts.yml; #201). The overlay has no
@@ -231,10 +242,9 @@ if [ "$IDP" = "firebase" ] && [ -d "$SCRIPT_DIR/.venv" ]; then
   fi
 fi
 
-# Kill any stale processes on our ports
-lsof -i ":$PROVISA_API_PORT" -P -t 2>/dev/null | xargs kill 2>/dev/null || true
-lsof -i ":$PROVISA_UI_PORT" -P -t 2>/dev/null | xargs kill 2>/dev/null || true
-sleep 1
+# Again just before the launch: the steps above can take minutes, and a server that took a port
+# meanwhile would answer the health checks below in place of this start's.
+stop_previous_servers || exit 1
 
 # Print one line per query surface the backend serves (the startup banner). The HTTP paths are
 # system_health.HTTP_SURFACES (tests/unit/test_startup_banner_surfaces.py holds them equal); a
@@ -273,9 +283,10 @@ _start_backend() {
     export OTEL_EXPORTER_OTLP_ENDPOINT="${OTEL_EXPORTER_OTLP_ENDPOINT:-http://localhost:4317}"
     export OTEL_SERVICE_NAME="${OTEL_SERVICE_NAME:-provisa}"
   fi
-  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/serve_backend.py" uvicorn main:app --reload --reload-dir provisa --reload-dir config --host 0.0.0.0 --port "$PROVISA_API_PORT" \
+  "$SCRIPT_DIR/.venv/bin/python" "$SCRIPT_DIR/scripts/serve_backend.py" uvicorn main:app --reload --reload-dir provisa --reload-dir config --host 0.0.0.0 --port "$PROVISA_API_PORT" --timeout-graceful-shutdown 10 \
     >> "$LOG_DIR/server.log" 2>&1 &
   BACKEND_PID=$!
+  own_record backend "$BACKEND_PID"
 }
 
 restart_backend() {
@@ -324,6 +335,7 @@ echo "Starting Provisa UI on port $PROVISA_UI_PORT..."
 cd "$SCRIPT_DIR/provisa-ui"
 npx vite --host 0.0.0.0 &
 UI_PID=$!
+own_record ui "$UI_PID"
 
 # Wait for UI to be reachable
 echo -n "  Waiting for UI"

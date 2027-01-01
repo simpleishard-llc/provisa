@@ -107,7 +107,7 @@ describe("the live demo link", () => {
         "https://sbx0123456789ab.provisa.dev/#provisa_sandbox=provisa_pat_abc",
       ),
     );
-    expect(openDemoSandbox).toHaveBeenCalledWith("weblogs", expect.any(String));
+    expect(openDemoSandbox).toHaveBeenCalledWith("weblogs", expect.any(String), "direct");
   });
 
   it("shows a full house as the server words it, and tries again on request", async () => {

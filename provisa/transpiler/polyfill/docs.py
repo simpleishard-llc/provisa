@@ -26,6 +26,7 @@ from __future__ import annotations
 import html
 from collections.abc import Mapping
 
+from provisa.core.pg_error import as_any_process_writes
 from provisa.transpiler.polyfill import provenance as provenances
 from provisa.transpiler.polyfill.grid import DIALECTS, Feature, Grid, Hint, Rule, Side
 from provisa.transpiler.polyfill.notation import Form, Refusal, Rewrite, RuleError
@@ -322,10 +323,12 @@ def pages(
     hint's service's, by service; a hint with none is refused."""
     provenances.required(provenance, grid)
     provenances.hints_required(hint_provenance, grid)
-    return {
+    written = {
         f"{DIRECTORY}/index.md": summary_page(grid, provenance),
         **{
             f"{DIRECTORY}/{dialect}.md": dialect_page(grid, dialect, provenance, hint_provenance)
             for dialect in DIALECTS
         },
     }
+    # The mark a form raises with holds a secret of this process (pg_error.MARK): no page does.
+    return {path: as_any_process_writes(text) for path, text in written.items()}

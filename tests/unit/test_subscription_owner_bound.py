@@ -563,7 +563,7 @@ async def test_firebase_rereads_the_users_custom_claims():
     from provisa.auth.providers import firebase as fb
 
     provider = fb.FirebaseAuthProvider.__new__(fb.FirebaseAuthProvider)
-    provider._entitlements_claim = None
+    provider._entitlements_claim, provider._mapped_claims = None, frozenset()
     identity = AuthIdentity(
         user_id="uid1", email=None, display_name=None, roles=["analyst"], raw_claims={}
     )
@@ -572,6 +572,8 @@ async def test_firebase_rereads_the_users_custom_claims():
         email="a@x",
         email_verified=True,
         display_name="A",
+        photo_url=None,
+        phone_number=None,
         disabled=False,
         custom_claims={"roles": ["analyst"]},
     )

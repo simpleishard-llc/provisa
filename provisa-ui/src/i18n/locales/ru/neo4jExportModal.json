@@ -25,6 +25,7 @@
     "errorsSuffix_one": " ({{count}} ошибка: {{first}})",
     "errorsSuffix_few": " (ошибок: {{count}}; {{first}})",
     "errorsSuffix_many": " (ошибок: {{count}}; {{first}})",
-    "errorsSuffix_other": " (ошибок: {{count}}; {{first}})"
+    "errorsSuffix_other": " (ошибок: {{count}}; {{first}})",
+    "keptAsText": "Сохранены как текст, так как в Neo4j нет для них типа: {{names}}"
   }
 }

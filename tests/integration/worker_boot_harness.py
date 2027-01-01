@@ -48,6 +48,8 @@ import yaml
 
 from tests import source_login
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
+from tests.launched_server import launch_server
+from tests.shipped_launch import worker_healthcheck_s
 from tests.python_listener import LISTENERS as HTTP_LISTENERS, listener_env as http_listener_env
 from provisa.core.port_lease import lease_ports
 
@@ -57,9 +59,10 @@ _PHASE_RE = re.compile(
     r"startup phase (?P<name>.+?)\s+\+\s*(?P<delta>[\d.]+)s \(total\s+(?P<total>[\d.]+)s\) "
     r"pid=(?P<pid>\d+)"
 )
-# How long the supervisor waits on a worker's ping answer. It also bounds how long a worker killed
-# with that ping unanswered goes unnoticed: the supervisor holds the pipe's other end open.
-WORKER_HEALTHCHECK_S = 120
+# How long the supervisor waits on a worker's ping answer, as the product ships. It also bounds how
+# long a worker killed with that ping unanswered goes unnoticed: the supervisor holds the pipe's
+# other end open.
+WORKER_HEALTHCHECK_S = worker_healthcheck_s()
 
 _READY_RE = re.compile(r"startup phase worker\s+ready pid=(\d+)")
 _TRANSPORTS = ("http", "pgwire", "flight", "grpc", "bolt", "mcp", "airport")
@@ -68,7 +71,14 @@ FLIGHT_QUERY = "SELECT id, region FROM sales.orders"
 
 
 #: REQ-2404: a test of what HTTP carries runs on uvicorn's own listener and on the compiled one.
-__all__ = ["HTTP_LISTENERS", "http_listener_env", "FLIGHT_QUERY", "WorkerBoot"]
+__all__ = [
+    "HTTP_LISTENERS",
+    "http_listener_env",
+    "FLIGHT_QUERY",
+    "WorkerBoot",
+    "kept_reads_settled",
+    "model_settled",
+]
 
 
 def _config(pg_host: str, pg_port: int, database: str) -> dict:
@@ -294,7 +304,7 @@ class WorkerBoot:
         }
         self._log = open(self.log_path, "w")
         self._started = time.monotonic()
-        self._proc = subprocess.Popen(
+        self._proc = launch_server(
             [
                 sys.executable,
                 "-m",
@@ -307,8 +317,7 @@ class WorkerBoot:
                 # uvicorn's default closes an idle connection after 5 s.
                 "--timeout-keep-alive",
                 "600",
-                # uvicorn's supervisor kills a worker that does not answer its ping within 5 s; on
-                # a machine other test sessions are loading, a worker's startup takes longer.
+                # uvicorn's supervisor kills a worker that does not answer its ping in time.
                 "--timeout-worker-healthcheck",
                 str(WORKER_HEALTHCHECK_S),
             ],
@@ -316,9 +325,6 @@ class WorkerBoot:
             env=env,
             stdout=self._log,
             stderr=subprocess.STDOUT,
-            # Its own session, so the launch is one process group — the supervisor and every
-            # worker it spawns — and stop() can end all of it (see stop()).
-            start_new_session=True,
         )
 
     def _bind_args(self) -> list[str]:
@@ -335,7 +341,7 @@ class WorkerBoot:
         retried this launch's dropped database at the session's Postgres port for as long as the
         machine stayed up, and later sessions leased that port number for something else."""
         if self._proc is not None:
-            launch = self._proc.pid  # start_new_session: the supervisor leads the launch's group
+            launch = self._proc.pid  # launch_server: the supervisor leads the launch's group
             self._proc.terminate()
             try:
                 self._proc.wait(timeout=20)
@@ -508,6 +514,36 @@ class WorkerBoot:
             elif line.startswith("n") and re.search(rf":{port}->", line) and pid != os.getpid():
                 counts[pid] = counts.get(pid, 0) + 1
         return counts
+
+
+def kept_reads_settled(boot: WorkerBoot, timeout: float = 120.0) -> None:
+    """:func:`model_settled` of every worker of ``boot``, a launch of ``tests.kept_reads_main``."""
+    model_settled(f"http://127.0.0.1:{boot.ports['http']}", boot.workers, timeout)
+
+
+def model_settled(base_url: str, workers: int = 1, timeout: float = 120.0) -> None:
+    """Wait until each of the ``workers`` at ``base_url``, serving ``tests.settled_main`` or
+    ``tests.kept_reads_main``, serves the model its start ends with. The types its sources give
+    their columns are recorded by a check no startup waits on (REQ-2320), a change of the model
+    that ends every read and answer kept before it, so a test of what is kept starts after it. Seen
+    twice over, of every worker: a check starts as its build ends."""
+    at = f"{base_url}/test"
+    seen: dict[int, int] = {}
+    deadline = time.monotonic() + timeout
+    while True:
+        with urllib.request.urlopen(f"{at}/settled", timeout=60) as resp:
+            said = json.loads(resp.read())
+        if said["settled"]:
+            seen[said["pid"]] = seen.get(said["pid"], 0) + 1
+        else:
+            seen.clear()  # what it still records is a change to the others' model too
+        if len(seen) == workers and all(times >= 2 for times in seen.values()):
+            return
+        if time.monotonic() > deadline:
+            with urllib.request.urlopen(f"{at}/moves", timeout=60) as resp:
+                moves = json.loads(resp.read())
+            raise AssertionError(f"the model did not settle in {timeout}s: {said}, {moves[-3:]}")
+        time.sleep(0.2)
 
 
 def _request(name: str, port: int) -> None:

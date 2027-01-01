@@ -18,6 +18,7 @@ that the existing API source pipeline can execute.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from provisa.api_source.models import (
@@ -28,6 +29,39 @@ from provisa.api_source.models import (
     ApiSourceType,
 )
 from provisa.core.auth_models import ApiAuth
+
+
+#: The ``federation_hints`` key that says a neo4j source is reached over HTTPS.
+USE_HTTPS = "use_https"
+
+
+def uses_https(source_id: str, hints: Mapping[str, str] | None) -> bool:  # REQ-295
+    """Whether the source's hints say HTTPS. Left out, it is plain http. Any value but true or
+    false is refused by name: read as false, it would send the login in the clear."""
+    held = (hints or {}).get(USE_HTTPS)
+    if held is None:
+        return False
+    said = held.lower()
+    if said not in ("true", "false"):
+        raise ValueError(
+            f"neo4j source {source_id!r}: {USE_HTTPS} must be 'true' or 'false', got {held!r}"
+        )
+    return said == "true"
+
+
+def check_address(source_id: str, base_url: str | None, hints: Mapping[str, str] | None) -> None:
+    """Refuse a source saying twice how it is reached: ``base_url`` is the endpoint verbatim, its
+    scheme included, so ``use_https`` beside it could say HTTPS of an http address."""
+    if uses_https(source_id, hints) and base_url:
+        raise ValueError(
+            f"neo4j source {source_id!r}: give {USE_HTTPS} or base_url, not both "
+            "(base_url's own scheme says whether it is HTTPS)"
+        )
+
+
+def tx_path(database: str) -> str:
+    """The transaction endpoint every table of a source on ``database`` is read at."""
+    return f"/db/{database}/tx/commit"
 
 
 @dataclass
@@ -70,7 +104,7 @@ def build_endpoint(  # REQ-295, REQ-298, REQ-299
     """
     return ApiEndpoint(
         source_id=cfg.source_id,
-        path=f"/db/{cfg.database}/tx/commit",
+        path=tx_path(cfg.database),
         method="POST",
         table_name=table_name,
         columns=columns,

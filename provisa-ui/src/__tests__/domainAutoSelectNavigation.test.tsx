@@ -32,13 +32,14 @@ import { NavBarDomainList } from "../components/NavBarDomainList";
 import { Menu } from "@mantine/core";
 import { useEffect } from "react";
 
-vi.mock("../context/AuthContext", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../context/AuthContext")>()),
+// Whole, never spread over the original: loading the original here loads DomainFilterContext,
+// which would then be bound to the original's useAuth.
+vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
     role: "admin",
     selectedRoles: [{ id: "admin", domain_access: ["*"] }],
     actingRoles: ["admin"],
-    capabilities: ["admin", "table_registration"],
+    capabilities: ["chat", "query_development", "admin", "table_registration"],
     domainAccess: ["*"],
   }),
 }));
@@ -93,6 +94,8 @@ function view(
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [],
     writeGrants: [],
     uniqueConstraints: [],
@@ -114,6 +117,7 @@ function view(
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,
@@ -136,6 +140,7 @@ function view(
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     ...overrides,
   };
 }
@@ -346,6 +351,7 @@ describe("Entities is a domain you can view (REQ-2281, amended 2026-12-20)", () 
             domains={SERVED}
             checkedDomains={new Set(["pet-store"])}
             onToggle={() => {}}
+            saves={false}
           />
         </Menu.Dropdown>
       </Menu>,

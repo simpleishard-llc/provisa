@@ -85,6 +85,7 @@ MODEL_SECTIONS: tuple[str, ...] = (
     "tables",
     "relationships",
     "metrics",
+    "agents",  # REQ-2465
     "tags",
     "tag_assignments",
     "rls_rules",
@@ -202,6 +203,20 @@ async def seeded_table_names(conn: "Connection") -> frozenset[str]:  # REQ-1634
             f"{row['source_id']}.{row['schema_name']}.{row['table_name']}",
         )
     )
+
+
+async def generated_kinds(conn: "Connection") -> dict[tuple[str, str, str], str]:  # REQ-1443
+    """What Provisa generated each view it generated as, by (source, schema, table)."""
+    from provisa.core.schema_org import registered_tables as rt
+
+    rows = (
+        await conn.execute_core(
+            select(rt.c.source_id, rt.c.schema_name, rt.c.table_name, rt.c.generated_kind).where(
+                rt.c.generated_kind.is_not(None)
+            )
+        )
+    ).fetchall()
+    return {(r.source_id, r.schema_name, r.table_name): r.generated_kind for r in rows}
 
 
 def table_namer(tables: list[dict[str, Any]]) -> dict[int, str]:  # REQ-014
@@ -360,7 +375,6 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
                 glossary_term_edges.c.from_term_id,
                 glossary_term_edges.c.to_term_id,
                 glossary_term_edges.c.rel_type,
-                glossary_term_edges.c.alias,
             )
             # REQ-2281 rule 2: a proposed edge is not configuration; the kinds propose it again.
             .where(glossary_term_edges.c.status == "confirmed")
@@ -368,7 +382,7 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
         )
     ).fetchall():
         edges.setdefault(r.from_term_id, []).append(
-            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type, alias=r.alias)
+            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type)
         )
     rows = (
         await conn.execute_core(
@@ -424,7 +438,8 @@ async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[d
 async def _class_terms(conn: "Connection") -> dict[int, str]:
     """Each table's class term, by name, as a configuration states it (REQ-2141): every grounding
     a configuration declared or a person made. A draft sync derived, on a term no one has
-    curated, is derived and not stated."""
+    curated, is derived and not stated; nor is the Class an adopted view has from its entity
+    (REQ-2281), which the load gives it again: stated, it would be a person's and outlast it."""
     from provisa.core.repositories.glossary import draft_class_terms
 
     derived = await draft_class_terms(conn)
@@ -434,11 +449,16 @@ async def _class_terms(conn: "Connection") -> dict[int, str]:
                 registered_tables.c.id,
                 registered_tables.c.class_term_id,
                 registered_tables.c.class_term_derived,
+                registered_tables.c.golden_record,
                 glossary_terms.c.name,
             ).join(glossary_terms, glossary_terms.c.id == registered_tables.c.class_term_id)
         )
     ).fetchall()
-    return {r.id: r.name for r in rows if not (r.class_term_derived and r.class_term_id in derived)}
+    return {
+        r.id: r.name
+        for r in rows
+        if not (r.class_term_derived and (r.golden_record or r.class_term_id in derived))
+    }
 
 
 async def _naming_rules(conn: "Connection") -> list[dict[str, str]]:
@@ -518,7 +538,8 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     """Every model section the store holds, as a configuration writes it, and the naming rules
     (``naming_rules``). Sections are complete lists; an empty one is an empty list."""
     from provisa.core.db import BUILT_IN_SOURCE_IDS, SEEDED_SOURCE_IDS
-    from provisa.core.models import DERIVED_TAG_IDS, SYSTEM_TAG_IDS
+    from provisa.core.models import DERIVED_TAG_IDS, SYSTEM_TAG_IDS, Agent
+    from provisa.core.repositories import agent as agent_repo
     from provisa.core.repositories import calendar as calendar_repo
     from provisa.core.repositories import column_rule as column_rule_repo
     from provisa.core.repositories import connector as connector_repo
@@ -687,6 +708,10 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
             _written(Metric.model_validate(_fields(Metric, row)))
             for row in await metric_repo.list_all(conn)
             if row.get("from_fact") is None
+        ],
+        "agents": [  # REQ-2465
+            _written(Agent.model_validate(_fields(Agent, row)))
+            for row in await agent_repo.list_all(conn)
         ],
         "calendars": [  # REQ-2120: every version, each under its name
             _written(CalendarConfig.model_validate(_fields(CalendarConfig, row)))

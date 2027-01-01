@@ -181,6 +181,14 @@ def build_api_source(cfg: SparqlSourceConfig) -> ApiSource:  # REQ-297
     )
 
 
+def endpoint_path(endpoint_url: str) -> str:
+    """The path every table of a source is read at, beside its api source's ``base_url``: empty
+    where the URL carries a reference and is that ``base_url`` whole."""
+    from urllib.parse import urlparse
+
+    return "" if _REFERENCE in endpoint_url else (urlparse(endpoint_url).path or "/")
+
+
 def build_endpoint(
     cfg: SparqlSourceConfig,
     table_name: str,
@@ -198,11 +206,9 @@ def build_endpoint(
     ``reasoner`` (its name and axioms, provisa/sparql/reasoning): its rows are the reasoner's,
     and the reasoner and axioms travel in its default parameters.
     """
-    from urllib.parse import urlparse
-
     from provisa.sparql import reasoning
 
-    path = "" if _REFERENCE in cfg.endpoint_url else (urlparse(cfg.endpoint_url).path or "/")
+    path = endpoint_path(cfg.endpoint_url)
 
     if reasoning.inferred_iri(sparql_query) is not None:
         if reasoner is None:

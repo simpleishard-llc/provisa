@@ -10,7 +10,8 @@
 
 // REQ-2176: the graph session's pills -- the session's labels and relationship types, dashed and
 // counted, a click running the same MATCH a model pill runs, Clear session dropping them all, and a
-// re-read only when told a statement changed the session. The endpoint is stubbed.
+// re-read only when told a statement changed the session. REQ-2446: the icon beside Clear session
+// saves the script that rebuilds the session. The endpoints are stubbed.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
@@ -23,16 +24,23 @@ const FULL: GraphSession = {
     { label: "Scratch", nodes: 1, tagged_model_nodes: 0 },
   ],
   types: [{ type: "LINKS", relationships: 4 }],
+  statements: 2,
   empty: false,
 };
-const EMPTY: GraphSession = { labels: [], types: [], empty: true };
+const EMPTY: GraphSession = { labels: [], types: [], statements: 0, empty: true };
 
 let current: GraphSession;
 const calls: { url: string; method: string }[] = [];
+const SCRIPT = "CREATE (a:Gizmo {id: 1});\nMATCH (p:Pets) CREATE (:Shortlist {name: p.name});\n";
+const saved: { name: string; blob: Blob }[] = [];
+vi.mock("../graph-export", () => ({
+  downloadBlob: (blob: Blob, name: string) => saved.push({ name, blob }),
+}));
 
 beforeEach(() => {
   current = FULL;
   calls.length = 0;
+  saved.length = 0;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -42,6 +50,7 @@ beforeEach(() => {
         current = EMPTY;
         return new Response(JSON.stringify({ cleared: true }));
       }
+      if (String(url).endsWith("/script")) return new Response(SCRIPT);
       return new Response(JSON.stringify(current));
     }),
   );
@@ -99,6 +108,53 @@ describe("the session pills", () => {
     await screen.findByTestId("graph-session-empty");
     expect(calls.map((c) => c.method)).toEqual(["GET", "DELETE", "GET"]);
     expect(screen.queryByTestId("graph-session-clear")).toBeNull();
+  });
+
+  it("save the session's script as a .cypher file, and read nothing again", async () => {
+    mount();
+    const icon = await screen.findByRole("button", {
+      name: "Download the session as a Cypher script",
+    });
+    expect(icon.parentElement).toContainElement(screen.getByTestId("graph-session-clear"));
+    fireEvent.click(icon);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].name).toBe("graph-session.cypher");
+    expect(await saved[0].blob.text()).toBe(SCRIPT);
+    expect(calls.map((c) => c.url)).toEqual([
+      "/data/cypher/session",
+      "/data/cypher/session/script",
+    ]);
+  });
+
+  it("say so, and save nothing, where the script cannot be read", async () => {
+    mount();
+    const icon = await screen.findByTestId("graph-session-download");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ message: "no script" }), { status: 500 })),
+    );
+    fireEvent.click(icon);
+    await waitFor(() =>
+      expect(screen.getByTestId("graph-session-error")).toHaveTextContent("no script"),
+    );
+    expect(saved).toEqual([]);
+  });
+
+  it("say so, and offer no download, where the session keeps no statement", async () => {
+    current = { ...FULL, statements: 0 };
+    mount();
+    expect(await screen.findByTestId("graph-session-no-script")).toHaveTextContent(
+      "No Cypher script to download: this session keeps no Cypher statement.",
+    );
+    expect(screen.queryByTestId("graph-session-download")).toBeNull();
+    expect(screen.getByTestId("graph-session-clear")).toBeInTheDocument();
+  });
+
+  it("offer no script of an empty session", async () => {
+    current = EMPTY;
+    mount();
+    await screen.findByTestId("graph-session-empty");
+    expect(screen.queryByTestId("graph-session-download")).toBeNull();
   });
 
   it("say so, in the server's words, where the session cannot be read", async () => {

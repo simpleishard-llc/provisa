@@ -439,7 +439,7 @@ def generate_proto(
             domain_alias_map=_build_domain_alias_map(si.domains),
         )
     table_lookup = {t.table_id: t for t in tables}
-    visible_rels = [r for r in si.relationships if _can_see_relationship(r, table_lookup)]
+    visible_rels = [r for r in si.relationships if _can_see_relationship(r, table_lookup, si)]
     # REQ-1929: each table relationship is a field of its source's {Type} message named by its
     # GraphQL relationship field -- the name its join registers under (compiler/context.py) -- read
     # off the GraphQL-style table names before they are proto-cased below. A computed relationship

@@ -89,7 +89,9 @@ def store_schema(dataset_id: str) -> str:
 
 
 def _qualified(table: sa.Table, schema: str) -> sa.Table:
-    return table.to_metadata(sa.MetaData(), schema=schema)
+    from provisa.core.statement_cache import addressed
+
+    return addressed(table, schema)
 
 
 async def _profile_table_id(conn: Any, schema: str, reg: dict) -> int:

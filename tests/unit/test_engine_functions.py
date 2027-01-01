@@ -19,6 +19,7 @@ exist")."""
 from tests.bound_statements import duck
 import sqlglot
 import asyncio
+import json
 
 import pytest
 from sqlalchemy import insert
@@ -115,11 +116,11 @@ def engine(control_plane):
 
 
 def test_the_engine_answers_a_map_and_a_list_function_over_the_meta_views(engine):
-    # Each map value is JSON-encoded (to_json), as the IR writes it.
+    # A returned map is answered as its JSON (REQ-345), each value the value it is.
     mapped = engine.run_sync(duck(transpile_to_duckdb(_sql(_MAPPED), generated=False))).rows
-    assert sorted((dict(row[0]) for row in mapped), key=repr) == [
-        {"name": '"old"', "kept": "false"},
-        {"name": '"party"', "kept": "true"},
+    assert sorted((json.loads(row[0]) for row in mapped), key=repr) == [
+        {"name": "old", "kept": False},
+        {"name": "party", "kept": True},
     ]
     listed = engine.run_sync(duck(transpile_to_duckdb(_sql(_LISTED), generated=False))).rows
     assert sorted(listed) == [(["old"],), (["party"],)]
@@ -129,3 +130,98 @@ def test_cypher_range_is_the_engine_s_sequence_which_a_postgres_source_does_not_
     sql = "SELECT x FROM UNNEST(SEQUENCE(1, 3)) AS t(x)"
     assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "postgres") == "sequence"
     assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), "trino") is None
+
+
+@pytest.mark.parametrize(
+    "sql, dialect, function",
+    [
+        # The JSON text a client's maps are bound as (REQ-347): PostgreSQL's own SQL unwinds it.
+        ("SELECT r FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)", "postgres", None),
+        ("SELECT r FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)", "sqlite", "json_items"),
+        # A property held as JSON is still the engine's.
+        ("SELECT r FROM t, UNNEST(json_items(t.p)) AS _uw0(r)", "postgres", "json_items"),
+        # A key of no one type is compared by its kind, which PostgreSQL's SQL also writes.
+        (
+            "SELECT 1 FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) "
+            "WHERE json_kind(JSON_EXTRACT(r, '$.m')) = 'string'",
+            "postgres",
+            None,
+        ),
+        ("SELECT json_kind(t.p) FROM t", "postgres", "json_kind"),
+        # PostgreSQL's json has no equality or order: grouped, deduplicated or ordered by, it is
+        # the engine's.
+        (
+            "SELECT JSON_EXTRACT(r, '$.m') AS m, COUNT(*) FROM UNNEST(json_items(JSON_PARSE($1))) "
+            "AS _uw0(r) GROUP BY JSON_EXTRACT(r, '$.m')",
+            "postgres",
+            "json_items",
+        ),
+        (
+            "SELECT DISTINCT r FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)",
+            "postgres",
+            "json_items",
+        ),
+        (
+            "SELECT JSON_EXTRACT(r, '$.m') AS m FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) "
+            "ORDER BY m",
+            "postgres",
+            "json_items",
+        ),
+        # Grouped, deduplicated by or counted distinct, a value of its own type is compared there.
+        (
+            "SELECT CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT) AS k, COUNT(*) "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) "
+            "GROUP BY CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT)",
+            "postgres",
+            None,
+        ),
+        (
+            "SELECT DISTINCT t.id FROM t CROSS JOIN UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)",
+            "postgres",
+            None,
+        ),
+        (
+            "SELECT COUNT(DISTINCT CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT)) "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)",
+            "postgres",
+            None,
+        ),
+        # A WITH's column of a json value deduplicated, and a UNION of a json value (PostgreSQL
+        # unions json with no other type): the engine's.
+        (
+            "WITH _w0 AS (SELECT JSON_EXTRACT(r, '$.m') AS m FROM UNNEST(json_items(JSON_PARSE($1))) "
+            "AS _uw0(r)) SELECT DISTINCT _w0.m AS m FROM _w0",
+            "postgres",
+            "json_items",
+        ),
+        (
+            "SELECT DISTINCT _parts.m FROM (SELECT JSON_EXTRACT(r, '$.mix') AS m "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) UNION ALL SELECT 5 AS m) AS _parts",
+            "postgres",
+            "json_items",
+        ),
+        # A UNION of values of their own types is PostgreSQL's.
+        (
+            "SELECT DISTINCT _parts.k FROM (SELECT CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT) "
+            "AS k FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) UNION ALL SELECT 5 AS k) "
+            "AS _parts",
+            "postgres",
+            None,
+        ),
+        # A sum or an average of integers is PostgreSQL's numeric, no Cypher number.
+        (
+            "SELECT SUM(CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT)) "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r)",
+            "postgres",
+            "json_items",
+        ),
+        (
+            "SELECT CAST(JSON_EXTRACT_SCALAR(r, '$.k') AS BIGINT) AS k "
+            "FROM UNNEST(json_items(JSON_PARSE($1))) AS _uw0(r) ORDER BY k",
+            "postgres",
+            None,
+        ),
+    ],
+)
+def test_the_items_of_a_clients_maps_are_unwound_by_postgres(sql, dialect, function):
+    assert uncomputable(sql, sqlglot.parse_one(sql, read="postgres"), dialect) == function

@@ -16,13 +16,17 @@ to a statement, held to what one statement of the source takes."""
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
+from provisa.security.source_errors import told
+from provisa.transpiler.bind_style import BoundStatement
+
 if TYPE_CHECKING:
-    from provisa.transpiler.bind_style import BindStyle, BoundStatement
+    from provisa.compiler.sql_types import CompilationContext
+    from provisa.transpiler.bind_style import BindStyle
     from provisa.transpiler.transpile import Lowered
 
 Row = Sequence[object]  # object-ok: a row's values, as the client's COPY data gave them
@@ -37,7 +41,10 @@ class RowsMayRemain(RuntimeError):  # REQ-586
             f"the load of {load.table!r} failed and its source cannot roll back: rows written "
             "before the failure may remain"
         )
-        super().__init__(f"{failure} -- {self.remains}")
+        # REQ-2087: the source's error as every statement's is told: a driver raises this inside
+        # its own load, before that load's error leaves it.
+        said = told(failure, load.standing_for) if isinstance(failure, Exception) else failure
+        super().__init__(f"{said} -- {self.remains}")
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,7 @@ class RowLoad:
         *,
         lower: Callable[[exp.Expr], Lowered],
         style: BindStyle,
+        served: CompilationContext | None = None,
     ) -> None:
         self.schema = schema
         self.table = table
@@ -74,8 +82,19 @@ class RowLoad:
         self.rows = rows
         self._lower = lower
         self._style = style
+        #: What the role whose load it is is served (``BoundStatement.served``); None for one of
+        #: Provisa's own.
+        self._served = served
         # An INSERT is lowered once for its count of rows: every full batch is one statement.
         self._lowered: dict[tuple[int, bool], Lowered] = {}
+
+    @property
+    def standing_for(self) -> BoundStatement:
+        """The INSERT an error of the load is told as one of (``security.source_errors``): its
+        table and the role's names. Never run."""
+        return BoundStatement(
+            "", (), None, lowered=self._tree(1, selects=False), served=self._served
+        )
 
     def batches(self, limits: BatchLimits) -> Iterator[Sequence[Row]]:
         """The rows in order, cut where the next one would pass a limit."""
@@ -97,7 +116,8 @@ class RowLoad:
         ``selects``: its rows are written as ``SELECT ... UNION ALL SELECT ...``."""
         for batch in self.batches(limits):
             values = [value for row in batch for value in row]
-            yield self._insert(len(batch), selects).bound(style or self._style, values)
+            bound = self._insert(len(batch), selects).bound(style or self._style, values)
+            yield replace(bound, served=self._served)
 
     def one_row(self) -> BoundStatement:
         """The INSERT of one row, for a client that sends many rows' values with one statement

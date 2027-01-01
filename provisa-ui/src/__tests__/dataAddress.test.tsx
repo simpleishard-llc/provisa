@@ -16,7 +16,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("../lib/firebase", () => ({ currentFirebaseToken: vi.fn() }));
-vi.mock("../lib/sessionToken", () => ({ storedToken: vi.fn() }));
+vi.mock("../lib/sessionToken", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/sessionToken")>()),
+  storedToken: vi.fn(),
+}));
 
 import { storedToken } from "../lib/sessionToken";
 import { currentFirebaseToken } from "../lib/firebase";

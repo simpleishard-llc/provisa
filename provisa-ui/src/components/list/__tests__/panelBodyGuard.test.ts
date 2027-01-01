@@ -52,7 +52,6 @@ const NOT_YET_CONVERTED: readonly string[] = [
   "components/admin/syncing/EntryPanel.tsx",
   "components/erd/ErdFocusActions.tsx",
   "components/relationships/AddRelationshipForm.tsx",
-  "components/relationships/RelationshipDetail.tsx",
   "components/relationships/RelationshipModals.tsx",
   "pages/CommandsPage.tsx",
   "pages/MetricsPage.tsx",

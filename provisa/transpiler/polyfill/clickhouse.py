@@ -13,8 +13,9 @@ run 43361055823, REQ-2171).
 
 array_agg: ClickHouse's groupArray skips a NULL, and answers an empty array of no rows, where
 PostgreSQL keeps each NULL and answers NULL of no rows. Its form aggregates each value in a tuple,
-which groupArray keeps whatever it holds, and answers NULL where the aggregate counted no row. Of an
-order (array_agg(x ORDER BY y)) it is refused by name: ClickHouse takes no ORDER BY in a call.
+which groupArray keeps whatever it holds, and answers NULL where the aggregate counted no row. An
+order (array_agg(x ORDER BY y)), which ClickHouse takes in no call, is written after the walk
+(provisa.transpiler.clickhouse_ordered_aggregates), but of arrays, which is refused by name here.
 
 A NULL array: ClickHouse has no NULL of an array (an Array is never Nullable), so a call PostgreSQL
 answers NULL for its NULL array argument is that NULL, read before any rule's pattern: a function
@@ -79,6 +80,7 @@ import struct
 
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import END, MARK
 from provisa.pgwire import function_types
 from provisa.transpiler.polyfill import clocks, dates, instants, trino
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
@@ -94,6 +96,9 @@ _ARRAY_AGG = "array_agg($a)"
 _KEEPS_NULLS = "if(count() = 0, NULL, arrayMap(_t -> _t.1, groupArray(tuple($a))))"
 
 
+_ORDERED_ARRAYS = Refusal("0A000", "array_agg() of arrays in an order has no form on clickhouse")
+
+
 def _aggregated(node: exp.Expr) -> exp.Expr | None:
     """The value a plain array_agg call aggregates; None for any other node, and for a call of an
     order, of DISTINCT, under a FILTER or over a window, whose form is not this row's."""
@@ -104,12 +109,10 @@ def _aggregated(node: exp.Expr) -> exp.Expr | None:
     else:
         return None
     if isinstance(value, exp.Order):
-        raise Refused(
-            Refusal(
-                "0A000",
-                "array_agg() of an order has no form on clickhouse: its aggregate takes none",
-            )
-        )
+        held = value.this
+        if _an_array(held.expressions[0] if isinstance(held, exp.Distinct) else held):
+            raise Refused(_ORDERED_ARRAYS)
+        return None
     if value is None or isinstance(value, exp.Distinct):
         return None
     outer = node.parent.parent if isinstance(node.parent, exp.Dot) else node.parent
@@ -196,6 +199,11 @@ ARRAY_AGG = Feature(
                     "Of arrays, no rows have no answer: ClickHouse holds no NULL of an array, "
                     "so the call raises.",
                     Refusal("0A000", "array_agg of no rows does not read this value"),
+                ),
+                Limitation("Of arrays in an ORDER BY, refused by name.", _ORDERED_ARRAYS),
+                Limitation(
+                    "Of an ORDER BY both ascending and descending, or over a window, refused by "
+                    "name."
                 ),
             )
         },
@@ -1329,7 +1337,7 @@ def _counted(offset: exp.Expr, name: str) -> exp.Expr:
         this="throwIf",
         expressions=[
             exp.Anonymous(this="ifNull", expressions=[below, exp.Literal.number(0)]),
-            exp.Literal.string(f"postgresql-error {sqlstate}: {message}<end of postgresql-error>"),
+            exp.Literal.string(f"{MARK} {sqlstate}: {message}{END}"),
         ],
     )
     count = exp.Add(
@@ -1508,8 +1516,8 @@ def _scale_of(value: str) -> str:
 # REQ-913: template forms of constant pieces, authored at import
 _NUMERIC_MOD = (
     "CASE WHEN $a IS NULL OR $b IS NULL THEN CAST(NULL AS Nullable(String)) "
-    "WHEN $b = 0 THEN CAST(throwIf(1, 'postgresql-error 22012: division by zero"
-    "<end of postgresql-error>') AS Nullable(String)) "
+    f"WHEN $b = 0 THEN CAST(throwIf(1, '{MARK} 22012: division by zero"
+    f"{END}') AS Nullable(String)) "
     "ELSE trimRight(toDecimalString(CAST($a AS Nullable(Decimal(76, 38))) % "
     "CAST(nullIf($b, 0) AS Nullable(Decimal(76, 38))), "
     f"greatest({_scale_of('$a')}, {_scale_of('$b')})), '.') END"
@@ -1664,7 +1672,7 @@ FEATURES: tuple[Feature, ...] = (
 _UNTYPED_NULL = "Nullable(String)"
 
 #: The type an untyped NULL column PostgreSQL types is sent as (REQ-2236): one Arrow writes as a
-#: binary, as embedded ClickHouse writes a Nothing, which pgwire reads as a column the engine
+#: binary, as ClickHouse before 26.11 writes a Nothing, which pgwire reads as a column the engine
 #: could not type (server._UNTYPED_RESULTS) and describes by PostgreSQL's type of the column
 #: (cast_types.statement_casts). No ClickHouse type of PostgreSQL's would do in its place: an Array
 #: is never Nullable, and 24.3 has no Variant.

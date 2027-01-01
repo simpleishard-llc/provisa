@@ -239,7 +239,7 @@ async def test_the_lowering_renames_no_name_of_a_rule_subquery(monkeypatch):
     assert where is not None
     where.set("this", exp.and_(where.this, twin))
     physical = lowered_to_physical(governed.tree.copy(), governed.ctx)
-    names = [c.name for c in physical.find_all(exp.Column) if c.table == "d"]
+    names = [c.name for c in physical.find_all(exp.Column) if c.table == stored.table]
     assert names.count("price") == 1 and names.count("FareAmt") == 1, physical.sql()
 
 

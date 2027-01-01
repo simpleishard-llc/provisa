@@ -131,3 +131,28 @@ def test_every_suite_job_that_runs_a_lane_of_its_own_is_covered():
         if "uses" not in body and any(_name(s) == "Run lane" for s in body.get("steps") or [])
     }
     assert own <= set(_SUITE_JOBS), sorted(own - set(_SUITE_JOBS))
+
+
+# The Docker Image workflow builds the app image and starts every demo's stores in it: run
+# 52038646225 lost "Prepare and export every demo template in the app image" to Docker Hub
+# answering "502 Bad Gateway" for mongo:7 (the reviews demo's store), pulled with no mirror.
+_DOCKER_IMAGE_STEPS = (
+    "Build the app image (linux/amd64, not pushed)",
+    "Prepare and export every demo template in the app image",
+    "Build the demo image (linux/amd64, not pushed)",
+    "Every demo opens in the demo image",
+)
+
+
+def test_docker_image_job_runs_the_mirror_before_it_builds_or_starts_stores():
+    steps = _steps("docker-image.yml", "image")
+    where = "docker-image.yml:image"
+    mirror = _mirror_index(steps, where)
+    names = [_name(s) for s in steps]
+    checkout = next(
+        i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout < mirror, f"{where}: the local action needs the checkout before it"
+    for name in _DOCKER_IMAGE_STEPS:
+        assert name in names, f"{where} has no step named {name!r}"
+        assert mirror < names.index(name), f"{where}: {_STEP!r} must run before {name!r}"

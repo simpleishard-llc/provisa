@@ -22,8 +22,12 @@ The interface each compiled operation of REQ-2404 offers, and how an adapter com
 | `rust/ops/listener` | `provisa._encoders.listener` | the worker's HTTP socket, TLS, and the hand-over of a connection to uvicorn | rust-ops-listener |
 | `rust/ops/http_graphql` | `provisa._encoders.http_graphql` | the core every front uses (section 8), HTTP framing, and the GraphQL front | rust-ops-http-graphql, adapter-shared-core |
 | `rust/ops/mysqlexec` | `provisa._encoders.mysqlexec` | the MySQL driver: its pool, sign-in, TLS, one statement up to the deadline, its raw result (REQ-2415) | mysql-rust-driver |
+| `rust/ops/sqliteexec` | `provisa._encoders.sqliteexec` | the SQLite files the adapter reads: a file's read-only connections, one statement up to the deadline, its cells (REQ-2444) | adapter-sqlite |
+| `rust/ops/graph` | `provisa._encoders.graph` | a projected graph as arrays: made from columns, its binary form in the control plane, what an algorithm runs over, and the copies a worker keeps (REQ-2448) | graph-algorithms-on-arrays |
 
 Each crate has two halves. `src/lib.rs` is the core. It does not name pyo3, so it cannot take the GIL, and `cargo test -p ops_<name>` in `rust/encoders` runs it with no Python. `src/python.rs`, behind the `python` feature, is the module Python imports. `tests/unit/test_compiled_operations.py` holds both rules and runs the crates' tests.
+
+One part is no crate. `rust/duckdb_driver.rs` is DuckDB's own call for the engine's kept reads (REQ-2404): a DuckDB extension, `provisa_driver`, written against DuckDB's C API and compiled by `rustc` alone. It runs in the DuckDB library Python has loaded, on the engine's open database, and `provisa/federation/duckdb_driver.py` is its one Python caller. `scripts/ci/mirror_duckdb_extensions.py` builds and signs it for each platform, and it ships in `provisa-duckdb-ext` beside `postgres_scanner`. Where it does not load, DuckDB's Python driver makes the call and the log says so once.
 
 The crates are members of `rust/encoders`' workspace, so they share its `Cargo.lock`. A changed dependency means running `scripts/rust-third-party-notices.sh` and committing the notices with the lock. A new class needs its entry in `provisa/_encoders/<name>.pyi`. A new crate needs a workspace member, a dependency and an `add_encoder` line in `rust/encoders`, and its name in the two `OPERATIONS` lists. The images, the sdist, the uv cache keys and the local start already take all of `rust/ops`.
 
@@ -142,20 +146,22 @@ A request with no GIL does not wait: a miss goes to Python, and Python waits.
 
 **Eligible reads.** A single PostgreSQL source on the DIRECT route, or one statement on the PostgreSQL federation engine that states it returns at most one batch, buffered, with a raw-readable result. The plan has no response-cache opt-in, redirect, materialization, scratch table, code source, vector call, time travel, catalog setting or engine landing. Its answer raised no warning but that of an old copy (below), and its org's plan sets no ceiling the engine must enforce. Any other read is not kept here, and Python keeps its own plan as it does now.
 
-**A read on the PostgreSQL engine** (amended 2026-12-16) is read by Python as a direct PostgreSQL read is, so the adapter can keep it. psycopg2, which reads every other engine statement, loads a libpq of its own, and pgexec cannot run on its connections. So the engine runtime also opens psycopg's pool on the engine's database, with a `Lender` of its own (`PgFederationRuntime.lent_pool`, at most 10 connections, as the psycopg2 pool). A GraphQL field whose engine statement fits one batch, has no session settings and no tier ceiling, and names no in-place Databricks view is read through that pool (`_lent_plan_rows`, `EngineRuntime.execute_engine_lent`). The adapter is lent the same connections, and Python gives them back to that lender. Every table the statement reads is attached first, as for every read, and the read is refused when the engine must be woken or a code source's sidecar started for it `[code]`.
+**A read on the PostgreSQL engine** (amended 2026-12-16) is read by Python as a direct PostgreSQL read is, so the adapter can keep it. psycopg2, which reads every other engine statement, loads a libpq of its own, and pgexec cannot run on its connections. So the engine runtime also opens psycopg's pool on the engine's database, with a `Lender` of its own (`PgFederationRuntime.lent_pool`, at most 10 connections, as the psycopg2 pool). A GraphQL field whose engine statement fits one batch, has no session settings and no tier ceiling, and names no in-place Databricks view is read through that pool (`_lent_plan_rows`, `EngineRuntime.execute_engine_lent`). The adapter is lent the same connections, and Python gives them back to that lender. As each is given back, `Session.wipe` sends the statements that undo what a read may have left on it (a setting, a lock, a temporary table), and nothing waits for them there. The next run takes their results before it sends its own statement, and a connection whose wipe failed runs nothing and is closed `[code]`. Every table the statement reads is attached first, as for every read, and the read is refused when the engine must be woken or a code source's sidecar started for it `[code]`.
 
 **Replica facts** (amended 2026-12-14). A kept read holds no verdict on the replicas it reads `[code]`. For each one it holds what a read of it asks (`query_residency.JudgedReplica`): the org environment's facts table (`ops_freshness::Table`), the replica's key, the reader's rule of age, whether the read is load-protected, and the store it reads. The adapter asks the table on every request, before the request is counted, run or answered (`core/replicas.rs`), and Python's own reads take their verdict from the same table:
 
 | Verdict | The request |
 |---|---|
 | Every replica is fresh for the reader | Answered |
-| One is past its freshness, and its refresh has been asked for | Answered from the old copy while the permission Python gave lasts (0.2 s, extended by the background reader) |
-| The same, and that refresh failed | Answered from the old copy, with the warning in `extensions.warnings` and in `X-Provisa-Warnings` |
+| One is past its freshness, and its source gives no freshness guarantee | Answered from the old copy; the worker's background reader asks for its refresh after (amended 2026-12-24) |
+| The same, and its last refresh failed | Answered from the old copy, with the warning in `extensions.warnings` and in `X-Provisa-Warnings` |
 | Anything else | Python's, which asks for the refresh |
 
-A new build of a replica moves no epoch by itself. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). One thing a landing does still ends kept reads on the PostgreSQL engine: it builds the copy's indexes anew, and a worker that reads them before they are built, or after, sets `source_indexes` (`read_copies`), which moves the epoch. Each kept read is then Python's once and kept again. A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). Whether a copy fits is judged on every worker (amended 2026-12-23): each of Python's reads gives the table the columns its own model declares (`ReplicaStateView.model_declares`), and an entry whose copy lacks one of them, or holds it with another type, is dropped. So a worker that only answers queries, where no convergence runs, never serves a copy without a column added to the model. A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
+The table remembers each replica a read was answered the old copy of, whichever path judged the read (`Table::take_past`). The background reader takes those every 0.1 s, re-reads their records in one statement, and asks for a build of each one still past its freshness with none coming. A burst makes one request, and one that fails is owed until it is made. A replica whose refresh is already asked for, running or failed waits for the pass that re-reads every record, once a second (`Table::take_due`), so a finished refresh shows up to a second later. That pass costs little while nothing changes: on a PostgreSQL control plane the rows are compared in the crate, without the GIL, with the ones the entries were published from (`Table::changed`), and Python builds only the records whose row differs. On another control plane every record is built. The reader gives way to requests between every 20 records it publishes. While no reader runs, no copy is published as one that may be read old, and such a read is Python's, which asks for the refresh before it answers (`ReplicaStateView.kept`) `[code]`.
 
-Four reads stay Python's, because more than the facts decides them: one of a source gated on freshness, one of a replica kept in another region, one of a table landed row by row, and one of a table read live while its replica is built (`Residency.by_facts` is None).
+A new build of a replica moves no epoch by itself. The next request reads the new copy, and its audit records name the build the facts give at that moment (`provenance.answered_from`). One thing a landing does still ends kept reads on the PostgreSQL engine: it builds the copy's indexes anew, and a worker that reads them before they are built, or after, sets `source_indexes` (`read_copies`), which moves the turn of the copy's table (`model_epochs.tables_moved`). Each kept read of that table is then Python's once and kept again; the reads of other tables stay kept. The copy of a stored view can answer reads of the tables it is built from, so a change of its indexes moves the epoch and ends every kept read. A copy that stops fitting the model still ends the kept reads of it (`ReplicaStateView.await_definition`). Whether a copy fits is judged on every worker (amended 2026-12-23): each of Python's reads gives the table the columns its own model declares (`ReplicaStateView.model_declares`), and an entry whose copy lacks one of them, or holds it with another type, is dropped. So a worker that only answers queries, where no convergence runs, never serves a copy without a column added to the model. A table nobody has read for a minute is retired: a kept read that holds it is Python's, which keeps the read again with a new table.
+
+Four reads stay Python's, because more than the facts decides them: one of a source gated on freshness, one of a replica kept in another region, one of a table landed row by row, and one of a table read live while its replica is first built (`Residency.by_facts` is None).
 
 What a 1-row read of a replicated table costs `[measured]`, server process only, `audit.query_log` off, on the Linux development server (2026-12-23). `tests/unit/test_http_graphql_adapter_pg_engine.py` prints it. "Before" is `main` at 4177633572:
 
@@ -176,7 +182,7 @@ Before is two runs and after is five, on a host other jobs share. The refreshed 
 | `model` | `schema_boot_id`, `schema_version`: every model, role, filter, mask and relationship change |
 | `governance` | a change to the default row limit or high security |
 | `replicas` | `replica_routes.generation` |
-| `hot` | `hot_manager.generation` |
+| `hot` | a table held in memory for every read (`hot: true`, or rows a statement fetched) loaded or dropped. One held for the engine's reads alone moves nothing: a kept statement has none of its rows, and a GraphQL read that DuckDB or PostgreSQL runs as the engine is given none and holds none |
 | `views` | `mv_registry.generation` |
 | `sources` | a source attached, detached, rebound or given new credentials |
 | `engine` | the federation engine replaced |
@@ -229,7 +235,7 @@ The Python pipeline writes session values into the governed statement as literal
 
 **What Python hands it, and when.** At connect, the path of the libpq psycopg loaded, through the call `pgraw` already makes (`_prepare_raw_reader`). `pgraw` and `pgexec` read through one table of its functions (`libpq.rs`). The first time a connection is lent, `conn.pgconn` and a `Facts`, which make its `Session`. The session keeps what the connection has prepared and lives as long as the connection object.
 
-**The lender.** Two pools would break the source's `pool_max`. `Lender` is the one place a connection is lent, and `_borrow`, `borrow_raw` and the compiled adapter all use it. It holds idle connections checked out of psycopg's pool. When it has none, it grants the caller a place to ask psycopg's pool for one, which may open it. The place ends with `returned`. A connection past psycopg's maximum lifetime is given back with `putconn`, which closes it, and `returned` follows. A caller waits at most `min(10 s, the time left)` `[code]`, in arrival order. The connection returned last is lent first. Connections past the pool's smallest size that stay idle for psycopg's `max_idle` go back to its pool, which closes them.
+**The lender.** Two pools would break the source's `pool_max`. `Lender` is the one place a connection is lent, and `_borrow`, `borrow_raw` and the compiled adapter all use it. It holds idle connections checked out of psycopg's pool. When it has none, it grants the caller a place to ask psycopg's pool for one, which may open it. The place ends with `returned`. A read of the compiled adapter that is granted that place keeps waiting in the line: a thread of Python's opens the connection with the grant (`PostgreSQLDriver.open_for`) and lends it there, and the read takes whichever connection comes first. Where none can be opened, the read raises what psycopg's pool raised. A connection past psycopg's maximum lifetime is given back with `putconn`, which closes it, and `returned` follows. A caller waits at most `min(10 s, the time left)` `[code]`, in arrival order. The connection returned last is lent first. Connections past the pool's smallest size that stay idle for psycopg's `max_idle` go back to its pool, which closes them.
 
 **An exchange.** `Run` is the one state machine: `advance` does what can be done without blocking and names what the socket must be ready for. `Session.run`, the Python driver's call, loops over it and `poll` with the GIL released, and has psycopg take each result, so a row reader and an exception are psycopg's own. `Exchange` is the same `Run` for a caller with no Python: it owns its result as a `RawResult`. The listener registers its socket with the event loop, calls `readable` and then `step`.
 
@@ -240,12 +246,15 @@ The Python pipeline writes session values into the governed statement as literal
 - A prepared name is a function of the text and parameter types with a prefix of its own, so psycopg's `_pg3_` names never collide. A connection keeps the 100 most recently used, as `_PREPARED_MAX` sets `[code]`.
 - `Facts.prepares` is false behind PgBouncer. The statement then goes whole, unnamed.
 - `Statement.zone` set means one transaction around the statement with `set_config('TimeZone', …, true)`, and a `ROLLBACK` if the statement fails. The Python driver opens that transaction itself and reads the result inside it: psycopg reads a `timestamptz` in the zone its connection is on.
+- `Statement.result` is the format of the whole result, text or binary: libpq's `resultFormat`. The HTTP fronts ask for text. A kept pgwire read asks for the format its client's Bind decides ([pgwire-adapter-design.md](pgwire-adapter-design.md), section 5).
 - A statement refused with "cached plan must not change result type" (SQLSTATE 0A000) or an unknown prepared name (26000) is prepared again only where psycopg does so today. Otherwise it is a failure.
 
 - A result tagged `DROP …` or `ROLLBACK` makes the session forget every prepared statement and send `DEALLOCATE ALL`, as psycopg does.
-- A statement with no values goes by the simple protocol behind PgBouncer.
+- A statement with no values goes by the simple protocol behind PgBouncer, when its result is text. That protocol answers only in text, so one asked for in binary goes by the extended protocol with no values.
 
 **The deadline (REQ-1905).** At the deadline, or when the client leaves, `Stop.cancel` sends the server's cancel request on a socket and a thread of its own and returns at once. The exchange has the watchdog's grace of 0.25 s to end. Past it the connection is discarded unread.
+
+A server drops a cancel that finds the session between two statements, so one cancel can end nothing. Once cancelled, an exchange sends no further part of the caller's statement. If the server may still run what was sent, `abandoned.rs` keeps a handle on the discarded connection's socket and asks again, at intervals that double from 0.25 s to 5 s, until the server has closed the connection. That connection is never lent again, so the later requests reach no other statement.
 
 | Exchange ended by | Connection |
 |---|---|
@@ -276,6 +285,20 @@ The Python pipeline writes session values into the governed statement as literal
 
 **The result.** Each column carries the rule PyMySQL reads it by (`Rule`: its encoding and converter). `value::read` applies it, PyMySQL's fallbacks included: a zero date is its text. `RawResult.rows()` builds the Python values PyMySQL would. `myraw.rs` reads the same cells into the encoders' values with the GIL released (`json.MyBatches`), and builds no Python object.
 
+### SQLite execute (REQ-2444)
+
+**Owns.** `sqliteexec::File` holds one file's read-only connections. `Reading` is one statement under way with the connection it runs on, read a page of rows at a time by whichever pool thread has the job. The library is SQLite's own source, compiled in by rusqlite (MIT; SQLite is in the public domain).
+
+**Who runs it.** Only the GraphQL front keeps a SQLite source's read (`kept_reads.opened_file`). `core/file.rs` implements `Statements` with it and gives the request its cells (`Rows::Cells`), which the front's encoder writes as it writes PostgreSQL's rows. Each page is one job on the shared pool. A client that reads slowly holds a connection between pages, and no thread. The pool is for short jobs, so a statement with no page after half a second is ended and its request goes to Python, as every later request of that read does.
+
+**A second SQLite in the process.** Python's `sqlite3` links its own copy. SQLite's file locks belong to the process, so neither copy sees the other's, and when either closes the file the process loses both's locks. Three rules follow:
+
+- A write through Provisa pauses the file (`file_locks.paused`): the reads under way end, every connection is closed, and the next read opens one again.
+- A file in WAL mode is never kept. A file changed to WAL mode later is refused at the first page of its next read, before any of the answer is sent.
+- A statement is bound only values SQLite has a class for. A timestamp variable that the compiler rewrites stays in the read's key, because SQLite compares it as text.
+
+**What is Python's.** A locked file, a paused one, a statement this SQLite does not take, a cell that is not UTF-8: with nothing of the answer sent, the request goes to Python whole. A failure after that ends the field with SQLite's message, as `(sqlite3.OperationalError) ...`.
+
 ## 6. Audit queue
 
 **Owns.** The bounded queue between requests and `audit/writer.py`'s thread. That thread still resolves tables, encrypts, meters, counts hot tables and writes.
@@ -289,7 +312,7 @@ A kept request enqueues `Record::Parts`: the shared constant and an `Event` of u
 - Records leave in the order they were accepted, across both kinds and all callers.
 - A full queue drops a statement's own record and counts it (`audit.failure_level` at Best effort). The writer adds the count to a gap entry in the log once the store is back.
 - A denial's record and an admin's engine SQL are not dropped. A full queue holds their caller until its deadline, or 30 s without one, then refuses with `AuditQueueFull`, and the statement fails with it.
-- The adapter calls `accept_or_drop`, which never waits. What it drops is tallied in the queue by plan, user and whether it was served, and the writer takes the tally with its next batch (`take_dropped`).
+- The adapter calls `accept_or_drop`, which never waits. What it drops is tallied in the queue by plan, user and whether it was served, and the writer takes the tally with its next batch (`take_dropped`). Until then the queue's `dropped` reads it without taking it, so the health report's missing-records warning counts it at once (REQ-2410).
 - At Guaranteed no read is kept. Python commits each statement's start before it runs (`audit/start.py`), so every request is Python's.
 - The record is accepted before the first byte of the answer is sent, as now, except in an answer streamed as its rows are read: the compiled adapter hands its records over once every root field is read, after the part of the document already sent (section 7).
 - `accepted` and `settled` count as they do in the writer. `flush`, `close`, the shutdown budget, the retry of held rows and the exit hook keep their meaning.
@@ -371,24 +394,41 @@ Memory of the process per 1,000 connections, without the kernel's socket buffers
 - The GraphQL route observes a request the adapter could have answered. Once it has been answered by one statement on a PostgreSQL source per root field, the route hands the adapter the read: the text and slots of each statement, the encoder's plan, the answer's headers, the audit records it left, its deadline, and what its server span and metrics are written from.
 - A read is kept under one process generation, `provisa/core/model_epochs.py`. Anything that could decide a request differently moves it: a model change, a setting, a key, a connection pool, a replica that stops fitting the model, a materialized view's refresh. A replica's new build moves nothing, though its indexes may (section 3, "Replica facts"). The request after the move is Python's, which keeps the read again. Answering requests moves nothing.
 - A setting needs no mention in a kept read for that reason. Turning `audit.query_log` on or off ends every kept read, so the next request leaves the records the new value asks for. With it off, and no metering, grant marking or Hot count to feed, a kept read holds no record and enqueues none.
+- What is known of one source's tables (`core/source_indexes.py`) moves a number of its own (`model_epochs.sources_moved`). It is read on a schedule and dropped when nobody queries the source, and it ends the kept reads run on that source only (`Registry::end_sources`; over pgwire, `served_plan._At`).
 - A variable is bound when the document only compares a column with it, and compiling the request with two other values changes that one parameter and nothing else. Every other variable's value is part of the read's key. `Int`, `String` and `ID` variables are bound; a `BigInt` variable is part of the key, because the binder does not refuse the values its parser refuses.
 - A thread drains what the adapter leaves for Python: connections whose state psycopg must settle, the metered bytes, the access log, the spans and the metrics.
 
 ### What goes to Python
 
-Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a federation subgraph role. Any mutation or subscription. Any miss.
+Any of these headers or fields: `X-Provisa-Redirect*`, `X-Provisa-Stats` on a SQL request, or of a role without `query_development`, `X-Provisa-Normalized`, `X-Provisa-Trace`, `X-Provisa-Env`, `X-Forwarded-*`, `Cache-Control`, `traceparent`, `baggage`, an `Accept` whose answer today is anything but `application/json`, persisted-query `extensions`, a federation subgraph role. Any mutation or subscription. Any miss.
 
 Every request of these is Python's too:
 
 | Where | Why |
 |---|---|
-| A root field read from anything but one PostgreSQL source or one statement on the PostgreSQL engine, or from several, unless the response cache answers it | There is one executor, pgexec. A cached answer runs no statement, so its sources do not matter. |
+| A root field read from anything but one PostgreSQL source, one SQLite file, one source whose Python driver runs the statement or one statement on the PostgreSQL engine, or from several, unless the response cache answers it | Nothing else runs a statement for the adapter. A cached answer runs no statement, so its sources do not matter. |
 | A read that a row limit may cut, when one of its root fields may give more rows than a batch | The warning belongs in the answer's head, which is sent before the last row is read. |
 | A plan that reads a session value (kept by the SQL front alone, section 8), a view within its load window, or a replica that more than the replica facts judge (section 3) | More than the plan decides the answer. |
 | A request for which the replica facts say neither that a copy is fresh nor that its old copy may answer | Python asks for the refresh. |
 | A read that asks for the response cache, until the cache holds its answer; every one of them when the cache is off, embedded in the process, or at a URL with options of redis-py's | Python lands an answer and keeps it. The adapter reads a Redis over TCP or TLS, by host, port, login and database. |
 | An org with a person's own entitlement lists, a sandbox, an open debug-trace window | Python narrows or records each request. |
-| A deployment with an approval hook, high security, or detailed traces | Each request passes a step Python owns. |
+| A deployment with high security, the audit level Guaranteed (section 6), or detailed traces | Each request passes a step Python owns. |
+| A read the approval hook covers, the response cache's answer to it included | Python asks the hook on every request. |
+
+### A deployment with an approval hook
+
+A hook takes from the adapter only the reads it covers (REQ-203, REQ-204) `[code]`. `check_deployment` in `provisa/api/kept_reads.py` does not look at the hook. `_approval_stage` in `provisa/pgwire/_pipeline.py` says of each statement whether the hook was asked for it, and the plan holds that as `approval_asked`. `check_answer` refuses to keep a plan that has it set, so every request of a covered read is Python's. Any other read is kept as it is without a hook, and the hook is never asked for it.
+
+The hook covers a read when one of these is true of a registered table it reads:
+
+- The table is flagged, or its source is.
+- It is a view or a Class, and a table its rows come from is flagged or is on a flagged source.
+- It is an entity table, whose values are copies, and a table they were copied from is flagged or is on a flagged source.
+- The hook's scope is `all`, which covers every registered table.
+
+Changing a flag, the scope or the hook itself moves the process generation and ends every kept read. Python then answers the next request of each, and the read is kept again only where the hook does not cover it.
+
+pgwire's own kept plans (`provisa/pgwire/served_plan.py`) are stricter `[code]`. While a hook is set, `_serves` lets no statement use or leave a kept plan, whether or not the hook covers it. The pipeline plans each one, and asks the hook for those it covers.
 
 ### A read the response cache answers
 
@@ -437,7 +477,7 @@ Fields run one after another, as they do now.
 | A value only Python reads | It is read with the GIL, on a worker thread | Unchanged |
 | A to-one path matched several rows | The warning is in `extensions` at the end of the document, since the head has gone | Unchanged |
 
-**When execution fails.** This is before anything was sent. A request cut off by its deadline or refused by the source is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
+**When execution fails.** This is before anything was sent. A request cut off by its deadline, refused by the source or left by its client is not run again. The adapter hands Python the request and its failure, in a header whose secret only this process knows (`x-provisa-kept-failure`), and Python raises the same exception through its own error path. That gives the same status, body, redaction and audit record. A failure before anything was sent to the source is a miss.
 
 ### Every middleware rule, and how it holds
 
@@ -485,7 +525,7 @@ PostgreSQL takes most of what is left. On an Apple laptop a kept read took 0.95 
 
 ## 8. The core and its fronts
 
-The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front and SQL over HTTP the second. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
+The adapter of section 7 answered `POST /data/graphql` alone. The maintainer asked on 2026-12-14 for the same path to serve SQL, Cypher and SPARQL (REQ-2404). What does not depend on GraphQL is one core in `rust/ops/http_graphql/src/core/`, and each endpoint is a front that uses it. GraphQL over HTTP is the first front, SQL over HTTP the second, Cypher over HTTP the third, SPARQL the fourth, REST the fifth, JSON:API the sixth and OData the seventh. pgwire and Bolt are to use the same core next, so its interface names no HTTP: the caller comes in already resolved, and rows go out to an encoder the front gives. `[design]`
 
 ### What the core does
 
@@ -495,23 +535,41 @@ The adapter of section 7 answered `POST /data/graphql` alone. The maintainer ask
 | The kept read and its versions | finds the plan in the org's registry by the key the front computes, and refuses a stale one | `core/org.rs` |
 | The deadline | holds the request's deadline and watches for the client leaving (`Limits`); the front sets the deadline: the transport's, then the role's own (REQ-1980) | `core/run.rs`; set in `answer.rs` |
 | Binding | binds each statement's `Template` from the values the front reads (`ops_bind::Inputs`) | `core/source.rs` |
-| The run on a source | lends a connection, runs the statement in chunks, or has Python's driver run it, and keeps the connection from one statement to the next | `core/source.rs`, `core/run.rs` |
+| The run on a source | begins the statement on whatever runs it (`Statements`: PostgreSQL connections, a SQLite file, a line of Python's driver), takes its rows (`Rows`) or its text, and keeps the connection from one statement to the next. `kept_reads.run_of` chooses which, for every front | `core/source.rs`, `core/pg.rs`, `core/run.rs`, `core/file.rs` |
 | The reply | holds what is written until it can no longer be taken back, then sends it in frames the front writes | `core/out.rs` |
 | The audit record | hands each record to the queue once every statement is read: before the first byte of an answer held whole, after the bytes already sent of one streamed as its rows are read | `core/record.rs` |
 | Metering | counts the bytes of each org's answers for Python's meter (`Meter`) | `core/record.rs` |
+| The call from a thread | runs a read for a front whose connections each have a thread of Python's, as pgwire's and Bolt's do (below) | `core/call.rs` |
 
 `[code]` `tests/unit/test_http_graphql_core_boundary.py` holds that no file under `core/` names the HTTP request, its framing or GraphQL, and that no other file of the crate defines five of the core's names again: `struct Running`, `struct Source`, `async fn record(`, `struct Limits` and `fn off_the_loop`. `core::tests` serves a kept read through a front of the test's own, which names a statement by its text, takes values by their place and frames its reply as length-prefixed parts.
 
 The Python half of the core is `provisa/api/kept_reads.py` `[code]`. Whether any front's read may be kept is decided there, by the deployment, the org, the plan, its route and its row bound. It decides which records a served request owes: `owed` passes a record on or drops it. It also runs the statements of a source whose Python driver runs them, through the front's `Reader`. GraphQL's request, its variables and its fields' text stay in `provisa/api/http_graphql.py`.
 
+### The call from a thread
+
+No front calls it yet. pgwire and Bolt are to. `[code]`
+
+`Call::answer` is called by a connection's thread, which has let go of the GIL. It judges the replicas, keeps room for the audit record, binds, and hands the statement to one event loop of the worker's own (`provisa-calls`), started by the first call. The loop only moves rows. The thread encodes them itself with the front's `RowEncoder`, which says where each row ends, so a long answer holds up no other.
+
+`Answering::take(n)` gives at most `n` rows, whole messages, and what is left of the answer.
+
+| Rule | How it holds |
+|---|---|
+| Rows left | The statement's connection stays lent and the source is held back. After the last encoded row the call waits for the next, so `rest` is None exactly when no row is left |
+| The end | The connection is given back before the last rows are. It is given back too when the answer is dropped, at the deadline and at a `Stop`, though nobody takes a row |
+| `Stop` | Ends the call from any thread, whatever runs the statement. A stopped read is never given to Python to run again |
+| The row limit | The kept statement asks for one row more than the limit. That row is never given, and `cut` is said with the last rows only when it came (REQ-1949) |
+| A failure | Before the first rows it is the call's (`Short`), and Python words and records it. After them the rows already read are given first, then the failure |
+| The audit record | One for each answer, in the queue before its last rows are given: the rows given, status 200, or 500 for one that failed. An answer the limit cut is recorded by the recorder of `RowLimit`, whose constant part says so. A dropped answer is recorded with the rows given, as Python records a stream its client leaves |
+
 ### What a front gives
 
 A front gives the core six things. Each is a trait or a type in `core/`:
 
-1. **Which requests are its own.** The listener reads a request's head (`http::next`), which says whether its method, path and length are a front's; today GraphQL's path and SQL's are. Everything else goes to Python as it was sent. The HTTP fronts share the head's reading and `http::Headers`: the headers only Python knows (`X-Provisa-*`, `X-Forwarded-*`, `Cache-Control`, a trace parent), the forms of answer an `Accept` may ask for, and the bearer credential the caller is resolved from.
+1. **Which requests are its own.** The listener reads a request's head (`http::next`), which says whether its method, path and length are a front's; today the paths of GraphQL, SQL and Cypher are. Everything else goes to Python as it was sent. The HTTP fronts share the head's reading and `http::Headers`: the headers only Python knows (`X-Provisa-*`, `X-Forwarded-*`, `Cache-Control`, a trace parent), the forms of answer an `Accept` may ask for, and the bearer credential the caller is resolved from.
 2. **The kept read's name** (`core::Named`). Its `Stage` (`ops_plans::Stage` has one for each endpoint), the digest of the document without the values written in it, and the shape: each value by its text, or by its kind for a value the plan binds. A front whose requests narrow wildcards by the domains selected (REQ-2253) puts their digest in `Key.domains`.
 3. **Its values** (`ops_bind::Inputs`). The binder asks for a variable by name; a value written in the text is a variable named by its number (section 7, `written.rs`).
-4. **The encoder of each statement** (`core::Encoder`, `core::Writing`). It is chosen when the plan is kept and writes a chunk of rows as they arrive. The JSON crate's kept writer (`json_encoder::kept`) is the HTTP fronts' encoder.
+4. **The encoder of each statement** (`core::Encoder`, `core::Writing`). It is chosen when the plan is kept and writes a chunk of rows as they arrive, whichever `Statements` gave them. The JSON crate's kept writer (`json_encoder::kept`) is the HTTP fronts' encoder.
 5. **The document around the rows.** The front writes what comes before the first statement's rows, between statements, and after the last, including the errors and warnings of statements that failed part way.
 6. **The frames of the reply** (`core::Frame`). The head, the framing of each part and the end. HTTP's head and chunked framing are written once for every HTTP front (`sending.rs`).
 
@@ -523,15 +581,12 @@ Checked on main at `7b6009921a` `[code]`:
 |---|---|---|---|
 | Its request | JSON: `sql`, `params`, `paged`, `role`, `results` (`endpoint_dev.SQLRequest`) | JSON: `query`, `params`, `results` (`cypher_router.CypherRequest`); the query string's `domains` | the query string's `query` on GET; on POST an `application/sparql-query` body or the `query` field of a form; the query string's `domains` |
 | How it names its kept read | `Stage::Sql` and the statement's text | `Stage::Cypher` and the statement's text, with `domains` | `Stage::Sparql` and the query's text, with `domains` |
-| Its values | `params`, by position, `$1` first (REQ-1937). The binder's `bind_values` takes them in that order | `params`, by name, as the binder's variables are | none in the protocol. A value is written in the text, so the front needs a reader of SPARQL's literals, as `written.rs` reads GraphQL's |
-| Its answer form | `{"data":{"sql":[{column: value}]},"columns":[...],"column_types":[...]}`, warnings in `extensions`. A registered integer column's type is `integer` (REQ-1961) | `{"columns":[...],"rows":[[...]],"type":"cypher","graph_columns":[...]}`. A node or relationship is an object Python assembles from several columns (`gql.assembler.assemble_rows`) | SELECT as `application/sparql-results+json`: `head.vars` and `results.bindings`, each value an RDF term (IRI, literal with its datatype, blank node) minted by `sparql_query.results.rdf_term`. ASK is one boolean. rdflib writes both |
-| The JSON crate today | writes rows as objects (`surfaces::rest`). The envelope, `columns` and `column_types` are the front's | writes no row as an array and builds no node: both are missing | writes no SPARQL result: missing |
-| What stays Python's | an `Accept` other than JSON, `X-Provisa-Stats`, `results: "each"`, a redirect, a batch of several statements, a write | a write, a read that writes into the principal's graph session (REQ-2176), a session that holds anything, `results: "each"`, `query_id` | an update, an `Accept` other than SPARQL JSON, CONSTRUCT and DESCRIBE, a session that holds anything |
+| Its values | `params`, by position, `$1` first (REQ-1937). The binder's `bind_values` takes them in that order | `params`, by name, as the binder's variables are | none in the protocol. A value is written in the text and stays in the read's name: each text is its own read |
+| Its answer form | `{"data":{"sql":[{column: value}]},"columns":[...],"column_types":[...]}`, warnings in `extensions`. A registered integer column's type is `integer` (REQ-1961) | `{"columns":[...],"rows":[{column: value}],"type":"cypher","graph_columns":{column: kind}}`. A node, a relationship or a path is one column of JSON the statement builds, which Python reads and numbers (`gql.assembler.assemble_rows`) | SELECT as `application/sparql-results+json`: `head.vars` and `results.bindings`, each value an RDF term (IRI, literal with its datatype, blank node) minted by `sparql_query.results.rdf_term`. ASK is one boolean. rdflib writes both |
+| The JSON crate today | writes rows as objects (`surfaces::rest`). The envelope, `columns` and `column_types` are the front's | writes the rows and their nodes, relationships and paths (`json_encoder::graph`) | writes a SELECT's and an ASK's answer in JSON, XML, CSV and TSV (`json_encoder::sparql`) |
+| What stays Python's | an `Accept` other than JSON, `X-Provisa-Stats`, `results: "each"`, a redirect, a batch of several statements, a write | a write, a read that writes into the principal's graph session (REQ-2176), a session that holds anything, `results: "each"`, `query_id` | an update, export, CONSTRUCT and DESCRIBE, a session that holds anything (the SPARQL front, below) |
 
-Two things follow for the fronts still to build:
-
-- Cypher and SPARQL read the principal's graph session (REQ-2176). A kept read of either is served only while that session holds nothing. Python knows that today; the front needs a stamp of it that the core can compare, as it compares the access stamps (section 2).
-- The JSON crate needs a writer for Cypher's rows, its nodes included, and one for SPARQL's results, before either front can serve a read. Each is the front's job.
+SPARQL reads the principal's graph session as Cypher does (REQ-2176), and uses the same stamp of the sessions that hold nothing (`sessions.rs`, below).
 
 ### The SQL front
 
@@ -554,7 +609,7 @@ Two things follow for the fronts still to build:
 |---|---|
 | An `Accept` other than JSON, a `Content-Type` other than JSON, any `X-Provisa-*` header but the role's | Another answer form, or a step Python owns |
 | `results: "each"`, several statements, a write, a registered command, a temporary table | Not one read |
-| A statement on the federation engine, or on a source whose Python driver runs it | The front runs statements through pgexec alone |
+| A statement on the federation engine, on a source whose Python driver runs it, or on a SQLite file | The front runs statements through pgexec alone |
 | A redirect, a comment directive other than the response cache's | Python decides each request |
 | Two columns of one name, an array of decimals | Python writes them in a form the front's writer does not |
 | A role constant that is a secret reference, a session value used other than in a comparison with a column | The value is not known to select the same rows when bound |
@@ -567,6 +622,135 @@ What a 1-row read with one parameter costs, server process only, on the Linux de
 | off | 3.32 to 3.82 ms | 0.26 to 0.28 ms | 294 to 336 | 5437 to 5960 |
 
 On one connection, on a host other jobs share. "Before" is one run at f554d0785f, measured twice in it, where Python answers every request. "After" is four runs. In those runs the requests Python still answered took 2.42 to 3.28 ms, at 297 to 399 a second.
+
+### The Cypher front
+
+`POST /data/cypher` is read and served by the same code as SQL's (`json.rs`, `sql.rs`) and kept by `provisa/api/http_cypher.py`, which shares `ObservedStatement` with SQL's half `[code]`. `tests/unit/test_http_cypher_adapter.py` and `tests/unit/test_http_cypher_cached_reads.py` send each request to both paths and compare the answers and the audit records.
+
+**What is kept.** One read of the model on one PostgreSQL source by the DIRECT route, or an answer of the response cache (`// @provisa cache=true`), under the rules of the SQL front for its role, its session values and its row bound.
+
+- **Its name** is the statement's text and each of `params`: by its kind for one the plan binds, by its value for any other. A parameter is bound when every place the translation puts it in is a comparison's operand. A value written in the text stays in the name.
+- **Its caller's graph session.** `graph_session_cache` tells the adapter of each session it learns to hold nothing, and takes that back with the copy it was learnt from: at a write, at the news of one from another worker, and when the listening connection is lost. The word lasts until the session's last-use mark is an hour old. A caller without it is Python's, which reads the session and gives it.
+- **Its numbers.** A node and a relationship are answered by the number each is registered under (REQ-394), which is given once and never changes. Every request Python answers on this path tells the adapter the numbers it registered or read, up to 100,000 of each kind for a model store. An answer that needs one the adapter lacks is discarded, and the request is Python's.
+
+**How it is written.** Whole, with its length, as SQL's is. `rust/encoders/json/src/graph.rs` writes the rows. Whatever it is not certain to write as Python does, it hands back, and nothing has been sent by then.
+
+**What stays Python's**, beyond the lists of section 7 and of the SQL front:
+
+| Request or read | Why |
+|---|---|
+| A query string (`domains`, `query_id`), `X-Provisa-Stats`, `results: "each"` | Another answer form, or a step Python owns |
+| A write, a procedure, a `CALL` block | Not one read of the model |
+| A caller whose graph session holds something, or is not known to hold nothing | REQ-2176 |
+| A map or mixed list literal, a duration, a zoned date time, a point, two columns of one name | The writer has no form for the column |
+| The first answer with a given node or relationship | Python registers it |
+| A number that is none, a date outside years 1 to 9999, a timestamp with an offset other than UTC, a walk cut at the depth limit, a list as long as the row limit | Python refuses it, words it, or warns of it |
+
+What a 1-row read with one parameter costs, server process only, on the Linux development server (2026-12-24) `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| What it returns | `audit.query_log` | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|---|
+| two values | on | 11.38 ms | 0.47 ms | 90 | 4071 |
+| two values | off | 9.08 ms | 0.34 ms | 109 | 4190 |
+| a node | on | 11.84 ms | 0.45 ms | 82 | 4001 |
+| a node | off | 11.04 ms | 0.37 ms | 86 | 4015 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
+### The SPARQL front
+
+`GET` and `POST /data/sparql` are read by `rust/ops/http_graphql/src/sparql.rs` and served by the statement path SQL's and Cypher's use (`sql.rs`). `provisa/api/http_sparql.py` keeps a read, through the `ObservedStatement` SQL's and Cypher's share `[code]`. `tests/unit/test_http_sparql_adapter.py` sends each request to both paths and compares the answers and the audit records; `tests/unit/test_sparql_written.py` compares the writer with rdflib's, term by term and on random answers.
+
+**What is kept.** A SELECT or an ASK that is one read of the model on one PostgreSQL source by the DIRECT route, under the rules of the SQL front for its role, its session values and its row bound, and of the Cypher front for its caller's graph session.
+
+- **Its name** is the query's text, how it was sent (a `GET`'s query string as it was sent; a `POST`'s body, as a query or as a form) and the form of answer the `Accept` header asks for a SELECT and for an ASK, as `sparql_query.results.negotiate` ranks it.
+- **Its vocabulary.** The classes and predicates a query is planned over are built from the glossary (REQ-2403), whose version Python reads at each request. No write to the glossary moves the model's epoch. So each read is kept under the version it was planned with, and the thread that tends the adapter reads the version of each org whose SPARQL reads are kept at most every half second (`kept_reads.TEND_S`): a change ends them all. Python sees a change at the next request; the adapter within about one such interval, or sooner when Python plans another query under the new version.
+- **Its answer** is written whole, with its length, by `rust/encoders/json/src/sparql.rs`, as rdflib writes it: the JSON keys in orjson's order, the XML of `XMLGenerator` (no element closed on itself, a literal whose value Python holds false written empty), CSV with `\r\n`, TSV in N3. A subject's IRI and a glossary term's are built from the row as `gql.iri` builds them. A literal is written by the rules rdflib applies to its value and datatype; for a value it would rewrite (`"007"` as an `xsd:integer`) the writer hands the request back, and nothing has been sent by then.
+
+**What stays Python's**, beyond the lists of section 7 and of the SQL and Cypher fronts:
+
+| Request or read | Why |
+|---|---|
+| An update, export, CONSTRUCT and DESCRIBE | Not one read, or rdflib writes the graph, each triple once, in an order of its own |
+| A query string with anything but `query` (`domains`, `default-graph-uri`), a `POST` with a query string, `X-Provisa-Stats`, an `Accept` sent twice, or one Python's `negotiate` reads otherwise than the adapter (a `q` other than digits and a point, such as `q=1e0`; a byte outside printable ASCII). Other parameters, such as `level=1`, are ignored by both and the read is kept | Another answer form, or a step Python owns |
+| An `Accept` that names a form the endpoint does not write, or an ASK whose form differs from a SELECT's under the same `Accept` | Python refuses it, or writes the other form |
+| A query whose answer is in part no statement's (`compiled.empty`, an aggregate over no row), a `SERVICE` call, a session term | Not one statement's rows |
+| A literal rdflib rewrites, a date or time it cannot read, a language tag past 8 letters, an IRI N3 cannot hold in TSV | The writer is not certain to write it as rdflib does |
+| A list of rows cut at the role's limit | Python warns of it |
+| An answer of the response cache (`# @provisa cache=true`) | The endpoint keeps no encoded form of it |
+
+What a SELECT of two variables over two rows, sent by GET, costs, server process only, on a macOS development host (2026-12-26), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| Its answer's form | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| JSON | 2.14 ms | 0.31 ms | 396 | 10572 |
+| XML | 2.58 ms | 0.24 ms | 337 | 10417 |
+| CSV | 2.24 ms | 0.23 ms | 400 | 11060 |
+| TSV | 2.22 ms | 0.28 ms | 393 | 10321 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
+### The REST front
+
+`GET /data/rest/{domain}/{table}` is read by `rust/ops/http_graphql/src/rest.rs` and served by the statement path SQL's, Cypher's and SPARQL's use (`sql.rs`). `provisa/api/http_rest.py` keeps a read, through the `ObservedStatement` they share `[code]`. `tests/unit/test_http_rest_adapter.py` sends each request to both paths and compares the answers and the audit records.
+
+**What is kept.** A table's rows, its groups (`groupBy`) or its aggregate (`aggregate`), when it is one statement on one PostgreSQL source by the DIRECT route, under the rules of the SQL front for its role, its session values and its row bound.
+
+- **Its name** is its path and its query string as it was sent, with the `filter` apart: that is named by its text without the values the read binds. So where the `filter` stands, and how it is escaped, name no other read.
+- **Its values.** A filter's value under `eq`, `neq`, `gt`, `gte`, `lt` or `lte` is bound when it reaches the statement as a parameter and nowhere else. Python finds out as it does for a value written in a GraphQL text: it lowers and compiles the request again with two other values in its place, by the endpoint's own lowering (`rest.generator.rest_read_graphql`). Both sides number the values by one reader, `rest_filter`. The values of `like` and `in`, `limit`, `offset`, `orderBy`, `fields` and `params` stay in the name.
+- **Its answer** is `{"data": ...}`: the rows as objects, or the aggregate's own object, by the writer Python calls (`json_encoder::surfaces`).
+- **Its span** names the query string of the request itself. The plan is kept from one caller's request, and holds none of that caller's values.
+
+**What stays Python's**, beyond the lists of section 7 and of the SQL front:
+
+| Request or read | Why |
+|---|---|
+| A write, a command under `/commands/`, HEAD | Not a table's read by GET |
+| An `Accept` of CSV, Parquet or Arrow, and a redirect | Another answer form |
+| `as_of` and `as_recorded` | Time travel is planned at each request |
+| A parameter the endpoint does not read (`domains`, `role`), or one sent twice | The middleware may read it, or Python takes the last |
+| A path or a parameter's name that is escaped, a byte that should have been, a `filter` that is not a JSON list of objects | Python reads it by rules of its own |
+| A read of a federated or an API source | Not one statement of PostgreSQL's |
+| An answer nesting a list as long as the role's row limit lets one be: a to-many relationship's rows, a group's (`includeNodes`) | It may have been cut (REQ-005), which Python says |
+| An answer of the response cache | The endpoint keeps no encoded form of it |
+
+What a read costs, server process only, on a macOS development host (2026-12-28), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| What it reads | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| Rows | 1.44 ms | 0.19 ms | 625 | 9522 |
+| Rows, a bound number in the filter | 1.62 ms | 0.21 ms | 574 | 10570 |
+| An aggregate | 1.05 ms | 0.14 ms | 843 | 11906 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
+
+### The JSON:API and OData fronts
+
+`GET /data/jsonapi/{domain}/{table}` (and one resource, `/{id}` after it), and `GET /data/odata/{set}` (and a navigation, `{set}({key})/{name}`), are read by `rust/ops/http_graphql/src/whole.rs` and served by the same statement path. `provisa/api/http_documents.py` keeps a read, as `http_rest.py` does `[code]`. `tests/unit/test_http_documents_adapter.py` compares both paths.
+
+**What is kept.** A read of one statement, under the rules of the REST front: a page of resources with those it includes, one resource, an aggregate or groups; a page of an entity set with its expansions, or a navigation.
+
+- **Its name** is its target as it was sent, its path still escaped, and for OData the scheme and the `Host` too. The document's links repeat the query string, and OData's name the service by its scheme and host. So these reads bind no value: one that differs in a filter's value is kept apart.
+- **Its answer** is written by the document its router wrote it by (`json_encoder::Document`), which holds everything but the rows. Python's own answer is the same object given its batches, so there is one writer. It is written of all the rows at once, off the event loop when they hold more than 20,000 cells or 128 KB.
+
+**What stays Python's**, beyond the REST front's list:
+
+| Request or read | Why |
+|---|---|
+| `page[total]=true`, `$count` | Two statements |
+| `$top=0`, `$metadata`, the service document, `openapi.json` | No statement |
+| One resource, or a navigation, whose row is gone | Python answers 404 |
+| A read a replica's old copy may answer | The document says so before its rows |
+| An `Accept` or `Content-Type` of JSON:API's own type with a parameter, or an `Accept` that names any other type but `*/*` and `application/*` | Python negotiates it |
+
+What a read costs, server process only, on a macOS development host (2026-12-28), `audit.query_log` off `[measured]`. `test_the_processors_time_a_kept_read_takes` prints it:
+
+| What it reads | CPU by Python | CPU, kept | Requests a second by Python | Kept |
+|---|---|---|---|---|
+| JSON:API, a page with an included to-one resource | 1.55 ms | 0.15 ms | 538 | 7112 |
+| OData, a page with an expanded to-one row | 1.79 ms | 0.16 ms | 512 | 5877 |
+
+One run, on one connection, on a host other jobs share. The figures by Python are of the same request sent so that Python answers it, on the same server.
 
 ## 9. What each job can rely on
 

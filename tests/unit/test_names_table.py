@@ -301,6 +301,23 @@ def test_lossy_conversion_is_warned_once():
     assert [w.code for w in build_names_table(rows).warnings] == ["lossy"]
 
 
+def test_the_models_columns_are_read_once_however_many_tables_it_has():
+    """Each table's rows were found by a pass over every column of the model."""
+
+    class Counted(dict):
+        passes = 0
+
+        def __iter__(self):
+            type(self).passes += 1
+            return super().__iter__()
+
+    ctx, tables = _fixture_model(clash=False)
+    want = model_name_rows(ctx, tables)
+    ctx.physical_to_sql = Counted(ctx.physical_to_sql)
+    assert model_name_rows(ctx, tables) == want
+    assert Counted.passes == 1
+
+
 def test_unknown_policy_refused():
     with pytest.raises(ValueError, match="unknown clash policy"):
         build_names_table([], "rename")

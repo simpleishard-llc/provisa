@@ -131,6 +131,8 @@
     "errorSparqlQuery": "Geben Sie die SPARQL-Abfrage ein, die die Zeilen der Tabelle liefert.",
     "errorQueryPreviewFirst": "Zeigen Sie zuerst eine Vorschau der Abfrage an, damit die Spalten und ihre Typen bekannt sind.",
     "previewFailed": "Die Vorschau ist fehlgeschlagen: {{error}}",
-    "previewNoRows": "Die Vorschau hat keine Zeilen geliefert."
+    "previewNoRows": "Die Vorschau hat keine Zeilen geliefert.",
+    "modeListed": "Aus der Liste",
+    "modeDefined": "Hier definiert"
   }
 }

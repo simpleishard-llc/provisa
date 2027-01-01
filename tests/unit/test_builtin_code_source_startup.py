@@ -223,7 +223,9 @@ async def test_prepare_dev_serves_source_on_retry_when_remote_answers(
 
     call_count = [0]
 
-    async def _seed_on_retry(source_id, source_type, mapping, path, ctx, limits, *, base_url):
+    async def _seed_on_retry(
+        source_id, source_type, mapping, path, ctx, limits, *, base_url, reached
+    ):
         call_count[0] += 1
         if call_count[0] == 1:
             raise BundleRefused("introspect_failed", "DNS failed", source=source_id)

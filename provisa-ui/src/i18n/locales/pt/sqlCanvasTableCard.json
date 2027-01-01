@@ -4,7 +4,10 @@
     "toggleColumn": "Alternar seleção da coluna {{columnName}}",
     "connectColumn": "Iniciar relacionamento a partir de {{columnName}}",
     "allColumns": "Todas as colunas ({{selected}} de {{total}})",
+    "aliasTitle": "Alias no SQL: {{alias}}",
     "unjoined": "{{tables}} não está unida às outras tabelas",
-    "joinsUnavailable": "Não foi possível ler as junções que esta função pode escrever: {{reason}}"
+    "joinsUnavailable": "Não foi possível ler as junções que esta função pode escrever: {{reason}}",
+    "notConnected": "Não conectada",
+    "notConnectedMeans": "Cada linha desta tabela é combinada com cada linha das outras até que ela seja unida."
   }
 }

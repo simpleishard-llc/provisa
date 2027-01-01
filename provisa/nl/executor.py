@@ -16,23 +16,68 @@ GraphQL → existing compiler pipeline
 SQL     → Stage 2 governance + the engine
 """
 
-# Requirements: REQ-357, REQ-359
+# Requirements: REQ-357, REQ-359, REQ-2427
 
 from __future__ import annotations
 
 import json
 import logging
 import re
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from provisa.compiler.sql_types import CompiledQuery
     from provisa.executor.redirect import Delivery
     from provisa.executor.result import QueryResult
+    from provisa.nl.answered import Account
 
 log = logging.getLogger(__name__)
 
 NlTarget = Literal["cypher", "graphql", "sql", "grpc", "jsonapi", "openapi"]
+
+
+@dataclass
+class BranchRun:  # REQ-2427
+    """What the run of one branch's query took: the routes its statements were answered by, and
+    what they used and had enforced (``account``; None where no plan of this module ran)."""
+
+    routes: list[str] = field(default_factory=list)
+    account: "Account | None" = None
+
+    def route(self) -> str | None:
+        """``direct``, ``engine`` or ``cache``; several, comma-separated, when its statements took
+        different ones. None: no governed plan of this module answered it (a JSON:API or OpenAPI
+        row read runs through its own endpoint)."""
+        return ",".join(dict.fromkeys(self.routes)) or None
+
+
+_current_run: ContextVar[BranchRun | None] = ContextVar("provisa_nl_branch_run", default=None)
+
+
+def bind_run() -> BranchRun:
+    """Bind a fresh :class:`BranchRun` for the query about to run, and return it."""
+    run = BranchRun()
+    _current_run.set(run)
+    return run
+
+
+def _note_run(plan: Any, result: "QueryResult", statement: Any, role: str, app_state: Any) -> None:
+    """Note the route ``plan``'s ``result`` was answered by, as its audit row names it, and what
+    ``statement``, the tree it governed, used. ``statement`` None: Provisa
+    compiled it from another query of the job, whose own run says what it used."""
+    run = _current_run.get()
+    if run is None:
+        return
+    hit = result.cache_entry is not None
+    run.routes.append("cache" if hit else plan.route.name.lower())
+    if statement is not None:
+        from provisa.nl.answered import Account
+
+        if run.account is None:
+            run.account = Account(role)
+        run.account.add(plan, statement, app_state)
 
 
 class _Delivered(Exception):
@@ -133,7 +178,7 @@ async def _execute_cypher(
     from provisa.compiler.params import entry_statement
 
     plan = await _govern_and_route_compiled(
-        entry_statement(put.tree, []),
+        entry_statement(put.tree, [], cypher=True),
         role,
         state=app_state,
         # A read whose node ids are numbered as it is answered is answered inline.
@@ -143,6 +188,7 @@ async def _execute_cypher(
         sdl_joins=False,
     )
     result = await _execute_plan(plan, app_state)
+    _note_run(plan, result, put.tree, role, app_state)
     if result.redirect is not None:
         raise _Delivered(result.redirect)
     # REQ-2171: money is a number, typed by the compiled statement's result shape (or the engine's
@@ -180,6 +226,7 @@ async def _compile_and_execute_graphql(
     as for REST and JSON:API reading the same compiled SQL."""
     from graphql import GraphQLSchema
 
+    from provisa.audit.graphql import unoffered_writes_recorded
     from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.compiler.parser import parse_query
     from provisa.compiler.sql_gen import compile_query
@@ -189,15 +236,17 @@ async def _compile_and_execute_graphql(
     if not isinstance(schema, GraphQLSchema):
         raise RuntimeError(f"No GraphQL schema for role: {role}")
     ctx = _get_ctx(app_state, role)
-    document = parse_query(schema, query, {}, ctx=ctx)
+    with unoffered_writes_recorded(query, role, ctx, app_state):  # REQ-1386
+        document = parse_query(schema, query, {}, ctx=ctx)
     compiled_queries = compile_query(document, ctx, {})
     if not compiled_queries:
         raise RuntimeError("No query fields found")
 
     out: list[tuple[CompiledQuery, QueryResult]] = []
     for cq in compiled_queries:
+        statement = cq.pipeline_statement()
         plan = await _govern_and_route_compiled(
-            cq.pipeline_statement(),
+            statement,
             role,
             state=app_state,
             deliver=deliver,
@@ -208,6 +257,7 @@ async def _compile_and_execute_graphql(
             sdl_joins=True,
         )
         result = await _execute_plan(plan, app_state)
+        _note_run(plan, result, statement.tree, role, app_state)
         if result.redirect is not None:
             raise _Delivered(result.redirect)
         out.append((cq, result))
@@ -250,9 +300,19 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
     # Route through the ONE raw-SQL pipeline (execute_sql_batch → _govern_and_route → _execute_plan)
     # — the exact entrypoint /data/sql uses — so governance, API-table hydration/materialization,
     # and cache rewrites all apply exactly as they do for Explore/SQL running the same query text.
+    import sqlglot
+
     from provisa.pgwire._pipeline import execute_sql_batch
 
-    result = await execute_sql_batch(query, role, app_state, deliver=deliver, buffered=True)
+    def _answered(plan: Any, result: "QueryResult") -> None:
+        # A metric's statement names no table: its expansion, in the model's names, does.
+        # REQ-913: client-statement -- the statement run, read once more to say what it used.
+        used = sqlglot.parse_one(plan.semantic_sql or query, read="postgres")
+        _note_run(plan, result, used, role, app_state)
+
+    result = await execute_sql_batch(
+        query, role, app_state, deliver=deliver, buffered=True, answered=_answered
+    )
     return await _sql_answer(result)
 
 
@@ -279,6 +339,7 @@ async def execute_own_sql(
         hints=hint_lines(shown),
     )
     result = await _execute_plan(plan, app_state)
+    _note_run(plan, result, None, role, app_state)
     result.result_shape = plan.result_shape
     return await _sql_answer(result)
 
@@ -328,7 +389,7 @@ async def _execute_grpc(query: str, role: str, app_state: Any, deliver: "Deliver
         include_nodes = m.group(4) is not None
         include = [c.strip() for c in m.group(4).split(",") if c.strip()] if m.group(4) else None
         graphql_text = _grpc_group_by_graphql_text(
-            ctx, type_name, by_columns, funcs, include_nodes, include
+            ctx, app_state.schemas.get(role), type_name, by_columns, funcs, include_nodes, include
         )
         if graphql_text is None:
             raise RuntimeError(f"No table matches gRPC type: {type_name}")
@@ -378,7 +439,13 @@ async def _execute_grpc(query: str, role: str, app_state: Any, deliver: "Deliver
     if lowered is None:
         raise RuntimeError(f"No table matches gRPC type: {type_name}")
     graphql_text, _no_variables = lowered  # no filter or parameter is passed
-    _cq, result = await _run_single_compiled_graphql(graphql_text, role, app_state, deliver)
+    cq, result = await _run_single_compiled_graphql(graphql_text, role, app_state, deliver)
+    if any(c.nested_in is not None for c in cq.columns):
+        # An object column's fields are columns of their own in the statement: put together again.
+        return {
+            "columns": list(dict.fromkeys(c.nested_in or c.field_name for c in cq.columns)),
+            "rows": _graphql_value(cq, result, aggregate=False),
+        }
     columns = list(result.column_names)
     return {"columns": columns, "rows": [dict(zip(columns, row)) for row in result.rows]}
 
@@ -419,6 +486,7 @@ def _grpc_aggregate_graphql_text(
 
 def _grpc_group_by_graphql_text(
     ctx: Any,
+    schema: Any,
     type_name: str,
     by_columns: list[str],
     funcs: list[str] | None = None,
@@ -428,7 +496,7 @@ def _grpc_group_by_graphql_text(
     from provisa.grpc.query_ir import grpc_table_to_group_by_graphql_text
 
     return grpc_table_to_group_by_graphql_text(
-        ctx, type_name, by_columns, funcs, include_nodes, include
+        ctx, type_name, by_columns, funcs, include_nodes, include, schema=schema
     )
 
 
@@ -645,7 +713,13 @@ async def _execute_domain_table_aggregate(
             # drops out of the nodes selection here.
             include = [_physical_include_path(ctx, meta, entry) for entry in include]
         graphql_text = _grpc_group_by_graphql_text(
-            ctx, meta.type_name, by_columns, funcs, include_nodes, include
+            ctx,
+            app_state.schemas.get(role),
+            meta.type_name,
+            by_columns,
+            funcs,
+            include_nodes,
+            include,
         )
     else:
         graphql_text = _grpc_aggregate_graphql_text(ctx, meta.type_name, funcs)

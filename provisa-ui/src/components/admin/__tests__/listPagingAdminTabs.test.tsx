@@ -65,6 +65,8 @@ const INVITES: OrgInvite[] = Array.from({ length: COUNT }, (_, i) => ({
   env_name: null,
 }));
 
+vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ multitenancy: true }) }));
+
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
   fetchOrgRoles: vi.fn(async () => ORG_ROLES),
@@ -79,6 +81,10 @@ vi.mock("../../../hooks/useAdminQueries", async (importOriginal) => ({
   useCreateDomain: () => ({ createDomain: vi.fn() }),
   useDeleteDomain: () => ({ deleteDomain: vi.fn() }),
   useDeleteDomains: () => vi.fn(),
+}));
+vi.mock("../../../hooks/useTagQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../hooks/useTagQueries")>()),
+  useTagAssignments: () => ({ tagAssignments: [], loading: false }),
 }));
 vi.mock("../settingsCards", () => ({
   ApolloSubgraphCard: () => null,

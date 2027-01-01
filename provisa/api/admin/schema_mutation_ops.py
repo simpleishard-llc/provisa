@@ -17,6 +17,7 @@ bodies live here as free functions to keep that module under the length gate.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
@@ -25,8 +26,10 @@ from sqlglot import exp
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
 from provisa.core.models import DERIVED_SOURCE_ID, SourceType
+from provisa.entities.model import EntityRefused
 from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.core.schema_org import (
     file_source_mtimes,
     registered_tables,
@@ -52,6 +55,7 @@ from provisa.api.admin._table_settings import (
     carried,
     keep_uncarried,
     label_clash_result,
+    freshness_command_refusal,
     load_protection_refusal,
     save_row_rules,
     save_carried_after_store,
@@ -118,7 +122,11 @@ async def _approved_relationships(conn: "Connection") -> list[dict]:  # REQ-1140
 
 
 async def _apply_mv_relationship_gate(
-    info: StrawberryInfo, input: TableInput, *, approved: bool = False
+    info: StrawberryInfo,
+    input: TableInput,
+    *,
+    approved: bool = False,
+    notes: dict | None = None,
 ) -> MutationResult | None:  # REQ-1140, REQ-1327
     """Gate MV publication on approved relationships (REQ-1140).
 
@@ -236,7 +244,12 @@ async def _apply_mv_relationship_gate(
             cardinality=rel.cardinality.value,
         )
         await _queue_creation_request(info, "relationship", rel_input)
-    return await _queue_creation_request(info, "view", input)
+    from provisa.api.admin import materialize_right
+
+    # Its author holds the right to author it and to materialize it (REQ-2516), asked before this.
+    return await _queue_creation_request(
+        info, "view", input, {**(notes or {}), materialize_right.UNAUTHORED: False}
+    )
 
 
 def _identity_user(info: StrawberryInfo):
@@ -438,19 +451,40 @@ async def incremental_refused(input: TableInput) -> MutationResult | None:
     )
 
 
+async def _materialize_refusal(
+    info: StrawberryInfo, input: TableInput
+) -> MutationResult | None:  # REQ-2516
+    """Why the caller may not register the view ``input`` materialized, or None: it is a plain one,
+    or the caller holds the right in the view's domain and in that of every table it reads."""
+    from provisa.api.admin import materialize_right
+    from provisa.api.admin.capabilities import _identity_from_info
+    from provisa.api.app import state
+
+    if not materialize_right.is_materialized(input):
+        return None
+    async with (await _get_pool()).acquire() as conn:
+        domains = await materialize_right.domains_asked(cast("Connection", conn), input)
+    if materialize_right.holds(_identity_from_info(info), state, domains):
+        return None
+    return materialize_right.refused(input.table_name, domains)
+
+
 async def register_table(
     info: StrawberryInfo,
     input: TableInput,
     *,
     approved: bool = False,
     golden_record: "GoldenRecord | None" = None,
+    notes: dict | None = None,
 ) -> (
     MutationResult
 ):  # REQ-013, REQ-016, REQ-252, REQ-366, REQ-413, REQ-432, REQ-433, REQ-434, REQ-1140, REQ-1327
     """Register a table or a view. ``approved`` is a view request carried out on its approvals'
     authority (REQ-1327(5)): the caller's own right to author the view and its domain gates are
     not asked, since the approval is the authority; the view's content is checked as always.
-    ``golden_record``: the view adopts an entity's records (REQ-2281), stored with it."""
+    ``golden_record``: the view adopts an entity's records (REQ-2281), stored with it.
+    ``notes``: what a request to materialize it keeps beside it (REQ-2516, the form it is saved
+    through)."""
     import logging
 
     logging.getLogger(__name__).warning(
@@ -460,7 +494,11 @@ async def register_table(
         input.domain_id,
     )
     from provisa.api.admin._left_out import null_setting, register_left_out
-    from provisa.api.admin._table_ops import land_transform_view
+    from provisa.api.admin._table_ops import (
+        land_transform_view,
+        write_out_graph_tables,
+        write_out_pivots,
+    )
     from provisa.api.admin._table_settings import null_refused
 
     _null = null_setting(input)
@@ -475,6 +513,10 @@ async def register_table(
     _no_domain = table_domain_refusal(input.domain_id, input.table_name, input.alias, input.columns)
     if _no_domain is not None:
         return _no_domain
+    # REQ-2515: before a gate reads its tables
+    _graph_refused = await asyncio.to_thread(write_out_graph_tables, info, input, approved=approved)
+    if _graph_refused is not None:
+        return _graph_refused
     from provisa.api.admin._dbt_table_registration import read_through_warehouse
 
     _dbt_refused = await read_through_warehouse(input)  # REQ-2228
@@ -482,25 +524,42 @@ async def register_table(
         return _dbt_refused
     from provisa.api.admin.capabilities import require_capability
 
+    from provisa.api.admin import materialize_right
+    from provisa.api.admin._hiding_guard import stored_table, table_hiding_refusal
+
     if approved and (input.view_sql or input.view_metrics is not None):
+        # REQ-2516: an approval carries a view out materialized only where its approver holds the
+        # right to materialize it, whatever type of request it was raised as.
+        _not_held = await _materialize_refusal(info, input)
+        if _not_held is not None:
+            return _not_held
         # REQ-1327(5): an approved view request. Its materialized view still publishes only over
         # approved relationships (REQ-1140); one still missing refuses, rather than queueing again.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)  # REQ-2474
+        if _pivot_refused is not None:
+            return _pivot_refused
         gate_result = await _apply_mv_relationship_gate(info, input, approved=True)
         if gate_result is not None:
             return gate_result
     elif input.view_sql or input.view_metrics is not None:
-        # view registration (free-hand SQL or REQ-1318 metric-composed spec):
-        # create_view or query_development suffice
-        from provisa.api.admin.capabilities import _identity_from_info, _resolved_capabilities
+        # view registration (free-hand SQL or REQ-1318 metric-composed spec): authored under
+        # create_view alone; a role holding only query_development requests one (REQ-1327, amended
+        # 2026-11-14 item 1).
+        _unauthored = {**(notes or {}), materialize_right.UNAUTHORED: True}
+        from provisa.api.admin.capabilities import (
+            _identity_from_info,
+            _resolved_capabilities,
+            no_rights_asked,
+        )
         from provisa.api.app import state as _cap_state
 
         identity = _identity_from_info(info)
-        if identity is not None and getattr(identity, "user_id", "anonymous") != "anonymous":
+        if not no_rights_asked(info):
             caps = _resolved_capabilities(identity, _cap_state)
-            # REQ-1337: rights only — the two rights that author a view, and nothing in their place.
-            if not (caps & {"create_view", "query_development"}):
+            # REQ-1337: rights only — the right that authors a view, and nothing in its place.
+            if "create_view" not in caps:
                 # REQ-434/366: lacking view-create authority queues a request.
-                return await _queue_creation_request(info, "view", input)
+                return await _queue_creation_request(info, "view", input, _unauthored)
         # REQ-1531: the view gate has TWO halves. The domain it is registered INTO, and every table
         # its SQL READS — free-hand SQL names those tables directly, so without this a member of one
         # domain publishes another domain's rows into a view its owner does not govern. Out of
@@ -517,12 +576,25 @@ async def register_table(
                         info, cast("Connection", _conn), input.view_sql
                     )
         except PermissionError:
-            return await _queue_creation_request(info, "view", input)
+            return await _queue_creation_request(info, "view", input, _unauthored)
+        # REQ-2474: once the caller may author the view, and before a step reads what it computes.
+        _pivot_refused = await write_out_pivots(await _get_pool(), input)
+        if _pivot_refused is not None:
+            return _pivot_refused
+        # REQ-2516: materializing it is a right of its own; without it nothing is registered, its
+        # relationships included, and the save waits for a holder of the right.
+        if await _materialize_refusal(info, input) is not None:
+            return await _queue_creation_request(
+                info,
+                materialize_right.REQUEST_TYPE,
+                input,
+                {**(notes or {}), materialize_right.UNAUTHORED: False},
+            )
         # REQ-1140: a materialized view publishes only over approved relationships; the gate either
         # auto-creates them (rights) or queues them + the view and blocks (returns a queued result).
         # A metric-composed view (view_metrics) joins ONLY through registered relationships by
         # construction (generate_view_metrics_sql), so the gate applies to free-hand SQL alone.
-        gate_result = await _apply_mv_relationship_gate(info, input)
+        gate_result = await _apply_mv_relationship_gate(info, input, notes=notes)
         if gate_result is not None:
             return gate_result
     else:
@@ -530,11 +602,17 @@ async def register_table(
     from provisa.core.repositories import table as table_repo
 
     pool = await _get_pool()
-    from provisa.api.admin.domain_guard import require_current_domain
+    from provisa.api.admin.domain_guard import require_current_domain, require_editor
 
     if not approved:  # REQ-1327(5): an approved view is saved on the approval's authority
         async with pool.acquire() as _conn:
             await require_current_domain(info, cast("Connection", _conn), input)
+            if materialize_right.is_view(input) and await stored_table(
+                cast("Connection", _conn), input
+            ):
+                # REQ-1327: authoring a view asks no table right, but a view saved where an object
+                # is registered replaces it, which is an edit of that object.
+                await require_editor(info, cast("Connection", _conn), input, input.domain_id)
     # Before the columns are settled: settling them may reach the source.
     _field_refusal = await column_field_refusal(pool, input, input.columns)
     if _field_refusal is not None:
@@ -640,6 +718,23 @@ async def register_table(
         async with pool.acquire() as conn:
             _conn = cast("Connection", conn)
             async with _conn.transaction():
+                from provisa.api.admin._metric_compile import (
+                    MetricCheck,
+                    metric_refusal,
+                    table_save_reads,
+                )
+                from provisa.compiler.metric_expand import MetricNotCompiled
+
+                # REQ-2438: the metrics that read the table; every one where a remote GraphQL
+                # table's registration takes nested columns of the source's other tables.
+                _compiled = await MetricCheck.begin(
+                    _conn,
+                    None
+                    if input.source_id in _reg_state.graphql_remote_sources
+                    else await table_save_reads(
+                        _conn, input.source_id, input.schema_name, input.table_name, input.alias
+                    ),
+                )
                 # REQ-1443: a checker table's columns, watermark and promotions come from its contract, not
                 # from the input — the same derivation the YAML loader runs, so both surfaces register the
                 # same table.
@@ -685,6 +780,13 @@ async def register_table(
                 _lp_refusal = await load_protection_refusal(_conn, model)  # REQ-1141
                 if _lp_refusal is not None:
                     raise TableSaveRefused(_lp_refusal)
+                _fc_refusal = await freshness_command_refusal(  # REQ-858
+                    _conn,
+                    model,
+                    is_view=model.view_sql is not None or model.view_metrics is not None,
+                )
+                if _fc_refusal is not None:
+                    raise TableSaveRefused(_fc_refusal)
                 from provisa.api.admin.capabilities import require_residency_change
                 from provisa.security.residency import CREATED, ResidencyRefused
 
@@ -749,6 +851,7 @@ async def register_table(
                         model.row_materialize,
                         model.replicate,
                         model.load_protected,
+                        model.freshness_gate,
                     ),
                 )
                 if _ttl_refusal is not None:
@@ -852,7 +955,11 @@ async def register_table(
                     if isinstance(_paging, MutationResult):
                         raise TableSaveRefused(_paging)
                     model.pagination = _paging
-                from provisa.api.admin._hiding_guard import stored_table, table_hiding_refusal
+                from provisa.api.admin._generated_view import generated_sql_refusal
+
+                _generated_refusal = await generated_sql_refusal(_conn, model)  # REQ-2281
+                if _generated_refusal is not None:
+                    raise TableSaveRefused(_generated_refusal)
                 from provisa.api.admin.capabilities import acting_role_of
                 from provisa.security.default_grant import with_read_grant
 
@@ -875,6 +982,10 @@ async def register_table(
                         model = model.model_copy(update={"golden_record": golden_record})
                     from provisa.api.admin._declared_keys import registration_keys
 
+                    from provisa.mv import source_rules
+
+                    # REQ-1922: read before a removed view is restored, whose columns start anew.
+                    _rules_before = await source_rules.stored_rules(_conn)
                     # REQ-433: a removed source table registered again is that table restored.
                     await table_repo.restore_registered(_conn, model)
                     from provisa.api.admin._query_api_registration import registration_manifest
@@ -893,6 +1004,9 @@ async def register_table(
                             if c.supplied_tags is not None
                         },
                     )
+                    # REQ-1922: a materialized view starts with its sources' masks and hidden columns.
+                    if table_id is not None:
+                        await source_rules.copy_source_rules(_conn, _rules_before, only=table_id)
                 except TagNotSupplied as _tag:
                     raise TableSaveRefused(
                         MutationResult(
@@ -911,6 +1025,27 @@ async def register_table(
                             message=_said,
                             code="glossary.term_is_class",
                             params={"term": _class.term, "tables": _tables},
+                        )
+                    )
+                except EntityRefused as _shape:
+                    # REQ-2281: a table marked as an MDM mapping without the canonical MDM crosswalk
+                    # table's columns is not saved; the missing column is named.
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False,
+                            message=str(_shape),
+                            code=_shape.code,
+                            params=dict(_shape.params),
+                        )
+                    )
+                except ViewCallsAgent as _calls:
+                    # REQ-2478: a view calls no agent; refused at save, naming both.
+                    raise TableSaveRefused(
+                        MutationResult(
+                            success=False,
+                            message=str(_calls),
+                            code=_calls.code,
+                            params=dict(_calls.params),
                         )
                     )
                 except table_repo.ViewLoopRefused as _loop:
@@ -1086,6 +1221,12 @@ async def register_table(
                     raise TableSaveRefused(
                         await column_drop_refusal(info, _conn, _drop, confirmable=False)
                     )
+                except table_repo.ColumnReadByComputed as _read:  # REQ-2378
+                    raise TableSaveRefused(MutationResult(success=False, message=str(_read)))
+                try:  # REQ-2438: registering it again under another name breaks no metric
+                    await _compiled.require(_conn)
+                except MetricNotCompiled as _broken:
+                    raise TableSaveRefused(await metric_refusal(info, _conn, _broken))
     except TableSaveRefused as _refused:
         # The transaction rolled back: nothing of the save is stored.
         return _refused.result
@@ -1244,6 +1385,9 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
                 registered_tables.c.table_name,
                 registered_tables.c.alias,
                 registered_tables.c.view_sql,
+                registered_tables.c.view_metrics,
+                registered_tables.c.golden_record,
+                registered_tables.c.generated_kind,
             ).where(registered_tables.c.id == table_id)
         )
         row = _res.fetchone()
@@ -1264,6 +1408,11 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
         return MutationResult(
             success=False, message="Table has no view_sql", code="schema.no_view_sql"
         )
+    from provisa.api.admin._generated_view import deploy_refusal
+
+    generated = deploy_refusal(row._mapping)  # REQ-2281
+    if generated is not None:
+        return generated
 
     view_sql = row.view_sql
     view_name = row.alias or row.table_name
@@ -1428,6 +1577,26 @@ async def reschedule_org_triggers() -> None:  # REQ-1003
     await register_org_triggers(scheduler, require_current_org(), current_env.get())
 
 
+def agent_trigger_table_refusal(request: Request, trigger: dict) -> MutationResult | None:
+    """REQ-2471 (review 5, B1): an agent trigger on a table acts as its person, so it is saved,
+    and enabled, only on a table their role reads; the refusal, or None."""
+    from provisa.api.admin.capabilities import acting_role_of_request
+    from provisa.api.app import state as _state
+    from provisa.api.mcp.standing_approval import reads_table
+
+    table = trigger.get("on_table")
+    role = acting_role_of_request(request)
+    if table is None or reads_table(_state, role, table):
+        return None
+    return MutationResult(
+        success=False,
+        message=f"Trigger {trigger['id']!r}: it is on {table!r}, which your role {role!r} does "
+        "not read. An agent trigger acts as you, so it is on a table you read",
+        code="schema.trigger_table_unread",
+        params={"trigger": trigger["id"], "table": table, "role": role},
+    )
+
+
 async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     request: Request,
     id: str,
@@ -1442,6 +1611,7 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     on_table: str | None = None,
     on_event: str | None = None,
     command: str | None = None,
+    agent: str | None = None,
     replace: bool = False,
 ) -> MutationResult:
     """Create a scheduled trigger (webhook or SQL) in the CALLER's org and schedule it (REQ-1003).
@@ -1451,7 +1621,8 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     The trigger is stored in the org's model store (REQ-1919) -- never the shared config file --
     and runs bound to that org. url/sql are mutually exclusive — supplying both fails loudly.
     ``request`` is the caller's: a SQL trigger runs as its role, so saving one needs that role
-    held or ``cross_org``."""
+    held or ``cross_org``. An agent trigger acts for the caller and nobody else, under the approval
+    they gave the agent (REQ-2471)."""
     import json as _json
 
     from sqlalchemy import select
@@ -1462,7 +1633,7 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
     from provisa.core.schema_org import tracked_webhooks
 
     kind = kind.strip().lower()
-    if kind not in ("webhook", "sql", "command"):
+    if kind not in ("webhook", "sql", "command", "agent"):
         return MutationResult(
             success=False,
             message=f"Unknown trigger kind {kind!r}",
@@ -1530,6 +1701,27 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
         trigger["role"] = role
         if args_json:
             trigger["args"] = _json.loads(args_json)
+    elif kind == "agent":  # REQ-2471
+        from provisa.api.admin.agents_admin import agent_to_use
+        from provisa.api.admin.capabilities import acting_role_of_request, require_person
+
+        if not agent:
+            return MutationResult(
+                success=False,
+                message=f"Trigger {id.strip()!r}: an agent trigger names the agent it starts",
+                code="schema.trigger_agent_required",
+                params={"trigger": id.strip()},
+            )
+        await agent_to_use(acting_role_of_request(request), agent)  # refused as using it is
+        refused_table = agent_trigger_table_refusal(request, trigger)
+        if refused_table is not None:
+            return refused_table
+        trigger["agent"] = agent
+        trigger["person"] = require_person(
+            request, "auth.required", "Authentication required", unsecured="anonymous"
+        )
+        if args_json:
+            trigger["args"] = _json.loads(args_json)
     else:  # sql
         if not sql or not sql.strip():
             return MutationResult(
@@ -1585,6 +1777,8 @@ async def create_scheduled_task_op(  # REQ-1003, REQ-1004
         },
         tables={f"{t['source_id']}.{t['schema_name']}.{t['table_name']}" for t in _held.tables},
         roles=set(_held.roles) | set(SYSTEM_ROLE_IDS),
+        # Found above to be one the caller may use.
+        agents={agent} if agent else set(),
     )
     if refused is not None:
         return MutationResult(

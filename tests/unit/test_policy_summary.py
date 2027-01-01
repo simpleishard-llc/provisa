@@ -102,7 +102,7 @@ def test_never_on_a_reachable_source_is_live():
 def test_never_where_the_engine_cannot_read_the_source_in_place_says_it_is_replicated():
     # Never is best effort: a gRPC remote source is reached only through its replica, and the panel
     # text says so instead of repeating the setting.
-    s = _src("api", SourceType.grpc_remote, base_url="http://x", replicate=-1)
+    s = _src("api", SourceType.rss, base_url="http://x", replicate=-1)
     r = _describe(s, _tbl("api"), build_trino_engine(), default_ttl=300)
     assert r.serving is Serving.CACHE
     assert "Never cannot apply here" in r.text and "best effort" in r.text
@@ -285,9 +285,9 @@ def test_a_size_is_not_promised_to_be_enough_where_another_column_is_not_held_ex
         ({"replicate": 0, "change_signal": "probe"}, {}, 300),
         ({"load_protected": True, "off_peak_window": "01:00-03:00"}, {}, 300),
         ({"cache_ttl": -1}, {}, 300),
-        ({"type_": SourceType.grpc_remote}, {}, 300),
-        ({"type_": SourceType.grpc_remote}, {}, 0),
-        ({"type_": SourceType.grpc_remote}, {"replicate": -1}, 300),
+        ({"type_": SourceType.rss}, {}, 300),
+        ({"type_": SourceType.rss}, {}, 0),
+        ({"type_": SourceType.rss}, {"replicate": -1}, 300),
     ],
     ids=["always", "no clock", "protected", "never expires", "cached", "snapshot", "never"],
 )
@@ -344,7 +344,7 @@ def test_a_table_value_wins_over_its_sources():
 
 
 def test_always_on_a_source_the_engine_only_replicates_reads_the_replica():
-    s = _src("api", SourceType.grpc_remote, base_url="http://x", cache_ttl=600)
+    s = _src("api", SourceType.rss, base_url="http://x", cache_ttl=600)
     s.replicate = 0
     r = _describe(s, _tbl("api"), build_trino_engine())
     assert r.serving is Serving.CACHE
@@ -352,16 +352,16 @@ def test_always_on_a_source_the_engine_only_replicates_reads_the_replica():
 
 
 def test_unreachable_no_prefer_inherits_global_ttl_cache():
-    # grpc_remote is not live-reachable and not replicate; with no explicit cache_ttl it still
+    # rss is not live-reachable and not replicate; with no explicit cache_ttl it still
     # refetches on the global response-cache TTL, so it is CACHE, not FROZEN (REQ-1143 accuracy fix).
-    s = _src("api", SourceType.grpc_remote, base_url="http://x")
+    s = _src("api", SourceType.rss, base_url="http://x")
     r = _describe(s, _tbl("api"), build_trino_engine(), default_ttl=300)
     assert r.serving is Serving.CACHE
     assert "5m" in r.text and r.warning is None
 
 
 def test_unreachable_no_prefer_caching_disabled_is_frozen():
-    s = _src("api", SourceType.grpc_remote, base_url="http://x")
+    s = _src("api", SourceType.rss, base_url="http://x")
     r = _describe(s, _tbl("api"), build_trino_engine(), default_ttl=0)
     assert r.serving is Serving.FROZEN
     assert "caching disabled" in r.text

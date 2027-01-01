@@ -261,6 +261,8 @@ def planes(monkeypatch):
     monkeypatch.setattr(app_state, "admin_db", admin_db, raising=False)
     # A served app always holds its config; every request reads the claim types it declares.
     monkeypatch.setattr(app_state, "config", served_config(), raising=False)
+    # The deployment _make_app's middleware is told it serves: one of several organizations.
+    monkeypatch.setattr(app_state, "multitenancy", True, raising=False)
     # REQ-2008: /auth/me reports the control plane's id, which the platform start creates; this
     # app is assembled from its routers and skips that start.
     monkeypatch.setattr("provisa.core.control_plane_id.current", lambda: "cp-test")
@@ -607,15 +609,31 @@ def test_leaving_an_org_survives_the_next_request(planes):  # REQ-1306
     )
 
 
-def test_being_re_added_clears_the_opt_out(planes):  # REQ-1306
-    """An explicit add is an affirmative act by the org and outranks the earlier departure; a rule
-    match is not."""
+def test_being_invited_back_clears_the_opt_out(planes):  # REQ-1306, REQ-1305
+    """An invitation is an affirmative act by the org and outranks the earlier departure; a rule
+    match is not. Having left, bob is an outsider, whom the org's admin does not add by id."""
     with TestClient(_make_app(planes)) as client:
         assert client.post("/admin/orgs/acme/leave", headers=_auth("tok-bob")).status_code == 200
         added = client.post(
             "/admin/orgs/acme/members", json={"user_id": "bob"}, headers=_alice_in_acme()
         )
-        assert added.status_code == 200, added.text
+        assert added.status_code == 403, added.text
+        assert added.json()["code"] == "orgs.member_by_invitation"
+        with planes.sync.begin() as conn:
+            conn.execute(text(f"SET search_path TO {_ADMIN_SCHEMA}"))
+            conn.execute(
+                insert(org_invites).values(
+                    token="bob-returns",
+                    org_id="acme",
+                    role_id="analyst",
+                    created_by="alice",
+                    expires_at=text("now() + interval '1 day'"),
+                )
+            )
+        joined = client.post(
+            "/auth/redeem-invite", json={"token": "bob-returns"}, headers=_auth("tok-bob")
+        )
+        assert joined.status_code == 200, joined.text
     assert (
         _rows(
             planes.sync,
@@ -1181,7 +1199,11 @@ def test_with_a_second_platform_admin_the_account_is_disabled(planes):
     _local_account(planes, "pat")
     with TestClient(_make_app(planes)) as client:
         resp = client.put(
-            "/admin/users/pat", json={"is_active": False}, headers=_in_root("tok-quinn")
+            "/admin/users/pat",
+            json={"is_active": False},
+            # The account holds a platform right, so changing it is a platform administrator's act,
+            # and a held control-plane role acts only when the request names it (REQ-2060).
+            headers={**_in_root("tok-quinn"), "X-Provisa-Role": "platform_admin,org_admin"},
         )
     assert resp.status_code == 200, resp.text
     assert _is_active(planes, "pat") is False

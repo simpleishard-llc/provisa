@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete as _delete, insert as _insert, select, update as _update
 
 from provisa.core.models import Role
-from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import roles
 
@@ -139,6 +139,31 @@ async def update_definition(
     (:data:`KEPT_ON_FORM_EDIT`) is kept as stored."""
     model_change.name("update", model_change.uri(model_uri.role_uri, role_id))  # REQ-1524
     await conn.execute_core(_update(roles).where(roles.c.id == role_id).values(**values))
+
+
+async def list_default_entitlements(conn: "Connection") -> list[tuple[str, dict | None]]:
+    """Each role's id with the lists it gives whoever holds it with no list of their own
+    (REQ-2219)."""
+    rows = await conn.execute_core(select(roles.c.id, roles.c.default_entitlements))
+    return [(role_id, defaults) for role_id, defaults in rows.fetchall()]
+
+
+async def set_default_entitlements(
+    conn: "Connection", role_id: str, defaults: dict[str, list[str]]
+) -> None:  # REQ-2219, REQ-2465, REQ-1919
+    """Set the lists role ``role_id`` gives whoever holds it with no list of their own. The save
+    passes the consequences gate (REQ-1969) as every save of a role does; it neither deletes the
+    role nor drops a column."""
+    assessment = await assess(conn, Change(ObjectRef("role", role_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"role {role_id}: the consequences gate did not pass setting its default lists "
+            f"({assessment.verdict.value})"
+        )
+    model_change.name("update", model_change.uri(model_uri.role_uri, role_id))  # REQ-1524
+    await conn.execute_core(
+        _update(roles).where(roles.c.id == role_id).values(default_entitlements=defaults)
+    )
 
 
 def _default_entitlements(role: Role, stored: dict | None) -> dict[str, list[str]]:

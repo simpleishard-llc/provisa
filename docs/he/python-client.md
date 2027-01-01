@@ -86,7 +86,22 @@ df = client.flight_df("{ orders { id amount region } }")
 Flight מתחבר לפורט 8815 כברירת מחדל. עקפו עם `flight_port=`:
 
 ```python
-client = ProvisaClient("http://prod.example.com", flight_port=8815)
+client = ProvisaClient("https://prod.example.com", flight_port=8815)
+```
+
+#### Flight על TLS {: #flight-over-tls }
+
+האסימון שלכם עובר בחיבור ה-Flight, ולכן הלקוח מצפין אותו בכל פעם שכתובת השרת היא `https://`. הוא מתחבר אז ל-`grpc+tls://` ובודק את האישור ואת שם המארח של השרת. כתובת `http://` מתחברת ל-`grpc://` לא מוצפן.
+
+אם האישור לא עובר את הבדיקה, או שפורט ה-Flight לא מגיש TLS, הקריאה מעלה `pyarrow.flight.FlightUnavailableError`. הלקוח לעולם לא מנסה שוב בלי TLS.
+
+`flight_tls=` גובר על הבחירה שנעשתה לפי הכתובת. העבירו `False` כש-API ב-https עומד לפני פורט Flight לא מוצפן ברשת פרטית, או `True` כשרק פורט ה-Flight מגיש TLS.
+
+שרת שהאישור שלו מגיע מרשות פרטית, או חתום עצמית, צריך שהרשות הזו תצוין לפני ש-Python עולה. HTTP ו-Flight קוראים משתנים שונים:
+
+```bash
+export SSL_CERT_FILE=/path/to/ca.pem                       # HTTP requests
+export GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/path/to/ca.pem    # Arrow Flight
 ```
 
 ### סקירת קטלוג {: #catalog-exploration }
@@ -103,6 +118,7 @@ tables_df = client.list_tables()
 | `token` | `None` | אישור bearer, אסימון של הספק או אסימון גישה אישי; השמיטו עבור אימות סיסמה |
 | `role` | `None` | התפקיד שבשמו לפעול, נשלח כ-`X-Provisa-Role` ומכובד רק אם הוא מוקצה למשתמש; אם הוא מושמט, הבקשה רצה בתפקיד של הזהות עצמה |
 | `flight_port` | `8815` | פורט gRPC של Arrow Flight |
+| `flight_tls` | `None` | האם Flight משתמש ב-TLS; `None` הולך לפי `url`, כך ש-`https://` פירושו TLS |
 
 ### טיפול בשגיאות {: #error-handling }
 
@@ -150,7 +166,7 @@ df = provisa_client.query("SELECT region, amount FROM shop.orders")
 admin_view = provisa_client.query("SELECT region, amount FROM shop.orders", role="org_admin")
 ```
 
-`role=` פועל בתפקיד הזה לקריאה אחת, ונשלח כ-`X-Provisa-Role`. השרת מכבד אותו רק לתפקיד שיש לכם. הקריאה עוברת דרך Arrow Flight; הגדירו את `transport` ל-`http` כדי לשלוח אותה ל-`/data/query` במקום. `await provisa_client.aquery(...)` היא הצורה הא-סינכרונית.
+`role=` פועל בתפקיד הזה לקריאה אחת, ונשלח כ-`X-Provisa-Role`. השרת מכבד אותו רק לתפקיד שיש לכם. הקריאה עוברת דרך Arrow Flight, [מוצפנת כשהכתובת היא `https://`](#flight-over-tls); הגדירו את `transport` ל-`http` כדי לשלוח אותה ל-`/data/query` במקום, כפי שצריכה פריסת https שפורט ה-Flight שלה לא מוצפן. `await provisa_client.aquery(...)` היא הצורה הא-סינכרונית.
 
 החיבור נקרא מהמקום הראשון שמציין כל הגדרה:
 
@@ -171,6 +187,26 @@ username = ana
 
 `token` הוא אסימון גישה אישי או אסימון סשן. אם תספקו במקומו `username` ו-`password`, הלקוח יחליף אותם באסימון סשן ב-`POST /auth/login`. זה עובד בפריסה שספק הכניסה שלה מקבל סיסמה (basic, simple, LDAP). שמרו את הסיסמה ב-`PROVISA_PASSWORD`, מחוץ לקובץ. כניסה שנדחתה, כתובת חסרה או פרופיל בשם שאינו בקובץ מעלים שגיאה עם הסיבה. ל-Provisa אין תהליך כניסה ש-notebook יכול להפעיל דרך דפדפן, ולכן בפריסות עם כניסה יחידה השתמשו באסימון גישה אישי.
 
+### כתיבה לקובץ Parquet: `query_to_parquet()` {: #write-to-a-parquet-file-query_to_parquet }
+
+תוצאה שגדולה מדי לזיכרון כתבו לקובץ. השורות נכתבות אליו כשהן מגיעות דרך Arrow Flight:
+
+```python
+saved = provisa_client.query_to_parquet("SELECT * FROM shop.orders", "orders.parquet")
+print(saved.path, saved.rows, saved.bytes)
+```
+
+`saved.warnings` מחזיק את מה שהשרת אמר על התוצאה, למשל שמגבלת שורות קיצרה אותה. קובץ קיים מעלה `FileExistsError` אלא אם תעבירו `replace=True`, וקריאה שנכשלת לא משאירה קובץ בשם הזה. `role=` ו-`variables=` עובדים כמו ב-`query()`. ל-`ProvisaClient` יש אותה קריאה בשם `flight_parquet(query, path)`.
+
+היא צריכה Python שולחני וחיבור שהתעבורה שלו היא Arrow Flight. בדפדפן, או כש-`transport` מוגדר ל-`http`, היא מעלה שגיאה שאומרת זאת.
+
+עמודות נקראות חזרה עם `pandas.read_parquet` כפי ש-`query()` נותן אותן, חוץ מהמקומות שבהם אין ל-Parquet טיפוס מתאים:
+
+| עמודה | ב-DataFrame | בקריאה חזרה מהקובץ |
+| --- | --- | --- |
+| מרווח זמן | `pandas.DateOffset` | dict של `months`, `days` ו-`nanoseconds`; `pandas.DateOffset(**value)` בונה אותו מחדש |
+| חותמת זמן בשניות שלמות | `datetime64[s]` | אותו זמן כ-`datetime64[ms]` |
+
 ### פקודות קסם לתאים {: #cell-magics }
 
 ```python
@@ -184,6 +220,8 @@ SELECT region, customer_email FROM shop.orders
 ```
 
 `%%sql`, `%%graphql` ו-`%%cypher` עונים לתא באמצעות `query()`. ה-DataFrame הוא תוצאת התא. שם אחרי פקודת הקסם גם קושר אותו במחברת (`eu` למעלה); `--role` פועל בתפקיד הזה עבור התא.
+
+`--parquet FILE` כותב את השורות לקובץ עם `query_to_parquet()` במקום ליצור DataFrame, והתא עונה עם הנתיב, מספר השורות והגודל. הוסיפו `--replace` כדי להחליף קובץ קיים.
 
 גם JupySQL (`%load_ext sql`) מגדיר `%%sql`. טענו את שניהם ו-`%%sql` שייך להרחבה שנטענה אחרונה. זו של Provisa מקבלת `--role` וקוראת דרך Arrow Flight. גם JupySQL עובד, דרך דיאלקט SQLAlchemy: `%sql provisa+http://user:password@host:port` מתחבר, `%sql`/`%%sql` מריצים משפטים מנוהלים, ו-`%sqlcmd tables -s <domain>` ו-`%sqlcmd columns -t <table> -s <domain>` מציגים את הקטלוג.
 
@@ -222,7 +260,7 @@ df = client.query_df("MATCH (o:Order) RETURN o.id, o.amount, o.region")
 df = client.flight_df("SELECT * FROM events")
 ```
 
-Arrow שומר על סוגי העמודות. מספרים שלמים נשארים שלמים וחותמות זמן נשארות חותמות זמן, דבר ש-JSON לא יכול להבטיח. כשהסכמה חשובה, זו סיבה מספקת להעדיף את Flight.
+בשאילתת SQL או GraphQL, Arrow שומר על סוגי העמודות. מספרים שלמים נשארים שלמים וחותמות זמן נשארות חותמות זמן, דבר ש-JSON לא יכול להבטיח. כשהסכמה חשובה, זו סיבה מספקת להעדיף את Flight. לתוצאת Cypher יש סוגי עמודות משלה: ראו [ייצוא תוצאות Cypher גדולות עם Arrow Flight](cypher-over-flight.md#what-each-value-looks-like-in-arrow).
 
 Flight מתחבר כברירת מחדל לפורט 8815. העבירו `flight_port=` לבנאי של `ProvisaClient` אם השרת שלכם משתמש בפורט אחר.
 
@@ -420,4 +458,4 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
         table = cur.fetch_arrow_table()
 ```
 
-ADBC מתחבר לשרת ה-Flight על פורט 8815 כברירת מחדל. העבירו `port=` כדי להגיע לשרת Flight המקושר לפורט לא-ברירת-מחדל.
+ADBC מתחבר לשרת ה-Flight על פורט 8815 כברירת מחדל. העבירו `port=` כדי להגיע לשרת Flight המקושר לפורט לא-ברירת-מחדל. הוא בוחר TLS לפי הכתובת כמו `ProvisaClient`, עם אותה דריסה `flight_tls=`: ראו [Flight על TLS](#flight-over-tls).

@@ -64,6 +64,8 @@
     "limitsIncomplete": "Saisissez les deux limites de {{model}} sous forme de nombres entiers supérieurs à zéro.",
     "role_library_pdf_structure": "Lire les PDF et textes bruts non structurés",
     "libraryPdfStructureLabel": "Lire la structure des PDF et textes bruts non structurés avec ce modèle",
-    "libraryPdfStructureHint": "Pour un PDF ou un document en texte brut sans signets, sans numéros de titre et sans titres nets, le modèle décide où se trouvent sa table des matières, son index et ses titres, et les règles le lisent ainsi. Désactivé, ou sans modèle, les règles le lisent seules. Chaque fichier est envoyé une fois."
+    "libraryPdfStructureHint": "Pour un PDF ou un document en texte brut sans signets, sans numéros de titre et sans titres nets, le modèle décide où se trouvent sa table des matières, son index et ses titres, et les règles le lisent ainsi. Désactivé, ou sans modèle, les règles le lisent seules. Chaque fichier est envoyé une fois.",
+    "vectorPrice": "Prix (USD par million de tokens)",
+    "vectorPriceNone": "aucun"
   }
 }

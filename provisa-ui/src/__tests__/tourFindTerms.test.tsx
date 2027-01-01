@@ -34,6 +34,17 @@ const library = vi.hoisted(() => ({
   fetchLibrary: vi.fn(),
   fetchLibraryDocument: vi.fn(),
   fetchCitedBy: vi.fn(),
+  fetchDocumentTerms: vi.fn(async () => ({
+    state: "done",
+    reason: null,
+    step: null,
+    batch: null,
+    batches: null,
+    scan_id: null,
+    found: 0,
+    waiting: 0,
+    terms: [],
+  })),
   addLibraryDocument: vi.fn(),
   setLibraryDomains: vi.fn(),
   keepLibraryDocument: vi.fn(),
@@ -59,6 +70,9 @@ import { FindTermsHarness } from "../test-utils/findTermsDialog";
 import { LibraryPage } from "../pages/library/LibraryPage";
 import { runUiActions, type UiAction } from "../mcp/uiActions";
 import { demoTourSteps } from "../tour/demoTour";
+
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
 
 const RULE =
   "https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311";

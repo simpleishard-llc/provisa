@@ -4,7 +4,10 @@
     "toggleColumn": "Переключить выбор столбца {{columnName}}",
     "connectColumn": "Начать связь от {{columnName}}",
     "allColumns": "Все столбцы ({{selected}} из {{total}})",
+    "aliasTitle": "Псевдоним в SQL: {{alias}}",
     "unjoined": "{{tables}} не соединена с другими таблицами",
-    "joinsUnavailable": "Не удалось прочитать соединения, которые может писать эта роль: {{reason}}"
+    "joinsUnavailable": "Не удалось прочитать соединения, которые может писать эта роль: {{reason}}",
+    "notConnected": "Не соединена",
+    "notConnectedMeans": "Каждая строка этой таблицы сочетается с каждой строкой остальных, пока таблица не соединена."
   }
 }

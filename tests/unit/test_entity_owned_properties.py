@@ -147,6 +147,29 @@ async def test_a_reference_table_sharing_a_key_space_gives_its_identifier_and_na
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("of_the_class", [True, False])
+async def test_a_view_of_the_entitys_own_hub_is_no_source_of_it(control_plane, of_the_class):
+    """Golden records adopted under the entity's own name are of its Class (REQ-2141), and their
+    lei holds the key space: the entity's links would then read what is built from them."""
+    async with _conn(control_plane) as conn:
+        ids = await _customer(conn)
+        before = await _sources(conn)
+        cls = ids["customer"] if of_the_class else await _term(conn, "golden customer")
+        view = await _table(conn, "customer", "hub_key", "lei", cls=cls)
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == view)
+            .values(
+                view_sql="SELECT h.hub_key, v.lei FROM entities.customer AS h "
+                "JOIN (SELECT hub_key, MAX(value) AS lei FROM entities.customer__values "
+                "GROUP BY hub_key) AS v ON v.hub_key = h.hub_key"
+            )
+        )
+        await _ground(conn, await _term(conn, "golden lei"), view, "lei", "identifier", "lei")
+        assert await _sources(conn) == before
+
+
+@pytest.mark.asyncio
 async def test_a_property_on_an_unrelated_table_is_not_taken(control_plane):
     async with _conn(control_plane) as conn:
         await _customer(conn)

@@ -545,7 +545,7 @@ cmd_start_native() {
     # 45720472876). The native directory holds no Python package.
     nohup env "${env_pairs[@]}" \
         "$py" -P -m uvicorn provisa.api.app:create_app --factory --app-dir "${PROVISA_HOME}/native" \
-        --host 0.0.0.0 --port "$API_PORT" \
+        --host 0.0.0.0 --port "$API_PORT" --timeout-graceful-shutdown 10 \
         >> "${LOG_DIR}/native-api.log" 2>&1 &
     local api_pid=$!
     nohup env "${env_pairs[@]}" PROVISA_API_URL="http://localhost:${API_PORT}" \

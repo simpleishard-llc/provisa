@@ -50,6 +50,15 @@ def _mask(role: str, mask: dict | None = None, key=(TAG, "pii"), rid: int = 2) -
     return ColumnRule(id=rid, key=key, role_id=role, action="mask", mask=mask)
 
 
+def _no_computed(monkeypatch) -> None:
+    """No table of the case has a computed column (REQ-2378)."""
+
+    async def _none(_conn, _ids):
+        return {}
+
+    monkeypatch.setattr("provisa.core.repositories.computed_column.computed_reads", _none)
+
+
 def _served(column: dict, role: str) -> bool:
     return column_served({"id": role}, "sales", column, reaches=True)
 
@@ -192,6 +201,7 @@ class TestTableColumns:
                     {"column_name": "email", "visible_to": ["analyst", "junior", "org_admin"]},
                     {"column_name": "id", "visible_to": ["analyst", "junior", "org_admin"]},
                 ],
+                "computed_columns": [],
             }
         ]
         hide_ruled_tables(tables, {("column", 7, "email"): (_hide("analyst"),)}, CHAINS)
@@ -199,7 +209,10 @@ class TestTableColumns:
         assert email["visible_to"] == ["org_admin"]
         assert other["visible_to"] == ["analyst", "junior", "org_admin"]
 
-    def test_mask_floors_a_table_column_list(self):
+    @pytest.mark.asyncio
+    async def test_mask_floors_a_table_column_list(self, monkeypatch):
+        _no_computed(monkeypatch)
+
         class _Col:
             def __init__(self, name: str, data_type: str) -> None:
                 self.column_name, self.data_type = name, data_type
@@ -212,7 +225,9 @@ class TestTableColumns:
             ("command_column", "lookup", "ssn"): (_mask("analyst"),),
         }
         types = {7: [_Col("ssn", "varchar"), _Col("email", "varchar")]}
-        out = {(t, c): (m, d) for t, c, m, d in _with_ruled_masks(masked, ruled, types, {})}
+        out = {
+            (t, c): (m, d) for t, c, m, d in await _with_ruled_masks(None, masked, ruled, types, {})
+        }
         assert set(out) == {(7, "ssn"), (7, "email")}  # a command column is not a table's
         ssn, _ = out[(7, "ssn")]
         assert resolve(ssn, ["org_admin"], "varchar").mask_type == MaskType.regex
@@ -220,9 +235,12 @@ class TestTableColumns:
         assert resolve(email, ["analyst"], "varchar").value == "****"
         assert resolve(email, ["org_admin"], "varchar") is None
 
-    def test_a_column_faked_for_every_role_is_left_as_it_is(self):
+    @pytest.mark.asyncio
+    async def test_a_column_faked_for_every_role_is_left_as_it_is(self, monkeypatch):
+        _no_computed(monkeypatch)
         faked = {(7, "analyst"): {"ssn": object()}}
-        out = _with_ruled_masks([], {("column", 7, "ssn"): (_mask("analyst"),)}, {7: []}, faked)
+        ruled = {("column", 7, "ssn"): (_mask("analyst"),)}
+        out = await _with_ruled_masks(None, [], ruled, {7: []}, faked)
         assert out == []
 
 
@@ -256,3 +274,17 @@ class TestCommandColumns:
         }
         rows, _ = await govern_action_rows(ROWS, FN, "analyst", st)
         assert {r["ssn"] for r in rows} == {"***"}
+
+
+def test_a_rule_with_a_mask_of_its_own_reaches_a_column_once():
+    """One carried under two keys (a parameterized tag and its base) is still one rule."""
+    rule = ColumnRule(
+        id=1,
+        key=("tag", "entity"),
+        role_id="analyst",
+        action="mask",
+        mask={"type": "constant", "value": "gone"},
+    )
+    column = ("column", 7, "email")
+    keys = {column: [*tag_keys("entity:customer"), *tag_keys("entity")]}
+    assert ruled_columns(keys, [rule]) == {column: (rule,)}

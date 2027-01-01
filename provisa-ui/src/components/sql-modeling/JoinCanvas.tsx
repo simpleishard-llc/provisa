@@ -423,6 +423,7 @@ export function JoinCanvas({ tables, onGenerateSql }: JoinCanvasProps) {
             <CanvasTableCard
               key={ct.tableName}
               ct={ct}
+              label={tbl.alias || tbl.tableName}
               tbl={tbl}
               onMove={(x, y) => handleMoveCard(ct.tableName, x, y)}
               onRemove={() => handleRemoveCard(ct.tableName)}

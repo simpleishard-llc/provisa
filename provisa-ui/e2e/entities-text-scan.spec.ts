@@ -42,7 +42,7 @@ for (const [width, height] of [
     await expect(form).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("text-scan-handling-organization")).toHaveValue("Add");
     await expect(page.getByTestId("text-scan-resolve-organization")).toBeVisible();
-    await expect(page.getByText("Organization (from text)")).toBeVisible();
+    await expect(form.getByText("Organization", { exact: true })).toBeVisible();
     await expect(page.getByTestId("text-scan-budget")).toBeVisible();
     await testInfo.attach(`entities-text-scan-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),

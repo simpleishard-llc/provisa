@@ -35,11 +35,18 @@ impl CancelKey {
         (!key.is_null()).then_some(Self { pq, key })
     }
 
+    /// A key of no connection, for a test whose `pq` has its own `cancel` and `free_cancel`.
+    #[cfg(test)]
+    pub(crate) fn of_none(pq: &'static Libpq) -> Self {
+        Self { pq, key: std::ptr::NonNull::<std::ffi::c_void>::dangling().as_ptr() }
+    }
+
     /// Asks the server to stop what the session runs. Returns once the server has passed it on.
-    fn send(&self) {
+    pub(crate) fn send(&self) {
         let mut error = [0 as c_char; 256];
         // SAFETY: the key is live and the buffer's length is given. A request that could not be
-        // sent leaves the statement running, and its exchange ends at the grace.
+        // sent leaves the statement running: its exchange ends at the grace, and the server is
+        // asked again (abandoned.rs).
         unsafe { (self.pq.cancel)(self.key, error.as_mut_ptr(), error.len() as c_int) };
     }
 }
@@ -92,7 +99,7 @@ impl Stop {
             stop.sent();
         });
         if sent.is_err() {
-            // No thread to send it on: the exchange ends at the grace.
+            // No thread to send it on: the exchange ends at the grace, as one the request missed.
             self.sent();
         }
     }
@@ -142,8 +149,6 @@ impl Stop {
 mod tests {
     use super::*;
     use crate::libpq::unloaded;
-    use std::ffi::c_void;
-    use std::ptr::NonNull;
 
     static SENT_ON: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
 
@@ -164,10 +169,7 @@ mod tests {
             free_cancel,
             ..unloaded()
         }));
-        let key = CancelKey {
-            pq,
-            key: NonNull::<c_void>::dangling().as_ptr(),
-        };
+        let key = CancelKey::of_none(pq);
         let stop = Stop::new();
         assert!(stop.begin(Some(Arc::new(key))));
         stop.cancel(Cancelled::Deadline);

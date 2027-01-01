@@ -36,7 +36,7 @@ source's row joins a hub row only through an identity relationship to the author
 name or identifier equal to an authoritative row's; the key is never compared with another source's.
 """
 
-# Requirements: REQ-2281, REQ-2374
+# Requirements: REQ-2281, REQ-2374, REQ-2375
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from provisa.core.domain_policy import ENTITIES_DOMAIN_ID
+from provisa.entities.failures import OwnWords
 from provisa.entities.normalize import IDENTIFIER_KIND_RULES, NAME_RULES
 
 __all__ = [
@@ -51,6 +52,8 @@ __all__ = [
     "LOCATOR_ROLE",
     "SUGGESTED_ROLE",
     "DEFAULT_BLOCK_SIZE_LIMIT",
+    "DEFAULT_HUB_SIZE_LIMIT",
+    "HELD_DECISIONS",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
     "KEY_ROLE",
@@ -59,6 +62,7 @@ __all__ = [
     "MATCHED_ROLES",
     "RETIRED_ROLE",
     "ROLES",
+    "SOURCE_ROLE",
     "SUPERSEDED_ROLES",
     "SURVIVORSHIP",
     "WITHDRAWN_ROLE",
@@ -93,6 +97,9 @@ ATTRIBUTE_ROLE = "attribute"
 #: "authoritative key": its table is the keyed entity's authoritative source and its value the
 #: entity's identity. It is compared with nothing from another source.
 KEY_ROLE = "key"
+#: REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): the role of a values-table
+#: row naming a table with a row matched to the hub row. It is never a grounding's role.
+SOURCE_ROLE = "source"
 #: REQ-2281 (amended 2026-12-03): an entity is resolved (matched across sources on its name and
 #: identifier groundings) or keyed (recognized only by its authoritative source's key).
 KINDS: tuple[str, ...] = ("resolved", "keyed")
@@ -107,7 +114,8 @@ SUPERSEDED_ROLES: frozenset[str] = frozenset({RETIRED_ROLE, ATTRIBUTE_ROLE})
 #: REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the stored role of a grounding a person set
 #: Not a source. It is no grounding role a person confirms: the column is never an attribute of the
 #: entity and never feeds its build (even on a table of its Class) until a role is confirmed again,
-#: which replaces it (:func:`provisa.entities.groundings.remove_role`).
+#: which replaces it (:func:`provisa.entities.groundings.remove_role`), or Attribute is chosen, which
+#: removes it (amended 2026-12-27, :func:`provisa.entities.groundings.keep_as_attribute`).
 WITHDRAWN_ROLE = "withdrawn"
 
 #: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column
@@ -135,8 +143,14 @@ MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
 #: of its own; a block past its entity's limit is reported, never compared whole.
 DEFAULT_BLOCK_SIZE_LIMIT = 1000
 
+#: REQ-2375: the most rows a hub row may gather and still merge, where an entity states no limit of
+#: its own; one past its entity's limit is held for a steward.
+DEFAULT_HUB_SIZE_LIMIT = 1000
+#: REQ-2375: what a steward decides of a held hub row: it merges, or its rows are kept apart.
+HELD_DECISIONS: tuple[str, ...] = ("release", "apart")
 
-class EntityRefused(ValueError):
+
+class EntityRefused(OwnWords, ValueError):
     """An entity change refused, with the API code and parameters that name why."""
 
     def __init__(self, message: str, code: str, **params: str | int | None) -> None:
@@ -167,8 +181,8 @@ class Entity:
     kind, its aliases (normalized name -> normalized name it matches as), its negative aliases,
     its disclosure, its survivorship rule, its fuzzy-matching threshold, its name frequency
     threshold, its canonical sources
-    (``<table>.<column>`` in precedence), whether it is closed, and its blocking keys and block
-    size limit."""
+    (``<table>.<column>`` in precedence), whether it is closed, its blocking keys and block
+    size limit, and its hub size limit."""
 
     name: str
     #: REQ-2281 (amended 2026-12-01): the name role's rules; the requirement states them
@@ -194,6 +208,8 @@ class Entity:
     blocking_keys: tuple[str, ...] | None = None
     #: REQ-2374: the most rows a block may hold and still be compared.
     block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT
+    #: REQ-2375: the most rows a hub row may gather and still merge.
+    hub_size_limit: int = DEFAULT_HUB_SIZE_LIMIT
     #: REQ-2281 (amended 2026-12-03): resolved or keyed (:data:`KINDS`). A keyed entity's hub rows
     #: are its authoritative source's rows, one per key, with no matching step.
     kind: str = "resolved"

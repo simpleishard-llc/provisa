@@ -150,6 +150,8 @@ def _landing_cfg(table_kw, source_kw):
         load_protected=None,
         materialize=False,
         row_materialize=False,
+        freshness_gate=None,
+        probe_type=None,
     )
     tbl.update(table_kw)
     return SimpleNamespace(sources=[SimpleNamespace(**src)], tables=[SimpleNamespace(**tbl)])
@@ -229,6 +231,23 @@ def test_config_accepts_a_probe_with_no_cache_ttl_on_a_freshness_gated_source(
     gated = {"freshness_gate": True, **source_flag}
     _validate_landing_ttl(_landing_cfg({"change_signal": "probe", **table_flag}, gated))
     _validate_landing_ttl(_landing_cfg(table_flag, {"change_signal": "probe", **gated}))
+
+
+def test_config_judges_a_landing_ttl_by_the_tables_own_guarantee():
+    """REQ-860, REQ-1907: a guaranteed probe is judged at each read, so it needs no cache_ttl; the
+    table's own value decides that, over its source's."""
+    from provisa.core.config_loader import _validate_landing_ttl
+
+    probed = {"change_signal": "probe", "materialize": True}
+    _validate_landing_ttl(_landing_cfg({**probed, "freshness_gate": True}, {}))
+    with pytest.raises(ValueError, match="cache_ttl"):
+        _validate_landing_ttl(
+            _landing_cfg({**probed, "freshness_gate": False}, {"freshness_gate": True})
+        )
+    # A signal fed by a change: the guarantee has no effect, and is not refused.
+    _validate_landing_ttl(
+        _landing_cfg({"change_signal": "kafka", "materialize": True, "freshness_gate": True}, {})
+    )
 
 
 @pytest.mark.parametrize("signal", ["native", "debezium", "kafka", "signal"])

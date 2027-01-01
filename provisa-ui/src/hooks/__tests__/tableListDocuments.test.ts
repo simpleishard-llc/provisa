@@ -53,9 +53,9 @@ describe("the table list documents", () => {
     expect([...tableFields(TableRowsQuery).keys()].sort()).toEqual([...LISTED_TABLE_FIELDS].sort());
   });
 
-  it("TableListQuery reads LISTED_TABLE_FIELDS and columns of LISTED_COLUMN_FIELDS", () => {
+  it("TableListQuery reads LISTED_TABLE_FIELDS, columns of LISTED_COLUMN_FIELDS and computed columns", () => {
     expect([...tableFields(TableListQuery).keys()].sort()).toEqual(
-      [...LISTED_TABLE_FIELDS, "columns"].sort(),
+      [...LISTED_TABLE_FIELDS, "columns", "computedColumns"].sort(),
     );
     expect(columnFields(TableListQuery).sort()).toEqual([...LISTED_COLUMN_FIELDS].sort());
   });
@@ -63,6 +63,7 @@ describe("the table list documents", () => {
   it("TablesQuery reads every field the list documents read", () => {
     const editor = tableFields(TablesQuery);
     for (const f of LISTED_TABLE_FIELDS) expect(editor.has(f), f).toBe(true);
+    expect(editor.has("computedColumns")).toBe(true);
     const editorColumns = new Set(columnFields(TablesQuery));
     for (const f of LISTED_COLUMN_FIELDS) expect(editorColumns.has(f), f).toBe(true);
   });

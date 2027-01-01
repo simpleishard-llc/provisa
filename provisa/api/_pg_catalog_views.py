@@ -1468,11 +1468,19 @@ def _is_key_column_usage() -> str:
                 "table_name": "k.table_name",
                 "column_name": "u.name",
                 "ordinal_position": "u.position",
-                "position_in_unique_constraint": "CASE WHEN k.kind = 'p' THEN u.position END",
+                # A foreign key column's: the place of the column it references in the key it
+                # references, which a reader pairs the two by (the key's own order may differ).
+                "position_in_unique_constraint": "CASE WHEN k.kind = 'p' THEN u.position "
+                "WHEN k.kind = 'f' THEN ARRAY_POSITION(r.columns, k.referenced_columns[u.position]) "
+                "END",
                 SCOPE_COLUMN: "k.table_id",
             },
             "FROM catalog_keys k CROSS JOIN LATERAL UNNEST(k.column_names) WITH ORDINALITY "
-            "AS u(name, position)",
+            "AS u(name, position) "
+            "LEFT JOIN LATERAL (SELECT o.columns FROM catalog_keys o "
+            "WHERE k.kind = 'f' AND o.table_id = k.referenced_table_id AND o.kind IN ('p', 'u') "
+            "AND o.columns @> k.referenced_columns AND o.columns <@ k.referenced_columns "
+            "ORDER BY o.key_id LIMIT 1) r ON TRUE",
         ),
     )
 

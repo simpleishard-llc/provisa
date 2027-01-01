@@ -15,6 +15,11 @@
     "readWaitTimed": "指定した時間まで待機",
     "readWaitNoRows": "0 行を返してランディングを開始",
     "readWaitSeconds": "待機 (秒)",
-    "readWaitUpTo": "最大 {{seconds}} 秒待機"
+    "readWaitUpTo": "最大 {{seconds}} 秒待機",
+    "guaranteeHelp": "このテーブルのコピーの鮮度が切れているときの読み取りの動作です。保証する: 更新を待ちます。保証しない: 現在のコピーから応答し、更新はバックグラウンドで実行されます。既定ではソースの設定に従います。",
+    "guaranteeOn": "保証する",
+    "guaranteeOff": "保証しない",
+    "guaranteeSourceOn": "ソースに従う: 保証する",
+    "guaranteeSourceOff": "ソースに従う: 保証しない"
   }
 }

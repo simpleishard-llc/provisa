@@ -23,7 +23,7 @@ import pytest
 from provisa.core import engine_memory
 from provisa.federation.connector_duckdb import DuckDBFirebirdConnector
 from provisa.federation.duckdb_extensions import (
-    CORE_EXTENSION_WHEELS,
+    CORE_EXTENSIONS,
     BundledExtensionsMissing,
     load_extension,
     missing_extensions,
@@ -264,9 +264,9 @@ def _populate(root: Path, names: list[str]) -> None:
         (root / ver / plat / f"{_ALL_BLOBS.get(name, name)}.duckdb_extension").write_bytes(b"x")
 
 
-def test_the_required_extensions_are_the_core_wheels_and_the_two_the_mirror_requires():
+def test_the_required_extensions_are_the_core_ones_and_the_two_the_mirror_requires():
     required = set(required_extensions())
-    assert set(CORE_EXTENSION_WHEELS) <= required
+    assert set(CORE_EXTENSIONS) <= required
     assert {"crypto", "airport", "avro", "vss", "inet"} <= required
     # Provisa's patched build, from a part (packaging/duckdb-ext/postgres_scanner/).
     assert "postgres_scanner" in required
@@ -294,7 +294,7 @@ def test_the_check_refuses_an_install_lacking_extensions(tmp_path, monkeypatch):
     assert "httpfs" in str(refused.value) and "airport" in str(refused.value)
 
 
-def test_every_part_extension_is_required_or_a_community_one_and_core_is_not_in_a_part():
+def test_every_required_extension_is_in_a_part():
     spec = importlib.util.spec_from_file_location(
         "collect", _REPO / "packaging" / "duckdb-ext" / "collect.py"
     )
@@ -302,8 +302,7 @@ def test_every_part_extension_is_required_or_a_community_one_and_core_is_not_in_
     collect: types.ModuleType = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(collect)
     assigned = {name for group in collect.PARTS for name in group}
-    assert {"crypto", "airport", "postgres_scanner"} <= assigned
-    assert not assigned & set(CORE_EXTENSION_WHEELS)
+    assert set(required_extensions()) <= assigned
 
 
 # ---- SQLAlchemy duckdb:/// engines --------------------------------------------------------------

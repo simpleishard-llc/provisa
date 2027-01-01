@@ -39,6 +39,7 @@ from provisa.api.redaction_load import refresh_org
 from provisa.api.admin.environments_router import _caller_user_id
 from provisa.core import secrets_store
 from provisa.core.database import Database
+from provisa.api.admin.env_rights import refuse_token_for_another
 from provisa.core.secrets_store import ORG_OWNER
 
 router = APIRouter(prefix="/admin/orgs/{org_id}", tags=["admin"])
@@ -66,22 +67,27 @@ async def _org_guard(request: Request, org_id: str) -> str | None:
     list them has the tenant separation the deployment was sold on only on paper.
     """
     from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state as _app_state
+    from provisa.api.admin.env_rights import org_rights
     from provisa.security.rights import Capability
 
     user_id = _caller_user_id(request)
     if user_id is None:
         return None  # dev mode -- no auth configured, matching every other admin guard
-    caps = _resolved_capabilities(request.state.identity, _app_state)
-    active_org = getattr(request.state, "active_org_id", None)
-    if Capability.ORG_SETTINGS.value not in caps or active_org != org_id:
-        raise ApiError(
-            403,
-            "secrets.org_settings_in_org_required",
-            f"org_settings in {org_id} required. An organization's secrets answer to the "
-            "administrator of that organization and to nobody above it.",
-            org_id=org_id,
-        )
+    refusal = ApiError(
+        403,
+        "secrets.org_settings_in_org_required",
+        f"org_settings in {org_id} required. An organization's secrets answer to the "
+        "administrator of that organization and to nobody above it.",
+        org_id=org_id,
+    )
+    if getattr(request.state, "active_org_id", None) != org_id:
+        raise refusal
+    # REQ-1539: the vault is the organization's, beside every environment, so prod's roles and
+    # assignments answer, whichever environment serves the request (REQ-1503: a token issued for
+    # another environment is refused).
+    held = await org_rights(request, org_id)
+    if Capability.ORG_SETTINGS.value not in _resolved_capabilities(held.identity, held):
+        raise refusal
     return user_id
 
 
@@ -343,6 +349,7 @@ async def list_my_secrets(request: Request, org_id: str) -> dict:
 @router.put("/my-secrets/{name}")
 async def put_my_secret(request: Request, org_id: str, name: str, body: SecretBody) -> dict:
     """Create or replace one of the caller's own secrets."""
+    refuse_token_for_another(request, org_id)  # REQ-1503: the account's, not an environment's
     owner = await _personal_owner(request, org_id)
     return await _store(org_id, owner, name, body, owner)
 
@@ -350,5 +357,6 @@ async def put_my_secret(request: Request, org_id: str, name: str, body: SecretBo
 @router.delete("/my-secrets/{name}")
 async def delete_my_secret(request: Request, org_id: str, name: str) -> dict:
     """Delete one of the caller's own secrets."""
+    refuse_token_for_another(request, org_id)  # REQ-1503: the account's, not an environment's
     owner = await _personal_owner(request, org_id)
     return await _drop(org_id, owner, name, owner)

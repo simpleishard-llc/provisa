@@ -1301,7 +1301,7 @@ fn without_underscores(s: &str) -> Option<String> {
 
 /// int(s) of a str, base 10.
 pub fn int_of_str(s: &str) -> R<i128> {
-    let bad = || EncErr::Value(format!("invalid literal for int() with base 10: {s:?}"));
+    let bad = || EncErr::Value("invalid literal for int() with base 10".into());
     let t = ascii_number(s).ok_or_else(bad)?;
     let (neg, body) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -1320,7 +1320,7 @@ pub fn int_of_str(s: &str) -> R<i128> {
 
 /// float(s) of a str.
 pub fn float_of_str(s: &str) -> R<f64> {
-    let bad = || EncErr::Value(format!("could not convert string to float: {s:?}"));
+    let bad = || EncErr::Value("could not convert string to float".into());
     let t = ascii_number(s).ok_or_else(bad)?;
     let (sign, body) = match t.as_bytes().first() {
         Some(b'-') => (-1.0, &t[1..]),
@@ -1377,7 +1377,7 @@ pub fn float_of_str(s: &str) -> R<f64> {
 
 /// Decimal(s) of a str.
 pub fn dec_of_str(s: &str) -> R<Dec> {
-    let bad = || EncErr::Value(format!("[<class 'decimal.ConversionSyntax'>] {s:?}"));
+    let bad = || EncErr::Value("invalid input syntax for type numeric".into());
     let trimmed: String = s.trim_matches(is_py_space).to_string();
     let mut t = String::with_capacity(trimmed.len());
     for c in trimmed.chars() {

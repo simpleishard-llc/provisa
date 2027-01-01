@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { useLocation } from "react-router-dom";
+import { matchPath, useLocation } from "react-router-dom";
 import { PageHelp } from "./PageHelp";
 import { PAGE_HELP, type PageHelpPlacement } from "./pageHelpRegistry";
 
@@ -26,7 +26,8 @@ import { PAGE_HELP, type PageHelpPlacement } from "./pageHelpRegistry";
 export function RoutePageHelp({ placement }: { placement: PageHelpPlacement }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
-  const entry = PAGE_HELP[pathname];
+  const route = Object.keys(PAGE_HELP).find((r) => matchPath(r, pathname) !== null);
+  const entry = route === undefined ? undefined : PAGE_HELP[route];
   if (entry === undefined || entry.placement !== placement) return null;
   return (
     <PageHelp

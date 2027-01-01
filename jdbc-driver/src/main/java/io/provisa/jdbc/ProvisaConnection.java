@@ -42,10 +42,13 @@ public class ProvisaConnection extends AbstractConnection {
      *
      * <p>{@code flightPort} (the {@code flight_port} connection property) names the Flight port
      * when it is not the conventional one beside the HTTP port (8815 beside 8001).
+     *
+     * <p>{@code flightTls} (the {@code flight_tls} connection property) says whether the Flight
+     * port is dialled over TLS; null follows {@code baseUrl}, so TLS for https (REQ-1228).
      */
     ProvisaConnection(
             String baseUrl, String user, String password, String requestedRole,
-            Integer flightPort) throws SQLException {
+            Integer flightPort, Boolean flightTls) throws SQLException {
         this.baseUrl = baseUrl;
         this.user = user;
         this.authToken = signIn(user, password);
@@ -63,7 +66,9 @@ public class ProvisaConnection extends AbstractConnection {
         int resolvedFlightPort = flightPort != null
             ? flightPort
             : FlightTransport.deriveFlightPort(base.getPort() == -1 ? 8001 : base.getPort());
-        this.flightTransport = FlightTransport.connect(base.getHost(), resolvedFlightPort);
+        this.flightTransport = FlightTransport.connect(
+            base.getHost(), resolvedFlightPort,
+            flightTls != null ? flightTls : "https".equals(base.getScheme()));
     }
 
     /**

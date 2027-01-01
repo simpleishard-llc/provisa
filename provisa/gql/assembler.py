@@ -18,9 +18,11 @@ Groups path rows sharing the same _path_id into a single Path per group.
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, TypeVar
@@ -31,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from provisa.core.ir_types import CalendarText, infinity_of
 from provisa.core.numeric_type import FLOAT_SPECIALS
 from provisa.core.schema_org import node_ids, rel_ids
+from provisa.gql import given_maps, virtual
 from provisa.gql.translator_types import CUT_COLUMN, GraphVarKind, PathDepthExceeded
 
 
@@ -40,21 +43,27 @@ class CypherAssemblyError(Exception):
 
 @dataclass
 class Node:  # REQ-350
-    id: str
+    id: str | int
     label: str
     table_label: str
     properties: dict[str, Any]
+    # REQ-2168: made by the statement (gql/virtual.py), its id its own number; and every label it
+    # was given.
+    virtual: bool = False
+    labels: list[str] | None = None
 
 
 @dataclass
 class Edge:  # REQ-350
-    id: str
+    id: str | int
     type: str
     start_node: Node
     end_node: Node
     properties: dict[str, Any]
     # REQ-1586: the junction table an edge's attributes were read from; None on an FK/PK edge.
     junction_table: str | None = None
+    # REQ-2168: made by the statement (gql/virtual.py), its id its own number.
+    virtual: bool = False
 
 
 @dataclass
@@ -110,7 +119,12 @@ def take_overrun(rows: list[dict]) -> list[dict]:  # REQ-348
         if row[key]:
             from provisa.core import settings_registry
 
-            raise PathDepthExceeded(settings_registry.value("graph.depth_limit"))
+            # 1 is a walk cut there; a shortest path search that stopped short carries one more
+            # than the hops it searched (_Translator._cut_column).
+            searched = int(row[key]) - 1
+            raise PathDepthExceeded(
+                searched if searched > 0 else settings_registry.value("graph.depth_limit")
+            )
         out.append({k: v for k, v in row.items() if k != key})
     return out
 
@@ -147,6 +161,40 @@ def assemble_rows(  # REQ-349, REQ-350
     return [_assemble_row(row, graph_vars) for row in raw_rows]
 
 
+class RowAssembly:  # REQ-145, REQ-349, REQ-350, REQ-1204
+    """:func:`take_overrun` and :func:`assemble_rows` of a result read batch by batch, so none of it
+    is held but the batch at hand: :meth:`feed` answers the rows of one batch, :meth:`end` what was
+    held when the read ended. Rows are answered in the order they came.
+
+    The rows of one path (``_path_id``) come together, and may be split over two batches: the path
+    a batch ends in is held until a row of another comes, or the end."""
+
+    def __init__(self, graph_vars: dict[str, GraphVarKind]) -> None:
+        self._graph_vars = graph_vars
+        self._has_paths = GraphVarKind.PATH in graph_vars.values()
+        self._open: list[dict] = []
+
+    def feed(self, raw_rows: list[dict]) -> list[dict]:
+        """The assembled rows ``raw_rows``, the next batch of the read, complete. A walk cut at
+        the depth limit raises (:func:`take_overrun`, REQ-348)."""
+        rows = take_overrun(raw_rows)
+        if not self._has_paths or not rows or "_path_id" not in rows[0]:
+            return assemble_rows(rows, self._graph_vars)
+        out: list[dict] = []
+        for path_id, of_path in itertools.groupby(rows, key=lambda row: row["_path_id"]):
+            if self._open and self._open[0]["_path_id"] != path_id:
+                out.extend(self.end())
+            self._open.extend(of_path)
+            if path_id is None:  # rows of no path: each is whole on its own
+                out.extend(self.end())
+        return out
+
+    def end(self) -> list[dict]:
+        """The rows of the path still held, assembled; none when none is."""
+        rows, self._open = self._open, []
+        return assemble_rows(rows, self._graph_vars)
+
+
 def _assemble_row(row: dict, graph_vars: dict[str, GraphVarKind]) -> dict:
     # graph_vars keys are already lowercased by assemble_rows; match row keys case-insensitively.
     result: dict = {}
@@ -157,22 +205,6 @@ def _assemble_row(row: dict, graph_vars: dict[str, GraphVarKind]) -> dict:
         else:
             result[key] = value
     return result
-
-
-def _json_maps(col: str, value: Any) -> Any:
-    """REQ-345: a map literal's answer, its values decoded from the JSON each was encoded to --
-    whether the engine hands the map back as a map (DuckDB, Trino) or as its JSON text
-    (Snowflake), alone or in a list."""
-    try:
-        if isinstance(value, str):
-            value = json.loads(value)
-        if isinstance(value, list):
-            return [None if v is None else _json_maps(col, v) for v in value]
-        if isinstance(value, dict):
-            return {k: json.loads(v) if isinstance(v, str) else v for k, v in value.items()}
-    except json.JSONDecodeError as exc:
-        raise CypherAssemblyError(f"Malformed JSON in map column {col!r}: {exc}") from exc
-    raise CypherAssemblyError(f"Unexpected map column value type for {col!r}: {type(value)}")
 
 
 def _json_list(col: str, value: Any) -> Any:
@@ -188,16 +220,20 @@ def _json_list(col: str, value: Any) -> Any:
     raise CypherAssemblyError(f"Unexpected list column value type for {col!r}: {type(value)}")
 
 
+def _answered_json(value: Any) -> Any:
+    """A decoded JSON value as the answer holds it: a virtual node by its number, and a value of a
+    map the client gave as the value it was (given_maps)."""
+    return virtual.numbered(given_maps.decoded(value))
+
+
 def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
     if value is None:
         return None
-    if kind == GraphVarKind.JSON_MAP:
-        return _json_maps(col, value)
     if kind == GraphVarKind.JSON_LIST:
-        return _json_list(col, value)
+        return _answered_json(_json_list(col, value))
     if kind == GraphVarKind.JSON_VALUE:
         try:
-            return json.loads(value) if isinstance(value, str) else value
+            return _answered_json(json.loads(value) if isinstance(value, str) else value)
         except json.JSONDecodeError as exc:
             raise CypherAssemblyError(f"Malformed JSON in column {col!r}: {exc}") from exc
     if kind == GraphVarKind.PROPERTIES:
@@ -211,6 +247,9 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
     if kind == GraphVarKind.DURATION:  # REQ-2173
         from provisa.gql.temporal import Duration
 
+        if value[0] is None:
+            # A null interval's parts are each null: the duration is null (REQ-2173).
+            return None
         months, days, micros = (int(v) for v in value)
         return Duration(months, days, micros)
     if kind == GraphVarKind.DURATION_LIST:  # REQ-2173
@@ -242,7 +281,11 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
             data = json.loads(value)
         elif isinstance(value, dict):
             data = value
-        elif isinstance(value, list) and kind in (GraphVarKind.NODE, GraphVarKind.EDGE):
+        elif isinstance(value, list) and kind in (
+            GraphVarKind.NODE,
+            GraphVarKind.EDGE,
+            GraphVarKind.ELEMENT,
+        ):
             # A list of nodes or relationships the engine hands back as a list of JSON values (a
             # session walk's, REQ-751), each its text or decoded.
             data = [json.loads(v) if isinstance(v, str) else v for v in value]
@@ -261,25 +304,41 @@ def _deserialize_graph_value(col: str, value: Any, kind: GraphVarKind) -> Any:
         if isinstance(data, list):
             return _elements(data, _parse_edge)
         return _parse_edge(data)
-    if kind == GraphVarKind.PASSTHROUGH:
-        # Auto-detect: edge JSON has 'type' + ('identity' or 'startNode'); node JSON has 'label'
-        if "type" in data and ("identity" in data or "startNode" in data or "start_node" in data):
-            return _parse_edge(data)
-        return _parse_node(data)
+    if kind in (GraphVarKind.PASSTHROUGH, GraphVarKind.ELEMENT):
+        return _any_element(data)
     if kind == GraphVarKind.PATH:
-        if "nodes" in data and "edges" in data:
-            nodes = [_parse_node(n) for n in data["nodes"]]
-            edges = [_parse_edge(e) for e in data["edges"]]
-            # A path through a node or relationship that is null is no path: null.
-            if any(n is None for n in nodes) or any(e is None for e in edges):
-                return None
-            return Path(nodes=_present(nodes), edges=_present(edges))
-        # Flat-JOIN path: {start, end, length} — build stub path
-        start_id = str(data.get("start", ""))
-        end_id = str(data.get("end", ""))
-        start_node = Node(id=start_id, label="", table_label="", properties={})
-        end_node = Node(id=end_id, label="", table_label="", properties={})
-        return Path(nodes=[start_node, end_node], edges=[])
+        return _parse_path(data)
+
+
+def _any_element(data: Any) -> Any:
+    """A value of a column of no one kind (a union's end or relationship, a UNION whose parts return
+    several): a list of nodes or relationships, a relationship, a node or a path, as its JSON
+    says."""
+    if isinstance(data, list):
+        return _elements(data, _any_element)
+    if "type" in data and ("identity" in data or "startNode" in data or "start_node" in data):
+        return _parse_edge(data)
+    # A walk's path names its ends alone; a node always names its label.
+    if "label" not in data and ("nodes" in data or "start" in data):
+        return _parse_path(data)
+    return _parse_node(data)
+
+
+def _parse_path(data: dict) -> Path | None:
+    """A path; None where a node or relationship of it is null."""
+    if "nodes" in data and "edges" in data:
+        nodes = [_parse_node(n) for n in data["nodes"]]
+        edges = [_parse_edge(e) for e in data["edges"]]
+        # A path through a node or relationship that is null is no path: null.
+        if any(n is None for n in nodes) or any(e is None for e in edges):
+            return None
+        return Path(nodes=_present(nodes), edges=_present(edges))
+    # Flat-JOIN path: {start, end, length} — build stub path
+    start_id = str(data.get("start", ""))
+    end_id = str(data.get("end", ""))
+    start_node = Node(id=start_id, label="", table_label="", properties={})
+    end_node = Node(id=end_id, label="", table_label="", properties={})
+    return Path(nodes=[start_node, end_node], edges=[])
 
 
 _T = TypeVar("_T")
@@ -312,6 +371,8 @@ def _parse_node(data: dict) -> Node | None:
     Neo4j does, never a node of nulls."""
     if data.get("id") is None:
         return None
+    if data.get("virtual") is True:
+        return _virtual_node(virtual.parts_read(data))
     raw_props = (
         data["properties"]
         if "properties" in data and isinstance(data["properties"], dict)
@@ -322,6 +383,21 @@ def _parse_node(data: dict) -> Node | None:
         label=str(data.get("label", "")),
         table_label=str(data.get("tableLabel", "")),
         properties={k: v for k, v in raw_props.items() if v is not None},
+    )
+
+
+def _virtual_node(data: dict) -> Node:  # REQ-2168
+    labels = data["labels"]
+    if labels is None:
+        # Made from a node that names its one label (a model node).
+        labels = [data["label"]]
+    return Node(
+        id=virtual.number_of(data["id"]),
+        label=data["label"],
+        table_label="",
+        properties={k: v for k, v in data["properties"].items() if v is not None},
+        virtual=True,
+        labels=labels,
     )
 
 
@@ -338,6 +414,8 @@ def _end_of(data: dict, keys: tuple[str, str], id_key: str | None) -> dict | Non
 
 
 def _parse_edge(data: dict) -> Edge | None:
+    if data.get("virtual") is True:
+        data = virtual.parts_read(data)
     # Support both Neo4j format (identity/start/end) and legacy format (id/startNode/endNode).
     has_neo4j = "identity" in data
     edge_id = str(data.get("identity", "")) if has_neo4j else str(data.get("id", ""))
@@ -347,6 +425,15 @@ def _parse_edge(data: dict) -> Edge | None:
     end_node = _parse_node(end_raw) if end_raw is not None else None
     if start_node is None or end_node is None:
         return None  # a relationship with a null end is null (an OPTIONAL MATCH matched nothing)
+    if data.get("virtual") is True:  # REQ-2168
+        return Edge(
+            id=virtual.number_of(data["identity"]),
+            type=data["type"],
+            start_node=start_node,
+            end_node=end_node,
+            properties={k: v for k, v in data["properties"].items() if v is not None},
+            virtual=True,
+        )
     raw_props = (
         data["properties"]
         if "properties" in data and isinstance(data["properties"], dict)
@@ -569,6 +656,14 @@ def _apply_rel_id_map(v: Any, rel_map: dict[str, int]) -> Any:
 _ID_BATCH = 500
 
 
+#: REQ-2404: where a request's own reads put the number of each node and of each relationship they
+#: register or read, by its identity: what the compiled adapter answers later ones with
+#: (provisa/api/http_cypher.py). None when nothing keeps them.
+registered_ids: ContextVar[tuple[dict[str, int], dict[str, int]] | None] = ContextVar(
+    "provisa_registered_ids", default=None
+)
+
+
 async def _register_ids(
     model_db: Any, table: Any, kind_column: str, found: dict[str, tuple[str, dict]]
 ) -> dict[str, int]:
@@ -577,10 +672,15 @@ async def _register_ids(
     per batch, and the new rows and the rows whose kind or properties change are written in one
     transaction -- not a read and an upsert per item, which made one Cypher read of a few hundred
     nodes hundreds of control-plane commits, and readers running at once queued on them. A held
-    row's properties are merged with the read's, the read's winning (REQ-394)."""
+    row's properties are merged with the read's, the read's winning (REQ-394).
+
+    Every row is written in the order of its composite id, not the order the read met it: two
+    sessions registering the same rows at once lock them in one order, so the second waits for the
+    first. In two orders each held a row the other wanted, and PostgreSQL ended one of the reads
+    with ``deadlock detected``."""
     wanted = {
         cid: (kind, {k: v for k, v in props.items() if v is not None})
-        for cid, (kind, props) in found.items()
+        for cid, (kind, props) in sorted(found.items(), key=lambda item: item[0])
     }
     cids = list(wanted)
     changed_stmt = (
@@ -614,8 +714,11 @@ async def _register_ids(
                 if cid not in held
             ]
             changed = []
-            for cid, (_id, kind_was, props_was) in held.items():
-                kind, props = wanted[cid]
+            # By ``wanted``, not ``held``: the store returns held rows in an order of its own.
+            for cid, (kind, props) in wanted.items():
+                if cid not in held:
+                    continue
+                _id, kind_was, props_was = held[cid]
                 merged = {**props_was, **props}
                 if kind != kind_was or merged != props_was:
                     changed.append({"b_composite_id": cid, "b_kind": kind, "b_properties": merged})
@@ -633,7 +736,11 @@ async def _register_ids(
             break
         if new:
             held.update(await held_rows([row["composite_id"] for row in new]))
-    return {cid: row[0] for cid, row in held.items()}
+    ids = {cid: row[0] for cid, row in held.items()}
+    told = registered_ids.get()
+    if told is not None:
+        told[0 if table is node_ids else 1].update(ids)
+    return ids
 
 
 async def register_rel_ids(
@@ -690,6 +797,20 @@ async def register_node_ids(  # REQ-394
     id_map = await _register_ids(model_db, node_ids, "label", nodes)
     for i, row in enumerate(serializable_rows):
         serializable_rows[i] = {k: _apply_id_map(v, id_map) for k, v in row.items()}
+
+
+async def registered_numbers(  # REQ-394, REQ-2404
+    nodes: dict[str, tuple[str, dict]], edges: dict[str, tuple[str, dict]], model_db: Any
+) -> tuple[dict[str, int], dict[str, int]]:
+    """The number of each of ``nodes`` and ``edges`` (its label or type, and its properties, by
+    identity), registered as :func:`register_node_ids` and then :func:`register_rel_ids` do those
+    of rows. None has one where there is no ``model_db``, as there."""
+    if model_db is None:
+        return {}, {}
+    node_numbers = await _register_ids(model_db, node_ids, "label", nodes) if nodes else {}
+    return node_numbers, (
+        await _register_ids(model_db, rel_ids, "rel_type", edges) if edges else {}
+    )
 
 
 @dataclass(frozen=True)
@@ -778,6 +899,8 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
             "label": obj.label,
             "tableLabel": obj.table_label,
             "properties": to_serializable(obj.properties, keep_values=keep_values),
+            # REQ-2168: omitted on any other node, so a consumer tests presence.
+            **({"labels": obj.labels, "virtual": True} if obj.virtual else {}),
         }
     if isinstance(obj, Edge):
         return {
@@ -790,6 +913,7 @@ def to_serializable(obj: Any, *, keep_values: bool = False) -> Any:  # REQ-349, 
             "endNode": to_serializable(obj.end_node, keep_values=keep_values),
             # REQ-1586: omitted entirely on an FK/PK edge, so a consumer tests presence, not null.
             **({} if obj.junction_table is None else {"junctionTable": obj.junction_table}),
+            **({"virtual": True} if obj.virtual else {}),  # REQ-2168
         }
     if isinstance(obj, Path):
         return {

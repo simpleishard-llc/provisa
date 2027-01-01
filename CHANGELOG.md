@@ -3,6 +3,2803 @@
 All notable changes to Provisa are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## v0.1.0-alpha.525
+
+Released 2027-01-01.
+
+### Features
+
+#### Authorization
+
+- Split 2026-11-27 from (Deletion scrubs personal data, keeps the record) after verification.
+
+#### Data Products
+
+- A data product shows the profiles of its tables without anyone wiring them to it.
+
+#### Licensing
+
+- Double opt-in web registration for free Provisa licenses: users submit a registration form on /register (company, position, role, first/last name, email, phone optional, machine_id), receive a time-limited confirmation email with a link, and clicking the link signs and sends the license.json file.
+
+#### Marketing & Presence
+
+- Release emails on provisa.dev with double opt-in.
+
+#### Protocol Conformance
+
+- Split 2026-11-27 from (Polyfill grid (PostgreSQL behaviour on other engines)) after verification.
+
+#### Schema Registration
+
+- Split 2026-11-27 from (IR subtypes (inet, money, ranges...) and per-dialect function rules) after verification.
+
+### Changes
+
+#### adapter
+
+- A stopped read is cancelled once and read to its end, and a finished one not at all
+
+#### admin
+
+- Materializing over a view with its own rules asks nothing in its sources' domains
+
+#### agents
+
+- Act under a person's approval given in advance
+- Approval hint under its field, errors told as to a client
+- A trigger acts for who saved it; a cut read of a write's rows stops it
+- The read of a write's rows fails closed, is live and warns of no cut
+- Approval writes held to their read keys, steps asked, taken role ends the run
+- Approval key typed and read as stored; live read reuses no landing
+- Approval writes held tighter; withdrawal and earlier rows rechecked
+- A held write is counted by the rows it answers; more controls that save say so
+- Approval checked again before a write runs; kept words withheld by role; settings that save themselves ask first
+- A waiting question shown withheld is not done; kept words fingerprinted on every table read
+- A trigger gives an agent the table and event only; kept words fingerprinted at start and at keep
+- An answered question keeps a fresh read_as; a refused agent trigger table is named in every locale
+- An agent trigger on a table its role does not read is refused when it fires; a model rebuilt during a run withholds its words; the meta row scope is in the fingerprint; rows an earlier turn showed stay, documented
+- The model version also guards the rows a write reads; the meta row scope only in the fingerprint of a table whose rule reads it
+- Unattended run keeps, attributes and saved parts
+- Compare all a run binds; fixed text for refused keeps
+- How a role reads is compared again as an action ends
+- A called agent is part of the run that calls it
+- A run is looked at again as an agent it calls has answered
+- Each agent is shown with its MCP address, and a command outside its domains is refused
+- A domain that does not exist is refused as that, before a command's domain is asked
+- An agent's MCP address is left out of the definition sent back to the server
+- An agent's steps are added, moved, removed and edited
+- A step's heading is laid out as the form's other rows
+- A step's number is its own after a move
+
+#### api
+
+- SQL over HTTP writes a JSON column the engine hands over as text as its JSON
+- SQL over HTTP writes a registered JSON column as its JSON, held hot or read of its source
+
+#### api-source
+
+- A statement's read of an API source resolves its ${secret:...} credential
+- An error met as a source's rows are put in the engine names the column and its type
+- A kept copy outlives a change no build reads
+
+#### arrow
+
+- Read a nested zoned timestamp in the zone its column names
+
+#### auth
+
+- A token request leaves its owner's profile as their sign-in wrote it
+- Read the sign-in settings of the auth in force as the configuration does
+
+#### bench
+
+- A pool's DISCARD ALL has no plan, and stopped the plans of a round
+- BEAVER trial harness, with and without Provisa's model
+- Run the BEAVER trial's smoke test in CI, by hand
+- A failed BEAVER step prints no text of the dataset
+- A failed BEAVER step names its error and our line
+- The BEAVER trial's PostgreSQL carries pgvector
+- The BEAVER source states how often its copies are refreshed
+- The BEAVER trial's model answers MCP on its own machine
+- The BEAVER trial's agent can search the catalog
+- The benchmark sweep stops Provisa with SIGTERM, so its cleanup runs (#446)
+
+#### bolt
+
+- A cell whose Bolt form its text does not say is left to Python; UTC goes by its name
+- An engine's REAL column is the double its row holds, as before
+- neo4j:// connects, routed to the address the client used (#450)
+- A whole number past 64 bits is refused with struct.error, as before; the design page has the encoder as built
+- An engine read keeps a rule on the caller's own value, and half read answers leave the pool to others
+- The share of a pool's connections half read answers keep is taken and given back in the deadline's shield
+- A RUN handed to Python because the model moved says so in the debug log
+- A caller's own answer is refused first, and the crate rule knows the PackStream encoder
+
+#### clickhouse
+
+- Outer joins read as PostgreSQL reads them
+- The HTTP scan projects the columns a NATURAL join, a group's alias or a column list names
+- Answer aliased join groups beside an outer join
+- Chdb 26.11's empty partition and time columns answered as before
+- The HTTP scan reads renamed, sampled and ASOF-joined tables as the statement does
+- A count of COLUMNS, a named join and a short column list read the columns they name
+
+#### client
+
+- Dial Arrow Flight over TLS when the server URL is https
+- A result is written to a Parquet file as it arrives
+
+#### codesource
+
+- Python and Node dependency installs run where Go and Rust builds do
+- A lockfile entry names a hash or a full commit
+- built-in code is kept in a folder named by its content
+- built-in code saved by an earlier release is found where it was written
+
+#### compiler
+
+- A join group keeps its joins when its first table is lowered
+- A group with an outer join is refused on ClickHouse; a table read at a time keeps its joins
+- A join group after a comma or beside an outer join reads as written
+- Every table of a join group is read as joined, with its alias or without
+- A subtyped column is read as its text at the statement's result columns only
+- Count a select item's columns one way in every statement
+- A choice of a subtyped column is handed on as it is, and one beside text is its text
+- A name in the ON of a join group reads the relations that ON joins
+- Name such an item by its relation where a name may read it
+- Judge a relation's name by what a reference is shown
+- Keep a query's known columns to those it surely gives
+- Read a row in DISTINCT ON as columns, and order by a named output
+- Read a name of the FROM item that is shown to have it
+- A join on a computed column takes its type from the model
+- Order by an output's expression, not its name, in a rule with a column list
+- Count only the joins and items a name is shown
+- Compare the alias a name is qualified by without case
+- Bind names of FROM items as PostgreSQL does
+- Read no item joined after a condition
+- Tell apart names that differ in letter case alone
+- Judge a name past the items that may have it
+- Read an item by its name as it is written
+- Hold a function's column by its name in lower case
+- Rename each read of a row with its table
+- Answer a view's filters and names as its database does
+- A governed relation keeps a column read by a field of it or by COLUMNS
+- Give to_json a typed NULL for a column with no value
+- A relation's name before a column is no field read of a column
+- The star of a column's fields is no star of a relation of that name
+- A join group keeps its joins when a function or a catalog table in it is lowered
+- A star after the name of a relation reads that relation
+- One rule for the relations a star covers
+- Refuse the fields of a column of a relation a SEMI join leaves out
+- Judge a column by the FROM items it is shown
+- Read the names in a star's REPLACE and past a SEMI join
+- Only a qualifier names the relation of a SEMI join
+- A name past a SEMI join is judged by the side it keeps
+- A name a served column is published under hides nothing
+
+#### conformance
+
+- A failed driver test's garbage is collected inside its own report
+- Drop 24 psycopg range and multirange array tests that now pass from the expected-failure list
+- Drop 24 psycopg range and multirange array tests that now pass from the expected-failure list
+- Drop 24 psycopg range and multirange array tests that now pass from the expected-failure list
+
+#### control-plane
+
+- Sessions writing the same rows lock them in one order
+
+#### core
+
+- A value its column does not hold is refused naming the column and its type
+
+#### cypher
+
+- A walk over the types of one junction reads it once each way, not once per type
+- A node carried into a CALL body keeps its properties, labels and id
+- A CALL body matches on from a node it carries, and reads it in UNWIND and n {.prop}
+- point.distance, point.withinBBox and vector.similarity
+- The parts and distance of a point a session's node holds
+- A write's WHERE reads a column named as a point's part
+- A bound relationship named again, and an alternation over different relationships
+- A walk started by a parameter starts from its rows alone
+- A MATCH takes a relationship once in hops read as joins (#443)
+- Search a bounded shortest path by length, from both ends
+- An OPTIONAL MATCH of two hops of one type passes the relationship guard (#443)
+- A recursive shortest path is chosen for each pair of ends
+- A shortest path passes the relationship guard, and Trino reads each step once
+- Trino answers a walk's own path, and refuses too long a one by name
+- Trino is given the recursion depth a walk needs, not the maximum
+- Trino answers a walk's path as its nodes and relationships
+- A MERGE between nodes no label names matches them by row
+- A parameter's plain name binds it beside a column of that name
+- A model relationship merged with no direction is refused whichever end is first
+- The UI writes a parameter's plain name and a refusal says it
+- A long path search is told before it is written, and a path's length is its walk's count
+- A shortest path between two labels is the shortest in the data
+- A shortest path search cut short says so in a union, and a masked key is refused by name
+- Tell two hops apart by equalities alone, so a masked or hidden key is read as a join reads it
+- A relationship or path beside an aggregate is grouped by what it is built from
+- A node of several labels is grouped by its columns; an either-way relationship through a WITH
+- A node asked for with another condition is read, and an output keeps its name
+- An OPTIONAL relationship or path that matched none is one group
+- A key-only node is told by a key as declared, and by its witness's own name
+- A node grouped by in a WITH keeps its key for the hop after it; a json grouping over the client's maps is the engine's
+
+#### deadline
+
+- A request that waits past its deadline ends with its timeout
+- Work fanned out keeps its own wait; Flight's catalog read ends too
+
+#### demo
+
+- Employee grounds the employees table, and an SSN is no contact detail
+- The employee directory refers to the roster and is no source of a party
+- The employee directory is only a view of the employees
+- A locked visits table no longer holds a demo open
+- The demo's glossary has a synonym, a valid value and a derivation
+- Start here holds the standard demo's new terms, edges and metric
+- A moved source's built-in code goes with its address, recorded or not
+- animal_breeds.name states its key
+
+#### demos
+
+- The provisioning close joins the dataset along a relationship of its own
+- Count visits to the live demos by link and by first query
+
+#### deps
+
+- Take pyarrow 26.0.1, the first with the fixed Brotli decoder
+- An install picks no chdb before the fixed Brotli decoder
+- js-yaml 4.3.3 and 3.15.3, ws 8.23.2 for the CVE audit
+- Ws 8.23.4 for GHSA-25qv-j4h4-x525 and GHSA-8862-65x6-997w
+
+#### docs,tests
+
+- The sources page's HTTPS setting is in every language, and the Neo4j login test masks its password
+
+#### duckdb
+
+- On DuckDB 2.0.1 a statement answers as it did on 2.0.0
+- A MERGE that would write one row twice is refused, as PostgreSQL refuses it
+- A MERGE on a DuckDB source reports the rows it wrote, not 1
+
+#### encryption
+
+- The deployment org's ring is resolved at start, not by its first reload
+
+#### entities
+
+- Refreshing an entity builds each golden record of it that was never built, whoever built its hub
+- The first name found in text makes its type a term and an entity
+- Show names found in text on their entity, its records and its term
+- Suggest no entity for a type awaiting a choice, and no lineage for a record named in text alone
+- Name each type of name found in text plainly, and tell MCP which entities hold them
+- The golden record names its source tables
+- One save makes a newly chosen role canonical, and a source without its role lapses
+- Save of a type's entity choice checks the field on its press
+- A record's source is told only by a column of its own table, under its own name
+- A located table's rows are told apart from another's of its name
+- A lookup's referencing column is a source reference of its own
+- A domain may name its golden records as the entity is named
+- A view of an entity's own hub is no source of it
+- A table built from an entity's own hub gives it no attribute
+- Without domain prefixes an adopted name is taken by any domain's table
+- A role added takes no alias suggestion away
+- Two domains' records of one entity reach each other
+- A key map sits in one of its two domains, and the catalog describes no far end
+- A reader masked the values two domains are related by is not served their key map
+- A demo starts on the database an earlier release laid out
+- A declared grounding goes to the class derivation gives it
+- A relationship generated between two domains is named only to readers of both
+- The materialized views an entity reads are built before it
+- No view to build first asks nothing of the model
+
+#### environments
+
+- Bringing a materialized view into an environment asks materialize_view
+- A golden record and a view applying a transform ask materialize_view
+- A deploy and a merge write each generated view from what generates it there
+- A load of a table under another alias renames it (#452)
+- A fetched file does not end a view's generation; a merge that does asks the right
+- A scoped merge carries the rename it refers to, and a refused request is stale (#452)
+- An adopted view a load retires leaves its entity's Class
+- A load that writes a view again gives it its columns' rules, and follows a rename only where it does
+
+#### erd
+
+- No box of the Entities view is moved farther than past the one in the way
+
+#### executor
+
+- The DuckDB driver reads a write's RETURNING from its tree, not its text
+
+#### favorites
+
+- The star on view, metric and report pages
+
+#### federation
+
+- A code host's foreign table is never ANALYZEd; the Redis MONITOR watch survives an idle read
+- A replica's JSON column stays JSON in the engine's copy of it
+- A cached table's copy is made again only when that table changed
+- A session's rows and a dropped table say which store table they changed
+- A delta is applied to an embedded DuckDB store through its broker
+- An API source's copy is cached on the PostgreSQL engine
+- A kept API copy is read again on the PostgreSQL engine
+- A kept API copy is read from its own schema on the PostgreSQL engine
+
+#### files
+
+- The file adapter is given no Brotli Parquet file; chdb-core 26.11.1 (CVE-2026-111497,)
+- A saved crawl that names Parquet leaves only its own source unread; pg-ext asks for the restart on an upgrade (CVE-2026-111497,)
+- The Brotli check takes its source by the statement's model; the sources page is level in every language
+
+#### flight
+
+- A stream collected in a cycle closes its source on its own loop
+- A client that stops early closes the source's cursor whatever the columns' types
+- Send a Cypher result as it is read (issue 445)
+- A Cypher query's parameters are read from the ticket's variables; a streamed cut answer says it was cut (#458, #459)
+
+#### glossary
+
+- A table's Class is named once, never by a later alias
+- Adopting an entity with attributes grounds its Class in the adopted view
+- An adopted view leaves its entity's Class when it or the entity is removed
+- Removing an adopted view takes only the refs on its entity's term, and its Class is not exported
+
+#### governance
+
+- A star over a derived table beside a join is its columns by name
+- A column list that names every item names every column
+- Judge a statement's calls by the functions served to its role
+- A name in PostgreSQL's own schema is PostgreSQL's
+- Judge operators and field reads as the calls PostgreSQL makes of them
+- A column's own call in DuckDB, and ClickHouse's ICU functions
+- A field read is judged by the value it is read of
+- DuckDB's functions are known by its own schema and by the names it binds unlisted
+- A name read of a relation or a JSON column is one it has
+- A star reads a table by its alias in the letter case its FROM gives it
+- A row read by its name past a view's hidden column of another letter case
+- A field of a column not served is refused as the column
+- Each relation of a view carries its hidden columns under names of its own
+- Calls judged by the engine that ships them; a literal is no call
+- A struct value is told by its fields
+- A relation of the model is judged as one, whatever its name
+- A session's role is told as its other settings are
+
+#### graph
+
+- Dragging a node keeps the zoom and the view
+- A drop adds the shortest path through each table next to either end
+- A label whose view was never built is said uncounted, and the others are counted
+
+#### graphql
+
+- Rows read before a list fails part way are answered, and its entries are half the store's step
+- A streamed list's entries are 384 KB, within the memory an answer may hold
+- A streamed list's first batch is sent once it is an entry's size
+
+#### grpc_remote
+
+- A packed message of the source's own type is refused as the Python client refuses it
+- A filter on a key column reads the method as the Python client does
+
+#### guard
+
+- A column is traced to its table once, however many ways lead back to it
+
+#### harness
+
+- Only tests under tests/ bring up the compose stack, so files outside it run with tests/unit
+
+#### http-adapter
+
+- A kept SQL read writes a JSON column as its JSON, as Python's answer does
+
+#### i18n
+
+- Key the new translations by their locale in the translation memory
+
+#### integrity
+
+- A view that reads by alias holds its table and column
+- A CTE name stands for its table only where the CTE is in scope
+
+#### jdbc
+
+- Dial Arrow Flight over TLS when the address is https
+
+#### library
+
+- Write a library table's definition again where it differs, and nothing else of it
+- A crawl's Link depth, and its allowed hosts as one pattern
+- A crawl that holds a list of hosts says to add it again
+
+#### model-store
+
+- A role's default lists pass the consequences gate
+
+#### mv
+
+- A mask a materialized view states stands over the one copied from its sources
+- Record what each view column's rules were copied from
+- What an ordinary save, a view made again and an awaited table do to its rules
+- A table read with arguments, and a view a loaded file does not declare
+- Name a stored view's computed columns in one place
+- Hand a stored view's named definition to its build as a tree
+- One walk of a view's definition for its rules
+- A view waits for what the model does not govern, and settles at each build
+- A view whose rows a masked column keeps or leaves out is hidden from who reads it masked
+- Name a stored view's columns once, for its build, its readers and its version
+- A view's column read with arguments, unnested or pivoted starts with the masks it is read by
+- A view's column that has its own rules is never given its sources' again
+- A golden record's sources column starts with its sources' rules
+- A view column that gains a source is given that source's rules once
+- An adopted golden record its owner edited is given a gained source's rules
+- A role offered synthetic data of a source starts completely masked on a new view
+- A view a file homes in a region keeps the readers it names
+- A view loaded with the entity it reads is given that entity's rules
+- A golden record waits for its entity to be given rules of its own
+- A column defined anew waits for its entity as an added one does
+- A column is defined anew only where what it reads is
+- A view made before what feeds it is registered waits for its rules
+- Only a star hides what its table has not registered
+- A column no star gives yet waits through derived tables and plain views
+- A load registers the entity views only where a view it gives rules to may read one
+- An org store made before rules_from gets the column
+- A stored view keeps its rows while it is refreshed on the PostgreSQL engine
+
+#### neo4j
+
+- Only a Neo4j row is read for its federation hints at the code walk
+- The reach faces leave a live-by-choice type out; regenerate sourceTypes.json
+- A Neo4j copy source caches in its own catalog, not the code-host store
+- A neo4j source is read with the login it holds, on every save path
+- A refused login's message keeps the source's name through redaction
+- A source read live is read with the login its row holds
+- A copied Neo4j source has no Trino catalog of its own
+- The scripts that name a source catalog give its hints
+
+#### neo4j-export
+
+- Each relationship is its own with its properties, each value its own type
+- A number of the drawing is never exported as the node's own
+- A duration within a node's properties is written as one
+
+#### nl
+
+- POST /data/nl-to-sql asks for query_development
+- A strict question sends the model the schema of its tables alone
+- A strict question sends the model the schema of its tables alone, restored after its red run
+- A strict question is sent no mutation or subscription root
+- An answer shows every served column, or lists those left out
+- A question about employees does not name the key that leads to them
+
+#### packages
+
+- Register GITHUB_TOKEN wherever it is read
+
+#### pg-ext
+
+- Every Parquet reader is built with Brotli 1.2.1's decoder (CVE-2026-111497,)
+
+#### pgwire
+
+- The writes by key and the RETURNING read over them are one transaction
+- A store that cannot be read fails the request on the SQL and Cypher text paths
+- An engine URL that cannot be read fails the request, by its own error
+- Binary COPY is written in Rust from the engine's batches
+- A call a step of the product writes is told from its caller's
+- A statement written from a text that could not be read keeps no names
+- A column of NULLs an engine gives no type is described as its call returns, from an Arrow null too
+
+#### pinot
+
+- A Pinot source is read live through a built-in Rust code source
+- A declared Pinot table keeps its Pinot name; the live test waits for each container
+- A filter with no exact Pinot literal is applied after the read; a LIKE is sent without the limit
+
+#### prometheus
+
+- Only the code's own tables are attached; a long matcher is left to the engine
+
+#### qdrant
+
+- A table-written code source's unregistered table is sampled by its own reader
+- The refusal of a held org's source names no requirement
+
+#### redis
+
+- Redis a built-in type; typed filters applied in the worker; json columns; RESP3 nulls and simple strings; error replies raised
+- A string table served from its declaration; redis tables on DuckDB and PostgreSQL land nowhere
+- A config-declared source serves its config tables from the apply, so the first build rebuilds nothing
+- A Redis source code rewritten for its tables is no change of the source; registered types win; every IR type decoded
+
+#### registration
+
+- A table registered again keeps its primary key
+
+#### replicas
+
+- A table replicated row by row answers a join whole, and is refreshed
+- A chained join of row-level tables waits for the first one's rows
+- A replica's indexes are built only by a server on the store it landed in
+- No source column is registered under a name the row replica reads beside it
+- A replica is written into SQL Server, Fabric and Synapse again
+
+#### rest,jsonapi
+
+- A read of related rows is kept too, and the tests name what they compare
+
+#### rules
+
+- A write reads a rule's schema-qualified name as a read does
+- A rule reads its own relations' names as PostgreSQL does, on reads as on writes
+- A query in a join group's condition reads what PostgreSQL shows it
+- A name of two relations in a row rule is refused by name
+- A refused group is quoted by its author's name, and a rule by place reads unnamed derived tables
+- A bare name is one column where any join around its relation merges it
+- A joined column is one the rule reads, and a renamed address stays an address
+- An address is sought among an array's elements as an address
+- What a name is, an address or none, is settled in one place, saved and applied alike
+- Addresses are matched by their text only where one registered column meets itself
+- Two sources' tables of one schema and name hold two columns, not one met with itself
+- A rule compares a column of addresses with itself as addresses, and a written list is a relation
+- A name after a short column list is read by place where relations further out hold it
+- A name a whole column list leaves out is read of the relation further out
+
+#### security
+
+- A column rule with a mask of its own no longer fails the build
+- materialize_view, a right of its own to materialize a view
+- Refreshing a materialized view is gated by name, and the no-domain refusal comes first
+- The view form says a save becomes a request when the author's right is missing too
+- An error of a value a driver writes into a statement is told by its condition
+- An error of a value a table's rows write into a statement is told by its condition
+- A value a landing refuses is told by its column and type
+- An error that repeats its statement's line is told without it
+
+#### serving
+
+- A busy worker is not killed after 5 seconds
+- A busy worker is not killed after 5 seconds
+- Say why a worker is waited on for 120 seconds
+
+#### setup
+
+- Apply the setup wizard's choice on every worker
+- Note the config a worker reads once its settings are bound
+- Keep the config file once the other workers were told of it
+
+#### site
+
+- Keep "AI-native" on one line in the home page band at phone width
+
+#### source-indexes
+
+- An index built on a table's copy ends the kept reads of that table alone
+- An index built on a stored entity view ends every kept read, as any view's does
+
+#### sources
+
+- An API source's login goes where its form says, over https when ticked
+- A remote GraphQL credential kept in the org vault asks the vault's own right
+- Follow an answered address with one shared rule
+- A DuckDB file write no longer hangs behind a result still open
+- Ask for an answered page at the source's own address
+- The Snowflake edit form opens with the saved username
+
+#### sparql
+
+- Read a source's hints only for a live-by-choice type; list wrapped as SPARQL text
+- Read dates and timestamps as CPython fromisoformat; live e2e and generate tests
+- An OPTIONAL link of several types is read as one hop, not the statement once per type
+- Read an OPTIONAL link of several types as one hop again
+- A link of several types is matched before the OPTIONALs written before it
+- List the SPARQL reach hint for the UI and order the kept reads' ties
+- MD5, SHA1, SHA256, SHA384, SHA512 and ENCODE_FOR_URI on each engine
+
+#### sql
+
+- A statement of a nested list's rows stays Python's
+- One tokenizer reads all PostgreSQL text
+- The catalog core's parse goes through sqlglot's parse_one
+- PostgreSQL's kin and DuckDB read $1,$2 as two parameters
+
+#### sql-canvas
+
+- SELECT * draws every column ticked, and unticking one keeps the rest
+
+#### sqlite
+
+- A write to a local file is no longer undone by a read of the engine
+
+#### start
+
+- A start ends only its own checkout's servers, not every Provisa on the machine (#446)
+- The virtual environment check stays the start's first step (#446)
+- A restart ends only the server it recorded, a start touches no other's version file (#446)
+
+#### tags
+
+- Saving a tag keeps its Sensitive data option
+
+#### time-travel
+
+- Trace a name through scopes as the engine binds it
+
+#### transpiler
+
+- A PostGIS value is its WKT wherever it is read
+- Datemultirange and its kin and int2vectorsend of a column answer on DuckDB
+- A ClickHouse read of a computed instant writes its value once
+- A ClickHouse text cast of a value said to be no instant keeps its type in sight
+- A clock called by pg_catalog is built as the clock, and the marks of names are keyed
+- An engine is told the name a call's column has in PostgreSQL
+- A clock is not named as another result of its select
+
+#### ui
+
+- Every control that saves a change says so; Polly asks before a choice that saves
+- Change guard reads what a file binds at its top; picker tests answer the new question
+- A nested value is columns and subtables, shared, in the GraphQL results table
+- A subtable is the same size however deep it is
+- The entity diagram draws no system domain
+- The Canvas's Add a route and Only matches say they save nothing
+- The SPARQL page shows a term by its name, not its encoded form
+- The canonical-sources test's entity has the text-name fields
+- Agent approval writes refresh the served tables and free their buttons; the status badge guard reads past comments
+- The source picker's All chip shows its count
+- A graph node carries the number of its connected component
+- The Chart/Table switch sits at the right end of the card heading row
+- Group found names by type and by what they resolve to
+- The glossary and Context Health say Visible to AI, and a connecting program is an AI client
+- A data product request and the agentdata demo say AI client
+- A new agent is one full form, and its fields explain themselves
+- A generated view's SQL is read, not edited, and names its source
+- The "Replicate row by row" help opens the row-level replication section
+- A merge preview names the generated views it writes again, a pull those whose SQL is not used
+- A graph about a term opens with its lines at rest
+- The diagram and the Glossary load with the page's own loading state
+- Lists of domains, and the columns an entity names, are links
+- A graph is shown with its selection already marked
+- Pages give less to margins, and Polly's launcher is moved
+- The top bar ends where the page does below 116em too
+- The allowed hosts are typed in code font, and their label is not
+- The Sensitive data option's help links its docs section
+- The SQL tree's splitter is taken hold of where the results' one crosses it
+- The empty Favorites names every place with a star, and has no button
+- The SQL modeling dialog wraps its toolbars and folds its schema pane when narrow
+- An answer's table draws nested values as columns and subtables; files hold a row per list item
+- The SQL modeling dialog's schema tab is whole and clickable while the tree is folded
+- The SQL editors offer semantic SQL and the model's names, and an agent's steps are named by what they do
+- The SQL modeling dialog's result tabs stay in reach when its toolbars wrap
+- A subtable keeps its lines and an empty item its height; numbers stay as the table writes them
+- The relationship detail has four tabs
+- The same-entity finding opens the Meaning tab, and each form tab is tested
+
+#### views
+
+- A read of an out-of-date materialized view starts its rebuild
+- A materialized view starts with the masks and hidden columns of its sources
+- A view added again, and a golden record, start with the masks of what they are read from
+- Copied masks carry their why, and the times of a versioned view follow its own time columns
+- The times an inheriting view answers are masked and hidden as the valid time they are read from
+- A configuration loaded again keeps why each copied mask was set
+- The times a versioned view answers are granted and masked as its own time columns
+- A generated view's SQL is changed at what generated it
+- A removed view's name takes a view of one's own
+- materialize_view is asked wherever a view's sources judge it
+- An entity's stored views are read through where materialize_view is asked
+- A stored view's columns are read by the names it holds them under
+- A refused import, upload or load names its views and domains in every language
+
+#### General
+
+- agents, their tags and the lists that name them follow one rule each
+- A load that keeps an environment's roles updates their default lists
+- A Bolt read from batches waits, fails and is recorded as one from rows
+- A time with an offset is a Bolt time from any engine batch, and no type is left to Python
+- A projection read as columns holds what its rows do, from any engine
+- Polly puts a refused change right and never asks for the same one twice
+- The ends of a relationship are named without shaping a name; the chat tests are given what a refused change needs
+- JSON:API gives the first page of a statement with no LIMIT
+
+## v0.1.0-alpha.524
+
+Released 2026-12-29.
+
+### Changes
+
+#### 524
+
+- Three stand-ins follow the product, and says what this release does
+
+#### admin
+
+- Dashboard Use measures from the query audit log
+- Dashboard Use aggregated in the audit store; cache rate over cacheable reads; most-missed text
+- organization-wide acts read prod rights and keep a token to its environment
+- One environment rule for tokens on platform and account routes
+- One check for a deployment with no sign-in
+- The account routes answer for the caller's own organization
+- People join an organization by invitation when a deployment has several
+
+#### agents
+
+- A refused text is told the names it can use
+- Each agent lists the sites it may be embedded in
+- An answer with a heading is drawn as one piece
+- An agent in a React application, @provisa/agent-react
+- The chat shows each answer with the steps it took
+- The sites field is explained by its help, and the release build uses the UI toolchain action
+- What the results show is said with a heading too
+- A step badge shows what it was given only to a person who may see queries
+- A page asks the model for its example questions once
+- A delivered answer reaches the agent as its handle, not a KeyError
+- Data widgets with a source of their own, page values and pins
+- Data widget strings, form fields and the profitability page test
+- The shipped Ask your data agent lists no embedding sites
+- Entity and view names followed, typed filters read once, bound values kept, answers added from any query
+- Filters reuse the typed value input, entity widgets an embedded graph surface, guard lists
+- The shipped agent declares its hints as any agent does; time a parse on CPU, frozen from the suite's heap
+- The shipped agent's results carry the image source every result now has
+- Limits of an agent called as a command
+- Agent call limits, review follow-up
+- An agent's turn calls a shipped command only when it names it
+- A schema offering no command is served whole
+- The rows chart takes TOP_LIMIT from nl/bars, where main moved it
+- A called agent's own timeout stays its own; data/graphql tested
+- Fixed plan checks, paging, notes, Chat ask values
+- Text references kept whole; TM entry for discovery.bi_refused
+- ratchet: no REQ id in a refusal; run_sql fakes take params
+- An agent shows its steps, and a model step may name its provider and model
+- The roles being edited say who may use the agent; steps use the shared input and link
+- The page asks whether its own agent can answer; a provider that is gone is refused by name
+- An agent page opens as it was left
+- An answer's table sorts, groups, copies and downloads as the SQL results grid does
+
+#### api
+
+- The SQL capability check refuses a role with no record
+- A schema build names its code sources before its model is in force
+- A graph statement refused before the pipeline is logged with its SQL
+
+#### audit
+
+- A lock that cannot be removed is let go; one unanswered question a look
+- Who was removed leaves the log for all the time a kept file covers, and records in memory
+- Who registered again keeps their records while the control clock is unread
+- The writer threads ask only an application already loaded
+- What a compiled adapter drops is said at once, not at the writer's next pass
+- Watch each engine as it is built, not at its first store call
+- Engines are told of store calls when built, not by the first call
+- What a compiled adapter dropped is told at once, not after the writer's next pass
+- The adapter's count is read whole while the writer moves it
+- A store call on an engine Provisa did not build is refused
+- Every refusal is one 403 row naming its table
+- A kept GraphQL read records each request's own document text
+- Rows a kept GraphQL read has begun sending always get their records
+- A held audit record keeps the queue's capacity and flush
+- A refusal left to a GraphQL request is its 403 and names its tables
+
+#### auth
+
+- Read the serving environment for every request in an org
+- Tokens and debug-trace settings follow the environment rule
+
+#### bolt
+
+- A money is the same digits read of its source or through the engine
+
+#### cache
+
+- A statement that reads a small candidate table makes it hot
+- Every type a reader returns is held hot and read back as it is (WIP)
+- The hot tier holds the Trino row through its owner
+- redis-py 8.0.1, whose hiredis parser waits with poll() past 1024 descriptors
+
+#### cached-reads
+
+- The store is emptied with no read limit of redis-py's own
+
+#### canvas
+
+- How do these connect: routes between tables, added to the SQL
+- The connect panel in every language, and its scenario in a browser
+- The connect panel resizes, and a route's cards leave room for their join menus
+
+#### catalogs
+
+- A relationship over several columns is one foreign key; a junction row names each leg's check
+- A foreign key column names its place in the key it references
+
+#### codesource
+
+- A host that never starts leaves no grant
+- Remote worker reads its call's context; trino declared by its own package
+
+#### compiler
+
+- PIVOT and UNPIVOT are the plain SQL they stand for
+- A PIVOT reads columns by the names a table serves
+- The column forms PostgreSQL does not have are refused by name
+
+#### computed-columns
+
+- The expression travels as a tree; one visibility rule; test tables carry the key
+
+#### conformance
+
+- A failed driver test's garbage is collected inside its own report
+
+#### control-plane
+
+- The registry routes ask the deployment settings check
+
+#### core
+
+- graph_session_statements declares bytea with no conversion of an old table
+
+#### cosmosdb
+
+- A Cosmos DB container is read live through a built-in Rust code source
+- Ordered reads follow the indexing policy, dates read as fromisoformat reads them
+
+#### cypher
+
+- SHOW INDEXES over HTTP answers its listing, not a 500
+- What a CALL { } body returns is the statement's own variable
+- type(), labels() and length() of a carried value on PostgreSQL
+- A carried node's hop to any node is joined on its key
+- A carried node's hop is joined on its key as HTTP and Bolt serve it
+- A row of maps keeps each key's own type
+- A key of rows of maps reads on PostgreSQL, and a list of nulls unwinds
+- A map key of numbers reads from jsonb, a null row stays null through WITH
+- A map literal null value is a JSON null on PostgreSQL
+- An item of a list of nulls is null; id keys and kept plans covered
+- A map an UNWIND gives is answered as its JSON on every engine
+- A PostgreSQL read over the client's maps is sent to it; properties(map), [$row, {k: 5}]
+- Integers and floats one SET writes stay each as given; group and dedupe direct by typed keys
+- A json key beside another type is the engine's, not PostgreSQL's
+- A write mode for every algorithm that answers a value for each node
+- A map among values of several kinds orders as its JSON; a client's map read by a number is a TypeError
+- A relationship matched after a WITH is returned whole
+- A date time in a map literal an UNWIND gives keeps the zone it names
+- Collect after WITH, several collects, null interval, type(r) and numbers of an untyped hop
+- A carried typed relationship, a grouping key and a distinct read the untyped hop's type and number
+- A zone-less date-time shares its shape's plan
+- labels() of an untyped hop end names the tags the session gives it
+- Several collects over a WITH of two nodes, and collect of a node of any label a WITH carries
+- An untyped hop end names its session tags within its own arm
+- labels() of a model node names its session tags on every read
+- A quoted map key with a colon and a keyword property name replay
+- A session script keeps durations and points, refuses bytes before writing, is encrypted
+- A bytes property is refused by name before the session is written
+- A relationship CREATE takes the WHERE of its MATCH; a write's WHERE reads lists
+- A relationship CREATE's WHERE takes what a governed DELETE's does
+- X IN a list a WITH holds or + builds
+- governed-only writes given bytes still run; nested bytes and a null beside a point
+- A list column, a join with a row value, unions and subqueries
+- Only a list holding a client parameter is inlined
+- A returned map is decoded once on every engine
+- An id in a map answered as JSON is still its node number
+- Trino reads a returned list of maps as a list of JSON
+- A map a CALL or COLLECT of a UNION returns is decoded once
+- The row-identity mark a governed write carries is keyed
+- A type the session tags none of looks up no labels
+- labels, keys and properties of a hop's node answer in every return position
+- A write's WHERE refuses labels(), keys() of a list's graph element by name
+
+#### demo
+
+- Resolve customers, vets and employees into one party
+- A regions demo carries only finished view builds
+- A regions record carried on again keeps its finished build
+- An employee's directory row is the employee, so the relationship is identity
+
+#### demos
+
+- A copy the model changed under keeps what it was built from when it is carried
+- A seed replica of a table the model reads live is not adopted
+
+#### deploy
+
+- One /health wait of 600s, sandbox VM after its coordinator, CHECK constraints in the schema check
+- The release checks the tag's schema.sql; what the start adds or drops is not named
+
+#### discovery
+
+- Suggest the view into the canonical MDM crosswalk table
+- Find an MDM of many or sparse systems, by the build's own rules
+- A junction suggestion's legs sit beside its via, not in it
+
+#### docs
+
+- The nine security page memories name the merged English page
+
+#### druid
+
+- A Druid source is read live through a built-in Rust code source
+- A text filter answers every multi-value row; FLOAT filters and a lone order stay unsent
+
+#### duckdb
+
+- A code source loads the extension of the connector that reaches it
+- A kept statement that fails is prepared anew; a changed engine forgets them
+- An extension error is raised as DuckDB raises it, in its own words
+
+#### elasticsearch
+
+- An Elasticsearch source is read live through a built-in Rust code source
+- A scroll search leaves track_total_hits as it is
+- A list in a document never drops a row a filter, order or limit keeps
+- null_value fields are not pushed; a counted limit reads full pages
+
+#### encoders
+
+- Refusals name the column and type, never the value
+- Every refusal names its type; expansions and twins swept
+
+#### engine
+
+- A wait the deadline ended on an engine pool is the request timeout
+
+#### entities
+
+- Build an entity again once its source's connection is re-read
+- End the wait for a build the machinery refuses
+- Derive link and edge read rules from current inputs only
+- Resolve names found in text against several entities and decide the ambiguous ones
+- Names no steward decided follow their type, and link to the row they join
+- List crosswalk rows naming no entity; register relationships on computed columns
+- Attribute is a choice for a column, always offered
+- A reload registers the entity views in a model change of its own
+- Names found in text stop resolving against an entity that is gone
+- A role's graph schema lists no edge type it reads nothing stating
+- Golden records are offered after a restart, from the stored records
+- A first build refused for a model not loaded yet runs on that model
+- A record's page does not look for the stored records again
+
+#### env
+
+- A domain's tags travel in its environment tree
+
+#### erd
+
+- A box moves out of the way of a line it does not join
+
+#### errors
+
+- written-raise rule ported from fix/r522-732922-1
+- A refusal raised by a cast, a UDF or in a later batch is told in its words
+- A cast's error is told in its words only where it is a refusal by name
+
+#### federation
+
+- An empty answer is believed the second time
+- A kept copy is judged by what it holds; probe and group read keep no position
+- A landed copy's place digests the secret references its source is read with
+- A redirect's error told by its statement's text alone
+- A code host's foreign table is never ANALYZEd
+
+#### freshness
+
+- A table may override its source's freshness guarantee
+
+#### gds
+
+- gds.graph.project takes a graph session's own labels and types
+- Hold a model relationship once where only the session maps its read
+
+#### glossary
+
+- A computed column is tagged, typed, claimed and resolved as any column is
+
+#### governance
+
+- A tag rule on a computed column masks or hides it
+- A computed column is judged by its name in validation
+- Writes answer supplied values, calls and joined columns as reads do
+- Upserts without a list, and RETURNING beside another source, read as written
+- A conflict update writes a supplied column into itself, and RETURNING names what it computes
+
+#### graph
+
+- A fault after a model write says the model part is kept; the no-script line sits in the actions row
+- The page says a failed statement's model part is kept
+- Undo a failed statement in the state it ran in; the 500 body is the stream's
+- Undoing a statement that left the indexes as they were asks nothing of the store
+- A dropped relationship is a UNION ALL part of its own
+- A node of no label a WITH carries is read type by type, each type joined to its own relationships
+- Rows of one type named by place, read apart from earlier labels, and after a WHERE or a second WITH
+- A hop no relationship can be matches no row, never a held key compared with an untyped null
+
+#### graph-session
+
+- A read failing on a stale worker copy is read again
+
+#### graphql
+
+- A role with no record is refused a capability check
+
+#### hot
+
+- Money is its number and JSON its text on every surface, held or read
+- The rows held of a money are money, and an OPTIONAL's literal is its number or JSON text
+- A read the compiled adapter keeps on the engine holds no table for it
+
+#### i18n
+
+- Say why a decision on a found name was refused, in every language
+- Text for dashboard.unknown_period in every locale
+- Drop the translation memory entries for plural forms English does not have
+- Record the English of serverErrors.environments.token_addresses_another in every translation memory
+
+#### llm
+
+- Hold newer OpenAI models to their published limits
+
+#### looker
+
+- Looker as an OpenAPI brand, its LookML metadata and System Activity history
+- Views per model, timeframes and quoted columns read exactly, nullable answers named, egress-checked client
+
+#### mcp
+
+- A command may name a template for its result
+- An unknown resource names its address through shown_address
+
+#### model
+
+- A reload that finds a new generated view writes its definition instead of failing at every check
+
+#### money
+
+- A projected money column is its number where the engine holds the source's text
+
+#### motherduck
+
+- The motherduck extension is installed before the sign-in starts the sync worker
+
+#### mv
+
+- One meaning of a request's time for every relation a statement reads
+- A rule's tables read through a view are routed, kept and resolved as the statement's own
+- Only a rule's view keeps a table at the place its definition names
+- A materialized view's definition holds the versions of the sources it reads
+- A bitemporal view's history survives a move of its sources; a held log's login is part of its place
+
+#### neo4j
+
+- The cancel of an ended request looks until Neo4j lists its statement
+
+#### nl
+
+- Accept a group-by's aggregated nodes column; tell a refused compile in GraphQL terms
+- A refused group-by compile names its own columns and nodes, not another root
+- Leave an argument-only table out of the breed question path
+- Hold each example to the tables the job's selection names for it
+
+#### orgs
+
+- The status route answers the creator and the platform administrator
+
+#### params
+
+- A parameter's values are read as the statement governed them
+- A parameter's values read under their own record, a rule's relations as governed
+- A parameter's values read under the org's caps, no further than the calls cap
+
+#### pgwire
+
+- A JSON column an engine returns as text is described as JSON
+- A jsonb registered as json is json read straight from its source too
+- A PostgreSQL engine's jsonb is told and sent as json where registered so
+- Keep a served plan only when its callers share it
+- A two-step write computes its RETURNING over the rows served, and a SET names its column alone
+- A computed RETURNING item reads a column with no value by its registered type
+- A two-step write reads its comment's values, and a keyword it returns by its name
+- A write across sources names no session user its source does not answer
+- A two-step write tells no database, schema or user its source does not answer
+- A write split over two sources keeps the caller's parameters in place
+
+#### polly
+
+- Answer actions: Retry, Edit and resend, Open in editor, Insert at cursor
+- Answer actions reach every reader and keep the cursor
+- follow-up chips on the input after each answer
+- The model's blocks go back with only the fields it sent
+- Tools offer the term relationship types that exist, with their meanings
+- A chat outlives a page change; she finds views and computed columns; her plan keeps up
+
+#### powerbi
+
+- Register the service principal token; list the Power BI hosts and registry read
+
+#### registration
+
+- Name each table's embedding estimate under its columns
+- Estimate reads queued and kept, applications not counted, rate of finished runs
+- A count says whether it was bounded at the bound it read with
+
+#### release
+
+- A requirement id in lower case is taken out of the notes too
+
+#### replicas
+
+- A copy that still answers is kept, whether it expires or not
+
+#### router
+
+- Send split_part to the engine where a source has none; keep like names apart
+- Name the computed column a source has no exact form of before the construct inside it
+
+#### rust
+
+- The runtime's fork tests fork in a process of their own
+
+#### search
+
+- A streamed search whose request time ends closes with its error message
+- A search made before the link views first build is answered
+
+#### security
+
+- The statement DuckDB ran ends outside its values; provisa_raise read where the statement writes its mark
+- Read an engine raise only at its opening; whole sentences for attached databases; ClickHouse kinds by code
+- A constant raise reads no row; DuckDB conflict sentences whole
+- throwIf message read by argument; whole sentences tightened; DuckDB commit key
+- A role's raise honoured only where its statement is known; Trino and ClickHouse marks read where the statement writes them
+- A column rule with a mask of its own no longer fails the build
+
+#### sparql
+
+- Only a money column is written as money; an unsized numeric keeps its digits
+- Read EXISTS, NOT EXISTS and MINUS wherever SPARQL puts them
+- A variable only an OPTIONAL binds is an EXISTS pattern's own where unbound
+- An EXISTS over a session edge reads the session relation
+- A statement the pipeline refuses is logged with its SQL
+- An EXISTS of the group's own triples is decided, not read
+- A glossary moved before the first look ends kept reads; only a production read names the version they are planned under
+- Read a typed form as Starlette does; bound the glossary read
+- An OPTIONAL no table of the subject can match leaves its variables unbound
+- First queries at once no longer break the parser until a restart
+
+#### sql
+
+- The names a counted nested read reads by are held from source columns
+
+#### time-travel
+
+- Judge every value a row rule compares an instant's ids with
+- Judge an id a row rule reads through a subquery or CASE
+- Read an ontology id in a row rule by its numbering
+- Read a value of no known source by all it may hold
+- Read a qualified name by everything it may name
+
+#### trace
+
+- An export cut short by its deadline says what the collector refused it for
+
+#### trace-scope
+
+- A read is kept by the windows its request was served while they are read again
+
+#### traces
+
+- Land the traces source dark: no picker entry until its form
+
+#### transpiler
+
+- An ordered array_agg answers on ClickHouse
+- A pg_catalog array_agg of an order and a FILTER on ClickHouse
+- Reshaping forms kept in the semantic text and in shape digests
+- A list past the driver limit is written in the statement
+- SQL Server binds 2098 values beside its statement
+- SQL Server binds 2097 values to a statement
+- A keyword is written so that an engine reads the keyword
+- A writer registered for DuckDB later is still read
+- A DuckDB macro named with its schema is written out too
+- A macro in a schema of the source is its own, and a clock written as a call reads the zone
+
+#### trino
+
+- A statement refused through the Flight proxy is a 400, as on every engine
+- A Trino source is read live through a built-in Rust code source
+- Discover a Trino source's tables over Trino's client protocol
+- A catalog-only Trino source reads a table name held in two schemas
+
+#### ui
+
+- Review and create a suggested MDM mapping from a discovery run
+- A system left out of an MDM mapping is one mapped to no table
+- Page the suggested mapping and refresh the tables it creates
+- The template's columns use the standard TagsInput
+- Admin Dashboard at a glance: needs attention, health tiles, model and use cards
+- Dashboard period switch beside the description, under the Admin header
+- Panel commands float over their panel
+- The result grid commands stand under its column headers
+- Polly's starter suggestions fit the page
+- Inline Polly on the SQL editor, its errors and result columns
+- Grid commands over the header corner; touch and canvas rules
+- A starter question on every list page
+- Inline Polly offered from beside her panel, not from the grid; translations
+- Inline Polly asks an error about the whole text, keeps focus, never strands a confirm
+- Inline Polly status beside, not inside, the panel's chat gate
+- A relationship pill dropped on a Cypher result joins its relationships
+- Found names tab draws the count strip on its filter line
+- The found names list has a filter, status counts and an empty state
+- The found names list has a filter, status counts and an empty state
+- The old Ask page is gone; its Polly hint is on the agent page
+- The old Ask page is gone; its Polly hint is on the agent page
+- Sparkle guard lists inline Polly as an AI control
+- Ask your data is listed among the commands, and its page gives the answer its room
+- Number inputs take both separators from the page's language
+- Only the language's decimal separator marks decimals in number inputs
+- SideFold bar hint through Tip, not a native title
+- An agent's roles read as every role list does, and a loading tab shows the moving loader clear of the tab bar
+- The agent's roles field holds its own form cell
+- Provisa spinner registered as the theme Loader type
+- Provisa spinner arc long enough to clear the stem
+- The inline Polly box stays in view of a long query
+- Small loaders are the standard spinner, medium and larger the Provisa one
+- The graph says whose sources its Sources are
+
+#### ui-test
+
+- Pass editorViewRef in the profile Download JSON test
+- Drop duplicate editorViewRef prop that broke tsc in the image build
+
+#### views
+
+- Reshaped and FROM-item reads of a view judged for the reader
+- A reshape through a CTE, a join or a view it reads told apart
+- A row rule held on each read of a table in a stored view
+- One relationship filter holds one read a command is given
+- Each read of a table counted, and a relationship held to its own call
+- A star that renames or replaces columns names none a history is filtered by
+- An item of several columns leaves no output known by its name
+- A select item is one column only where every part of it is known to be
+- The literals, slices and extension functions a select item may hold are known
+
+#### writes
+
+- A refused write's sources told without an f-string the SQL guard reads as text
+
+#### General
+
+- A write is seen by the next read of a hot table on every worker
+- A table Redis had no room to mark is promoted by a later read
+- A write to a table held hot is sent to its source
+- A buffered write is not measured against the redirect threshold
+- Only a read the engine runs makes a small table hot
+- Rows held in memory name their columns in a statement sent to MariaDB
+- A table held for the engine's joins ends no kept direct read
+- Power BI discovery proposals, bi_proposals store, admin router, type wiring
+- Power BI prose checked against its served schema; regenerated sourceTypes.json
+- BIRelationship.cardinality may be None where unresolved
+- A metric over a name a derived table answers to is checked at every table save
+
+## v0.1.0-alpha.523
+
+Released 2026-12-28.
+
+### Changes
+
+#### admin
+
+- A source saved as it already is builds no model; the demo sources are one describe's
+- The mutations pass-through asks the build for a stale model only
+- A table saved as it is stored builds no model
+- An unchanged save of a materialized view still builds the model
+
+#### agents
+
+- Define an agent as an object of the model
+- Delete an agent's row in its own repository
+- A grant reaches the roles that inherit it, and an invalid upload is answered
+- Pass the consequences gate and reach the tag tools
+- Answer an upload whose agent names an unset reference
+- Offer agents to a person, and ask agent_rw of a load that changes one
+- Give an agent a contract, checked when it is saved
+- Two saves of a person's settings at once both succeed, and a YAML date is a default
+- Keep an agent's results apart from how they are drawn
+- Each agent has an address on the MCP server
+- A text names a row by a value it holds, so that it follows the row
+- Nothing at an agent's address reaches past its domains
+- Write the figures of an agent's prose for a person
+- The chat runs as an agent, and its results are versions
+- The Agents page, an agent's page, and its form on the Commands page
+- The agent page, its form and their tests; the texts in every language
+- An agent that was read can be saved and previewed again, its read view shows its page and headings, and its form keeps an entry and its buttons on one line
+- A read agent says why its blocks are not shown, and heads no empty list
+
+#### api
+
+- The leak probe tells every kept object's holders in two passes over the heap
+- The leak probe's walk refuses an object the collector does not list
+- The leak probe tells an object the collector lists no more, and not its own wait
+- The leak probe reads what grew in one pass over the traced blocks
+
+#### audit
+
+- A replaced model's context goes with it, and a shared join side stays one tree
+
+#### auth
+
+- Personal access tokens carry their owner's entitlement lists
+- A token outlasts a sign-in it does not rest on
+- A token follows all its owner's sign-in says
+- A changed setting leaves the last sign-in the last
+
+#### bolt
+
+- One index listing: the graph session's own and the full-text ones
+
+#### cancel
+
+- A statement its cancel did not reach is cancelled again until it ends
+
+#### canvas
+
+- Review fixes: registered names, quoting, metric splice, edit queue
+- Metric card edits, scroll-aware canvas
+
+#### chat
+
+- An improvement request agreed to in a later message is about the answer that ran something
+
+#### clickhouse
+
+- Writes go as commands, ordered string_agg and the hub's update have a ClickHouse form
+- A landing keeps no request's zone, and a governed update is never exchanged
+- The unknown column refusal is not read as statement text
+
+#### codesource
+
+- Build Go and Rust code from its hashed copy only
+- Vendor through the registry, hold the build to the lock
+
+#### columns
+
+- The listing attach names no driver of its own
+
+#### commands
+
+- A role's row cap bounds a composed command's final answer, after ordering
+- An aggregate a translator writes by its name keeps the command rows capped
+- A sample wrapper round a call stays standalone; stubs take capped
+- The cap is lifted only where it is known to hold
+
+#### compiler
+
+- Each column reference is bound once
+- A column renamed beside a merged join names its own table
+- A FROM item column list names its first columns
+- A scalar column has no fields; items named alike keep their aliases
+- One name for each column a relation exposes
+- One walk binds fields and columns; a relationship is found by its published columns
+- The name of an item a statement sees is its row
+- A table's column is read by the name it is stored under
+- A write names a column by the name it is stored under
+- A join is judged by the names its keys are published under
+- A statement a surface built names each column as published
+- Read a column by its stored name before its conventional one
+- Read a write's own relations by the names it gives them
+- Know the columns a star gives over a list of values
+- Know what a query gives from its own list and bind a write within itself
+- A column named as an item around it is that column
+- Keep the alias an aggregate of a HAVING reads
+- Know every name a select list gives its items
+- A query's columns are known only where the statement names them
+- A name the relation is not known to have is left to the engine
+- Convert to API converts comma, CROSS, NATURAL, parenthesised and later RIGHT joins, conditions of two tables, left-joined junctions and aggregates over LEFT joins
+- A junction joined for Convert to API is read by the relationship of its type alone; refusals name the clause at fault
+- A negated condition of two tables is named by its node
+- A view's build is told by the identity it is built as
+- A junction left joined is refused with the spelling /data/sql runs
+- types, quoted function names and TABLE are judged as PostgreSQL reads them
+- An INSERT of values or of a query is served
+- TABLE t is refused in each place a query stands
+- RETURNING old and new read the target governed, on PostgreSQL
+- A MERGE's join group led by a derived table is its source; a DELETE with no USING reads its target alone
+- Old and new in any letter case are masked as the target
+- Old and new read in steps as the plain route reads them
+- Old and new read in steps by the names PostgreSQL folds
+- A metric condition is also the WHERE where the result cannot change
+- Keyed mark, literal casts, governance and call-site tests
+- A view spec's metric filter is one SQL condition
+- bind_fields reads each query's output columns once
+
+#### config
+
+- The watcher reloads nothing on a stamp read before its own write
+
+#### control-plane
+
+- A write of the model takes its stamp before any row, so two writers never deadlock
+- An engine keeps no compiled statement of one org's schema
+
+#### core
+
+- Bound opening a control-plane connection
+- The models load without the request deadline
+- A coroutine waiting for a control-plane connection leaves its loop running
+- A table's columns are written only where the gate is asked
+- A background worker counts itself idle before its work is seen to end
+
+#### cypher
+
+- paths, searches, spanning trees and similarity by Neo4j's names
+- gds.util.asNode over a call that answered no row
+- Apoc paths walk the relationships of the graph session
+- An apoc path of no named type takes what an untyped hop does
+- auto-impute draws the graph session's relationships
+- An imputed node is kept apart from a relationship whatever its label
+- Session relationships are imputed by each two kinds of node
+- An imputed read names only relationships held now, apart from a tagged row
+- A branch of a UNION returns each node, relationship or path as one column, whatever its labels
+- SQL-to-Cypher has no form for a RIGHT, FULL, NATURAL or parenthesised join, never a MATCH without it
+- Virtual nodes and relationships drawn and marked on the Graph page
+- A node grouped by after a WITH, and keys(), on PostgreSQL; values made by a statement in order
+- A returned node beside an aggregate groups by the columns it reads
+- A write WHERE refuses a virtual element or a path by name, as its context protocol asks
+- A refusal an engine raises keeps its own words
+- A replaced model's label maps go when the new model is in force
+- A SQL join's Cypher reads each column from its own MATCH variable
+- Convert to API's Cypher answers a row per LEFT joined row, and groups as the SQL does
+- A UNION in a graph session keeps each node, relationship and path once
+- Size the grammar's packrat cache to hold a nested literal's parse
+- An optional hop no relationship joins binds null, not an engine error
+- A path an optional match did not find reads as null everywhere
+
+#### demo
+
+- The roles imported from Hasura hold no chat
+- The start-here demo identifies a customer by email, as the standard demo does
+
+#### demos
+
+- Open a sandbox from a kept replica its template still answers from
+- demo-bundles builds every published demo older than its last change, on each push and nightly
+
+#### deploy
+
+- A rollback runs again from any stage; a release restarts the front door on the tag's proxy.py
+
+#### engine
+
+- An attach replaced under an open result is kept until it ends
+- The alias check raises no statement-like text; the pool-cap fakes carry the alias map
+
+#### entities
+
+- Keep hub and row keys in tables of their own
+- The org's store gives each linked row its key too
+- Row keys are settled as the rows resolve
+- A scan status names the kind of failure where one line of it is repeated
+- Mentions and row keys follow the rows they are held for
+- The links and keys of a domain follow what feeds it
+- + Entity on the Entities page starts from a term
+- The record view tells a source row by its random key
+- The term picker within the list, link and panel standards
+- A refused term's link takes the panel from the term picker
+- A term created from a link closes its form, and a refusal is told through client_value
+- A record's two tables draw a page at a time
+- A record's related records open on the record
+- First builds count only the views their refresh built
+- Trino changes the rows of its store in the store
+- Serve each entity's golden record and relate it to its sources
+- Answer an adoption with its relationships, and ground the demo customer email
+- A shared table is made before the transaction that fills it
+- A view registered again keeps the readers and masks a steward set
+- A column named by its table loses the catalog of the store too
+- Name the golden record's relationship to its hub for its own type
+- A known entity wins over a model guess on the same words
+- Any scanned row MENTIONS what its text names
+- A text mentions the golden record a domain adopted
+- Review the names found in text on the Entities page
+
+#### entitlements
+
+- A rebuilt model lets go the last one's masks and indexes
+- Using an agent takes an entitlement to it
+
+#### env
+
+- Triggers travel in the model snapshot, so a merge, deploy, pull or undo keeps them
+- One environment's write-throughs run one at a time
+- Announce a write-through after its lock is released
+
+#### environments
+
+- A preview says when applying it needs the right to define an agent
+- Tell a preview's agent note as a refusal is told
+
+#### ephemeral
+
+- A model type with a matched session node at an end is the session's
+
+#### erd
+
+- The entity box control and the line choice follow the UI rules
+- Polly's rows for the ERD by who may open Explore, the entity tables read by the catalog's scope, the rights cases of the scenario
+- The Favorites star stays beside the Layout menu however the bar wraps
+- An entity focused is drawn whatever the domain filter leaves unticked, + Entity keeps its place
+- Entities' View ERD icon follows + Entity, the layout spec measures the header's last command
+- The automatic layout packs entities with domains, as peers
+- Boxes too near each other share the move that parts them
+- An ERD opened on a withdrawn item draws it, and the pointer shows over what opens
+- An opened withdrawn item stays reached while its two reads disagree; page and entity tests
+
+#### errors
+
+- Tell an error once, a statement's own as it is, a domain by its name
+- Tell a source's words only where they are its connection's or the statement's
+- Read a statement's names in whatever case it is written
+- Give an error's condition with its SQLSTATE on every path
+- Tell a refusal of the server state, and one by name, in its own words
+- A type is told by its name alone
+- An error of memory is told by its condition alone
+- The error mark's key starts with a letter, so ClickHouse always tells a refusal
+- A value its registered size does not hold is refused by name again
+- An error of the connection is told in fixed words
+- A type and a constraint are told in one spelling
+- An error of a customer's JDBC driver is told, not lost to a TypeError
+- A kept read's failure is told as Python's own path tells it
+- A failed statement of a file has a class of its own
+- Libpq out of memory for an answer is told as such; the nightly reads wait for what they rest on
+- Tell each refusal by name a form raises over a row
+- Tell a raised sentence whole under one SQLSTATE
+- Tell a value DuckDB could not convert in one sentence
+- Read nothing from the text of a DuckDB conversion error
+- Tell a failed statement in words no unserved row chooses
+- One text for each SQLSTATE of a value told to a role
+- A graph read's stats need query_development; groups led back to are told
+- A role held by no record is refused the stats too
+- Exasol code kept once told; width_bucket 2201G raises told in their words
+
+#### events
+
+- A changed cache_ttl moves the running poll job; a deleted source fails no other build
+
+#### favorites
+
+- An ERD is a favorite, kept as it stands and opened as it was left
+- A reload keeps what the reader changed since, and a generated line keeps its panel
+- A 2D or 3D graph is a favorite, kept as it stands and opened as it was left
+- A graph's favorite drops its own link parameter
+
+#### federation
+
+- Read YugabyteDB and Greenplum live through the PostgreSQL connectors
+- Fork pool cap refused at save; large-table and ctid proofs
+- YugabyteDB foreign tables ANALYZEd by random sampling, not TABLESAMPLE
+
+#### flight
+
+- The relay and the LISTEN thread keep working past 1024 descriptors
+
+#### freshness
+
+- The crate depends on pgexec as bind does; its python feature turns on pyo3 only
+
+#### glossary
+
+- A generated relationship makes no column a key in the term form
+- A term edge names no entity edge; graph names stay readable
+- The glossary says what things mean, the tables say how they connect
+- Long names in a term's table relationships break at their underscores
+
+#### graph
+
+- A drop reads short labels as the server does and keeps virtual relationships
+
+#### http
+
+- A kept read waits for its source's connection, and a pass to Python says why
+
+#### i18n
+
+- Translation memory for sqlResultsPanel.sortByCol
+- The Found names review in every language
+- The canvas card's alias label in every language
+
+#### kept-reads
+
+- What changes of one source ends that source's kept reads alone
+
+#### library
+
+- A document's terms draw a page at a time
+
+#### mcp
+
+- Tool definitions fit the budget; a metric's grant is read by its one rule
+- propose_fakes keeps its tested guidance
+- The MCP server status answers when the server is given a set of roles; an agent page says no model is set up to who may not read why
+
+#### metrics
+
+- A metric's Group by is remembered for each metric
+
+#### mv
+
+- Name the columns of a view a stored view reads as its build does
+- Read a stored view's column names as its build does
+- Read a join in parentheses, and a name an item before it has, whole
+- Place a name by what an item or a column list calls it
+- Read a relation by its own name where an engine gives that name a meaning
+- A stored view's star and its row conditions are read column by column
+- An aggregate of a HAVING tests the relation it names
+- What a HAVING's aggregate filters by is of the relation it names
+- A stored view's row conditions are read by the column itself, whatever names it
+- A select item is of what every query inside it gives
+- Every form of query is read with the clauses beside it
+- Every name of a stored view's definition is read or counted
+- A condition in a clause is one the rows of a view are chosen by
+- Declare mv_build_state.log_since in schema.sql
+
+#### nl
+
+- How an answer was reached, beside it
+- No resolved role constant in a rule shown for several roles
+- POST /query/nl asks for query_development
+- Any answer with a numeric column can be a chart
+- Read a question with the ontology terms it means
+- Name a term as used only where its data was read
+- Chart key-name words are cased by the naming authority
+- Ask your data's examples come from the model
+- The example questions leave room for a model that reasons first
+- Example questions read a metric grant through role_sees_metric
+
+#### otel
+
+- No span is dropped when many end at once
+- A wait past any deadline ends an export's tries; no gRPC client import
+- A direct bulk load's execute stage names its source's system
+
+#### pgwire
+
+- The two-step list names only relations it shows, unnamed items stay unnamed
+- The two-step list names no relation by its schema
+- Binary results with no values, nothing of a refused batch kept
+- A cursor over what is no query and an interval's fields answer as PostgreSQL does
+- A cursor body DuckDB's parser does not read goes to the pipeline
+
+#### pipeline
+
+- An expression where a statement stands is a syntax error
+
+#### polly
+
+- Navigate runs nothing on pages only the user runs
+- A press on a page only the user runs waits for their yes
+- An answer whose client left stops its lookups, and each tool's end marks its own call
+- Independent parts of a request run at once, each shown
+- The plan shows each part's own time and rows
+- Helpers are counted and ended one at a time
+- Polly states what her helpers found
+- A press of any Run, Send or Execute waits for the person's yes, and a question for the MCP explorer opens unsent
+- OpenAI models that call tools only through the Responses API work
+- Reshape a result on the grid's own controls; read_screen tells a sample
+- The grid's mark decides a press is no change, on pages that declare every press
+
+#### release
+
+- Publish the extension packages the dry run built
+- pg-ext dry run, 5-day retention, nightly packages its alpha
+- pg-ext PyPI job reads the dry run; every artifact a publish takes kept 5 days
+- Notarize reads its unnotarized DMGs with actions: read
+
+#### replicas
+
+- The reader's statements have one shape for any number of replicas
+- Rebuild a kept copy the model outgrew, under the model that asked
+- Reconcile a kept copy by what stands in the store
+
+#### requests
+
+- Ask for a wrong or missing answer to be fixed at its source
+- The Requests page shows, accepts, refers and declines improvement requests
+- An improvement request's form fields follow the form and time rules
+- Send request on a draft waits for the person's yes when Polly presses it
+
+#### rest
+
+- A query parameter of the OpenAPI document states its one type, never null
+- A command read typed in by hand sends only what was typed
+
+#### rust
+
+- Clear the build's warnings and fail CI on a new one
+
+#### security
+
+- The encoders' own refusals are told as Provisa's and quote no value
+- A file DuckDB's configuration keeps a statement from is told as that
+- An unparsed statement of Provisa's own says where on ClickHouse
+- Never tell a type for a conversion failure on any engine
+- A missing grant is told as a permission refusal on MySQL, SQL Server and Oracle
+
+#### setup
+
+- A setup whose build fails leaves the deployment still to be set up, and can be run again
+- A setup the environment configures is run again after a failed build too
+
+#### source_watch
+
+- A stopped worker starts no watch until its shutdown has ended
+- A start reopens the watching a raised shutdown left stopped
+
+#### sources
+
+- One reach function, LIVE / PUSH / PULL per type per engine
+- LIVE / PUSH / PULL in the picker and source form; no freshness for PUSH
+- A pushed type drops freshness on a type switch; cadence keeps -1; RSS poll interval says what it governs
+- The source form asks the server of the type a picker entry registers as
+
+#### sparql
+
+- Push ORDER BY into a SPARQL table query, and its LIMIT with it
+- An ORDER BY ordinal after a star and an output name in another case are not pushed
+- Parse SPARQL outside the process-wide packrat cache
+- An OPTIONAL relationship of several types is one OPTIONAL holding a UNION
+- Refuse an OPTIONAL holding a UNION joined by what may be unbound
+- First queries at once no longer break the parser until a restart
+
+#### sql
+
+- The Canvas reads and edits the SQL statement on the server
+- The Canvas tells a parse error through client_text
+
+#### sql-canvas
+
+- Head a card with the table's readable name and its alias apart
+- Show the card's table name where the object-link guard reads it
+
+#### sql-to-api
+
+- Provisa's shaped and plain GraphQL SQL converts back to its query on every surface
+- A shaped list or to-one column reads under its served name with no alias
+
+#### sqliteexec
+
+- A kept connection drops its statement's progress handler
+
+#### subscribe
+
+- The table stream is checked against its owner
+- A closed table stream lets go of what it holds at once
+
+#### tables
+
+- The tag menu writes tag:NAME into the filter box
+
+#### test-compose
+
+- Greenplum is healthy only after its restart with the opened pg_hba.conf
+- Greenplum's healthcheck connects to testdb, created after the restart
+
+#### transpiler
+
+- A BC timestamp array element keeps its era
+
+#### ui
+
+- The chat page explains a call to query developers alone, and an address is read as the server reads it
+- The golden record and its source records are tables
+- One filter, then pills: To review is a pill on Data Products and the Ontology
+- The filter line keeps clear of the title with every pill counted
+- Ontology, Context Health and Lineage carry no page title
+- A count on Context Health's cards is always drawn whole
+- Unwritten examples say so in their own place
+- The data address test keeps sessionToken's other exports in its mock
+- A Log files source is for a log of no database
+- The note on a database's log ends in its links; a value read among a form's fields has no margin
+- SQL Explorer's star and actions check an empty statement on the press
+- A server that is starting is told in words on every page, and reads are sent again
+- A Kaggle source opens its setup once created, as every type does
+- The Entities page reads the entity its address names through useDetailParam's module
+- The opening time in a server's sentence is formatted in timeWords, with every other time
+- Define a source's table in Register tables
+- A product's graph keeps Related tables inline and expanded
+- A preset chosen in a product's expanded graph keeps Related tables
+- The SQL page Canvas shows the SQL and edits it through the server
+- A Canvas join line runs from the left card to the right one
+- Polly hints, a sparkle not a toast
+- The hint request leads the suggestions before the first message
+- Polly hints switch in the form layout of the profile
+- Polly hints end with the page and the session; result known by content
+- An open term's dialog survives an address change; golden link test names the table link
+- TM keys for the SQL Canvas carry the locale prefix; Canvas reads stand as no-table writes
+- The question guide says synonyms and business terms work
+- A Canvas join type is editable, and removing the last table blanks the SQL
+- The source picker scrolls its list alone, the filter and pills pinned
+- Query it offers Cypher and SPARQL through an entity link view
+- A click on an action in an open (...) menu is not lost when the row widens
+- A held (...) menu lays its row out again once released after its buttons change
+- A dropped label joins every result label one hop away
+- The RSS poll interval help links its docs section
+- The Polly hints help links its docs section
+- Found names list draws the count strip and EmptyState
+- The found names list has a filter, status counts and an empty state
+- A completion loading at blur never opens; polly spec picks from the Domain list
+
+#### writes
+
+- A list of columns on a reference to the statement's own CTE is carried
+
+#### General
+
+- Know Provisa's own error by its keyed mark alone
+- Say what kind of value a database refused, of DuckDB's JSON too
+- A form's raise refused as it is read is told as the error; its key is registered for redaction
+- Every result a form is in is named on every dialect but ClickHouse, and once
+- A source too busy to be asked keeps what was known of its tables
+- The load generator checks an answer's length without its timings
+- A source too busy to be asked keeps what was known of its tables
+- A read whose client left is not begun again by Python
+- An engine read whose client left keeps the record Python writes of it
+- A kept read whose client left keeps its audit rows
+- A deploy removes the other architecture's connectors program as root
+- Restore the change a test run reverted in 4487fc49b8
+- A kept read line starts its threads off the request thread
+- The boot lays its org schema out only on a stale layout stamp
+- Keep the boot's role defaults; the reboot harness always kills its backend
+
+## v0.1.0-alpha.522
+
+Released 2026-12-25.
+
+### Features
+
+#### Audit Logging
+
+- Maintainer 2026-12-14, relayed by another session (relates to).
+    - Choose what a query does when its audit record cannot be saved
+    - A command response that fails in the engine has its outcome in the log at Guaranteed
+    - A statement that fails before its terminal has its outcome in the log at Guaranteed
+    - The wait for a start is inside the request shield; a direct gRPC read commits its start alone
+    - One org's audit store never touches another's, and a stop keeps denials whole
+    - One unreadable or refused kept file holds up no other
+    - Records a stop leaves are kept by a thread that waits on no store; each lands once
+    - Asking a store whether it answers commits something; a folder is reported once
+    - A batch is sent without copying its statement
+    - Records are kept from the stop signal on; a killed commit and a deaf key service lose none
+
+#### Chat UI
+
+- Maintainer 2026-12-23.
+    - Polly shows her plan for a request that needs several steps
+    - The plan's last tick animates too, though the turn ends with it
+
+#### Cypher Mutations
+
+- Maintainer 2026-12-22 (relates to).
+    - A graph session's write statements as a Cypher script
+    - A session script replays every value and batch it was given
+    - gds.pageRank.write and gds.wcc.write
+
+#### Desktop Installation
+
+- Maintainer 2026-12-22 (relates to issue #438).
+    - A bare pip install provisa starts the demo; a missing extra is refused at use
+
+#### GraphQL Response Streaming
+
+- A GraphQL answer over HTTP is never held whole in memory (maintainer 2026-12-10, amended the same day: the cursor is streamed out per root field, in place of the first JSONL spool).
+    - A deadline passed mid-stream ends the document, not the connection
+
+#### Semantic Metrics
+
+- Maintainer 2026-12-21 (relates to).
+    - Every metric compiles at each model build
+    - Refuse a metric that does not compile at every save
+    - A metric refers to its table by name, matched by any of its names
+    - A load's metric check and writes are one transaction; the refusals are said in every language
+
+#### UI
+
+- Maintainer 2026-12-04.
+    - Convert to API converts a join along an approved relationship
+    - A bare ORDER BY key of a join is the column selected under its name
+
+### Changes
+
+#### adapter
+
+- A PostgreSQL read imports no other source's client library
+
+#### admin
+
+- A derived view's column listing knows the view's domain and alias
+- A caller answered a table is answered its parameters
+
+#### api
+
+- REST and JSON:API serve an entity view under its alias, never its stored name
+- A shape's proof lets the request's deadline through
+- The leak probe's count answers every type, not the 60 most numerous
+
+#### api-source
+
+- Fill tables of a version no model holds are dropped
+- Moved fill tables go once every worker holds the new version
+
+#### audit
+
+- A cached answer names every source the statement reads; rows held hot are named with when they were read
+- gap-file locks taken in the deadline's shield; no requirement id in audit SQL
+- The gap table's DDL names no requirement id
+- An org's audit writer thread starts with its runtime, not with a request
+- The wake test waits until the writer's queue says it sleeps
+- Record every refused write as a denial
+- A GraphQL request's row is its refused write's denial only when left to it
+- A physical name is refused before governance is built
+
+#### auth
+
+- Open wire connections re-read outside directories within 5 s
+- A directory re-read keeps what the credential decided
+- An approval filter a view history cannot hold is denied
+- Approval hook remember_s is a live operator setting
+- Ask a directory for a validated token's groups
+- The directory lookup's refusals name no server and lock nobody out
+- The directory lookup reads the subject's own entry, whole and in time
+- One directory lookup serves a subject's simultaneous requests
+- A request that leaves before the lookup starts ends no other's
+- A wire connection's held work follows its sign-in's current lists
+- A sign-in read again keeps its lists, and held work follows its attributes
+- What a token says of itself is no change of the person
+- A sign-in read again holds what a new one would be given
+- A running stream keeps the derived roles it was opened with in view
+- A sign-in read again agrees with the token, the entry and the environment
+- A sign-in read again agrees with the token's profile too
+
+#### bench
+
+- Load sweep compares its schedule's boundaries as offsets from the step's start
+- Drop replica-kept, the pg engine pool keeps its connections
+- --product-ref keeps none of the bench commit's own product files
+- A plan bound and the same plan prepared are one shape
+- Run Hasura from the v2.51.9-ce image
+- setup-effort harness returns once no host address is tentative
+- Hold an answer to the gate's size before its extensions
+
+#### bolt
+
+- Neo4j full-text indexes answered by Provisa's text search
+- Relationship full-text indexes over junctions; Neo4j signatures on every surface
+- List full-text indexes in an empty graph session; e2e embeds its tagged column
+- Read a full-text node index's rows under the node's variable
+- A model node keeps its registered id beside a graph session, as over HTTP
+
+#### build
+
+- Rename a new _encoders.so into place instead of copying over it
+- The compiled build ignores what mypy finds in an imported stub
+
+#### cache
+
+- Reload hot: true tables when the model stamp moves
+- A configured hot table that fails to load does not fail the rebuild
+
+#### chat
+
+- An emoji-only reply answers Polly's last question
+- One reply emoji table for Polly and the picker
+
+#### classification
+
+- Every classification kind is a term in the ontology
+- The Context Classification view carries each kind's term ids
+- Kind terms written through the model store; sensitive kinds tag their term pii
+
+#### clickhouse
+
+- Read a statement as its tree says, never as clickhouse-connect guesses
+- Read a Time64 and an interval of a minute or longer as PostgreSQL holds them
+- Trino and pg_clickhouse turn the query condition cache off
+- The DSN options live with the driver owner; review the catalog DDL
+
+#### cloud
+
+- A release slot carries the site's org base domain and public address
+- One deployment encryption key outside the VMs
+- Patch arms check the deployment key; fingerprint read is positive
+- Watch a suspend until the VM is down, and let only visitors keep it awake
+
+#### codehost
+
+- A cancelled residual read stops its statement on the host
+
+#### codesource
+
+- A direct code-source read stops at the request's deadline
+- A code source's kept answers, sidecar and worker are of the credential it reads with
+
+#### columns
+
+- The check of the sources' column types runs after a build's pass, once at a time, and reads an OpenAPI table's from its spec
+
+#### commands
+
+- provisa.create_view, update_view, remove_view
+
+#### compiler
+
+- A metric is laid on its semantic table, never the Class table of the same name
+- Action relation ids in their own range below Class ids
+- A metric is laid on its semantic table, never the Class table of the same name
+- Name a table by its catalog where its schema.table names another table
+- Join of two same-named tables of different schemas reads each by its own name
+- Table names in column references compare as PostgreSQL compares them
+- A reference to an unquoted name in FROM is not quoted past it
+- A MERGE names its columns by where each stands
+- Each column reference is bound over one walk of the statement
+- A MERGE reads only the relations it names
+- A view's parameter is read where the statement around it uses its alias
+- One rule for the columns a join gives; a mutation returns what its answer selects
+- One rule for every relation of a statement
+
+#### config
+
+- The config upload applies the file as read after its reload
+
+#### conformance
+
+- Drop psycopg TestTimeTz::test_load_copy from the expected-failure list
+- The MonetDB and Db2 legs dial the ports docker-compose.test.yml now publishes
+- Drop 27 psycopg COPY TO STDOUT tests that now pass from the expected-failure list
+
+#### context-health
+
+- Name the draft terms each waiting relationship waits on
+
+#### core
+
+- Move out of reading_lines description into a comment
+
+#### cypher
+
+- Refuse a call to a function Cypher does not have, by name
+- Refuse an unknown member of Cypher's own namespaces; relationship() kept
+- A session write answers rows keyed by return name, drawn
+- A session write answers its rest read's graph_columns as it answers them
+- A statement read inside another names its own union of every relationship
+- A number JSON cannot carry is refused by its registered type, on every Cypher HTTP route
+- A money property is not read as a decimal; embed() follows its model's registration
+- id(n) is the node number in every form and position
+- A read after a write joins a session node by its key
+- The read of the nodes a number can be of is governed as a tree
+- gds.util.asNodes answers a role with a row limit
+- id(n) in the WHERE of a governed write
+- An OPTIONAL MATCH's WHERE reads the relationship between nodes matched before it
+- An OPTIONAL MATCH's parts relate tables along registered relationships alone
+- The GDS centrality and community algorithms
+- A clustering coefficient refuses a count triangleCount left out
+- A written score reaches a node read by its source's own driver
+- id(n) compared with a value made from an UNWIND's finds its node
+- A label test on an open end runs on the PostgreSQL engine
+- Keep a read whose text writes a decimal or a date without failing it
+- A governed statement's label list is read on PostgreSQL too
+- A list parameter of IN answers on every source and engine
+- A list of UUIDs and one of whole and fractional numbers answer IN
+- A write's WHERE reads a list too
+
+#### data-products
+
+- Offers only on a live product
+
+#### deadline
+
+- No connection goes back to its pool while a cancel sent for it is on its way
+
+#### delivery
+
+- A release is cut only when its own cloud deploy would not be refused
+- The cut gate names a fix's own commits, not the ones its landing brought along
+
+#### demo
+
+- Read a template entity status once its build in progress ends
+- Affirmation views round a numeric, not a double
+- Starthere declares ASKED_ABOUT, as the standard demo does
+- A demo template is exported and opened with its views built
+- A template lacking a bitemporal view's finished build is not exported
+- No template state is read for a demo with no built views
+
+#### demo-walk
+
+- Print first and second open time per demo and the slowest
+
+#### demos
+
+- Region stores stored as written; a release walks its tag's demos
+- Banksecrecy explains the regulation it kept as a document, adds none
+- A template's seed is written once its after-answer pass has run
+- Realcustomers carries its context now that it is published
+- A demo that does not open says what the tier raised; a deleted org's sources are watched no more
+- No rule-change build of an entity view as a sandbox opens
+
+#### deploy
+
+- The commerce arm is named in deploy-cloud.sh usage; the test reads the usage
+- startup_stopped_at_stack matches the journal locally, not with grep -q on the node
+- A release wakes and holds its slot pair before any ssh
+- Ui and commerce arms check the deployment key before recreating
+
+#### deploy-cloud
+
+- Mount the private plugin on a release slot so a recreate keeps it
+
+#### discovery
+
+- Check against the data what would start selected
+- A foreign key of several columns is one proposal, and each row badges its check
+- A registered column named with a comma stops no run, and a junction row says its legs on hover
+
+#### docs
+
+- Pip quick start installs provisa[embedded,demo] in a python3.12 venv
+
+#### duckdb
+
+- run_sync reads its column types before its result is open
+
+#### encoders
+
+- Read a CockroachDB numeric written with an exponent
+
+#### entities
+
+- Entity views have no scheduler of their own; grants follow the role set
+- A steward's refresh never answers a view it did not build as built
+- A role a steward removed from an entity view stays removed
+- Record an entity view's granted roles through the model store
+- An entity view's generate takes the whole the view processor passes
+- Record an entity view's granted roles through the consequences gate
+- cross-reference adapter in the entity edit form and Context Health
+- Refused cross-reference rows leave out system and derived tables; governed-read tests
+- The hub reaches its sources
+- An entity view's generate takes the whole the view processor passes
+- A refresh builds on the model it stored
+- The cross-reference section is named in the Entities page row; recapture the resolution setup with the refused-row filter
+- Entity machinery columns are technical
+- Record an entity view's source tags through the consequences gate
+- Hold hub, values and kept text values to their source columns
+- Show hub and values rows only of sources read whole
+- Record sources from the model store; tests follow names held per source
+- Held rule for every role; found names judged by recorded texts
+- A scan records the text its found names came from; meta-role hub names
+- One decision for who sees an entity value
+- An alias's name is recorded under every column it is read from
+- An entity's sources are recorded with its views, and a value is folded by the aliases its role is shown
+- Record a built-in entity's texts with its views
+- Name the source of an alias-given name, and match foreign keys through aliases
+- Serve a hub row without its name fields to a role not reading its source
+- A clone keeps whether a found name's text is known
+- An entity's links are replaced in one step on every store
+- The ClickHouse step is written as trees and sent as commands
+- A cancelled waiter leaves the first builds; no write server for a sandbox's declared source
+- A table relationship is an entity edge by itself
+- The record view's strings in every locale
+- The related graph keeps its width in a narrow panel
+- An entity chosen on the map opens its detail, with Find a record
+- Entity views registered before the grant record sync on upgrade
+- Trino changes the rows of its store in the store
+- A shared table is made before the transaction that fills it
+- A column named by its table loses the catalog of the store too
+- The conflicts of a resolution are listed by equality, as Trino plans
+
+#### environments
+
+- A review asks the touched domains' stewards on the git host
+
+#### ephemeral
+
+- Hold a model node's undeclared property in the graph session
+- Write a governed SET by key when it reads a held property
+
+#### erd
+
+- A click on Explore's schema ERD opens the item's panel, and a line's card says its relationship
+- The hovered line's card reads a straight line's points without failing, and clears its arrow
+- Say a relationship's state on its card, and open every item clicked
+
+#### errors
+
+- Word a source's error the same on every path
+- An error of memory, of a connection and of a kept read is told in fixed words
+- What main corrected after wording a source's errors
+
+#### events
+
+- A push listener whose source moved starts again at the new place
+- A listener records the model stamp read before its rows
+
+#### export
+
+- The export roots a metric-grounded term by a published table
+
+#### favorites
+
+- The public visitor of an org keeps no favorites
+
+#### federation
+
+- Shared engine views and drops take their turn
+- An engine catalog records the source rows it was made from
+- Every engine attach names the source rows it is made from
+- A SQLAlchemy engine stream invalidates a connection a cancel was sent for
+- A table the engine never attaches keeps no earlier walk's refusal
+- Renew of the ADBC pool counts inside the shield; tests model state
+- Judge a replica's fit against the model on every worker
+- A pending build's model stamp says nothing of the standing copy
+- A table's key column is read under a keyed mark
+- An attach of a code source reading as another account is made again
+
+#### flight
+
+- The relay and the LISTEN thread keep working past 1024 descriptors
+
+#### front-door
+
+- Only a visitor's waking page wakes the coordinator
+
+#### glossary
+
+- A metric grounds the term it measures
+- A term shows the metrics that measure it
+- Keep a term in service through the consequences gate
+- natural_language flows from a Property term to its text columns
+- text-type check reads on every control-plane dialect; demo test tags a non-flowing term tag
+- A technical column keeps no ref on a system table
+- The term list says what each term is grounded to and its relationships
+
+#### governance
+
+- The steps of a kept write carry its approval
+- Judge an alias by every column its relation exposes
+- A write reads its columns as a SELECT does
+- A write's names are judged where its relations are known
+- The session-value mark is keyed as every trusted mark is
+
+#### gql
+
+- A node hops from a label the graph session adds as from its own
+- One id and every label of a node a session label names, however read
+- The ends of a typed hop from a session label keep their _id
+
+#### graph
+
+- A node has the same properties wherever a statement returns it
+- A hop from a node of no label is read type by type, never refused as a join of unrelated tables
+- The type a stage reads a node as ends with its WITH
+- A hover card goes where it was placed in a right-to-left page too
+- A frame's star checks an empty query on the press
+
+#### graph_analytics
+
+- Gds graph catalog, pageRank and wcc (stream, stats, mutate)
+- Keys of yielded maps, asNode over any label, session and compound-key nodes
+- The node asNode answers has the id a MATCH gives it, over Bolt too
+- asNode reads its nodes in a form PostgreSQL takes
+
+#### graphql
+
+- Explorer shows only the checked domains; per-domain schema keeps Class bindings
+- No domain checked asks for the role whole schema
+- A DIRECT read over HTTP GraphQL ends at the plan's output-row ceiling
+- A streamed root refused past its first rows names its code
+- Every /data/graphql answer carries its prep, query, audit and stats times; the explorer shows them beside the round trip
+- A document error is answered with its timings too, so the explorer shows its errors beside them
+
+#### grpc
+
+- A DIRECT read ends at the plan's output-row ceiling
+
+#### http-graphql
+
+- A kept read reads every value root before the first byte
+- A source whose Python driver runs a kept read is asked for no lender
+- A MySQL-family read is kept again, through its Rust driver
+- The MySQL Rust driver names its pool to a kept read
+- A field whose named tables are unknown stays Python's
+- A stale shared count lapses after its window; save loop proven in a server
+- Role rates lose no request on a failed save, count a refund once, save from any load
+- On a hosted deployment a read under an org plan stays Python's
+- The push wiring's slot notes end no kept read
+- A replica read is kept only with the facts to judge it by
+- The notices name the lock in force; tests of kept replica reads run apart from the index schedule
+- The mark of a kept field's stats is a uuid, not a made secret
+
+#### http-sql
+
+- Serve cached hits, keep NaN, share session parameters, end the span in its org
+
+#### i18n
+
+- Text for data_product.offer.product_not_live in every locale
+- reply_emoji.json is the English of chatPanel.replyEmoji for parity, locale-diff and the TM
+
+#### import
+
+- Every apply is answered its text proposals, sampled together
+- The import page lists the text proposals of an apply; docs
+- The text proposals' filter finds every text a row shows; pins and empty state in the modal guard
+
+#### ingest
+
+- Subscriptions follow commit order; a COPY whose rows may remain is followed as a write
+
+#### library
+
+- Steward correction API, AI-models setting tests, UI guards
+- PDF structure eval set and rules-vs-model script
+- Plain text reading profile from the org model
+- PDF reading meets the guards
+- Name a cited tag's target as a user knows it, link a column to its row
+- Mark a cited command column on its command, name a cited row rule by its table and role
+- Read and correct a plain text's reading profile in the UI
+- Say what came of a document's terms and list them
+- Say that a document's terms are being looked for, and clip no state
+
+#### lineage
+
+- statement-local steps are no shared federation nodes
+- Statement Lineage refuses a statement it cannot trace
+
+#### llm
+
+- Send each OpenAI model the output limit and tool settings it takes
+
+#### logs
+
+- A logs source of many logs in the form, its docs and the live Snowflake test
+- A preview belongs to the log it read; the live test reads the history from its start
+- An answer tells a log's error through client_text; no system source is named
+- The check of a log follows what its source says of it now
+- The replica of an attached log is not retired by a build of the model before it
+- The last record of a log is read once its file is quiet, with nothing written after it
+- A log read as its source changes is read on, never made anew from the files left
+
+#### mcp
+
+- Status lists the tools the server registers
+- Keep the catalog search index on the model it was built from
+- Read the catalog search index of the model a search reads
+- Polly's Cypher reads and writes the asking user's graph session
+- run_cypher description within the tool-size budget
+
+#### meta
+
+- No requirement id inside the effective_column_tags view text
+- No requirement id in the tag_assignments view text
+
+#### metrics
+
+- query_metric's filters is one condition, or refused
+- A name's place in a metric's text is read by the literal reader's helper
+
+#### mv
+
+- Record a refresh that fails after writing as no build
+- Read bitemporal views under the reader's input rules
+- The view relationship gate counts the entities' generated relationships
+- A stopping process releases the view build claims it holds
+- A view's definition row is written with its registration, before the build reads its stamp
+- A rebuild waits for the claim another refresh holds on its view
+- A view's definition row follows the view when it is redefined
+- A history grouped by what a row rule reads is filtered by it
+- A history is read by the definition its versions were built from
+- A kept history's read is told its business key
+- A kept history has one output of each name, and a new build follows the last
+- Every output of a grouped history has a name
+- Declare mv_build_state.log_since in schema.sql
+
+#### nl
+
+- Each branch of a question says how long its query ran and its route
+
+#### otel
+
+- Span processing off the request path; traces land without a collector
+- Merge the native trace lane on every engine
+- request-span tests read the SDK's spans with the recorder off; recorded events redacted in the records module
+- The recorded spans' drain is stopped at exit, before the interpreter finalizes
+- Texts say traces are kept without a collector, and which relationships have a full-text index
+- A direct read's span names its source's system
+
+#### packaging
+
+- Relock the airgap mirror lock after the pypdf bump
+
+#### perf
+
+- What a hand-worked test shows wrong in the DuckDB read figures
+
+#### pgwire
+
+- COPY TO STDOUT declares its columns and sends a row per CopyData
+- The served database in front of a schema names the model table
+- Describe of a comment-only statement is PostgreSQL's empty query
+- Bind a written moment only where its source reads it alike
+- Bind a ClickHouse date as Date32, and only on the days Date holds
+- Judge a moment by the engine that compares it too
+- Bind a date on the ClickHouse engine strictly inside Date32's days
+- Bind a moment only on an engine proven to compare it as its text
+- Keep every PostgreSQL moment in the text on the ClickHouse engine
+- Judge a moment by its type name and its engine product
+- Key ClickHouse by what runs; an untyped source fails every path
+- A DuckDB engine on a MotherDuck store binds no moment; ClickHouse judged by its built runtime
+- approval_asked is required on every plan and never kept
+- A cursor's refused statement is answered 0A000, as every statement is
+
+#### pgwire tests
+
+- The stand-in states hold the org the deployment serves
+
+#### pins
+
+- per-user pin store, PinButton, My pins, SQL Explorer pinning
+- Kind and target are checked by the repository, not table constraints
+- Keep pins under the dev identity when sign-in is off
+
+#### pipeline
+
+- One rule for which statements are served, on every SQL surface
+- A PIVOT statement in a query's place meets the served-statement rule
+
+#### polly
+
+- avatars, emoji picker, Stop icon and queued prompts
+- The Stop icon is borderless, as the toolbar rule asks
+- The emoji picker is Polly's, so a dialog beneath her stays open
+- A question what fake Polly would propose is answered, not asked
+- Offer only the tools and actions the person's rights allow
+- describe_role in the chat answers for the person, and page guidance follows rights
+- Never send a reply without text back as empty content
+- Resend no tool rounds across a role change, and only ids the vendor accepts
+- Which commands exist is read from the server, and a CALL runs
+- A command that changes data runs only once the person confirms it
+- A statement she runs changes nothing
+- A metric filter she writes changes nothing either
+- Lookups one reply asks for run at the same time
+- The bake-off reads the end of each lookup by its id
+
+#### pools
+
+- Every pool keeps its connections, closes idle ones after 600 s
+- Closed connections are not counted idle; sweep and region stores follow the plane rule
+- Kept pool logs under sqlalchemy.pool, not provisa
+- A wait for a connection the request's deadline ended is its timeout
+
+#### profiler
+
+- A kind's term appears with its first confirmed column
+- A kind term holding no column carries no pii
+
+#### prose
+
+- Warehouse varchar lengths from the catalog; an unlisted table fails naming the login
+
+#### qdrant
+
+- Every call of a write carries the request time limit
+
+#### redaction
+
+- A credential word in a URL path names no field
+- Read URL path segments once per text
+- A text hidden again costs what it cost the first time
+
+#### redirect
+
+- A saved file names its columns as the inline answer does
+
+#### residency
+
+- A failed refresh serves the old copy with a warning
+- RSS fetches keep refusing; serve-old e2e on a PostgreSQL replica
+- The replica facts answer as the read did, and the reader outlives a gone runtime
+- A permission lands only on the record its read judged; the reader goes on past a failing org environment
+- Number each published entry; grants and the reader compare it, not read_at; drop grant_old
+- A warned permission on a failed build ends with its retry wait; the reader statements have a deadline
+- The background reader publishes a new generation without moving the epoch; the first read that answers from it does
+- A row-level read is recognized at its source's version
+- A feed's failed refresh refuses its reads at once
+- A read does not ask for a build that has just landed
+
+#### rls
+
+- A rule's table name is read as PostgreSQL folds it; a whole row and a column alias list on a registered table are refused
+- A column alias list keeps its meaning where it is read
+- Save and apply read a rule's qualifiers by one rule
+- A schema-qualified qualifier still names a table governance aliased
+- The table's name quoted in another case is refused as a whole row
+- Rule names read the same at save and apply
+- A quoted published name in another case reads; action names read lazily
+
+#### schema
+
+- New tables in _CREATE_ONLY, ALTERs for columns added later
+
+#### scripts
+
+- deploy_schema_types.py passes sqlglot ErrorLevel, not its name
+
+#### search
+
+- search_as leaves out a deleted source; a library answer names domains not set up yet
+- Correct a misspelled name in a text search's question
+- Name corrections in the command's description and the integration hits
+- Correct only to names a reader sees in both entity views, never to an ordinary word of a longer name
+- Key held names by the model in force, not the version counter alone
+- Add each source to the end of the search list, score as a column
+- The score column gives way beside an open row; the layout spec answers the columns the server sends
+- A search whose request time is over leaves no deadline live
+
+#### secrets
+
+- Class graph_projections.graph as not searched on a secret's delete
+
+#### security
+
+- A view's SQL never leaks what the reader cannot read
+- Withheld view definitions: EXPLAIN on routing, USING columns, published catalog lineage
+- Judge a published role's views only when the catalog carries transform text
+
+#### server
+
+- The thread dump lists every thread, not the newest 100
+
+#### sources
+
+- An edited source's pool reopens from the stored source by the boot's one call
+
+#### sparql
+
+- An EXISTS reads its own constant object and the EXISTS inside it
+
+#### sqlite
+
+- Answer unnamed aggregates by the engine's names and leave its attach alone
+- Open the file through SQLAlchemy's driver and take the shape digest from the tree
+- A file's declared types are read once per statement
+- A file is let go before its request hears the end
+
+#### startup
+
+- The first types a source gives its columns build no model again
+- Recording a column's source type leaves the kept registry as it is
+- Keeping a read asks its driver, and imports no other
+
+#### store
+
+- insert-if-absent upsert leaves a row a concurrent writer inserted
+
+#### tags
+
+- The views Provisa generates carry entity_links and library
+- The derived tag filter is an icon opening a menu
+- The tag filter follows the icon and tooltip rules
+- A domain is a kind of object tags are for, on the Tags page and wherever tags go
+- A table that requires parameters carries parameterized
+
+#### tour
+
+- A term step opens its term by name, past the list's first fifty
+- A term step continuing on its page takes the page capability
+- banksecrecy's Find terms step runs on a tier with the sandbox AI, and stops on a refused Start
+- A step whose action cannot be done stops naming it
+- A scan step opens Find terms by its deep link; a timed-out wait names its selector
+- A stuck step shows the selector its wait timed out on beside its message
+- The documentation page never offers or starts the tour
+
+#### trace
+
+- Every engine read is one execute stage with its statement
+
+#### transpiler
+
+- mod, to_date and to_timestamp on the MySQL family answer as PostgreSQL or are refused
+- MySQL-family mod is strict and raises row by row; the mysql server joins the integration tests
+- Timestamp array elements written as the scalar column writes them
+- A pg_snapshot array is a list of its elements' text
+- A geometry[] or geography[] column is a list of its elements' text
+- A PostGIS array lands each element as its scalar lands
+- The dates and UUIDs of a bound list are read on every dialect
+- Mod reads every digit of a wide numeric literal on the MySQL family
+
+#### ui
+
+- One StatusBadge with an optional count, and its guard
+- Entities is never in the domain selection
+- A detail panel head never wraps; extra actions go to its (...) menu
+- The term panel names the metric grounding it
+- Admin rail in six groups
+- Syncing "+ System" and Team "+ Invite" drawn by CreateButton
+- Context rail in four groups
+- No empty Polly rows, one avatar per run, parrot-head icon
+- Tag pickers fit the window and scroll inside
+- Parrot head legible at avatar size (18px, larger beak hook, eye clear of throat)
+- A tag form keeps the citation picked in its popover
+- Polly avatar back to the parrot emoji, md size, contrasting fill
+- Lineage intro folds into a remembered collapsible, closed by default
+- Animated working mark for Polly
+- Status counts strip on Tables, Documents, glossary terms, Data Products, stewardship; guard
+- Data Products status narrowing and filtered list memoized
+- Create buttons read "+ Noun": "+ Offer", guard verbs next to the plus
+- A draft with no offers says why in the shared EmptyState
+- Lineage head carries Complete Lineage beside Statement Lineage; role pills bounded to three lines
+- Prettify draws the broom; sparkle only on AI controls
+- Entities is a domain you can view
+- Report SQL field uses the shared SQL Explorer button
+- TagChipMounts term fixture carries grounding_metrics
+- ontologyImport term fixture carries grounding_metrics
+- Read and keep a withheld view definition
+- AI models PDF structure help links its docs section
+- Search box icon on the input, wrapper never taller than the box
+- Resizable Ontology term list and SQL modeling schema tree
+- Term list yields a kept width to the row; schema tree tab over the editor
+- Detail tabs scroll in one row
+- Classify the reading-profile correction dialog
+- Types for scripts/locale-diff.mjs so tsc passes on the i18n guards
+- Context and Data pages drop their page title; help at the foot of the section list
+- Sources region choice takes the untitled header's left track
+- My pins rename Save not disabled by an empty label; empty list is an EmptyState
+- The Glossary head stays on screen while the term list scrolls
+- Graph options kept per surface; expanded graph shares the inline graph's
+- Open a ready demo sandbox from a background tab
+- A Context Health filter link opens the term list with no term
+- Select and DataMultiSelect take typing past DROPDOWN_LIMIT
+- Schema Explorer opens on the ERD and remembers the SDL/ERD choice
+- Status pills share the filter line; zero-count pills hidden
+- Count strip wraps beside a narrow filter rather than overflow
+- The rail keeps one remembered width for every section
+- Graph page reads its schema again when the model changes
+- Filter line stays centred; a wide action row yields to its menu
+- Import text proposals list draws its count strip on a filter line
+- A panel head keeps its (...) button while it lays itself out; e2e uses head actions wherever the head has them
+- The log list adds with the shared create button
+- A pushed query brings its domains into the filter, a typed one's are marked
+- A handed graph query runs once its domains are in the selection
+- An action chosen in a (...) menu closes the menu
+- A term's personal-data reason can be given from the (...) menu
+- A source of a type the form does not offer holds no log; the log forms rendered
+- The personal-data reason form keeps clicks on its own ground
+- The note of a Logs source opens the source that holds its log; an attached log is read again
+- A source read says how its log stands and offers the one a Logs source reads
+- A source read names its log table and how it stands
+- Every dialog lays out beside Polly, whose panel is opaque
+- Polly is exactly the width dialogs leave her
+- The source type picker wraps beside Polly at her widest
+- A source's log shows its last read through RelativeTime and links through detailHref
+- A form opened from a panel's (...) menu keeps clicks on its own ground
+- The entity map draws the table relationships
+- The Ontology page is a list page
+- An Ontology row's cells give way with their column
+- The way back from a related term asks before it drops an edit
+- The git id field saves through the shared form footer
+- List the natural language proposals of a config upload
+- Narrower graph icon strip, one hover bar for controls over content
+- A favorite row keeps its hover bar inset on every side
+- The dialog inventory names the new term dialog in its own file
+- Each graph keeps its own options
+- Open the ontology graph's query with its Include options
+- Graph Include checkboxes carry their hidden count, no Context Health button on Ontology
+- A data product keeps no view the ontology graph leaves out
+- Ask your data shows the answer first, then one tab per language
+- A role's restricted columns are a searchable list by table
+- The open language tab shows its query and result at full height
+- The columns by table show that there are more below
+- Translation memory keeps {n,}; the send button is a filled one on purpose
+- The columns by table say nothing matches as every list does
+- The question is sent by the shared run shortcut; the docs capture reads the tabs
+- A proposal's failed or missing check leads its Measured cell
+- Mark the tables that feed an entity apart from those that refer to it
+- No line crosses the name of a table that refers to an entity
+- Call no table a reference that may be a hidden source, and no link to the page shown
+- A session relationship type's pill runs and draws both ends
+- Every write that changes a served table reads the tables and their links again
+- Tables served after a write has answered get their links too; the guard reads every write
+- The check badge of a proposal stands inside its Score cell
+- A metric's panel links each thing it names
+- A form opened from a read view is editable; an unsaved tag tick is not kept
+- Each tag on the Domains list links to its tag
+- Draw a graph's Include option only where it has something to include
+- One copy button, the shared one, wherever a text is copied
+- A field's copy button is level with the field; the Cypher badge no longer says click to copy
+- Polly is never so wide that less than 480px is left for the page and its dialogs
+- A setup step decided right after registering is kept
+
+#### ui-actions
+
+- A choice that opened no list sends no Escape, so its dialog stays open
+
+#### ui-test
+
+- QueryPageStopQuery keeps one checkedDomains Set across renders
+- Every DomainFilterContext mock keeps one checkedDomains Set across renders
+
+#### views
+
+- A view is found by its own registration, never by a name another table is served under
+- A bare name reads the table it is served for, a view by its own
+- A view is its stored name's table wherever that table is stored as it
+- A catalog-physical view key is the view's own name
+
+#### writes
+
+- Name the write forms that are not served and what to use instead
+- A write is served in the clauses admission knows, on a table or a temporary table
+- Carry or refuse by name every part of an UPDATE or DELETE
+- A temporary table's refusal is told in plain words, and the writes it takes are tested
+- A refused part of a write is told in its own words
+- A column named in an INSERT's PARTITION clause is one it writes
+- Refuse by name a part dropped from a table a write reads
+- Serve INSERT OR REPLACE and ON DUPLICATE KEY UPDATE by the grants they use
+- Serve ORDER BY and LIMIT of an UPDATE or DELETE where the source takes them
+
+#### General
+
+- A size declared over an unsized numeric keeps its exact read
+- The source read casts outside the CASE so its size is kept
+- Kept change log and derived store keep a decimal's size
+- A read the compiled adapter serves keeps its source answered
+- A copy's index is recorded with the types it is looked up by
+- The entity on the term page and its findings name tables and columns as SQL serves them
+- An entity's references name tables and columns as SQL serves them
+- Judge a lambda parameter and a returned whole row by what the engine reads
+- An array of JSON values is a list
+- Name the to-JSON templates of an array of JSON values
+- The merge of main takes main's JSON array change
+- The graph favorites list follows the control and form guards
+- Favorites dialog labels sit on their badge line
+- Favorites dialog labels keep their descenders
+- Drift is the source's own type changed since it was recorded
+- A source's type is not recorded while its own driver is down
+- A first recorded type advances the build stamp like any registry column
+- One gate for what belongs to a signed-in person
+- The first record of a column's type is a model change, and an entity refresh survives it
+- A first recorded type is stored by the columns' one writer, and the kept-read tests start after it
+
+## v0.1.0-alpha.521
+
+Released 2026-12-24.
+
+### Changes
+
+#### cloud
+
+- One deployment encryption key outside the VMs
+- Patch arms check the deployment key; fingerprint read is positive
+- The deployment key's secret and its one reader
+- A release slot carries the site's org base domain and public address
+
+#### demos
+
+- No rule-change build of an entity view as a sandbox opens
+- Region stores stored as written; a release walks its tag's demos
+
+#### deploy
+
+- Ui and commerce arms check the deployment key before recreating
+- startup_stopped_at_stack matches the journal locally, not with grep -q on the node
+- A release wakes and holds its slot pair before any ssh
+- A release applies its tag's terraform module and resets the demo tier
+- A rollback and a finish check the module's variables before anything moves
+- The released module carries the file its front door links to
+
+#### deploy-cloud
+
+- Mount the private plugin on a release slot so a recreate keeps it
+
 ## v0.1.0-alpha.520
 
 Released 2026-12-23.

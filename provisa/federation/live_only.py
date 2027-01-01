@@ -235,6 +235,18 @@ def cut(tree: exp.Expr, table: dict) -> Part:
     return Part(table, part)
 
 
+def attach_reads(state: Any, part: Part) -> bool:
+    """REQ-2491: whether the engine reads ``part`` through its table's attached built-in code
+    source (``codesource.attach.attached``) rather than through the source's direct driver: the
+    code serves the table, and every condition of the part is a filter the code sends to its
+    source exactly, with no top-k (``qdrant.code_source.reads_part``, the one live-only type's).
+    Any other part is read through the driver, as before."""
+    from provisa.codesource.attach import attached
+    from provisa.qdrant.code_source import reads_part
+
+    return attached(state, part.table) and reads_part(part.table, part.tree)
+
+
 async def read(state: Any, part: Part) -> Any:
     """``part`` read from its source through the source's direct driver, as the rows a search
     table lands (``mongodb.pipeline_table.PipelineRead``)."""

@@ -55,7 +55,13 @@ def _meta(table_id: int, name: str, field: str) -> TableMeta:
 
 
 def _col(name: str, data_type: str = "integer", visible: str = "analyst") -> dict:
-    return {"column_name": name, "data_type": data_type, "visible_to": [visible]}
+    return {
+        "column_name": name,
+        "data_type": data_type,
+        "embedding": False,
+        "native_type": None,
+        "visible_to": [visible],
+    }
 
 
 def _table(table_id: int, name: str, columns: list[dict]) -> dict:

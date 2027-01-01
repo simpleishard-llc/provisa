@@ -203,7 +203,9 @@ class TestSearchCatalogEndpoint:
         from provisa.api.mcp import tool_commands
         from provisa.api.mcp.status import router
 
-        monkeypatch.setattr(app_mod, "state", SimpleNamespace(), raising=False)
+        monkeypatch.setattr(
+            app_mod, "state", SimpleNamespace(auth_middleware_active=False), raising=False
+        )
 
         # REQ-1008: the route calls the system command provisa.search_catalog as the caller.
         async def call(state, role, tool, arguments):

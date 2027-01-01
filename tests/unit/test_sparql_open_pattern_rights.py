@@ -110,13 +110,14 @@ RELATIONSHIPS = [
 
 class Model:
     """The role's view of customers and orders, ``hidden`` being the (table id, column) it is not
-    served, compiled and run as /data/sparql does."""
+    served, compiled and run as /data/sparql does. ``tier``: customers.tier registered so."""
 
     def __init__(
         self,
         hidden: set[tuple[int, str]],
         keyed: bool = False,
         role: dict = ROLE,
+        tier: ColumnMetadata | None = None,
     ) -> None:
         def own(table_id: int) -> frozenset[str]:
             return frozenset(c for t, c in hidden if t == table_id)
@@ -134,11 +135,16 @@ class Model:
                 frozenset({"order_no", "line_no"}),
             ),
         ]
+        if tier is not None and tier.subtype is not None:
+            self.tables[0]["columns"][-1]["subtype"] = tier.subtype
         si = SchemaInput(
             tables=self.tables,
             relationships=RELATIONSHIPS,
             column_types={
-                1: _meta(("id", "integer"), ("name", "varchar"), ("tier", "varchar")),
+                1: [
+                    *_meta(("id", "integer"), ("name", "varchar")),
+                    *([tier] if tier is not None else _meta(("tier", "varchar"))),
+                ],
                 2: _meta(("id", "integer"), ("customer_id", "integer"), ("total", "integer")),
                 3: _meta(("order_no", "integer"), ("line_no", "integer"), ("sku", "varchar")),
             },

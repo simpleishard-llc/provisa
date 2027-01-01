@@ -91,9 +91,9 @@ def test_an_error_with_no_driver_code_is_none():
 # Both read as XX000 with an empty message before (functions run 47408674008).
 
 
-def _exasol_chain(code: str, text: str) -> Exception:
-    """The error the Exasol engine's statement raises: SQLAlchemy's, from the driver's empty
-    one, from pyexasol's ExaQueryError."""
+def _exasol_chain(code: str, text: str, query: str = "SELECT 1") -> Exception:
+    """The error the Exasol engine's statement ``query`` raises: SQLAlchemy's, from the driver's
+    empty one, from pyexasol's ExaQueryError."""
     from exasol.driver.websocket._errors import Error as WebsocketError
     from pyexasol.exceptions import ExaQueryError
     from sqlalchemy.exc import DBAPIError
@@ -106,11 +106,11 @@ def _exasol_chain(code: str, text: str) -> Exception:
     try:
         try:
             try:
-                raise ExaQueryError(connection, "SELECT 1", code, text)
+                raise ExaQueryError(connection, query, code, text)
             except ExaQueryError as exa:
                 raise WebsocketError() from exa
         except WebsocketError as driver:
-            raise DBAPIError.instance("SELECT 1", None, driver, WebsocketError) from driver
+            raise DBAPIError.instance(query, None, driver, WebsocketError) from driver
     except DBAPIError as wrapped:
         return wrapped
 

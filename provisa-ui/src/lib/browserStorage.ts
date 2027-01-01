@@ -235,7 +235,7 @@ export const BULK_KEYS = [
  */
 const EVICTION_TIERS: readonly (readonly string[])[] = [
   ["provisa.graph.state", "provisa.sparql.state"], // old result frames
-  BULK_KEYS,
+  [...BULK_KEYS, "agents.conversation."], // an agent's conversation, asked again on demand
   ["provisa.lineage.graph", "mcp.chat."], // results in sessionStorage, re-run on demand
   ["provisa.graph.counts."], // read again from the server
   ["sql_modeling_history", "mcp.hist."],

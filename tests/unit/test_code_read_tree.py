@@ -126,7 +126,10 @@ def test_the_pgwire_sidecar_parses_the_engines_statement_once(beside, parses, mo
         "takes": ["inputs"],
     }
     catalog = SimpleNamespace(
-        names={"scores": table}, schemas=("public",), answered=lambda *_a: None
+        names={"scores": table},
+        schemas=("public",),
+        answered=lambda *_a: None,
+        reads=lambda t: ("scores", t.name) if t.name == "scores" else None,
     )
     session = pgfront.FrontSession(_Worker())
     session.use(catalog)

@@ -1,0 +1,16 @@
+{
+  "relationshipSections": {
+    "label": "संबंध के खंड",
+    "overview": "अवलोकन",
+    "join": "जॉइन",
+    "names": "नाम",
+    "meaning": "अर्थ",
+    "direct": "सीधा जॉइन, कोई जंक्शन टेबल नहीं",
+    "refresh": "मटीरियलाइज़ेशन",
+    "chooseTable": "एक तालिका चुनें।",
+    "chooseColumn": "एक कॉलम चुनें।",
+    "chooseFunction": "एक फ़ंक्शन चुनें।",
+    "junctionSourceUnpaired": "उतने ही कॉलम चुनें जितने स्रोत कुंजी में हैं: {{columns}}।",
+    "junctionTargetUnpaired": "उतने ही कॉलम चुनें जितने लक्ष्य कुंजी में हैं: {{columns}}।"
+  }
+}

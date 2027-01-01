@@ -30,6 +30,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from provisa.core.pg_error import as_any_process_writes
+
 # Session-resolved marker: an RLS predicate containing current_setting(...) is
 # evaluated per-session by the database, so its per-identity value is NOT present
 # in anything the key can see. Such a query is not safely cacheable.
@@ -53,6 +55,7 @@ def _normalize_sql(sql: str) -> str:  # REQ-864
     from sqlglot.errors import SqlglotError
     from sqlglot.optimizer.simplify import simplify
 
+    sql = as_any_process_writes(sql)
     try:
         return simplify(sqlglot.parse_one(sql)).sql(normalize=True, comments=False)
     except (SqlglotError, RecursionError):

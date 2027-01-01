@@ -14,10 +14,10 @@
     "requiredBySource": "נדרש על ידי המקור",
     "requiredAria": "{{name}} נדרש",
     "description": "תיאור",
-    "badge": "עם פרמטרים",
-    "badgeTitle": "עם פרמטרים: קריאה יכולה לספק את {{parameters}}",
-    "needsBadge": "דורשת פרמטרים",
+    "badge": "פרמטרים אופציונליים",
+    "badgeTitle": "פרמטרים אופציונליים: קריאה יכולה לספק את {{parameters}}",
     "needsBadgeTitle": "דורשת פרמטרים: קריאה חייבת לספק את {{parameters}}",
+    "needsBadgeTitleOptional": "דורשת פרמטרים: קריאה חייבת לספק את {{parameters}} ויכולה לספק את {{optional}}",
     "kind": {
       "path_param": "פרמטר נתיב",
       "query_param": "פרמטר שאילתה",

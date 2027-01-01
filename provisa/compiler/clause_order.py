@@ -19,9 +19,10 @@ clauses in order. A clause written after one it precedes is refused as PostgreSQ
 
 from __future__ import annotations
 
-from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import ParseError
 from sqlglot.tokens import TokenType
+
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 #: Each clause's place in a query; LIMIT and OFFSET share one, PostgreSQL taking them either way.
 _PLACE = {
@@ -50,7 +51,7 @@ _START = {
 def refuse_out_of_order(sql: str) -> None:
     """Raise ParseError naming the first clause of sql written after one it precedes."""
     last: list[tuple[int, str]] = [(0, "")]  # per level of parentheses: the latest clause's place
-    for token in Postgres().tokenize(sql):
+    for token in pg_tokens(sql):
         kind = token.token_type
         if kind == TokenType.L_PAREN:
             last.append((0, ""))

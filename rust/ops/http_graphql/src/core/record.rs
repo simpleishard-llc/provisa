@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::core::org::{locked, Caller};
 use crate::core::source::Short;
+use crate::core::why::Why;
 
 /// One record a request owes.
 #[derive(Debug)]
@@ -24,6 +25,10 @@ pub struct Pending {
     pub cache_reads: Option<Box<str>>,
     /// The replicas the rows were read from.
     pub replicas: Vec<ops_audit::Replica>,
+    /// Of a request's own record, the text it was sent, when the read it was answered from was
+    /// kept for another text (ops_audit::Event::query_text). None for a statement's record, which
+    /// holds the statement the plan keeps.
+    pub query_text: Option<Box<str>>,
 }
 
 /// Takes the records of one plan, each already complete but for its `Pending`.
@@ -31,6 +36,16 @@ pub trait Recorder: Send + Sync {
     /// Never waits: a full queue drops the record and counts it (REQ-2410, Best effort; at
     /// Guaranteed no read is this adapter's). False: nothing drains the queue.
     fn record(&self, record: Pending) -> bool;
+
+    /// Room for one record of a request whose answer may be sent in part before its records are
+    /// handed over: once rows are sent, their record is owed whatever becomes of the queue. None
+    /// when nothing drains the queue now.
+    fn hold(&self) -> Option<Box<dyn Hold>>;
+}
+
+/// A record's room in its queue (`Recorder::hold`). Dropped unused, nothing is owed.
+pub trait Hold: Send {
+    fn record(self: Box<Self>, record: Pending);
 }
 
 /// What a read begun at `begun` and finished now is recorded with.
@@ -44,13 +59,14 @@ pub fn pending<S>(caller: &Caller<S>, begun: Instant, status: u16, rows: Option<
         cache_age: None,
         cache_reads: None,
         replicas: Vec::new(),
+        query_text: None,
     }
 }
 
 /// Hands a finished read's record to the audit queue. When nothing drains it, Python reads again,
 /// and raises what it raises for a queue it cannot use.
 pub fn record(recorder: &dyn Recorder, pending: Pending) -> Result<(), Short> {
-    recorder.record(pending).then_some(()).ok_or(Short::Python)
+    recorder.record(pending).then_some(()).ok_or(Short::Python(Why::Unrecorded))
 }
 
 /// The bytes of the answers sent to each org's clients, which Python's meter drains.

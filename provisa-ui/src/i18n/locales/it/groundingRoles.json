@@ -5,9 +5,11 @@
       "identifier": "Identificatore",
       "attribute": "Attributo",
       "alias": "Alias",
-      "key": "Chiave autorevole"
+      "key": "Chiave autorevole",
+      "locator": "Relazione di identità"
     },
-    "none": "Non è una fonte",
+    "none": "Escludi",
+    "keepAttribute": "Attributo (valore conservato, senza confronto)",
     "undecided": "Non deciso",
     "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
     "typeUnknown": "tipo sconosciuto",

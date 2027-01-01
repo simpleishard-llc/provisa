@@ -42,6 +42,7 @@ Uma função detém a união das suas próprias capacidades, restrições de col
 
 Conceder a uma função um domínio pai estende seu alcance a todo domínio abaixo dele, em qualquer profundidade, inclusive os domínios acrescentados depois. O alcance flui para baixo e nunca para cima. O filtro de linhas de um domínio pai é combinado com AND nas tabelas de cada domínio filho. As colunas `own-domain` são uma exceção: só as funções que receberam diretamente o domínio filho são servidas por elas, mesmo quando a restrição de coluna nomeia uma função que alcança esse domínio por meio de um pai. Veja [Hierarquia de domínios](access-model.md#domain-hierarchy).
 
+
 ## Modelo em camadas {: #layered-model }
 
 ### Camada 0 — Filtragem de introspecção {: #layer-0-introspection-filtering }
@@ -78,7 +79,7 @@ Você não pode filtrar por uma coluna mascarada: `WHERE` e `HAVING` a recusam j
 
 ### Governança de relacionamentos (V002) {: #relationship-governance-v002 }
 
-Um join de SQL precisa seguir um relacionamento registrado e aprovado, e qualquer outro join é recusado. Cada relacionamento traz um motivo e uma descrição que explicam a pessoas e agentes por que aquele caminho existe. Trate isso como política de governança, não como fronteira de segurança. As camadas 2 a 5 valem seja como forem os joins, então contornar a verificação não expõe nada que o papel não pudesse ler com duas consultas separadas. As tentativas de contorno ficam registradas.
+Um join de SQL precisa seguir um relacionamento registrado e aprovado, e qualquer outro join é recusado. Cada relacionamento traz um motivo e uma descrição que explicam às pessoas e à IA por que aquele caminho existe. Trate isso como política de governança, não como fronteira de segurança. As camadas 2 a 5 valem seja como forem os joins, então contornar a verificação não expõe nada que o papel não pudesse ler com duas consultas separadas. As tentativas de contorno ficam registradas.
 
 Há duas maneiras de passar pelo V002. A primeira é uma capacidade: um papel com `ignore_relationships` pode unir relações que o catálogo não cobre. Dos papéis já criados, só `modeler` a tem, porque seu trabalho é descobrir o modelo; `analyst` não tem.
 
@@ -154,6 +155,7 @@ Uma concessão de função pode nomear uma pessoa pelo endereço de e-mail em ve
 
 A concessão vai para a pessoa que o provedor de identidade avaliza. Quem controla um nome de usuário não controla automaticamente as concessões endereçadas ao e-mail desse nome.
 
+
 ### Funções derivadas {: #derived-roles }
 
 Uma função derivada vem dos atributos de um usuário. A organização declara quais atributos viram funções (`derived_roles`), cada um com uma descrição. Para cada atributo declarado `a` cujo valor `v` os atributos do usuário fornecem, o usuário tem a função pai `a` e a sua função de valor `a__v`: `region = eu` dá `region` e `region__eu`. Sem valor, nenhuma das duas.
@@ -198,9 +200,9 @@ Direitos e dados seguem apenas as funções com que a requisição age. Ter uma 
 
 Funções derivadas nomeadas entram como qualificadores. Um qualificador não tem direitos, acesso a domínios, máscaras ou filtros de linha próprios, então não é membro dos direitos da meta-função. Como membro sem máscaras, desmascararia toda coluna, e como membro que não lê nenhuma tabela, encerraria todo OR de filtros de linha. Ele entra só nas listas de funções. Uma restrição de coluna ou entrada de máscara que nomeia `region__eu` alcança uma requisição que nomeia esse qualificador junto com uma função concedida.
 
-Um agente MCP nunca age além dos papéis que lhe foram dados. Um agente remoto só nomeia papéis que o principal do seu token detém. Um agente stdio local só nomeia papéis dentro do conjunto fixado em `mcp.role` (`PROVISA_MCP_ROLE`), e age como esse conjunto quando não nomeia nenhum; qualquer outro papel é recusado pelo nome. Um agente local age em nome do principal indicado em `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), o id de usuário que o token de login dessa pessoa carrega, de modo que os direitos dessa pessoa restringem o papel fixado exatamente como restringem as consultas da mesma pessoa em qualquer outro cliente. Um servidor MCP local cuja configuração não indica nenhum principal recusa toda chamada, nomeando a configuração; um que indica um principal que não está na organização também recusa toda chamada.
+Um cliente MCP nunca age além dos papéis que lhe foram dados. Um cliente remoto só nomeia papéis que o principal do seu token detém. Um cliente stdio local só nomeia papéis dentro do conjunto fixado em `mcp.role` (`PROVISA_MCP_ROLE`), e age como esse conjunto quando não nomeia nenhum; qualquer outro papel é recusado pelo nome. Um cliente local age em nome do principal indicado em `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), o id de usuário que o token de login dessa pessoa carrega, de modo que os direitos dessa pessoa restringem o papel fixado exatamente como restringem as consultas da mesma pessoa em qualquer outro cliente. Um servidor MCP local cuja configuração não indica nenhum principal recusa toda chamada, nomeando a configuração; um que indica um principal que não está na organização também recusa toda chamada.
 
-Um agente pergunta com qual função age por meio da ferramenta MCP `describe_role`. A resposta é essa função e para que ela serve (uma meta-função com cada um de seus membros), e as funções para as quais o agente pode mudar, cada uma com sua descrição. Ela nunca traz uma regra de linha, máscara, restrição de coluna ou condição. O Provisa nunca diz a um agente por que um resultado foi restringido, e um resultado não traz nenhum indicador de "filtrado", porque os dados de uma função são toda a sua visão, e um motivo para o que falta convidaria a sondá-lo.
+Um cliente MCP pergunta com qual função age por meio da ferramenta MCP `describe_role`. A resposta é essa função e para que ela serve (uma meta-função com cada um de seus membros), e as funções para as quais o cliente pode mudar, cada uma com sua descrição. Ela nunca traz uma regra de linha, máscara, restrição de coluna ou condição. O Provisa nunca diz a um cliente por que um resultado foi restringido, e um resultado não traz nenhum indicador de "filtrado", porque os dados de uma função são toda a sua visão, e um motivo para o que falta convidaria a sondá-lo.
 
 ### O que `+` significa {: #what-means }
 
@@ -436,7 +438,7 @@ A herança de papéis resolve a cadeia para as três. Se uma resposta retornar u
 
 ## Amostragem {: #sampling }
 
-Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com a variável de ambiente `PROVISA_SAMPLE_SIZE`.
+Todo papel recebe uma amostra dos resultados, 100 linhas por padrão, a menos que tenha a capacidade `full_results`. Defina o tamanho com `server.limits.default_row_limit` ou a variável de ambiente `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Registro de auditoria {: #audit-logging }
 
@@ -462,6 +464,8 @@ Os dois níveis cobrem leituras, escritas, cada instrução de uma requisição 
 
 Garantido acrescenta a cada instrução o tempo de um commit. Instruções que chegam juntas compartilham um commit. Quando o armazenamento trava em vez de falhar, as primeiras instruções esperam até 6 segundos antes de serem recusadas, e as seguintes são recusadas de imediato. O Provisa pergunta uma vez por segundo a um armazenamento fora do ar se ele voltou a aceitar registros, e o aviso some quando isso acontece. O armazenamento de cada organização é avaliado separadamente, então um que esteja travado recusa só as instruções da própria organização. Resultados, negações e entradas de lacuna são separados do mesmo modo: o log de cada organização tem sua própria fila e seu próprio gravador em segundo plano. Uma chamada a um armazenamento que nunca responde é encerrada após 30 segundos, junto com sua conexão, e tentada de novo. Se foi encerrada durante o commit, o Provisa primeiro pergunta ao armazenamento se o commit foi feito, de modo que nenhum registro é salvo duas vezes. Até o armazenamento concluir esse commit, nada mais é gravado nesse log.
 
+Um registro também cita o estágio do seu ambiente, que fica no plano de controle. Por isso, um log que uma região mantém em um armazenamento próprio também precisa do plano de controle. Enquanto o plano de controle está indisponível, os registros desse log esperam, e são descartados e contados, como quando o próprio armazenamento está fora do ar.
+
 Salvo significa confirmado por um commit no banco de dados que guarda o log de auditoria da organização. Um registro confirmado é tão durável quanto a configuração desse banco permite: um servidor PostgreSQL com `synchronous_commit` desligado, ou uma réplica promovida antes de ter o commit, pode perdê-lo.
 
 Em Garantido, o log guarda uma instrução em duas linhas que compartilham um id: seu início em `query_audit_start` e seu resultado em `query_audit_log`. Nenhuma das duas linhas é alterada, então o log continua aceitando só acréscimos. As tabelas de operação `query_audit_log` e `queries` fazem a junção delas para você. A coluna `outcome` dessas tabelas mostra `recorded`, ou `unknown` para uma instrução cujo resultado não está no log: ela ainda está em execução, ou seu processo terminou antes. As entradas de lacuna ficam na tabela de operação `query_audit_gap`.
@@ -476,9 +480,9 @@ As negações, e o SQL de motor que um administrador executa, não são descarta
 
 Um servidor que para de forma ordenada enquanto um armazenamento de auditoria está fora do ar guarda duas coisas na pasta `audit-gaps` de sua pasta de dados: a contagem de registros faltantes e as negações que não conseguiu salvar. Uma negação é guardada como a linha que o log teria. O texto dela é ocultado, e criptografado com a mesma chave do texto do log. Uma implantação sem provedor de criptografia guarda ali o texto sem criptografia, como faz seu log. Os arquivos só podem ser lidos pela conta com que o servidor é executado.
 
-Os arquivos são gravados assim que o servidor recebe a ordem de parar, antes de qualquer etapa que precise de um banco de dados, e de novo à medida que os registros mudam. Eles ficam completos mesmo que um banco de dados esteja fora do ar ou travado, ou que uma requisição ou assinatura aberta segure a parada até o servidor ser morto.
+Os arquivos são gravados assim que o servidor recebe a ordem de parar, antes de qualquer etapa que precise de um banco de dados, e depois a cada meio segundo enquanto os registros mudam. Isso vale mesmo que um banco de dados esteja fora do ar ou travado, ou que uma requisição ou assinatura aberta segure a parada. Se o servidor for morto enquanto espera, os registros feitos desde a última gravação são perdidos.
 
-Enquanto espera as requisições abertas, um servidor que está parando ainda pode aceitar instruções. Ele não mantém em memória mais registros delas do que o habitual: as instruções além disso são contadas como faltantes, e as negações esperam por espaço, como fazem enquanto a fila está cheia.
+Enquanto espera as requisições abertas, um servidor que está parando ainda pode aceitar instruções. Ele não mantém em memória mais registros delas do que o habitual: as instruções além disso são contadas como faltantes, e as negações esperam por espaço, como fazem enquanto a fila está cheia. As requisições e assinaturas abertas têm 10 segundos para terminar, ou 5 segundos em um sandbox hospedado. As que ainda estiverem abertas são cortadas, para que o servidor possa salvar seus registros e terminar antes que o Kubernetes o mate.
 
 Uma negação é contada como faltante até seu texto estar criptografado. Se o serviço de chaves da organização não responder, a negação permanece na contagem. Os registros das outras organizações são guardados mesmo assim, e a parada ainda chega ao fim.
 
@@ -487,10 +491,15 @@ Qualquer servidor que use a mesma pasta recolhe os arquivos, ao iniciar e a cada
 `/health` e a visão geral de administração mostram um aviso quando registros guardados precisam de atenção. O log do servidor informa o motivo:
 
 - A pasta não pode ser lida, ou nada pode ser gravado nela porque está somente leitura ou cheia. O Provisa tenta isso ao iniciar e a cada poucos segundos depois disso.
+- Um arquivo de bloqueio (`.lock`) não pode ser aberto, por exemplo porque outra conta o criou. Os outros arquivos são lançados mesmo assim.
 - Um arquivo está danificado, ou sua gravação foi interrompida. Ele é renomeado para terminar em `.damaged`. O aviso permanece até você retirar o arquivo.
 - Um arquivo pertence a uma organização que este servidor não atende. Ele é lançado na próxima vez que a organização for usada.
 
-Se a conta de uma pessoa foi removida depois que um arquivo foi guardado, as negações dela são lançadas sob o mesmo token `deleted-user-` que o restante de seus registros.
+Se a conta de uma pessoa foi removida depois que uma negação ocorreu, a negação é lançada sob o mesmo token `deleted-user-` que o restante de seus registros. Os dois horários vêm do relógio do banco de dados do plano de controle, então um servidor com o relógio errado não muda nada. Se o horário de uma negação por esse relógio não for conhecido, ela recebe o token. Quando o arquivo é lançado, qualquer outro registro dessa pessoa que o servidor parado salvou depois da remoção também recebe o token.
+
+Uma remoção também alcança os arquivos que ainda esperam: os servidores que usam a pasta substituem neles o id da pessoa, em geral em um ou dois minutos. Ela não alcança um arquivo em uma pasta que nenhum servidor em execução usa, um guardado por uma versão mais nova que a dos servidores, nem um renomeado para terminar em `.damaged`; um arquivo assim contém o id até que um servidor o lance ou você o exclua.
+
+Um registro que ainda está na memória de um servidor quando a conta é removida é salvo sob o token. Um que estava sendo salvo naquele momento recebe o token alguns segundos depois.
 
 Um servidor morto durante sua parada pode deixar uma entrada de lacuna que conta alguns registros a mais: os que foram salvos depois que a contagem foi guardada pela última vez. O mesmo vale para um servidor cujo último commit o armazenamento nunca confirmou. Uma negação é lançada uma única vez mesmo assim: antes de um commit ser pedido, o arquivo cita a transação dele, e nada do arquivo é lançado até o armazenamento tê-la encerrado. Um servidor morto enquanto grava o arquivo pela primeira vez deixa um arquivo cortado, e não se sabe o que ele teria contado.
 
@@ -564,9 +573,9 @@ Uma fonte federada mantém os próprios logs, que o Provisa não escreve e não 
 
 ## Estatística pelo MCP {: #statistics-over-mcp }
 
-As ferramentas de estatística do MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) executam o SQL que um agente define pelo pipeline governado com o papel do agente, então as regras de linha, o mascaramento e a ocultação se aplicam ao que analisam. As ferramentas de estatística devolvem apenas resultados, então as linhas por trás de uma análise nunca entram no contexto do modelo: minimização de dados por padrão.
+As ferramentas de estatística do MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) executam o SQL que um cliente MCP define pelo pipeline governado com o papel do cliente, então as regras de linha, o mascaramento e a ocultação se aplicam ao que analisam. As ferramentas de estatística devolvem apenas resultados, então as linhas por trás de uma análise nunca entram no contexto do modelo: minimização de dados por padrão.
 
-O controle de acesso é o que limita o que um agente pode saber. Para manter identidades fora do alcance de um agente, nomeie a função dele apenas nas restrições de colunas que não identificam ninguém; uma função que pode ler uma coluna pode agregá-la, e agregados sobre grupos pequenos ainda podem identificar pessoas.
+O controle de acesso é o que limita o que a IA pode saber. Para manter identidades fora do alcance dela, nomeie a função com que ela age apenas nas restrições de colunas que não identificam ninguém; uma função que pode ler uma coluna pode agregá-la, e agregados sobre grupos pequenos ainda podem identificar pessoas.
 
 ## Cobertura de colunas sensíveis {: #sensitive-column-coverage }
 
@@ -651,7 +660,11 @@ Retirar uma atribuição de função, uma associação, uma conta ou um token de
 
 A definição da própria função e seus filtros de linha fazem parte do modelo. Uma mudança neles se aplica quando cada worker carrega o modelo, dentro do [intervalo de recarga das configurações](environments.md#changing-the-model-of-a-running-server).
 
-Contas em um provedor de identidade externo pertencem a esse provedor. Desativar uma lá impede o próximo login. Uma conexão pgwire ou Bolt já aberta continua até que o token com que entrou expire ou, se entrou com senha, até que se desconecte. Um token de sessão funciona até expirar. Para interromper qualquer um deles antes, remova no Provisa a associação ou as atribuições do usuário.
+Contas em um provedor de identidade externo pertencem a esse provedor. Desativar uma lá impede o próximo login. O que acontece com uma conexão pgwire ou Bolt já aberta depende de o Provisa poder consultar o provedor novamente:
+
+- **Contas LDAP e Firebase, e grupos de `auth.directory`,** são lidos novamente pela primeira instrução depois que se passam 5 segundos desde a última leitura. A conexão passa então a ter o que um novo login receberia: suas funções, listas de direitos e atributos. Se a conta foi removida ou desativada, a conexão é fechada. No LDAP, o Provisa lê na entrada da conta se ela está desativada: `userAccountControl` no Active Directory (`msDS-UserAccountDisabled` em seu Lightweight Directory Services), `nsAccountLock` no 389 Directory Server e no FreeIPA, `pwdAccountLockedTime` com o valor `000001010000Z` no OpenLDAP, e `loginDisabled` no eDirectory. A conta de serviço precisa conseguir ler esse atributo; no Active Directory, enquanto ela não consegue ler `userAccountControl`, as instruções de uma conexão são recusadas, assim como toda solicitação de uma sessão de navegador (HTTP 503). Uma conta que expirou, ou que está bloqueada por um tempo após senhas erradas, é recusada em seu próximo login e mantém as conexões que tem.
+- **Um token do Firebase com um claim que a conta não tem, ou tem com outro valor,** fecha a conexão, e o erro diz para entrar novamente. Isso vale para claims personalizados e para o perfil: nome, endereço de e-mail e se ele está verificado, foto e número de telefone. Mudar um claim na conta, ou mudar seu nome ou endereço, exige portanto entrar novamente. Coloque funções, listas e atributos nos [claims personalizados da conta](sources.md#authentication).
+- **Outros logins OIDC, OAuth e SAML** não podem ser consultados novamente. Uma conexão ou um token de sessão funciona até que seu token expire. Para interromper qualquer um deles antes, remova no Provisa a associação ou as atribuições do usuário.
 
 ### Superfícies e credenciais {: #surfaces-and-credentials }
 
@@ -662,7 +675,7 @@ Toda superfície autentica quem chama pelo mesmo provedor, então uma credencial
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | via proxy de terminação |
 | pgwire | campo de senha (texto puro ou SCRAM) | campo de senha, implantações OIDC | campo de senha | sim |
 | Bolt | esquema `basic` | esquema `bearer` | esquema `bearer` | sim |
-| Arrow Flight | — | `token` no handshake ou no payload do ticket; cabeçalho de chamada `authorization: Bearer` em `list_flights`, `get_flight_info` e `get_schema` | o mesmo | sim |
+| Arrow Flight | — | `token` no payload do ticket; cabeçalho de chamada `authorization: Bearer` em `list_flights`, `get_flight_info`, `get_schema` e todas as chamadas Flight SQL; o handshake não aceita nenhuma credencial | o mesmo | sim |
 | gRPC | — | metadados `authorization` | metadados `authorization` | sim |
 | Airport (extensão `airport` do DuckDB, opcional) | — | `authorization: Bearer` (o `auth_token` do segredo) | o mesmo | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | via proxy de terminação |
@@ -682,6 +695,10 @@ Na rede, ele é `provisa_pat_` seguido de 43 caracteres base64 seguros para URL.
 Só o SHA-256 do segredo é guardado. Você vê o segredo uma vez, ao criá-lo, e depois ele não pode ser recuperado; a lista dos seus tokens mostra um prefixo de exibição e datas, nunca uma credencial que funcione. Você cria, lista e revoga os próprios tokens com `POST /auth/tokens`, `GET /auth/tokens` e `DELETE /auth/tokens/{token_hash}`, ou na seção de tokens do seu perfil na interface de administração.
 
 Um token válido é resolvido para a conta do dono, com id de usuário, e-mail e nome de exibição, de modo que uma linha de auditoria ou um relatório de uso gravado com um token nomeia a pessoa, não a credencial. Qual dos tokens dela agiu fica registrado à parte, em `raw_claims["token_name"]`. Um token pode ter validade, depois da qual é recusado, e remover a associação de um usuário revoga também os tokens dele.
+
+Com um provedor de identidade externo, um token também segue o login do dono. Com LDAP e Firebase, o Provisa lê a conta novamente quando o token é usado. Com o Firebase, se as listas de direitos da conta ganharam uma entrada desde o último login, o token é recusado até que o dono entre novamente. OIDC, OAuth, Keycloak e SAML não podem ser consultados, então o token usa as funções e as listas de direitos do último login do dono. Quando esse login expira, o token é recusado até que o dono entre novamente, o que pode parar um script sem supervisão. Para evitar isso, faça o Provisa guardar as funções (`assignments_source: provisa`), não inclua listas de direitos no login e verifique se o token do provedor traz a hora de emissão (`iat`). O token funciona então até expirar ou ser revogado, ou até o dono perder a função.
+
+**Atualização a partir da 0.1.0-alpha.521 ou anterior.** Essas versões não registravam os logins. Depois da atualização, um token cujo dono tem a conta em um provedor de identidade externo é recusado até que esse dono entre uma vez. Peça aos donos de tokens que entrem antes da próxima execução de seus scripts.
 
 ### SCRAM-SHA-256 no pgwire {: #scram-sha-256-on-pgwire }
 
@@ -703,9 +720,9 @@ As substituições por protocolo seguem a mesma nomenclatura das configurações
 
 ### Versões do TLS {: #tls-versions }
 
-Todo listener que o Provisa termina (a API HTTP e a UI, pgwire, Bolt, MCP, gRPC e Arrow Flight) aceita TLS 1.2 e TLS 1.3 e recusa TLS 1.0 e 1.1. O Provisa não define versão de protocolo nem lista de cifras próprias. Os listeners HTTP, pgwire e Bolt usam os padrões de servidor do módulo `ssl` do Python (mínimo TLS 1.2). gRPC e Arrow Flight usam os padrões do gRPC (mínimo TLS 1.2). As versões não são configuráveis.
+Todo listener que o Provisa termina (a API HTTP e a UI, pgwire, Bolt, MCP, gRPC e Arrow Flight) aceita TLS 1.2 e TLS 1.3 e recusa TLS 1.0 e 1.1. O Provisa não define versão de protocolo nem lista de cifras próprias. Os listeners pgwire e Bolt usam os padrões de servidor do módulo `ssl` do Python (mínimo TLS 1.2). gRPC e Arrow Flight usam os padrões do gRPC (mínimo TLS 1.2). As versões não são configuráveis.
 
-**Mudança planejada no listener HTTP.** Um listener HTTP compilado acompanha o Provisa, mas está desligado, então o HTTPS se comporta como descrito acima. Uma versão posterior o liga. A partir daí, a API HTTP e a UI recusam um cliente TLS 1.2 que ofereça apenas suítes de cifra DHE ou CBC. Um cliente TLS 1.2 precisará de uma suíte ECDHE com AES-GCM ou ChaCha20-Poly1305. Clientes TLS 1.3 não são afetados, nem os demais listeners.
+**Clientes TLS 1.2 do listener HTTP.** A API HTTP e a UI são servidas por um listener compilado. Ele aceita um cliente TLS 1.2 que ofereça uma suíte ECDHE com AES-GCM ou ChaCha20-Poly1305 e recusa um que ofereça apenas suítes de cifra DHE ou CBC. Clientes TLS 1.3 não são afetados, nem os demais listeners. No Windows, o listener HTTP também usa os padrões de `ssl` do Python.
 
 ### Limitação de logins {: #login-throttling }
 
@@ -1037,7 +1054,9 @@ Duas recusas, ambas 403:
 
 ### Aprovações lembradas {: #remembered-approvals }
 
-Você pode fazer o Provisa lembrar as respostas do serviço por pouco tempo, para que a mesma consulta da mesma pessoa não seja perguntada de novo dentro desse tempo. Vem desativado por padrão. Ative-o em **Admin > Security > Approval Hook**, ou defina `remember_s` no bloco do hook. Ativado pela página, começa em 5 segundos; pode ser definido de 1 a 60. A configuração tem efeito após uma reinicialização.
+Você pode fazer o Provisa lembrar as respostas do serviço por pouco tempo, para que a mesma consulta da mesma pessoa não seja perguntada de novo dentro desse tempo. Vem desativado por padrão. Ative-o em **Admin > Security > Approval Hook**, onde começa em 5 segundos.
+
+O tempo é a configuração `auth.approval_hook.remember_s`, em segundos inteiros. Em 0 está desativado; pode ser definido de 1 a 60. Ela também está no cartão Segurança da página de configurações. Para uma implantação sem valor salvo, defina a variável de ambiente `PROVISA_APPROVAL_HOOK_REMEMBER_S` ou coloque `remember_s` no bloco do hook. Um valor salvo prevalece sobre a variável de ambiente, que prevalece sobre o arquivo de configuração.
 
 ```yaml
 auth:
@@ -1046,6 +1065,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Uma alteração salva não exige reinicialização. O processo do servidor que a salva passa a usá-la na consulta seguinte, e os outros a recebem em poucos segundos.
 
 Com isto ativado, o seu serviço de aprovação deixa de ver cada consulta, e uma alteração que você fizer no serviço leva até `remember_s` segundos para ter efeito. A página diz isso ao lado da configuração.
 
@@ -1056,7 +1077,7 @@ O que é lembrado, e para quê:
 - Uma negação é lembrada pelo mesmo tempo que uma aprovação.
 - O `additional_filter` de uma aprovação é lembrado com ela e aplicado sempre que a aprovação é usada.
 - Uma resposta que o serviço não deu nunca é lembrada: a resposta de `fallback` para um serviço fora do ar, lento demais ou atrás de um circuit breaker aberto vale só para aquela solicitação.
-- As respostas ficam na memória de cada processo do Provisa. Uma alteração na configuração do hook começa sem nenhuma lembrada.
+- As respostas ficam na memória de cada processo do Provisa. Uma alteração na configuração do hook começa sem nenhuma lembrada, assim como uma alteração em `remember_s`.
 
 O log de auditoria de consultas diz quando uma instrução foi liberada, ou recusada, com base numa resposta lembrada: a sua coluna `enforced` tem `"approval": "remembered"`.
 

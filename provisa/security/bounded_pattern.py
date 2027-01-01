@@ -268,9 +268,13 @@ class _Compiler:
                 self.prog[split].x = end
 
 
-def _program(items: list, flags: int) -> list[_Inst]:
+def _program(items: list, flags: int, *, whole: bool = False) -> list[_Inst]:
     compiler = _Compiler()
+    if whole:
+        compiler.node(sre.AT, sre.AT_BEGINNING_STRING, flags)
     compiler.seq(items, flags)
+    if whole:
+        compiler.node(sre.AT, sre.AT_END_STRING, flags)
     compiler.emit(_Inst(_MATCH))
     return compiler.prog
 
@@ -370,11 +374,12 @@ def _check(items: list, flags: int) -> None:
 
 
 class BoundedPattern:
-    """An org's pattern, compiled for the Pike VM: :meth:`sub` as ``re.sub`` with a function."""
+    """An org's pattern, compiled for the Pike VM: :meth:`sub` as ``re.sub`` with a function.
+    ``any_case`` is ``re``'s ``i`` flag; a ``whole`` one matches a whole text or nothing."""
 
-    def __init__(self, pattern: str) -> None:
+    def __init__(self, pattern: str, *, any_case: bool = False, whole: bool = False) -> None:
         try:
-            parsed = sre_parse.parse(pattern, 0)
+            parsed = sre_parse.parse(pattern, sre.SRE_FLAG_IGNORECASE if any_case else 0)
         except re.error as exc:
             raise PatternRefused(f"the pattern does not compile: {exc}") from exc
         flags = parsed.state.flags
@@ -383,7 +388,7 @@ class BoundedPattern:
         items = list(parsed)
         _check(items, flags)
         self.pattern = pattern
-        self._prog = _program(items, flags)
+        self._prog = _program(items, flags, whole=whole)
         #: Instructions in the compiled program.
         self.size = len(self._prog)
 
@@ -471,6 +476,7 @@ class BoundedPattern:
         return "".join(out)
 
 
-def compile_bounded(pattern: str) -> BoundedPattern:
-    """``pattern`` compiled for the bounded matcher, or :class:`PatternRefused` saying why not."""
-    return BoundedPattern(pattern)
+def compile_bounded(pattern: str, *, any_case: bool = False, whole: bool = False) -> BoundedPattern:
+    """``pattern`` compiled for the bounded matcher (:class:`BoundedPattern`), or
+    :class:`PatternRefused` saying why not."""
+    return BoundedPattern(pattern, any_case=any_case, whole=whole)

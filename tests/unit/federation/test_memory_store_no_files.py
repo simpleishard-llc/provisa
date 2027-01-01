@@ -66,4 +66,7 @@ def test_a_file_store_still_locks_and_counts_beside_the_file(tmp_path):
     broker = get_broker(path)
     broker.reconcile("mat", "t", [("id", "INTEGER")])
     assert os.path.exists(path + ".lock")
-    assert broker.canary() == 1
+    first = broker.canary()
+    assert first > 0
+    broker.reconcile("mat", "u", [("id", "INTEGER")])
+    assert broker.canary() == first + 1

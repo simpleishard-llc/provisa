@@ -125,11 +125,12 @@ describe("a class's label", () => {
     expect(classLabel(PETS, PREFIXES)).toBe(nodeOf(typed(1)).label);
   });
 
-  it("is the drawn label for a class whose local name a query could not write", () => {
+  it("is the drawn label for a class whose name has a space, and reads as the name", () => {
     const iri = `${B}/vocab/term/Hire%20Date`;
     const nt = `<${B}/id/a/1> <${RDF_TYPE}> <${iri}> .`;
     const [node] = triplesGraph(parseNTriples(nt, PREFIXES)).nodes.values();
     expect(classLabel(iri, PREFIXES)).toBe(node.label);
+    expect(node.label).toBe("term:Hire Date");
   });
 
   it("is the same for a SELECT that types its nodes by another name of the namespace", () => {

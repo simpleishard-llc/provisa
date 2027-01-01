@@ -1,0 +1,9 @@
+/* REQ-2465: the head of a data widget with a source of its own: its title, and when its data is from. */
+.agent-widget__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-xs);
+  flex-wrap: wrap;
+  margin-bottom: var(--mantine-spacing-xs);
+}

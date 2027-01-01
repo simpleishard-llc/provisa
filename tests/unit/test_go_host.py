@@ -382,8 +382,13 @@ def test_a_build_the_go_command_refuses_is_refused_with_its_words(tmp_path, fixt
     shutil.copytree(FIXTURE, code)
 
     def failing(argv, env, cwd):
-        assert argv[1] == "build" and env["GOFLAGS"] == "-mod=readonly -modcacherw"
         assert env["GOTOOLCHAIN"] == "local" and env["CGO_ENABLED"] == "0"
+        if argv[1:] == ["list", "-deps", "."]:  # the fetch, through the proxy
+            assert env["GOFLAGS"] == "-mod=readonly -modcacherw"
+            return ""
+        # The build: inside the sandbox, offline.
+        assert "build" in argv and argv[0] != str(tmp_path / "go")
+        assert env["GOFLAGS"] == "-mod=readonly" and env["GOPROXY"] == "off"
         raise BundleRefused("go_failed", "go build failed: missing go.sum entry for module x")
 
     with pytest.raises(BundleRefused, match="missing go.sum entry"):

@@ -19,7 +19,9 @@ import copy
 import functools
 import json
 import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -29,6 +31,7 @@ from provisa.compiler.naming import (
     apply_cql_property as _apply_cql_property,
 )
 from provisa.compiler import names_table as _names_table
+from provisa.compiler.object_columns import ServedObject
 from provisa.compiler.sql_types import json_key_side, key_list, reads_alias
 from provisa.core import domain_policy
 from provisa.compiler.complexity import api_source_types
@@ -41,6 +44,33 @@ if TYPE_CHECKING:
 
 # REQ-1320: star-schema modeling role → the additional node label Neo4j clients see.
 _ROLE_LABELS = {"fact": "Fact", "dimension": "Dimension"}
+
+
+#: A table's columns published under a name that is not the stored one, as (stored, published)
+#: pairs, one the role is not served among them (CompilationContext.written).
+Published = tuple[tuple[str, str], ...]
+
+
+def _read_as(published: Published, column: str) -> str:
+    """The name a read writes the stored ``column`` by: the one it is published under. A column
+    ``published`` does not list is published under its stored name."""
+    return dict(published).get(column, column)
+
+
+def _read_side(published: Published, declared: str) -> str:
+    """A relationship's declared key columns (``key_list``) as :func:`_read_as`."""
+    return ",".join(_read_as(published, column) for column in key_list(declared))
+
+
+@dataclass(frozen=True)
+class ColumnFacts:
+    """What a write of a relationship a foreign key gives asks of a table's columns (REQ-665), each
+    by its property."""
+
+    #: The columns that may not be empty: declared so by the source, or of the primary key.
+    not_null: frozenset[str]
+    #: The columns the role does not read as they are stored: masked, or faked.
+    masked: frozenset[str]
 
 
 @dataclass
@@ -79,10 +109,16 @@ class NodeMapping:
     modeling_role: str | None = None  # REQ-1320: "fact" | "dimension" | None (star-schema role)
     # REQ-1991: the cypher prop names whose columns are declared objects: map properties
     map_properties: frozenset[str] = frozenset()
+    #: REQ-1929: what the role is served of each of them, as (cypher prop name, served) pairs: a
+    #: tuple, as property_types is. One with no pair is never read as a whole for its fields.
+    served_objects: tuple[tuple[str, ServedObject], ...] = ()
     # REQ-778: each cypher prop name's registered data type, (name, type) pairs, so a comparison of
     # it to a literal of another kind is refused in the user's terms before an engine is asked.
     # A tuple, so a mapping pickled before the field existed reads the empty default.
     property_types: tuple[tuple[str, str], ...] = ()
+    #: The property names whose registered column is of the subtype money (``ctx.subtype_columns``,
+    #: REQ-2171), a literal of which is its number.
+    money_properties: frozenset[str] = frozenset()
     # The table's name as a statement queries it -- its _name_ (compiler.context); "" for a
     # traversal-only node built without its table's compilation.
     query_name: str = ""
@@ -107,6 +143,14 @@ class NodeMapping:
     #: model name, which its prop name need not spell (a GraphQL convention applied to the
     #: physical name when the alias is that name's SQL spelling). A tuple, as property_types is.
     property_aliases: tuple[tuple[str, str], ...] = ()
+    published: Published = ()
+    #: What a write of a relationship a foreign key gives asks of the table's columns (REQ-665);
+    #: None on a map no write is made over.
+    column_facts: ColumnFacts | None = None
+
+    def read_as(self, column: str) -> str:
+        """The name a read of this node writes its stored ``column`` by."""
+        return _read_as(self.published, column)
 
     @property
     def model_name(self) -> str:
@@ -148,6 +192,59 @@ class NodeMapping:
         from provisa.core.parameters import parameter_column
 
         return parameter_column(dict(self.parameter_names), name)
+
+    def written_parameter(self, name: str) -> str | None:
+        """The parameter column a property ``name`` written in Cypher binds: by any of its names
+        but the column's stored one (``_nf_petId``), which Cypher does not know (REQ-2518)."""
+        from provisa.core.parameters import is_stored_name
+
+        return None if is_stored_name(name) else self.parameter_column(name)
+
+    @functools.cached_property
+    def _shared_names(self) -> tuple[tuple[str, Any, frozenset[str]], ...]:
+        """Each parameter that has a name of a result column, as (that column's property, the
+        parameter's ``ParameterFact``, the spellings of its names)."""
+        from provisa.core.parameters import is_stored_name, plain_names
+
+        found = []
+        for fact in self.parameters:
+            if not is_stored_name(fact.column):
+                continue  # the parameter is itself the real column: one column, nothing shared
+            names = plain_names(fact)
+            for prop, sql_name in self.properties.items():
+                column = (prop, sql_name, self.physical_properties.get(prop, sql_name))
+                if any(c.lower() in names for c in column):
+                    found.append((prop, fact, frozenset(names)))
+                    break
+        return tuple(found)
+
+    def shared_parameter(self, name: str) -> tuple[str, Any] | None:
+        """The result column and the parameter that ``name``, written in Cypher, both names, as
+        (the column's property, the ``ParameterFact``): one thing, by one name (REQ-2518). None
+        for a name of only one of them. ``properties`` holds only what the role may see, so a
+        column it may not is never one."""
+        from provisa.core.parameters import canonical_name, is_stored_name
+
+        if not self._shared_names or is_stored_name(name):
+            return None
+        for prop, fact, names in self._shared_names:
+            if name == prop or (
+                name not in self.properties and {name.lower(), canonical_name(name).lower()} & names
+            ):
+                return prop, fact
+        return None
+
+    def properties_by_column(self) -> dict[str, str]:
+        """The property Cypher writes each column by, parameter columns included, those by the
+        plain name (REQ-2518)."""
+        by_column = {sql_name: prop for prop, sql_name in self.properties.items()}
+        shared = {fact.column: prop for prop, fact, _ in self._shared_names}
+        for fact in self.parameters:
+            if fact.column in shared:
+                by_column[fact.column] = shared[fact.column]
+            elif fact.column not in by_column:
+                by_column[fact.column] = _apply_cql_property(fact.name)
+        return by_column
 
     @property
     def required_parameters(self) -> list[str]:
@@ -219,6 +316,26 @@ class JunctionMapping:  # REQ-1586
     #: another relation (the ontology's _term_edges through _term_edges_ontology:
     #: TableMeta.original_table_name); "" where ``table_name`` is the registered name.
     registered_table_name: str = ""
+    published: Published = ()
+
+    def read_as(self, column: str) -> str:
+        """The name a read of the junction writes its stored ``column`` by."""
+        return _read_as(self.published, column)
+
+    @property
+    def source_reads(self) -> tuple[str, ...]:
+        """``source_columns`` as a read writes them."""
+        return tuple(self.read_as(c) for c in self.source_columns)
+
+    @property
+    def target_reads(self) -> tuple[str, ...]:
+        """``target_columns`` as a read writes them."""
+        return tuple(self.read_as(c) for c in self.target_columns)
+
+    @property
+    def type_read(self) -> str | None:
+        """``type_column`` as a read writes it."""
+        return None if self.type_column is None else self.read_as(self.type_column)
 
     @property
     def registered_name(self) -> str:
@@ -255,6 +372,20 @@ class RelationshipMapping:
     registered: bool = False
     #: REQ-2371: the declaring relationship's kind (JoinMeta.relation_kind), None when none.
     relation_kind: str | None = None
+    #: How each end's table publishes its columns: a join a read makes names its key columns so
+    #: (:attr:`source_read`), a write's ``join_source_column`` as they are stored.
+    source_published: Published = ()
+    target_published: Published = ()
+
+    @property
+    def source_read(self) -> str:
+        """``join_source_column`` as a read writes it."""
+        return _read_side(self.source_published, self.join_source_column)
+
+    @property
+    def target_read(self) -> str:
+        """``join_target_column`` as a read writes it."""
+        return _read_side(self.target_published, self.join_target_column)
 
     @property
     def properties(self) -> dict[str, str]:
@@ -312,6 +443,10 @@ SESSION_REL_ID = "__rel_id"
 
 #: The catalog a graph session's relations are named in (provisa.ephemeral.read, REQ-2176).
 SESSION_CATALOG = "__session__"
+#: The graph session's relation of the labels it gives nodes, ``(node_id, label)`` by graph
+#: identity, beside its walk's (:class:`SessionWalk`): what labels() of a node held as its JSON
+#: value, which names its type alone, reads its tags from (REQ-2176).
+SESSION_LABELS_RELATION = "node_labels"
 #: The column of a graph session's node relation holding each node's identity in an answer, the
 #: same under whichever label it is read: a model node's ``Label|key``, a node the session created
 #: ``Label|id`` after the first of its labels in name order (``|id`` with none) (REQ-2176).
@@ -540,6 +675,12 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         self.parts[table] = (spec, apart)
         return apart
 
+    def tagged_types(self) -> frozenset[str]:
+        """The model types a graph session gives a tag to (REQ-2176): each a part of a session
+        label reads as its own table's rows that have that label (read_as)."""
+        specs = (self.parts[nm.table_name][0] for held in self.read_as.values() for nm in held)
+        return frozenset(s.read_as for s in specs if s.model and s.label is not None)
+
     def with_sql_only(self) -> "CypherLabelMap":
         """This map with the SQL-only tables' nodes in it, for SPARQL's lowering of its
         RDFS/OWL/SKOS patterns to ontology._axioms (REQ-2163); the Cypher surface never has them."""
@@ -562,6 +703,27 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
             unserved=self.unserved,
             role_id=self.role_id,
         )
+
+    def sql_named(self, addresses: Mapping[int, tuple[str, str]]) -> "CypherLabelMap":  # REQ-2515
+        """This map with every label spelled as SQL spells it: a table's its SQL name, a domain's
+        its SQL schema (``addresses``: ``NamesTable.sql_address`` of each table id). The nodes are
+        kept by the same types, so a type found here is this map's; a name a table and a Class
+        share is the table's here too."""
+        nodes = {}
+        domains: dict[str, list[str]] = {}
+        nodes_by_table: dict[str, list[str]] = {}
+        for type_name, nm in self.nodes.items():
+            schema, table = addresses[nm.table_id]
+            nodes[type_name] = replace(
+                nm, label=f"{schema}.{table}", domain_label=schema, table_label=table
+            )
+            domains.setdefault(schema, []).append(type_name)
+            nodes_by_table.setdefault(table, []).append(type_name)
+        _tables_before_classes(nodes, nodes_by_table)
+        named = copy.copy(self)
+        named.nodes, named.domains, named.nodes_by_table = nodes, domains, nodes_by_table
+        named.memo = {}
+        return named
 
     def unserved_labels(self, labels: list[str]) -> list[UnservedNode]:  # REQ-442
         """The unserved tables ``labels`` name (a table label, with its domain's or without), one
@@ -848,10 +1010,14 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         ctx: object,  # object-ok: circular import boundary — CompilationContext imported inside method body
         domain_access: list[str] | None,
         all_tables: list[dict] | None = None,
+        masked: Mapping[int, frozenset[str]] | None = None,
     ) -> "CypherLabelMap":
         """Build CypherLabelMap from an existing CompilationContext.
 
         ``all_tables`` is the registry: each table's whole key and its modeling role.
+
+        ``masked``: by table id, the columns the role does not read as they are stored
+        (``cypher_plan.GraphModel.masked``), given for a map writes are made over.
 
         A table the role is served no column of is no node (REQ-442): every hop to it is refused,
         so it is kept only as what a refusal names (``unserved``).
@@ -876,7 +1042,9 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         ctx_typed: CompilationContext = ctx  # type: ignore[assignment]
 
         target_pk = _build_target_pk(ctx_typed)
-        _build_node_mappings(ctx_typed, target_pk, nodes, domains, nodes_by_table, all_tables)
+        _build_node_mappings(
+            ctx_typed, target_pk, nodes, domains, nodes_by_table, all_tables, masked
+        )
         aliases = _build_relationship_mappings(ctx_typed, relationships)
 
         _drop_junction_nodes(
@@ -909,10 +1077,7 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         # REQ-2163: an ontology Class never takes a model table's bare label: where a table and a
         # Class share one, it is the table's, and the Class is reached by its qualified label
         # (Ontology:Person) on every graph surface.
-        for listed in nodes_by_table.values():
-            tables_of = [t for t in listed if not is_class_table_id(nodes[t].table_id)]
-            if tables_of:
-                listed[:] = tables_of
+        _tables_before_classes(nodes, nodes_by_table)
 
         # REQ-2163: a table SQL alone serves is no label of the graph (security.rights).
         from provisa.security.rights import META_DOMAIN_ID, SQL_ONLY_TABLES, reaches_domain
@@ -966,6 +1131,18 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
             unserved=_unserved_nodes(ctx_typed),
             role_id=ctx_typed.role_id,
         )
+
+
+def _tables_before_classes(
+    nodes: dict[str, NodeMapping], nodes_by_table: dict[str, list[str]]
+) -> None:
+    """REQ-2163: a label a model table and an ontology Class share is the table's, in place."""
+    from provisa.compiler.ontology_classes import is_class_table_id
+
+    for listed in nodes_by_table.values():
+        tables_of = [t for t in listed if not is_class_table_id(nodes[t].table_id)]
+        if tables_of:
+            listed[:] = tables_of
 
 
 def _drop_junction_nodes(  # REQ-1586
@@ -1056,6 +1233,23 @@ def _build_target_pk(ctx_typed: "CompilationContext") -> dict[str, str]:
     return target_pk
 
 
+def _published_names(ctx_typed: "CompilationContext", table_id: int) -> Published:
+    """How the table publishes its columns, where not as stored."""
+    from provisa.compiler.sql_rewrite import context_derived
+
+    return context_derived(ctx_typed, "published_names", _published_by_table).get(table_id, ())
+
+
+def _published_by_table(ctx_typed: "CompilationContext") -> dict[int, Published]:
+    """:func:`_published_names` of every table."""
+    by_table: dict[int, list[tuple[str, str]]] = {}
+    for names in (ctx_typed.physical_to_sql, ctx_typed.withheld_to_sql):
+        for (table_id, column), name in names.items():
+            if name != column:
+                by_table.setdefault(table_id, []).append((column, name))
+    return {table_id: tuple(names) for table_id, names in by_table.items()}
+
+
 def _published_property(ctx_typed: "CompilationContext", table_id: int, column: str) -> str:
     """The property a column is read and written by: its alias when it has one -- the name it is
     published under in GraphQL and SQL alike -- else the convention's name for it."""
@@ -1067,6 +1261,24 @@ def _published_property(ctx_typed: "CompilationContext", table_id: int, column: 
     return _apply_cql_property(column)
 
 
+def _column_facts(
+    ctx_typed: "CompilationContext", table: dict, masked: Mapping[int, frozenset[str]]
+) -> ColumnFacts:
+    """The facts of the registered ``table``'s columns, each by its property."""
+
+    def props(columns: Iterable[str]) -> frozenset[str]:
+        return frozenset(_published_property(ctx_typed, table["id"], c) for c in columns)
+
+    return ColumnFacts(
+        not_null=props(
+            c["column_name"]
+            for c in table["columns"]
+            if c.get("not_null") or c.get("is_primary_key")
+        ),
+        masked=props(masked[table["id"]] if table["id"] in masked else ()),
+    )
+
+
 def _build_node_mappings(
     ctx_typed: "CompilationContext",
     target_pk: dict[str, str],
@@ -1074,6 +1286,7 @@ def _build_node_mappings(
     domains: dict[str, list[str]],
     nodes_by_table: dict[str, list[str]],
     all_tables: list[dict] | None = None,
+    masked: Mapping[int, frozenset[str]] | None = None,
 ) -> None:
     """Populate nodes/domains/nodes_by_table from ctx tables. Mutates all three dicts.
     ``all_tables`` is the registry (every column, whoever may read it), what a table's key is read
@@ -1082,7 +1295,9 @@ def _build_node_mappings(
     # REQ-1991: the declared object columns, by physical name (gql_json_columns names a column as
     # the schema spells it).
     object_columns = {
-        (tid, ctx_typed.exposed_to_physical.get((tid, name), name))
+        (tid, ctx_typed.exposed_to_physical.get((tid, name), name)): ctx_typed.served_objects.get(
+            (tid, name)
+        )
         for tid, name in ctx_typed.gql_json_columns
     }
     names = _names_table.context_names(ctx_typed)
@@ -1108,7 +1323,7 @@ def _build_node_mappings(
         key_readable = _key is None or set(_key) <= set(col_names)
         if _key is not None and key_readable:
             _phys_id = _key[0]
-        id_col = ctx_typed.physical_to_sql.get((table_meta.table_id, _phys_id), _phys_id)
+        id_col = ctx_typed.written(table_meta.table_id, _phys_id)
         _gov_obj = ctx_typed.gql_governed_object_cols
         props: dict[str, str] = {
             _published_property(ctx_typed, table_meta.table_id, c): ctx_typed.physical_to_sql.get(
@@ -1131,6 +1346,11 @@ def _build_node_mappings(
         map_props = frozenset(
             prop for prop, c in phys_props.items() if (table_meta.table_id, c) in object_columns
         )
+        served_objects = tuple(
+            (prop, served)
+            for prop, c in phys_props.items()
+            if (served := object_columns.get((table_meta.table_id, c))) is not None
+        )
 
         domain_id = getattr(table_meta, "domain_id", None) or None
         if domain_policy.single_domain():
@@ -1145,6 +1365,9 @@ def _build_node_mappings(
         physical_table_name = physical_table if physical_table != logical_table else ""
 
         nf_cols = ctx_typed.native_filter_columns.get(table_meta.table_id, {})
+        subtypes = ctx_typed.subtype_columns.get(
+            (table_meta.schema_name.lower(), table_meta.table_name.lower()), {}
+        )
         nodes[table_meta.type_name] = NodeMapping(
             label=cypher_label,
             type_name=table_meta.type_name,
@@ -1166,14 +1389,18 @@ def _build_node_mappings(
             parameter_names=tuple(ctx_typed.parameter_names.get(table_meta.table_id, {}).items()),
             physical_table_name=physical_table_name,
             map_properties=map_props,
+            served_objects=served_objects,
             property_types=tuple(
                 (_published_property(ctx_typed, table_meta.table_id, c), data_type)
                 for c, data_type in col_list
                 if (table_meta.table_id, c) not in _gov_obj
             ),
-            key_columns=tuple(
-                ctx_typed.physical_to_sql.get((table_meta.table_id, c), c) for c in user_pks
-            )
+            money_properties=frozenset(
+                _published_property(ctx_typed, table_meta.table_id, c)
+                for c in col_names
+                if subtypes.get(c.lower()) == "money"
+            ),
+            key_columns=tuple(ctx_typed.written(table_meta.table_id, c) for c in user_pks)
             if len(user_pks) > 1
             else (),
             key_readable=key_readable,
@@ -1185,7 +1412,10 @@ def _build_node_mappings(
                 if (table_meta.table_id, c) not in _gov_obj
                 and (alias := ctx_typed.column_aliases.get((table_meta.table_id, c)))
             ),
+            published=_published_names(ctx_typed, table_meta.table_id),
         )
+        if masked is not None and _table is not None and _table.get("columns"):
+            nodes[table_meta.type_name].column_facts = _column_facts(ctx_typed, _table, masked)
 
         if domain_label:
             domains.setdefault(domain_label, []).append(table_meta.type_name)
@@ -1202,9 +1432,11 @@ def _junction_mapping(
     via: "JunctionMeta | None",
     column_types: "dict[str, str]",
     number_columns: "set[tuple[int, str]]",
+    published: Published,
 ) -> JunctionMapping | None:  # REQ-1586
     """Convert a compiler JunctionMeta into the Cypher-side JunctionMapping (``column_types``: the
-    junction table's columns' data types, by column; ``number_columns``: ``ctx.number_columns``)."""
+    junction table's columns' data types, by column; ``number_columns``: ``ctx.number_columns``;
+    ``published``: how the junction table publishes its columns)."""
     if via is None:
         return None
     return JunctionMapping(
@@ -1231,6 +1463,7 @@ def _junction_mapping(
         label_source=via.label_source,
         label_fixed=via.label_fixed,
         registered_table_name=via.table.original_table_name,
+        published=published,
     )
 
 
@@ -1241,6 +1474,17 @@ def _build_relationship_mappings(
     """Populate relationships from ctx joins; return aliases dict."""
     names = _names_table.context_names(ctx_typed)
     aliases: dict[str, list[RelationshipMapping]] = {}
+    table_ids = {meta.type_name: meta.table_id for meta in ctx_typed.tables.values()}
+    # Each side once however many relationships share it: every table's link to its registration
+    # has the one target side, which names every table of the model.
+    sides: dict[tuple[int, int], exp.Expr] = {}
+
+    def written_target(table_id: int, side: exp.Expr) -> exp.Expr:
+        key = (table_id, id(side))  # the context's joins hold ``side``
+        if key not in sides:
+            sides[key] = ctx_typed.written_side(table_id, side)
+        return sides[key]
+
     for (source_type_name, gql_field_name), join_meta in ctx_typed.joins.items():
         if getattr(join_meta, "disable_cypher", False):
             continue
@@ -1253,6 +1497,7 @@ def _build_relationship_mappings(
             if _via_meta is not None
             else {},
             ctx_typed.number_columns,
+            _published_names(ctx_typed, _via_meta.table.table_id) if _via_meta is not None else (),
         )
         # REQ-467: the edge's type is the names table's (REQ-194): a junction edge named by its
         # nomination (REQ-1586), any other by its alias or its field.
@@ -1266,6 +1511,8 @@ def _build_relationship_mappings(
             if src_json_key and _base_source_expr is None
             else _base_source_expr
         )
+        source_id = table_ids[source_type_name]
+        target_expr = getattr(join_meta, "target_expr", None)
         rm = RelationshipMapping(
             rel_type=rel_type,
             source_label=source_type_name,
@@ -1275,12 +1522,18 @@ def _build_relationship_mappings(
             field_name=gql_field_name,
             alias=cypher_alias,
             source_constant=getattr(join_meta, "source_constant", None),
-            source_expr=source_expr,
-            target_expr=getattr(join_meta, "target_expr", None),
+            source_expr=None
+            if source_expr is None
+            else ctx_typed.written_side(source_id, source_expr),
+            target_expr=None
+            if target_expr is None
+            else written_target(join_meta.target.table_id, target_expr),
             many=(cardinality == "one-to-many"),
             via=via,
             registered=join_meta.registered,
             relation_kind=join_meta.relation_kind,
+            source_published=_published_names(ctx_typed, source_id),
+            target_published=_published_names(ctx_typed, join_meta.target.table_id),
         )
         rel_key = f"{rel_type}::{source_type_name}→{join_meta.target.type_name}"
         if rel_key in relationships:

@@ -23,10 +23,11 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import raised_in
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
-from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE
+from provisa.transpiler.metadata_server_forms import SERVER_FORM_RAISE, marked_state
 from provisa.transpiler.transpile import RANGE_STEP_ZERO, transpile, transpile_to_duckdb
 
 pytestmark = pytest.mark.unit
@@ -174,8 +175,13 @@ def test_a_computed_step_of_zero_on_postgres_raises_its_own_message():
     tree = _postgres("WITH 0 AS s UNWIND range(1, 3, s) AS i RETURN i")
     (raised,) = _calls(tree, SERVER_FORM_RAISE)
     sqlstate, message = raised.expressions
-    assert message.this == RANGE_STEP_ZERO, tree.sql("postgres")
-    assert sqlstate.this == "22023", tree.sql("postgres")
+    # Its message holds the mark too: the function's error is told as Provisa's own by it.
+    told = raised_in(message.this)
+    assert told is not None, tree.sql("postgres")
+    assert (told.sqlstate, str(told)) == ("22023", RANGE_STEP_ZERO), tree.sql("postgres")
+    # Its SQLSTATE after the mark no client can write (REQ-2087); provisa_raise raises its last five.
+    assert sqlstate.this == marked_state("22023"), tree.sql("postgres")
+    assert sqlstate.this[-5:] == "22023", tree.sql("postgres")
     # Never a cast of the message to an integer, whose error wraps it (invalid input syntax).
     assert not [c for c in tree.find_all(exp.Cast) if isinstance(c.this, exp.Subquery)], tree.sql(
         "postgres"

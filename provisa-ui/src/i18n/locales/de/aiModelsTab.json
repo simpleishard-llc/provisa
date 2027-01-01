@@ -64,6 +64,8 @@
     "limitsIncomplete": "Geben Sie beide Grenzen für {{model}} als ganze Zahlen größer als null ein.",
     "role_library_pdf_structure": "Unstrukturierte PDFs und reinen Text lesen",
     "libraryPdfStructureLabel": "Die Struktur unstrukturierter PDFs und reiner Textdokumente mit diesem Modell lesen",
-    "libraryPdfStructureHint": "Bei einem PDF oder reinen Textdokument ohne Lesezeichen, ohne Überschriftennummern und ohne klare Überschriften entscheidet das Modell, wo Inhaltsverzeichnis, Stichwortverzeichnis und Überschriften stehen, und die Regeln lesen es danach. Ausgeschaltet oder ohne Modell lesen die Regeln es allein. Jede Datei wird einmal gesendet."
+    "libraryPdfStructureHint": "Bei einem PDF oder reinen Textdokument ohne Lesezeichen, ohne Überschriftennummern und ohne klare Überschriften entscheidet das Modell, wo Inhaltsverzeichnis, Stichwortverzeichnis und Überschriften stehen, und die Regeln lesen es danach. Ausgeschaltet oder ohne Modell lesen die Regeln es allein. Jede Datei wird einmal gesendet.",
+    "vectorPrice": "Preis (USD pro Million Tokens)",
+    "vectorPriceNone": "keiner"
   }
 }

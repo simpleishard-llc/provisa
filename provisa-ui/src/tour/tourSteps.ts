@@ -441,9 +441,9 @@ export const TOUR_STEPS: TourStep[] = [
   },
   {
     route: "/explore",
-    capability: "query_development",
+    capability: "chat",
     prep: "seedMcp",
-    element: '.section-nav a[href="/explore"]',
+    element: '[data-tour="nav-agents"]',
     key: "step12",
   },
   {
@@ -463,10 +463,13 @@ export const TOUR_STEPS: TourStep[] = [
     key: "stepNotebook",
   },
   {
-    route: "/nl",
-    capability: "query_development",
+    // The queries it shows, and the narration names, are drawn for a query developer.
+    route: "/agents/ask_your_data",
+    capability: "chat",
+    requires: "query_development",
     prep: "seedNl",
-    element: '[data-testid="nl-question-input"]',
+    // The page opens on the demo's answer; what heads it is the question asked.
+    element: '[data-testid="agent-answer-heading"]',
     key: "step13",
   },
   // ─── DIVIDER: the core is done; everything past here is optional depth. A natural bail point. ───
@@ -1026,6 +1029,13 @@ export function tourItinerary(
         throw new Error(`Tour: step ${i} requires a right but no step before it owns a route`);
       }
       drawn = meets(step.requires, ownerRoute);
+    }
+    // REQ-2469: Polly's panel is drawn for a holder of the chat right.
+    if (step.pollyOpen) {
+      if (ownerRoute === undefined) {
+        throw new Error(`Tour: step ${i} opens Polly but no step before it owns a route`);
+      }
+      drawn = drawn && meets("chat", ownerRoute);
     }
     // The owner walk covers every step, so a scoped run whose first step is routeless still
     // resolves its owner's rights; the scope only filters what is kept.

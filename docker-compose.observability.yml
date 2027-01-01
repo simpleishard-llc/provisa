@@ -66,6 +66,52 @@ services:
       - otlp2parquet
       - tempo
 
+  # REQ-2494: the traces sources' writer. The same image and config file as otlp2parquet above,
+  # writing under trace-sources/ in the same bucket: outside traces/, the prefix the internal
+  # compaction (scheduler.jobs._compact_signal) lists, filters to Provisa's own spans and empties.
+  # Each source's rows are told apart by provisa.traces_source, which its collector pipeline sets,
+  # and compacted into that source's own Iceberg tables (provisa.traces.compact). Not published:
+  # only otel-collector-traces writes to it.
+  otlp2parquet-traces:
+    restart: unless-stopped
+    image: ghcr.io/smithclay/otlp2parquet:0.12.0
+    volumes:
+      - ./observability/otlp2parquet.toml:/etc/otlp2parquet.toml:ro
+    command:
+      - "-c"
+      - "/etc/otlp2parquet.toml"
+    environment:
+      OTLP2PARQUET_STORAGE_BACKEND: "${OTLP2PARQUET_STORAGE_BACKEND:-s3}"
+      OTLP2PARQUET_S3_BUCKET: "${PROVISA_OTEL_BUCKET:-provisa-otel}"
+      # provisa.traces.OBJECT_PREFIX.
+      OTLP2PARQUET_S3_PREFIX: "trace-sources"
+      OTLP2PARQUET_S3_ENDPOINT: "${PROVISA_OTEL_S3_ENDPOINT:-http://minio:9000}"
+      OTLP2PARQUET_S3_REGION: "${PROVISA_OTEL_S3_REGION:-us-east-1}"
+      OTLP2PARQUET_HTTP_PORT: "4318"
+      AWS_ACCESS_KEY_ID: "${PROVISA_OTEL_S3_ACCESS_KEY:?the OTel object store access key}"
+      AWS_SECRET_ACCESS_KEY: "${PROVISA_OTEL_S3_SECRET_KEY:?the OTel object store secret key}"
+    # The image's own healthcheck runs a flag its binary rejects (see otlp2parquet above).
+    healthcheck:
+      disable: true
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  # REQ-2494: the traces sources' collector, the image Provisa's own collector runs. Its
+  # configuration is provisa.traces.collector.render's: a receiver of each traces source's own on
+  # its gRPC and HTTP ports, admitting that source's token only. Nothing of Provisa's own
+  # telemetry reaches it, and it feeds nothing of Provisa's own lane. With no traces source it
+  # opens no port (observability/traces/collector.yaml).
+  otel-collector-traces:
+    restart: unless-stopped
+    image: otel/opentelemetry-collector-contrib:0.99.0
+    volumes:
+      - ./observability/traces:/etc/provisa-traces:ro
+    command:
+      - "--config=/etc/provisa-traces/collector.yaml"
+    depends_on:
+      - otlp2parquet-traces
+
   prometheus:
     restart: unless-stopped
     image: prom/prometheus:v2.51.2

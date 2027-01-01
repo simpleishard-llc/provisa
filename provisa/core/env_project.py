@@ -68,7 +68,16 @@ KIND_DIRS: dict[str, str] = {
     "data_products": "data-products",  # REQ-1526
     "erd_layouts": "erd-layouts",  # REQ-2189
     "column_rules": "column-rules",  # REQ-2278
+    "agents": "agents",  # REQ-2465
+    # REQ-1003: a trigger is a definition of the model, so it travels in the tree: a load clears
+    # every table of its scope and writes back what the tree holds.
+    "scheduled_triggers": "triggers",
 }
+
+#: The ``kind`` of a trigger that starts an agent (REQ-2471). It acts for the person who saved it,
+#: whoever saves it and however, so the tree holds none: a load brings none and leaves the
+#: environment's own as they are (``env_deploy``).
+AGENT_TRIGGER = "agent"
 
 #: REQ-2278: what a column rule is keyed on, as the second segment of its path names it.
 COLUMN_RULE_KEYS: dict[str, str] = {"tag": "tag_id", "classification": "classification"}
@@ -195,6 +204,7 @@ OWNER_KEYS = (
     "owner_term_id",
     "owner_role_id",
     "owner_metric_name",
+    "owner_agent_name",
     "owner_domain_id",
     "owner_rule_tag_id",
     "at",
@@ -237,7 +247,9 @@ def _assignments_for(
         # REQ-2208: a ROLE tag's file is the role's, a METRIC tag's the metric's.
         carried["owner_role_id"] = row["role_id"]
         carried["owner_metric_name"] = row["metric_name"]
-        carried["owner_domain_id"] = None
+        carried["owner_agent_name"] = row["agent_name"]  # REQ-2465: an AGENT tag's, the agent's
+        # REQ-1375 (amended 2026-12-08): a DOMAIN tag's file is the domain's (domain.yaml).
+        carried["owner_domain_id"] = row["domain_id"] if row["object_type"] == "domain" else None
         carried["owner_rule_tag_id"] = None
         if row["rls_rule_id"] is not None:
             # A ROW RULE tag is written where its rule is, beside it: the file of the rule's
@@ -304,7 +316,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 rls_by_domain.get(row["id"], []),
                 table="rls_rules",
             ),
-            tags=Child(  # REQ-2208: tags on the domain's row rules
+            tags=Child(  # the domain's own tags, and (REQ-2208) its row rules'
                 "at",
                 OWNER_KEYS,
                 tagged_by_domain.get(row["id"], []),
@@ -425,6 +437,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         e for e in await _rows(conn, org.glossary_term_edges, schema) if e["status"] == "confirmed"
     ]
     experts = await _rows(conn, org.glossary_term_experts, schema)
+    carried_out_by = await _rows(conn, org.glossary_term_commands, schema)  # REQ-2178
     # REQ-1591: a rooted term's domains are derived from its refs and so travel with the tables,
     # but an abstract term's are DECLARED and exist nowhere else -- projecting them is what keeps
     # a copied environment's terms scoped to the domains their author named.
@@ -446,22 +459,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             {"table": paths[int(a["table_id"])], **{k: v for k, v in a.items() if k != "table_id"}}
             for a in row["alias_lists"]
         ]
-        # REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): a cross-reference
-        # adapter names its table and each mapped table by its path.
-        block["crosswalks"] = [
-            {
-                "table": paths[int(w["table_id"])],
-                **{k: v for k, v in w.items() if k not in ("table_id", "mappings")},
-                "mappings": [
-                    {
-                        "table": paths[int(m["table_id"])],
-                        **{k: v for k, v in m.items() if k != "table_id"},
-                    }
-                    for m in w["mappings"]
-                ],
-            }
-            for w in row["crosswalks"]
-        ]
         block["aliases"] = [
             {k: v for k, v in entity("entity_aliases", a).items() if k != "entity"}
             for a in sorted(aliases_by_entity.get(row["name"], []), key=lambda a: a["alias"])
@@ -480,8 +477,6 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                     {
                         "rel_type": e["rel_type"],
                         "to": term_paths[e["to_term_id"]],
-                        # REQ-2281 rule 3: its optional entity edge name, written only when set.
-                        **({"alias": e["alias"]} if e["alias"] is not None else {}),
                     }
                     for e in edges
                     if e["from_term_id"] == row["id"]
@@ -493,6 +488,12 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 "term_id",
                 [e for e in experts if e["term_id"] == row["id"]],
                 table="glossary_term_experts",
+            ),
+            commands=Child(  # REQ-2178: by name, as a data product's member commands are
+                "command_name",
+                "term_id",
+                [c for c in carried_out_by if c["term_id"] == row["id"]],
+                table="glossary_term_commands",
             ),
             domains=Child(
                 "domain_id",
@@ -604,8 +605,9 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             ),
         )
 
-    for table, key, owner in (  # REQ-2208: a metric's and a role's tags in its file
+    for table, key, owner in (  # REQ-2208: a metric's, a role's and an agent's tags in its file
         (org.metrics, "name", "owner_metric_name"),
+        (org.agents, "name", "owner_agent_name"),  # REQ-2465
         (org.roles, "id", "owner_role_id"),
     ):
         for row in await _rows(conn, table, schema):
@@ -629,8 +631,11 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         (org.materialized_views, "id"),
         (org.stores, "id"),  # REQ-1922: one file per store (its URL stays behind, a binding)
         (org.org_regions, "id"),  # REQ-1921: one file per region the org selects
+        (org.scheduled_triggers, "id"),  # REQ-1003: one file per trigger
     ):
         for row in await _rows(conn, table, schema):
+            if table is org.scheduled_triggers and row["kind"] == AGENT_TRIGGER:
+                continue  # REQ-2471: its person's own, never carried to another environment
             tree[kind_path(KIND_DIRS[table.name], row[key])] = entity(table.name, row)
 
     # REQ-2189: a saved ERD layout, its tables written as their paths -- a table's serial means

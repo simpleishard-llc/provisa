@@ -26,6 +26,7 @@ import json
 import subprocess
 import sys
 import tarfile
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -145,6 +146,18 @@ def test_the_shipped_archive_is_the_package_packed_and_config_names_its_hash():
         assert f'"{module}"' in pyproject, module  # the package's only-include lists it
 
 
+class _SecondLater(datetime):
+    """A clock on which each reading is a second after the one before it."""
+
+    readings: list[datetime] = []
+
+    @classmethod
+    def now(cls, tz=None):
+        read = datetime(2026, 1, 2, 3, 4, 5 + len(cls.readings), tzinfo=tz)
+        cls.readings.append(read)
+        return read
+
+
 def test_what_the_queries_answer_is_the_jobs_run_over_the_declared_rows(monkeypatch):
     rows, columns = JOB.read_replica_rows(_DEMO)
     shipped = JOB.run(rows, columns, JOB.SEED_RUN_ID)
@@ -153,6 +166,8 @@ def test_what_the_queries_answer_is_the_jobs_run_over_the_declared_rows(monkeypa
         for name, where in SOURCE.TABLES.items()
     }
     monkeypatch.setattr(SOURCE, "read_table", lambda table: rows[table.where])
+    monkeypatch.setattr(_SecondLater, "readings", [])
+    monkeypatch.setattr(SOURCE, "datetime", _SecondLater)
 
     def without_run(found: list[dict]) -> list[dict]:
         return [{k: v for k, v in r.items() if k != "match_run_id"} for r in found]
@@ -161,8 +176,9 @@ def test_what_the_queries_answer_is_the_jobs_run_over_the_declared_rows(monkeypa
     people = [vars(r) for r in SOURCE.match_people(**given)]
     assert without_run(org) == without_run(shipped.org)
     assert without_run(people) == without_run(shipped.person)
-    runs = {r["match_run_id"] for r in org + people}
-    assert len(runs) == 1 and runs != {JOB.SEED_RUN_ID}
+    # Each query is a run of its own: its rows all hold one run id, the time that query ran.
+    assert {r["match_run_id"] for r in org} == {"er-2026-01-02T03:04:05Z"}
+    assert {r["match_run_id"] for r in people} == {"er-2026-01-02T03:04:06Z"}
 
 
 # --------------------------------------------------------------------------------------------- #

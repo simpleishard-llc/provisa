@@ -863,8 +863,8 @@
         "help": "O máximo de saltos que um caminho de comprimento variável do Cypher ou um property path do SPARQL percorre quando a consulta não define um limite próprio. Um caminho Cypher não repete nenhum relacionamento e, se fosse além, falha com um erro explícito; um resultado SPARQL cortado nesta profundidade informa que foi cortado. Muito grande por padrão (1000)."
       },
       "union_limit": {
-        "label": "Máximo de predicados que um predicado variável abrange",
-        "help": "Um padrão SPARQL cujo predicado é uma variável lê cada predicado mapeado que poderia corresponder, um ramo para cada. Uma consulta que precisa de mais ramos é recusada, indicando o limite."
+        "label": "Máximo de ramos que um padrão de grafo lê",
+        "help": "Um padrão SPARQL cujo predicado é uma variável lê cada predicado mapeado que poderia corresponder, e um padrão GRAPH_TABLE lê cada combinação de tabelas e relacionamentos que os seus rótulos permitem, um ramo para cada. Uma consulta que precisa de mais ramos é recusada, indicando o limite."
       }
     },
     "codesource": {
@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Limite de tamanho de tabelas quentes",
-        "help": "Uma tabela com no máximo este número de linhas é mantida inteira no cache quente (Redis) e lida a partir dele. Requer reinicialização."
+        "help": "Uma tabela com no máximo este número de linhas é mantida inteira na memória assim que o motor a lê, por exemplo unida a uma tabela de outra fonte, e as leituras seguintes do motor são respondidas a partir dela. Uma alteração feita na fonte fora do Provisa aparece após o intervalo de atualização das tabelas quentes. Para desativar isso em uma tabela, defina hot: false nela no arquivo de configuração. Requer reinicialização."
       },
       "max_rows": {
         "label": "Teto de linhas de tabelas quentes",
@@ -910,7 +910,7 @@
       },
       "refresh_interval": {
         "label": "Intervalo de atualização de tabelas quentes",
-        "help": "Com que frequência as tabelas do cache quente são recarregadas da sua fonte. Sem valor, vale a duração padrão das exibições materializadas. Requer reinicialização."
+        "help": "Com que frequência as tabelas mantidas na memória são recarregadas da sua fonte. Uma gravação pelo Provisa aparece na hora; uma alteração feita na fonte fora do Provisa aparece após este intervalo. Sem valor, vale a duração padrão das exibições materializadas. Requer reinicialização."
       }
     },
     "materialized_views": {

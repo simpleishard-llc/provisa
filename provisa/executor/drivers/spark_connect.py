@@ -45,6 +45,7 @@ from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
+from provisa.security.source_errors import spark_said
 from provisa.transpiler.bind_style import INLINE, BoundStatement
 
 if TYPE_CHECKING:
@@ -61,10 +62,12 @@ DEFAULT_USER = "provisa"
 
 
 class SparkStatementFailed(RuntimeError):
-    """The cluster refused or failed a statement: its gRPC status and the server's own words."""
+    """The cluster refused or failed ``sql``: its gRPC status, and the server's ``details`` without
+    a value of a row (``source_errors.spark_said``, REQ-2087)."""
 
-    def __init__(self, target: str, code: str, details: str) -> None:
-        super().__init__(f"the Spark cluster at {target} answered {code}: {details}")
+    def __init__(self, target: str, code: str, details: str, sql: str) -> None:
+        said = spark_said(code, details, sql)
+        super().__init__(f"the Spark cluster at {target} answered {code}: {said}")
         self.target = target
         self.code = code
 
@@ -216,10 +219,13 @@ class SparkConnectDriver(DirectDriver):  # REQ-2272
         except grpc.RpcError as failed:
             code = failed.code() if isinstance(failed, grpc.Call) else None
             details = failed.details() if isinstance(failed, grpc.Call) else str(failed)
-            raise SparkStatementFailed(
-                self._target, code.name if code is not None else "UNKNOWN", details or ""
-            ) from None
-        return arrow_table(batches)
+            refused = SparkStatementFailed(
+                self._target, code.name if code is not None else "UNKNOWN", details or "", sql
+            )
+        else:
+            return arrow_table(batches)
+        # Raised here and not as the call's error is handled, which holds the server's own words.
+        raise refused
 
     async def execute(self, statement: BoundStatement) -> QueryResult:
         """``statement`` run on the cluster, its rows read as Arrow (REQ-2194); a statement that

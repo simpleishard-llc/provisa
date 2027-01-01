@@ -15,12 +15,14 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import duckdb
+import psycopg2
 import pytest
 
 from provisa.api_source import engine_cache
 from provisa.api_source.engine_cache import CacheLocation, create_and_insert, ensure_cache_schema
 from provisa.executor.session import EngineSession, StoreBrokerSession
 from provisa.federation.materialize_broker import get_broker
+from provisa.federation.pg_backend import PgBackend
 
 ODD_VALUE = "it's a\\b; DROP TABLE keep_me; --"
 ODD_COLUMN = 'na"me'
@@ -122,6 +124,84 @@ def test_statement_text_is_rendered_by_the_dialect(dialect, column, column_sql, 
     ]
 
 
+@pytest.mark.parametrize(
+    ("dialect", "named"),
+    [
+        ("postgres", '"odd schema"'),  # takes the schema alone: a catalog is a syntax error
+        ("trino", 'provisa_admin."odd schema"'),
+        ("duckdb", 'provisa_admin."odd schema"'),
+    ],
+)
+def test_the_cache_schema_is_named_as_the_dialect_takes_it(dialect, named):
+    session = _RecordingSession(dialect)
+    ensure_cache_schema(session, CacheLocation("provisa_admin", "odd schema", "relational"))
+    assert session.executed == [(f"CREATE SCHEMA IF NOT EXISTS {named}", None)]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "written"), [("postgres", "DOUBLE PRECISION"), ("trino", "DOUBLE")]
+)
+def test_a_number_column_has_the_dialects_own_type(dialect, written):
+    session = _RecordingSession(dialect)
+    loc = CacheLocation("provisa_admin", "api_cache", "relational")
+    create_and_insert(session, loc, "r_0123", [], [_col("at", "number")])
+    assert session.executed == [
+        (f'CREATE TABLE IF NOT EXISTS provisa_admin.api_cache."r_0123" ("at" {written})', None)
+    ]
+
+
+class _PsycopgCursor:
+    """psycopg2's cursor: fetching from a statement that returned no rows is an error."""
+
+    description: list | None = None
+
+    def execute(self, sql: str) -> None:
+        self.description = [("n",)] if sql.startswith("SELECT") else None
+
+    def fetchall(self) -> list:
+        if self.description is None:
+            raise psycopg2.ProgrammingError("no results to fetch")
+        return [(1,)]
+
+
+def test_a_statement_with_no_rows_gives_none_on_the_postgres_engine():
+    connection = SimpleNamespace(cursor=_PsycopgCursor)
+    session = PgBackend._cache_session(connection, dialect="postgres")
+    ensure_cache_schema(session, CacheLocation("provisa", "api_cache", "relational"))
+    assert session.execute("SELECT 1").fetchall() == [(1,)]
+
+
+def test_the_postgres_engine_names_its_store_by_its_own_database(monkeypatch):
+    """A kept copy is read again under the engine's database, which is no source's catalog."""
+    runtime = SimpleNamespace(ensure_materialize_attached=lambda: "provisa")
+    monkeypatch.setattr(PgBackend, "_runtime_for", lambda _self, _state: runtime)
+    backend = object.__new__(PgBackend)
+    assert backend.names_its_store(None, "provisa")
+    assert not backend.names_its_store(None, "org_acme__shop")
+
+
+@pytest.mark.parametrize(
+    ("catalog_qualified", "copy"),
+    [(False, 'cache."r_1"'), (True, 'provisa.cache."r_1"')],
+)
+def test_a_kept_copy_is_named_by_its_schema_where_sql_has_no_catalog(catalog_qualified, copy):
+    """The catalog fold would name a schema the copy is not in; a source's table is still folded."""
+    import sqlglot
+
+    from provisa.pgwire._pipeline import _name_kept_copies_by_schema
+
+    engine = SimpleNamespace(
+        engine=SimpleNamespace(catalog_qualified=catalog_qualified),
+        names_its_store=lambda catalog: catalog == "provisa",
+    )
+    tree = sqlglot.parse_one(
+        'SELECT 1 FROM shop.public.orders JOIN provisa.cache."r_1" ON TRUE', read="postgres"
+    )
+    _name_kept_copies_by_schema(tree, {"shop"}, engine)
+    named = [t.sql(dialect="postgres") for t in tree.find_all(sqlglot.exp.Table)]
+    assert sorted(named) == sorted(["shop.public.orders", copy])
+
+
 async def test_promotion_target_is_a_quoted_schema_qualified_name(monkeypatch):
     import provisa.api.app as app
     from provisa.api_source import promotions, router_integration
@@ -161,28 +241,23 @@ def _no_parse(monkeypatch):
 
 
 async def test_a_joins_key_read_goes_through_the_pipeline_with_its_names_quoted(monkeypatch):
-    """REQ-1986: the keys a join gives a parameter are read through the one pipeline as the role
-    (the parent lookup hydration made on the tenant plane is gone): the binder's read, each
-    governed relation in it named again as its registered table, every name an identifier.
+    """REQ-1986: the keys a join gives a parameter are read through the one pipeline as a step of
+    the governed statement (the parent lookup hydration made on the tenant plane is gone): the
+    binder's read, each governed relation in it kept, over its registered table by the name the
+    governed statement reads it by, every name an identifier.
     REQ-913: the binder's read is a tree and the registered table is built as one; nothing is
     parsed, and the binder's own tree is left as it was."""
     import sqlglot
 
     from provisa.api.data import materialization
     from provisa.compiler.nf_extractor import JoinKey
-    from provisa.pgwire import _pipeline
 
-    governed: list[tuple[str, str]] = []
+    read: list[str] = []
 
-    async def _govern(sql, role_id, **_kwargs):
-        governed.append((sql, role_id))
-        return "plan"
+    async def _read(tree):
+        read.append(tree.sql(dialect="postgres"))
+        return [1, 2]
 
-    async def _execute(_plan):
-        return SimpleNamespace(column_names=["key"], rows=[(1,), (2,)])
-
-    monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
-    monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
     parent = SimpleNamespace(
         table_name='pa"rent',
         schema_name="s;x",
@@ -200,14 +275,12 @@ async def test_a_joins_key_read_goes_through_the_pipeline_with_its_names_quoted(
     join = JoinKey(query, "parent.join")
     _no_parse(monkeypatch)
 
-    keys = await materialization._join_keys(join, ctx, "analyst")
+    keys = await materialization._join_keys(join, ctx, _read)
 
     assert keys == [1, 2]
-    assert governed == [
-        (
-            'SELECT DISTINCT "p"."jo""in" AS "key" FROM "s_x"."pa""rent" AS "p" WHERE p."jo""in" > 3',
-            "analyst",
-        )
+    assert read == [
+        'SELECT DISTINCT "p"."jo""in" AS "key" FROM (SELECT "p"."jo""in" AS "jo""in" '
+        'FROM "s_x"."pa""rent" AS "p") AS p WHERE p."jo""in" > 3'
     ]
     assert join.query.sql(dialect="postgres") == written
 

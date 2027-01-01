@@ -263,10 +263,7 @@ async def test_the_product_save_refuses_a_domain_move_while_it_has_members(
         async with db.acquire() as conn:
             await repo.set_members(conn, "c360", table_ids=[1], commands=[])
 
-        async def _pool():
-            return db
-
-        monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+        monkeypatch.setattr("provisa.api.app.state.model_db", db)
         monkeypatch.setattr(capabilities, "require_capability", lambda _info, _cap: None)
         monkeypatch.setattr(capabilities, "require_right_in_domains", lambda _i, _r, _d: None)
         monkeypatch.setattr(capabilities, "_identity_from_info", lambda _info: None)

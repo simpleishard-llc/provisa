@@ -15,6 +15,11 @@
     "readWaitTimed": "Bis zu einer festgelegten Zeit warten",
     "readWaitNoRows": "Keine Zeilen zurückgeben und Landung starten",
     "readWaitSeconds": "Wartezeit (Sekunden)",
-    "readWaitUpTo": "Wartet bis zu {{seconds}} s"
+    "readWaitUpTo": "Wartet bis zu {{seconds}} s",
+    "guaranteeHelp": "Was ein Lesezugriff tut, wenn die Kopie dieser Tabelle nicht mehr aktuell ist. Garantiert: Er wartet auf die Aktualisierung. Nicht garantiert: Er wird aus der vorhandenen Kopie beantwortet, und die Aktualisierung läuft im Hintergrund. Standardmäßig folgt die Tabelle ihrer Quelle.",
+    "guaranteeOn": "Garantiert",
+    "guaranteeOff": "Nicht garantiert",
+    "guaranteeSourceOn": "Wie die Quelle: garantiert",
+    "guaranteeSourceOff": "Wie die Quelle: nicht garantiert"
   }
 }

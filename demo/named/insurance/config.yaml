@@ -42,7 +42,7 @@ roles:
 - id: insurance_analyst
   parents: [analyst]
   description: "Queries the insurer's book and the public risk tables."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - insurance
 server:

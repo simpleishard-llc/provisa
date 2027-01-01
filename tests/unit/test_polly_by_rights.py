@@ -27,6 +27,7 @@ from provisa.api.mcp.polly_person import person_of, profile
 from provisa.api.mcp.prompt_guide import CUT, Guide, about
 from provisa.core.db import STANDARD_ROLE_RIGHTS
 from provisa.security.rights import Capability
+from tests.unit.improvement_news import no_improvement_news  # noqa: F401  (autouse)
 from tests.polly_people import standard_role
 from tests.role_state import RoleState
 from tests.system_commands import grant_system_commands
@@ -197,8 +198,9 @@ def test_the_rights_are_those_of_every_role_the_turn_acts_as(app):
     assert [role for role, _ in person.roles] == ["data_steward", "viewer"]
 
 
-def test_owning_the_environment_served_adds_its_rights(app):
-    """REQ-1528: as every HTTP gate reads them."""
+@pytest.mark.parametrize("acts_as_all", [True, False])
+def test_owning_the_environment_served_adds_its_rights(app, acts_as_all):
+    """REQ-1528: as every HTTP gate reads them: while the turn acts as every role held."""
     from provisa.auth.models import AuthIdentity
 
     request = _request(app, "viewer")
@@ -208,11 +210,12 @@ def test_owning_the_environment_served_adds_its_rights(app):
         display_name=None,
         roles=["viewer"],
         acting_roles=["viewer"],
+        acts_as_all=acts_as_all,
         env_capabilities=frozenset({"create_view"}),
     )
     person = person_of(_state(standard_role("viewer")), "viewer", request)
-    assert person.offered("upsert_metric")
-    assert "In every domain they can: create views and metrics." in profile(person)
+    assert person.offered("upsert_metric") is acts_as_all
+    assert ("In every domain they can: create views and metrics." in profile(person)) is acts_as_all
 
 
 # -- the build check ---------------------------------------------------------------------------
@@ -260,7 +263,9 @@ async def test_the_prompt_names_no_tool_or_action_the_person_is_not_given(
     assert ("REGISTERING TABLES:" in prompt) is (role == "org_admin")
     assert ("Manage the glossary with" in prompt) is (role != "viewer")
     # What everyone does stays.
-    assert "THE QUERY SURFACES:" in prompt and "THE PAGE-FIRST RULE:" in prompt
+    assert "THE PAGE-FIRST RULE:" in prompt
+    # REQ-2469: the Explore pages are told of to who may open them.
+    assert ("THE QUERY SURFACES:" in prompt) is ("query_development" in rights)
 
 
 @pytest.mark.parametrize("right", sorted(c.value for c in Capability))
@@ -413,7 +418,7 @@ def _who(app, case: str):
         roles += [{"id": _META, "description": "both"}]
         role, acting = _META, ["data_steward", "viewer"]
         attrs = {"meta_roles": {_META: ("data_steward", "viewer")}}
-    elif case == "environment owner":
+    elif case.startswith("environment owner"):
         owned = ("create_view", "environment_data")
     elif case == "platform role":
         attrs = {"platform_roles": {"viewer": {"capabilities": ["platform_settings", "cross_org"]}}}
@@ -425,6 +430,7 @@ def _who(app, case: str):
         display_name=None,
         roles=acting,
         acting_roles=acting,
+        acts_as_all=case != "environment owner as one role",
         env_capabilities=frozenset(owned),
     )
     request = SimpleNamespace(
@@ -434,7 +440,15 @@ def _who(app, case: str):
 
 
 @pytest.mark.parametrize(
-    "case", ["one role", "meta-role", "environment owner", "platform role", "no sign-in"]
+    "case",
+    [
+        "one role",
+        "meta-role",
+        "environment owner",
+        "environment owner as one role",
+        "platform role",
+        "no sign-in",
+    ],
 )
 async def test_the_profile_describe_role_and_the_gates_agree(monkeypatch, app, case):
     """What she is told, what describe_role answers her and what a check lets through are one."""
@@ -484,4 +498,5 @@ async def test_what_a_page_says_of_an_action_goes_with_the_right_to_it(monkeypat
         for words, roles in action.items():
             assert (words in prompt) is (role in roles), (role, words)
         for route in polly_pages.PAGES:
-            assert f"\n- {route}: " in prompt
+            closed = role == "viewer" and route in polly_pages.EXPLORE_PAGES  # REQ-2469
+            assert (f"\n- {route}: " in prompt) is not closed, (role, route)

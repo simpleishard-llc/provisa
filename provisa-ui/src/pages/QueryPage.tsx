@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { noteQueryRun } from "../lib/demoVisit";
 import { hasNoStatement } from "../lib/noStatement";
 import { useRef, useCallback, useState, useMemo, useEffect, type RefObject } from "react";
 import { useNavPayload } from "../hooks/useNavPayload";
@@ -67,6 +68,7 @@ import { localizedStreamFrame } from "./streamErrors";
 import { getStored, scopedStorage, setStored } from "../lib/browserStorage";
 import { useNamedDemo } from "../context/NamedDemoContext";
 import { OpenFromNav } from "./graphiqlOpenFromNav";
+import { InsertFromPolly } from "./graphiqlInsertFromPolly";
 import { savedActiveTab } from "./graphiqlSavedTab";
 import { editorTypeOptions } from "./graphiqlEditorType";
 import { useScreenEditor } from "../mcp/screenState";
@@ -841,6 +843,7 @@ export function QueryPage() {
       }
       // The response this run shows is kept with this query.
       noteRun(request.query ?? "");
+      if (request.operationName !== "IntrospectionQuery") void noteQueryRun();
       // Each run its own controller: GraphiQL's stop aborts this run's request, and no other.
       const controller = new AbortController();
       const stopped = () => controller.signal.reason === STOPPED;
@@ -1109,6 +1112,7 @@ export function QueryPage() {
             )}
           </GraphiQL.Toolbar>
           <PublishToScreen />
+          <InsertFromPolly />
           <OutsideDomainNames onText={setEditorText} names={outside} />
           {handed && <OpenFromNav key={handed.seq} query={handed.query} autoRun={handed.autoRun} />}
           <GraphiQL.Footer>

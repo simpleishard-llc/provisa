@@ -307,10 +307,12 @@ async def _discard(conn: "Connection", set_id: str, bridge_id: int | None) -> No
 
 
 async def save(
-    info: "StrawberryInfo", input: "CodeResolverInput", *, creating: bool
+    info: "StrawberryInfo", input: "CodeResolverInput", *, creating: bool, approved: bool = False
 ) -> "MutationResult":
     """Save the set ``input`` describes: a new set, or a change to one (its resolver, its keys,
-    its refresh interval). Each object is saved by its own kind's mutation."""
+    its refresh interval). Each object is saved by its own kind's mutation. Its bridge is a
+    materialized view, so without the right to make one the whole set waits as a request, which
+    ``approved`` carries out (REQ-2516)."""
     from provisa.api.admin.capabilities import require_domain
     from provisa.api.admin.schema_helpers import _get_pool
     from provisa.api.admin.schema_mutation import (
@@ -320,6 +322,7 @@ async def save(
     )
     from provisa.api.admin import schema_mutation_ops as ops
     from provisa.api.admin.domain_guard import require_domains
+    from provisa.api.admin import materialize_right
 
     if not _ID.fullmatch(input.id):
         return _result(
@@ -367,12 +370,15 @@ async def save(
         None if bridge is None else bridge["version"],
     )
     with _changing(input.id):
+        asks = materialize_right.form(materialize_right.RESOLVER, input, creating=creating)
         if creating:
-            saved = await ops.register_table(info, view)
+            saved = await ops.register_table(info, view, approved=approved, notes=asks)
         else:
-            saved = await _single().update_table(info, view)
-        if not saved.success:
-            return saved
+            saved = await _single()._update_table(
+                info, view, requested=asks if approved else None, notes=asks
+            )
+        if not saved.success or saved.code == materialize_right.REQUEST_QUEUED:
+            return saved  # REQ-2516: queued, its bridge is not there to join yet
         async with pool.acquire() as raw:
             made = await _table(cast("Connection", raw), names(input.id).bridge)
         assert made is not None  # just saved
@@ -403,9 +409,11 @@ async def retire(
 ) -> "MutationResult":
     """Retire the set: its junction relationship and its bridge, together (REQ-2248). Their names
     stay taken. Refused as a whole when any of them may not be retired."""
+    from provisa.api.admin._metric_compile import MetricCheck, metric_refusal
     from provisa.api.admin.capabilities import require_capability
     from provisa.api.admin.domain_guard import require_domains
     from provisa.api.admin.schema_helpers import _get_pool, _rebuild_schemas
+    from provisa.compiler.metric_expand import MetricNotCompiled
     from provisa.core.repositories import relationship as rel_repo
     from provisa.core.repositories import table as table_repo
 
@@ -434,9 +442,13 @@ async def retire(
         require_domains(info, domains)
         try:
             async with conn.transaction():
+                compiled = await MetricCheck.begin(conn)  # REQ-2438
                 for rel_id in set_names.relationships:
                     await rel_repo.delete(conn, rel_id, reason=reason)
                 await table_repo.delete(conn, bridge["id"], reason=reason)
+                await compiled.require(conn)
+        except MetricNotCompiled as refused:  # a metric joins over its relationship
+            return await metric_refusal(info, conn, refused)
         except (rel_repo.RelationshipDeleteRefused, table_repo.TableDeleteRefused) as refused:
             from provisa.api.admin.read_rights import reader_for, refusal
 

@@ -2,6 +2,8 @@
 
 Una réplica es una copia de una tabla de origen que Provisa mantiene en el almacén de materialización del motor y lee en lugar del origen. Si una tabla se replica o no lo fija [`replicate`](configuration.md#the-replicate-setting) y lo que el motor puede alcanzar; consulte [Qué cambia un motor](engines.md#what-an-engine-changes).
 
+Esta página trata de réplicas de tablas enteras. Para una tabla muy grande, la [replicación a nivel de fila](configuration.md#row-level-replication) copia solo las filas que piden las consultas.
+
 ## Las réplicas están indexadas {: #replicas-are-indexed }
 
 Provisa indexa una réplica según cómo el modelo usa su tabla.
@@ -72,7 +74,7 @@ Apunte un motor a un almacén con `PROVISA_MATERIALIZE_URL` o `materialize_store
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
 ```
 
-Esta es una recomendación general, no una regla. Que compense depende del motor, los orígenes, el almacén y el tamaño de las tablas. Sopese lo siguiente:
+Esta es una recomendación general. Que compense depende de su motor, de sus orígenes y del tamaño de sus tablas, así que sopese primero lo siguiente:
 
 - **Alcance por consulta.** Un almacén al que el motor llega por la red añade un viaje de ida y vuelta y una transferencia a cada lectura. El archivo DuckDB integrado es local y columnar, y escanea rápido.
 - **Costo del aterrizaje.** Escribir una réplica en una base de datos relacional y luego construir sus índices cuesta más que escribir un archivo local.
@@ -81,11 +83,12 @@ Esta es una recomendación general, no una regla. Que compense depende del motor
 
 ## Elegir dónde viven las réplicas {: #choosing-where-replicas-live }
 
-El almacén es una palanca entre varias, y se solapan. Resuelva primero las demás; el almacén decide solo lo que ellas dejan.
+El almacén es una opción entre varias, y se solapan. Resuelva primero las demás, porque el almacén solo importa para lo que ellas dejan.
 
-| Palanca | Qué hace | Dónde ayuda |
+| Opción | Qué hace | Dónde ayuda |
 | --- | --- | --- |
 | Tablas hot | Una tabla de consulta pequeña se mantiene en Redis y se incluye en cada consulta que la lee como un CTE (expresión de tabla común) `VALUES` en línea. | Uniones con tablas de consulta pequeñas, en cualquier almacén, porque las filas viajan dentro de la consulta. El destino de una relación muchos-a-uno, o una tabla con `hot_tables.auto_threshold` filas o menos (1000 por defecto), se hace hot en su primera lectura. `hot: true` obliga a incluir una tabla y `hot: false` la mantiene fuera. |
+| Replicación a nivel de fila | Una tabla con `row_materialize: true` almacena solo las filas que piden las consultas, cada una hasta que pasa su TTL. Toda consulta que el motor ejecuta sobre ella necesita un filtro. | Tablas muy grandes en un origen que el motor no puede adjuntar, leídas unas pocas filas cada vez. Consulte [Replicación a nivel de fila](configuration.md#row-level-replication). |
 | Vistas materializadas que usted define | Una vista con `materialize: true` se almacena y se refresca. Una consulta que lee la vista se responde desde las filas almacenadas cuando está fresca y el lector la ve completa, es decir, ninguna entrada lleva una regla de filas más estrecha que todo. | Agregados sobre tablas grandes. Usted decide cuáles existen; no se crea ninguna por usted. Consulte [Vistas](configuration.md#views-governed-computed-datasets). |
 | Relación con `materialize: true` | Una relación entre orígenes obtiene una vista padre-hijo almacenada y preunida. Una solicitud cuya unión coincide con el patrón, total o parcialmente, se reescribe para leerla, tanto si llega como SQL como si es una consulta que construye el compilador. | Uniones en un almacén que no construye índices de unión. Consulte [Automaterialización](configuration.md#auto-materialization). |
 | Ubicación | Los orígenes que el motor puede leer en vivo se leen en vivo; el resto se replica. Lo que acaba en el almacén se deduce del motor que elija. | Elegir el motor decide la mayor parte de lo que debe contener el almacén. |
@@ -105,14 +108,14 @@ Los orígenes empresariales rara vez admiten tiempo real. Los datos llegan por c
 | Estrategia | Se fija con | Qué garantiza | Qué le cuesta al origen |
 | --- | --- | --- | --- |
 | Lectura en vivo | `replicate: -1` | Actual al momento de la consulta | Cada consulta lee el origen |
-| TTL | `change_signal: ttl`, `cache_ttl` | Una réplica no más antigua que `cache_ttl` | Una reconstrucción por `cache_ttl`; con una `watermark_column`, solo las filas posteriores a la marca de agua |
+| TTL | `change_signal: ttl`, `cache_ttl` | Una réplica no más antigua que `cache_ttl` | Una reconstrucción por cada `cache_ttl`, que copia la tabla entera. Una `watermark_column` por sí sola no cambia eso: solo una tabla que además declara un `delta` (**Incremental reload** en su formulario de edición) lee únicamente las filas posteriores a la marca de agua |
 | Sonda de cambios | `change_signal: probe` o `ttl_probe`, `cache_ttl` | Se reconstruye solo cuando la sonda informa un cambio; la sonda se ejecuta cada `cache_ttl` | Una sonda por intervalo, y una reconstrucción solo si hay cambio |
 | Flujo de cambios push | Un origen Kafka o WebSocket; `change_signal: debezium` en un origen con bloque `cdc`; `change_signal: native` en PostgreSQL, MongoDB o Cosmos DB | Actual dentro del retraso del flujo y del debounce | Kafka, WebSocket y Debezium: ninguno tras la primera construcción, porque el flujo lleva las filas. PostgreSQL, MongoDB y Cosmos DB: una reconstrucción por ráfaga de cambios |
 | Señal externa | `change_signal: signal` | Se reconstruye cada vez que `POST /data/sources/{source_id}/signal` indica que el origen cambió; nunca por reloj | Una reconstrucción por señal |
 | TTL por rol | `role_ttl` en una tabla | Un rol listado acepta una réplica de hasta su propio TTL; el `cache_ttl` de la tabla sigue siendo el piso | Menos reconstrucciones, porque la lectura de un rol tolerante nunca pide una |
 | Protección de carga | `load_protected: true`, con `cache_ttl`, una sonda o una `off_peak_window` | Las consultas nunca leen el origen; solo el runner refresca la réplica, y con una ventana fuera de horas punta solo mientras está abierta | Solo los refrescos programados |
-| Compuerta de frescura | `freshness_gate: true` en un origen | Cada lectura se comprueba primero contra el `change_signal` y el `cache_ttl` del origen; un veredicto de obsoleto refresca antes de la lectura | Un refresco en la ruta de lectura cuando está obsoleta |
-| Nunca caduca | `cache_ttl: -1` en un origen o una tabla | Se carga una vez; cada lectura se responde desde la réplica, y la lectura de una tabla aún no cargada se rechaza indicando su nombre | Solo esa carga. Un origen cuyas tablas se han cargado todas no se vuelve a adjuntar, sondear ni leer, y no necesita credenciales |
+| Compuerta de frescura | `freshness_gate: true` en un origen, o en una sola tabla: el `true` o `false` propio de una tabla prevalece sobre el de su origen | Cada lectura se comprueba primero contra el `change_signal` y el `cache_ttl` del origen; un veredicto de obsoleto refresca antes de la lectura | Un refresco en la ruta de lectura cuando está obsoleta |
+| Nunca caduca | `cache_ttl: -1` en un origen o una tabla | Se carga una vez; cada lectura se responde desde la réplica, y la lectura de una tabla aún no cargada se rechaza | Solo esa carga. Un origen cuyas tablas se han cargado todas no se vuelve a adjuntar, sondear ni leer, y no necesita credenciales |
 
 Una sonda que no tiene nada que comparar (sin marca de agua, centinela ni consulta de sonda) recurre al TTL.
 
@@ -135,9 +138,9 @@ Que el flujo exista no basta. Provisa lo sigue solo para una tabla que esté con
 
 - **Un origen WebSocket.** Su flujo se aplica del mismo modo.
 - **Una tabla con `change_signal: debezium`** (en la tabla o en su origen) sobre un origen cuyo bloque `cdc` indica el transporte Kafka y el prefijo de topic del conector. La primera lectura construye la réplica; después, cada evento de cambio del topic `{topic_prefix}.{schema}.{table}` se aplica por clave primaria, incluidas las eliminaciones, y el offset se confirma solo cuando el cambio ya se ha cargado.
-- **Una tabla de un origen así con `change_signal: kafka`**. Sus cambios se leen del topic de deltas que indica su `live.kafka.topic`, por el mismo transporte, y se aplican del mismo modo; una tabla con esta señal que no indica topic se rechaza por nombre al guardar la tabla o su origen y al cargar la configuración.
+- **Una tabla de un origen así con `change_signal: kafka`**. Sus cambios se leen del topic de deltas que indica su `live.kafka.topic`, por el mismo transporte, y se aplican del mismo modo; una tabla con esta señal que no indica topic se rechaza al guardar la tabla o su origen y al cargar la configuración.
 - **Una tabla de MongoDB o Cosmos DB con `change_signal: native`** (en la tabla o en su origen). Cada ráfaga de cambios en el flujo de cambios solicita una reconstrucción de la réplica.
-- **Una tabla PostgreSQL con `change_signal: native`** (en la tabla o en su origen). Provisa lee la replicación lógica de la base de datos desde un slot propio, `provisa_<source id>`, sobre una publicación del mismo nombre que enumera las tablas nativas del origen. No interviene Kafka. Cada ráfaga de cambios en una tabla solicita una reconstrucción de su réplica. La base de datos necesita lo mismo que Debezium: `wal_level` en `logical`, un rol con el permiso de replicación que pueda crear la publicación, y un primario en lugar de una réplica de lectura; un origen al que le falte algo se rechaza por nombre al guardarlo y al cargar la configuración. El slot y la publicación se crean cuando la primera tabla los sigue y se eliminan cuando la última deja de hacerlo o se elimina el origen. Al arrancar, un servidor revisa cada origen PostgreSQL registrado y elimina un slot de Provisa que no siga ninguna tabla nativa, de modo que un slot dejado por un cambio de configuración hecho sin ningún servidor en marcha no siga reteniendo el WAL del origen.
+- **Una tabla PostgreSQL con `change_signal: native`** (en la tabla o en su origen). Provisa lee la replicación lógica de la base de datos desde un slot propio, `provisa_<source id>`, sobre una publicación del mismo nombre que enumera las tablas nativas del origen. No interviene Kafka. Cada ráfaga de cambios en una tabla solicita una reconstrucción de su réplica. La base de datos necesita lo mismo que Debezium: `wal_level` en `logical`, un rol con el permiso de replicación que pueda crear la publicación, y un primario en lugar de una réplica de lectura; un origen al que le falte algo se rechaza al guardarlo y al cargar la configuración. El slot y la publicación se crean cuando la primera tabla los sigue y se eliminan cuando la última deja de hacerlo o se elimina el origen. Al arrancar, un servidor revisa cada origen PostgreSQL registrado y elimina un slot de Provisa que no siga ninguna tabla nativa, de modo que un slot dejado por un cambio de configuración hecho sin ningún servidor en marcha no siga reteniendo el WAL del origen.
 
 Una tabla alimentada por push necesita una clave primaria declarada; la que no la tiene se omite y se registra.
 

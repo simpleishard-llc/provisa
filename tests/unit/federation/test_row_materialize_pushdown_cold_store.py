@@ -88,6 +88,7 @@ def cold_store(monkeypatch):
     ]
     tables = [_edge_table()]
     fetched_keys: list[list[tuple]] = []
+    landed_values: list[tuple] = []
 
     async def _sources(state):
         return sources
@@ -100,8 +101,11 @@ def cold_store(monkeypatch):
         cols = ", ".join(f'"{c}" {t}' for c, t in columns)
         engine.con.execute(f'CREATE TABLE IF NOT EXISTS "{schema}"."{name}" ({cols})')
 
-    async def _nothing_cached(*_a, **_k):
-        return None, {}
+    async def _nothing_fetched(*_a, **_k):
+        return {}
+
+    async def _land(*_a, values, recorded, **_k):
+        landed_values.append((values, [text for _digest, text in recorded]))
 
     async def _load_keys_arrow(self, source, table, cols, keys, **_k):
         fetched_keys.append(keys)
@@ -120,9 +124,10 @@ def cold_store(monkeypatch):
         lambda *_a: SimpleNamespace(columns=[("id", "INTEGER"), ("customer_id", "INTEGER")]),
     )
     monkeypatch.setattr(qr, "_ensure_row_cache_table", _ensure)
-    monkeypatch.setattr(qr, "_ensure_and_read_row_cache", _nothing_cached)
+    monkeypatch.setattr("provisa.federation.row_filter.filters_fetched_at", _nothing_fetched)
+    monkeypatch.setattr(qr, "_land_joined_rows", _land)
     monkeypatch.setattr(SourceRowLoader, "load_keys_arrow", _load_keys_arrow)
-    return SimpleNamespace(engine=engine, fetched_keys=fetched_keys)
+    return SimpleNamespace(engine=engine, fetched_keys=fetched_keys, landed_values=landed_values)
 
 
 def _sql(engine) -> str:
@@ -147,6 +152,8 @@ def test_a_join_reached_replica_never_landed_is_created_before_the_probe_reads_i
     assert landed == {_EDGE}
     # The probe read the (empty) replica and found the join's keys off the resident side.
     assert cold_store.fetched_keys == [[(7,), (8,)]]
+    # That neither has a row is recorded, so the next read asks for neither (REQ-1865).
+    assert cold_store.landed_values == [([7, 8], ["customer_id: 7", "customer_id: 8"])]
     # The statement's own read, run after pushdown, finds the replica too.
     asyncio.run(cold_store.engine.execute_engine(_sql(cold_store.engine)))
 

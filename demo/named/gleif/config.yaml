@@ -42,7 +42,7 @@ roles:
 - id: gleif_analyst
   parents: [analyst]
   description: "Queries the gleif domain's legal entities and their ownership."
-  capabilities: [data_product_read, glossary_read, query_development, usage]
+  capabilities: [data_product_read, glossary_read, chat, query_development, usage]
   domain_access:
   - gleif
 vector_models:

@@ -74,7 +74,7 @@ class _Pool(Handed):
 
     def _listed(self, names: list[str] | None, namespace: str) -> QueryResult:
         if names is None:
-            raise SparkStatementFailed("127.0.0.1:1", "INTERNAL", NO_PROCEDURES)
+            raise SparkStatementFailed("127.0.0.1:1", "INTERNAL", NO_PROCEDURES, "SHOW PROCEDURES")
         return QueryResult(
             rows=[("spark_catalog", [namespace], namespace, n) for n in names],
             column_names=["catalog", "namespace", "schema", "procedure_name"],
@@ -106,7 +106,7 @@ class _Pool(Handed):
         if sql.startswith("DESCRIBE"):
             return self._described(sql.rpartition("`.`")[2].rstrip("`"))
         if self.refusal is not None:
-            raise SparkStatementFailed("127.0.0.1:1", "INTERNAL", self.refusal)
+            raise SparkStatementFailed("127.0.0.1:1", "INTERNAL", self.refusal, sql)
         return QueryResult(rows=[("done",)], column_names=["status"])
 
     @property

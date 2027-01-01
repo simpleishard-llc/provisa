@@ -204,6 +204,7 @@ export function ODataSourceFields({
       </FormField>
       <div>
         <Button
+          data-changes="false"
           variant="light"
           loading={detecting}
           onClick={runDetect}

@@ -25,12 +25,19 @@ Credentials come from the organisation's package registries only (core/package_r
 Git host's token is given to the fetch for that host and to nothing else. A registry's certificate
 authority (REQ-2088) is trusted beside the publicly trusted ones, by the fetches made through that
 registry and by the language's install, from a file in the install's own temporary directory.
+
+A Python or Node source's dependency install runs in the code-source sandbox
+(:func:`confined_runner`): it reads the hashed copy, its scratch and the toolchain, and no other
+file of this server, whatever a lockfile names. What it fetches over the network is pinned by the
+lockfile, which the content hash covers: an entry with no hash of the package, or a Git one that is
+not at a whole commit, is refused by name (:func:`refuse_unpinned`).
 """
 
 # Requirements: REQ-1984, REQ-1993, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import ssl
@@ -39,12 +46,14 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NoReturn
 from urllib.parse import quote, urlsplit
 
 from provisa.core.http_failure import describe_http_failure
 from provisa.core.url_redaction import shown_address  # REQ-1575
 from provisa.codesource.bundle import BundleRefused, content_hash, unpack
 from provisa.core.package_registries import GIT, Resolved
+from provisa.security.next_address import headers_for, withheld
 
 #: Written last into a complete install: the cache's mark that it may be used.
 INSTALLED_MARK = ".provisa-installed"
@@ -52,7 +61,7 @@ INSTALLED_MARK = ".provisa-installed"
 #: The user name a Git host's HTTPS token is sent with.
 GIT_TOKEN_USER = "x-access-token"  # nosec B105 - the user name a token is sent with, not a secret
 
-_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_COMMIT = re.compile(r"^[0-9a-f]{40}\Z")
 
 
 @dataclass(frozen=True)
@@ -92,6 +101,40 @@ class Lockfile:
 
     filename: str
     data: bytes
+
+
+def refuse_outside(root: Path, given: str, what: str, base: Path | None = None) -> None:
+    """Refuse a local path a lockfile names (``given``, relative to ``base``, the code's root
+    ``root`` when None) that leads outside the code: the code's hash does not cover it, so what is
+    installed from it could change while the hash stays the same. ``what`` names where it is
+    written, for the refusal."""
+    top = root.resolve()
+    given = os.path.expanduser(given)  # a home directory's path (~/x) is absolute
+    if Path(given).is_absolute() or not ((base or top) / given).resolve().is_relative_to(top):
+        raise BundleRefused(
+            "path_outside",
+            f"{what} names {given}, a path outside the code, and no hash pins what is there: a "
+            "local package is a file or directory of the code",
+            path=given,
+        )
+
+
+def full_commit(ref: object) -> bool:
+    """Whether ``ref`` is a whole Git commit id: what is fetched at it cannot change."""
+    return isinstance(ref, str) and _COMMIT.match(ref) is not None
+
+
+def refuse_unpinned(lockfile: str, package: str, lacks: str, remedy: str) -> NoReturn:
+    """Refuse a lockfile's entry for a ``package`` fetched over the network that nothing pins:
+    what is served for it could change while the code's hash, which covers the lockfile, stays the
+    same. ``lacks`` says what the entry has or has not; ``remedy`` how a pinned one is written."""
+    raise BundleRefused(
+        "unpinned_package",
+        f"{lockfile} installs {package} from the network, and its entry {lacks}: what is "
+        f"installed could change while the code's hash stays the same. {remedy}",
+        package=package,
+        lockfile=lockfile,
+    )
 
 
 @dataclass(frozen=True)
@@ -187,6 +230,7 @@ def http_get(url: str, headers: dict[str, str], ca_bundle: str | None = None) ->
             "fetch_failed",
             f"could not fetch {shown_address(url)}: HTTP {response.status_code}",
             url=shown_address(url),
+            status=str(response.status_code),
         )
     return response.content
 
@@ -196,16 +240,132 @@ def get(http: Http, url: str, headers: dict[str, str], ca_bundle: str | None) ->
     return http(url, headers) if ca_bundle is None else http(url, headers, ca_bundle=ca_bundle)
 
 
-def run_command(argv: Sequence[str], cwd: Path, env: dict[str, str]) -> None:
-    # The language's own install, from the pinned runtime, with a fixed argv and no shell.
+def get_answered(
+    http: Http, base: str, url: str, headers: dict[str, str], ca_bundle: str | None
+) -> bytes:
+    """:func:`get` of ``url``, an address the registry at ``base`` answered: ``headers`` go with it
+    only at the registry's own server, and a refusal elsewhere says they were withheld."""
+    try:
+        return get(http, url, headers_for(base, url, headers), ca_bundle)
+    except BundleRefused as exc:
+        status = exc.params.get("status")  # none: no answer came
+        kept = withheld(base, url, headers, int(status)) if status else None
+        if kept is None:
+            raise
+        raise BundleRefused(
+            exc.code.removeprefix("codesource."), f"{exc}; {kept}", **exc.params
+        ) from exc
+
+
+def _run(argv: Sequence[str], shown: Sequence[str], cwd: Path, env: dict[str, str]) -> None:
+    """Run ``argv``, a fixed one with no shell; a failure names the command as ``shown``."""
     done = subprocess.run(list(argv), cwd=cwd, env=env, capture_output=True, text=True)  # nosec B603
     if done.returncode != 0:
         output = (done.stdout + done.stderr).strip().splitlines()[-40:]
         raise InstallFailed(
             "install_failed",
-            f"{Path(argv[0]).name} {' '.join(argv[1:3])} exited {done.returncode}: "
+            f"{Path(shown[0]).name} {' '.join(shown[1:3])} exited {done.returncode}: "
             + "\n".join(output),
         )
+
+
+def run_command(argv: Sequence[str], cwd: Path, env: dict[str, str]) -> None:
+    """Run a build of Provisa's own (wheel_build). A source's code or dependencies never run
+    through here: theirs is :func:`confined_runner`."""
+    _run(argv, argv, cwd, env)
+
+
+def _git() -> tuple[list[Path], Path] | None:
+    """What git reads of itself, for the packages an install fetches with it, and the directory
+    its program is in; None when this server has no git. On macOS ``/usr/bin/git`` only starts the
+    developer tools' git, so it is theirs, and None without them."""
+    if platform.system() == "Darwin":
+        found = subprocess.run(  # nosec B603 - a fixed argv
+            ["/usr/bin/xcode-select", "-p"], capture_output=True, text=True
+        )
+        home = Path(found.stdout.strip()) / "usr"
+        has = found.returncode == 0 and (home / "bin" / "git").is_file()
+        return ([home], home / "bin") if has else None
+    git = shutil.which("git")
+    if git is None:
+        return None
+    programs = subprocess.run(  # nosec B603 - a fixed argv
+        [git, "--exec-path"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    return [Path(os.path.realpath(git)), Path(programs)], Path(git).parent
+
+
+def _registry_addresses(registries: Sequence[Resolved]) -> list[tuple[str, int]]:
+    """Each registry's host and port: its address may carry a scheme, or be a Git host's prefix."""
+    found = []
+    for registry in registries:
+        address = registry.address.strip().removeprefix("sparse+")
+        parts = urlsplit(address if "://" in address else f"https://{address}")
+        if parts.hostname:
+            found.append((parts.hostname, parts.port or (80 if parts.scheme == "http" else 443)))
+    return found
+
+
+def _links_outside(root: Path, allowed: Sequence[Path]) -> set[tuple[Path, str]]:
+    """The symbolic links under ``root`` that lead neither inside it nor into ``allowed``, each
+    with its target as written."""
+    inside = [os.path.realpath(p) for p in (root, *allowed)]
+    found = set()
+    for top, directories, files in os.walk(root):
+        for name in (*directories, *files):
+            path = os.path.join(top, name)
+            if not os.path.islink(path):
+                continue
+            target = Path(os.path.realpath(path))
+            if not any(target.is_relative_to(p) for p in inside):
+                found.add((Path(path), os.readlink(path)))
+    return found
+
+
+def confined_runner(
+    *,
+    tools: Sequence[Path],
+    registries: Sequence[Resolved],
+    write: Sequence[Path],
+    read: Sequence[Path] = (),
+) -> Runner:
+    """The runner of a language's dependency install, in the code-source sandbox (REQ-1984,
+    REQ-1993; :func:`provisa.codesource.sandbox.sandboxed_install`): it reads ``tools`` (the
+    installer's and the runtime's own directories, and git's), ``read`` and ``write``, writes only
+    under ``write`` (the hashed copy and the install's scratch), and reaches the network through
+    the install proxy. An install that leaves a link out of the directory it ran in is refused:
+    making a link reads nothing, so the sandbox does not see it."""
+
+    def run(argv: Sequence[str], cwd: Path, env: dict[str, str]) -> None:
+        from provisa.codesource.sandbox import sandboxed_install
+
+        git = _git()
+        git_tools, path = [], env["PATH"]
+        if git is not None:
+            git_tools, path = git[0], f"{git[1]}{os.pathsep}{path}"
+        confined, confined_env = sandboxed_install(
+            argv,
+            executable=Path(argv[0]),
+            tools=[*tools, *git_tools],
+            read=read,
+            write=write,
+            # Every tool's temporary files are the install's own.
+            env={**env, "PATH": path, "TMPDIR": env["HOME"]},
+            registries=_registry_addresses(registries),
+        )
+        before = _links_outside(cwd, tools)
+        _run(confined, argv, cwd, confined_env)
+        made = sorted(_links_outside(cwd, tools) - before)
+        if made:
+            link, target = made[0]
+            raise BundleRefused(
+                "path_outside",
+                f"the install made {link.relative_to(cwd)} a link to {target}, a path outside the "
+                "code: a local package is a file or directory of the code",
+                path=target,
+            )
+
+    return run
 
 
 # -- Git hosts --------------------------------------------------------------------------------------
@@ -368,6 +528,14 @@ def place_lockfile(root: Path, lockfile: Lockfile, allowed: Sequence[str]) -> No
     (root / lockfile.filename).write_bytes(lockfile.data)
 
 
+def set_apart(root: Path, dest: Path) -> Path:
+    """The hashed code moved to ``dest``, away from what it was fetched with (the rest of a
+    repository whose subdirectory it is): its hash does not cover that, and an installer looks in
+    the directories above the code for a workspace's own settings."""
+    os.replace(root, dest)
+    return dest.resolve()
+
+
 # -- the cache --------------------------------------------------------------------------------------
 
 
@@ -434,6 +602,7 @@ def ensure_installed(
 
         if complete():
             return Installed(target, found)
+        root = set_apart(root, staging / "bundle")
         install(root)
         (root / INSTALLED_MARK).write_text(found)
         if complete():  # another process completed it meanwhile

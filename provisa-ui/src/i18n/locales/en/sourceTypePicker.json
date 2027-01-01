@@ -6,10 +6,11 @@
     "recent": "Recently used",
     "noMatch": "No source type matches.",
     "browse": "Browse…",
-    "reachLive": "Live (read in place)",
+    "reachLive": "Live (read in place, always current)",
     "reachLiveDev": "Live in dev mode; built sources are copied",
     "reachLiveDevIdentity": "Live in dev mode; built sources need the engine identity directory",
-    "reachReplica": "Replica (a refreshed copy)",
+    "reachPush": "Push (written by its own process)",
+    "reachPull": "Pull (a copy Provisa refreshes)",
     "reachLiveOn": "Live on {{engines}} only",
     "reachNone": "Not reachable from this engine",
     "categories": {

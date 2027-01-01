@@ -564,8 +564,9 @@ class TestWebhookApprovalGate:
             async def execute_core(self, _stmt):
                 self._calls += 1
                 result = MagicMock()
-                # first call = functions (none), second = webhooks (one row)
-                rows = [] if self._calls == 1 else [MagicMock(_mapping=wh_row)]
+                # One webhook; no function, no data product, and no command called yet.
+                read = {t.name for t in _stmt.get_final_froms()}
+                rows = [MagicMock(_mapping=wh_row)] if "tracked_webhooks" in read else []
                 result.fetchall.return_value = rows
                 return result
 

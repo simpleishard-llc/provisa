@@ -44,8 +44,9 @@ as an equality on any other column of it does.
 from __future__ import annotations
 
 import functools
-from collections.abc import Collection, Mapping, Set
+from collections.abc import Callable, Collection, Mapping, Set
 from dataclasses import dataclass, replace
+from functools import partial
 from types import MappingProxyType
 from typing import Any
 
@@ -53,6 +54,7 @@ import sqlglot.expressions as exp
 from sqlglot.optimizer.scope import Scope, build_scope
 
 from provisa.compiler import walk_checks
+from provisa.compiler.sql_selection import MOST_TAKEN, WALK
 
 
 @dataclass(frozen=True)
@@ -83,12 +85,14 @@ PARTIAL_KEY = "partial_key"  # joined on part of a composite relationship key (R
 _ANY = "__a"
 
 
-def form_of(side: exp.Expr) -> str:
+def form_of(side: exp.Expr, stored: Callable[[str], str] | None = None) -> str:
     """``side`` -- one side of a condition, every column of it of ONE table -- in the form a
     registered relationship's own side is compared in: the same expression whatever alias the
-    statement reads the table under."""
+    statement reads the table under. ``stored``: the stored name of a column a statement names."""
     shaped = side.copy()
     for column in [shaped] if isinstance(shaped, exp.Column) else shaped.find_all(exp.Column):
+        if stored is not None and stored(column.name) != column.name:
+            column.set("this", exp.to_identifier(stored(column.name), quoted=True))
         column.set("table", exp.to_identifier(_ANY))
         column.set("db", None)
         column.set("catalog", None)
@@ -514,7 +518,14 @@ class _Pieces:
 
 
 class _Resolver:
-    def __init__(self, root: exp.Expr, resolve_table_id: Any, columns_of: Any) -> None:
+    def __init__(
+        self,
+        root: exp.Expr,
+        resolve_table_id: Any,
+        columns_of: Any,
+        stored_name: Callable[[int, str], str] | None = None,
+    ) -> None:
+        self._stored_name = stored_name
         self._number = statement_order(root)
         self._table_id = resolve_table_id
         self._columns_of = columns_of
@@ -530,6 +541,15 @@ class _Resolver:
         self.view_instances: set[int] = set()  # each marked view's own instance
         self.view_edges: set[frozenset[int]] = set()  # a view's instance and its SQL's instances
         self._layouts: dict[int, _Layout] = {}  # a scope -> its columns, read once (_Layout)
+        # (scope, table, column) -> what resolve() and touched() trace it to. A statement whose
+        # CTEs each read those before them (a path search's steps) has twice as many ways back
+        # through them for each, all to the same answer. Kept only where the trace met no column
+        # it was already tracing: what a column of a recursive CTE is there depends on where the
+        # trace began. One that met none is on no such loop, so it is the same from anywhere.
+        self._resolved: dict[tuple[int, str, str], set[_Base]] = {}
+        self._touched: dict[tuple[int, str, str], set[int]] = {}
+        self._resolve_met = 0  # the times each has met a column it was already tracing
+        self._touched_met = 0
 
     def _layout(self, scope: Scope) -> _Layout:
         layout = self._layouts.get(id(scope))
@@ -593,6 +613,10 @@ class _Resolver:
         instance = self.instance(table)
         self.table_of[instance] = table_id
         return _Base(instance, table_id, "")
+
+    def stored(self, table_id: int, name: str) -> str:
+        """The stored name of the column of ``table_id`` the statement names ``name``."""
+        return name if self._stored_name is None else self._stored_name(table_id, name)
 
     def instance(self, table: exp.Table) -> int:
         """The instance ``table``, a node of the statement, is."""
@@ -675,8 +699,17 @@ class _Resolver:
         no registered table, and a name nothing in reach holds."""
         marker = (id(scope), column.table, column.name)
         if marker in seen:
+            self._resolve_met += 1
             return set()
-        seen = seen | {marker}
+        kept = self._resolved.get(marker)
+        if kept is None:
+            met = self._resolve_met
+            kept = self._resolve(scope, column, seen | {marker})
+            if self._resolve_met == met:
+                self._resolved[marker] = kept
+        return kept
+
+    def _resolve(self, scope: Scope, column: exp.Column, seen: frozenset) -> set[_Base]:
         if column.table:
             # A CTE the statement names without reading it in this FROM still relates its rows
             # to the rows around the reference: it is resolved as the CTE it names.
@@ -696,7 +729,8 @@ class _Resolver:
             if isinstance(source, exp.Table):
                 base = self._base(source)
                 if base is not None:
-                    out.add(_Base(base.instance, base.table_id, column.name))
+                    named = self.stored(base.table_id, column.name)
+                    out.add(_Base(base.instance, base.table_id, named))
             elif isinstance(source, Scope):
                 out |= self._projection(source, column.name, seen)
         return out
@@ -706,8 +740,17 @@ class _Resolver:
         value a CTE or a derived table computes, each instance that value is computed from."""
         marker = (id(scope), column.table, column.name)
         if marker in seen:
+            self._touched_met += 1
             return set()
-        seen = seen | {marker}
+        kept = self._touched.get(marker)
+        if kept is None:
+            met = self._touched_met
+            kept = self._touch(scope, column, seen | {marker})
+            if self._touched_met == met:
+                self._touched[marker] = kept
+        return kept
+
+    def _touch(self, scope: Scope, column: exp.Column, seen: frozenset) -> set[int]:
         plain = self.resolve(scope, column)
         if plain:
             return {b.instance for b in plain}
@@ -776,6 +819,55 @@ class _Resolver:
         return out
 
 
+#: How many of the hops of a walk that is one recursion over too many are judged first.
+_JUDGED_FIRST = 8
+
+
+def _of_few_hops(tree: exp.Expr) -> exp.Expr | None:
+    """``tree`` with each Cypher walk that is one recursion over more relationships than a walk is
+    written out over (``sql_selection.MOST_TAKEN``) taking a few of them, one for each set of tables
+    its hops read; None where it holds none. What those few combine outside the relationships the
+    whole walk does, at a cost that does not grow with the rest."""
+    wide = [
+        n
+        for n, cte in enumerate(tree.find_all(exp.CTE))
+        if cte.alias.startswith(WALK) and sum(1 for _ in cte.find_all(exp.Union)) >= MOST_TAKEN
+    ]
+    if not wide:
+        return None
+    tree = tree.copy()
+    walks = list(tree.find_all(exp.CTE))
+    for walk in (walks[n] for n in wide):
+        unions = [u for u in walk.find_all(exp.Union) if not isinstance(u.parent, exp.Union)]
+        for union in reversed(unions):  # one inside another's arm before that arm is taken
+            arms: dict[tuple[str, ...], exp.Expr] = {}
+            pending: list[exp.Expr] = [union]
+            while pending:
+                arm = pending.pop()
+                if isinstance(arm, exp.Union):
+                    pending += [arm.expression, arm.this]
+                    continue
+                tables = [t for item in _read_by(arm) for t in item.find_all(exp.Table)]
+                arms.setdefault(tuple(t.name for t in tables), arm)
+            *others, last = arms.values()  # the recursive term is the last
+            whole: exp.Expr | None = None
+            for arm in [*others[: _JUDGED_FIRST - 1], last]:
+                kept = arm.copy()
+                whole = (
+                    kept
+                    if whole is None
+                    else exp.Union(this=whole, expression=kept, distinct=False)
+                )
+            union.replace(whole)
+    return tree
+
+
+def _read_by(select: exp.Expr) -> list[exp.Expr]:
+    """What ``select`` reads: its FROM and its joins."""
+    from_ = select.args.get("from_")
+    return [*([from_] if from_ is not None else []), *(select.args.get("joins") or [])]
+
+
 def unrelated_tables(
     tree: exp.Expr,
     *,
@@ -788,6 +880,7 @@ def unrelated_tables(
     constants: Set[tuple[int, int, str, str]] = frozenset(),
     primary_keys: Mapping[int, frozenset[str]] | None = None,
     composite: CompositeKeys = NO_COMPOSITE_KEYS,
+    stored_name: Callable[[int, str], str] | None = None,
 ) -> list[Unrelated]:
     """The pairs of registered tables ``tree`` combines outside the ``registered`` relationships
     -- (table id, table id, column, column), both directions -- the conditions it writes, then
@@ -811,7 +904,36 @@ def unrelated_tables(
     (:func:`composite_keys`). A pair of columns registered only as part of such a key relates two
     instances only when the statement equates every column pair of that key between them
     (REQ-1586); on part of it, it relates rows the relationship does not, and is refused as
-    PARTIAL_KEY."""
+    PARTIAL_KEY.
+
+    ``columns_of(table_id)``: every name a statement reads a column of the table by;
+    ``stored_name(table_id, name)``: the stored name of the one it reads by ``name``, which the
+    relationships are registered by -- itself where none is given.
+
+    A Cypher walk that is one recursion over too many relationships to write out is judged on a few
+    of them first (:func:`_of_few_hops`): what refuses those refuses it."""
+
+    def judged(statement: exp.Expr) -> list[Unrelated]:
+        return _unrelated_tables(
+            statement,
+            resolve_table_id,
+            columns_of,
+            registered,
+            exempt_table,
+            same_remote_source,
+            computed,
+            constants,
+            primary_keys or {},
+            composite,
+            stored_name,
+        )
+
+    few = _of_few_hops(tree)
+    return (judged(few) if few is not None else []) or judged(tree)
+
+
+def _unrelated_tables(tree: exp.Expr, *rules: Any) -> list[Unrelated]:
+    """:func:`unrelated_tables` of each query of ``tree``, by ``rules``."""
     queries = [tree] if isinstance(tree, exp.Query) else []
     if not queries:
         queries = [q for q in tree.find_all(exp.Query) if q.find_ancestor(exp.Query) is None]
@@ -819,18 +941,7 @@ def unrelated_tables(
     for query in queries:
         root = build_scope(query)
         if root is not None:
-            found += _unrelated_in(
-                root,
-                resolve_table_id,
-                columns_of,
-                registered,
-                exempt_table,
-                same_remote_source,
-                computed,
-                constants,
-                primary_keys or {},
-                composite,
-            )
+            found += _unrelated_in(root, *rules)
     return found
 
 
@@ -934,8 +1045,9 @@ def _unrelated_in(
     constants: Set[tuple[int, int, str, str]],
     primary_keys: Mapping[int, frozenset[str]],
     composite: CompositeKeys,
+    stored_name: Callable[[int, str], str] | None,
 ) -> list[Unrelated]:
-    resolver = _Resolver(root.expression, resolve_table_id, columns_of)
+    resolver = _Resolver(root.expression, resolve_table_id, columns_of, stored_name)
     # (instance, instance) -> the composite-key column pairs the statement equates between them,
     # each in both directions as (table id, table id, column, column)
     part_of_key: dict[frozenset[int], set[tuple[int, int, str, str]]] = {}
@@ -1207,9 +1319,11 @@ def _unrelated_in(
                 if isinstance(condition, exp.EQ) and len(touching) == 1:
                     sides = (condition.left.unnest(), condition.right.unnest())
                     for value, other in (sides, sides[::-1]):
-                        if isinstance(value, exp.Literal) and one_instance(other) is not None:
+                        one = one_instance(other) if isinstance(value, exp.Literal) else None
+                        if one is not None:
+                            form = form_of(other, partial(resolver.stored, table_of[one]))
                             held_to.setdefault(next(iter(touching)), set()).add(
-                                (form_of(other), value.sql(dialect="postgres"))
+                                (form, value.sql(dialect="postgres"))
                             )
                 continue
             if isinstance(condition, exp.EQ):
@@ -1223,8 +1337,8 @@ def _unrelated_in(
                     key = (
                         table_of[left_one],
                         table_of[right_one],
-                        form_of(left_side),
-                        form_of(right_side),
+                        form_of(left_side, partial(resolver.stored, table_of[left_one])),
+                        form_of(right_side, partial(resolver.stored, table_of[right_one])),
                     )
                     if key in computed:
                         edges.add(frozenset({left_one, right_one}))

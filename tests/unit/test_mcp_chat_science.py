@@ -27,7 +27,7 @@ def _navigate() -> dict:
     return tool
 
 
-def test_the_navigate_tool_names_both_tabs_and_says_their_results_come_back():
+def test_the_navigate_tool_names_both_tabs_and_says_the_user_runs_them():
     tool = _navigate()
     described = _flat(tool["description"])
     assert "Explore's Python tab (/python) and Notebook tab (/notebook)" in described
@@ -56,10 +56,10 @@ def test_the_navigate_tool_names_both_tabs_and_says_their_results_come_back():
         "tab, while cells that use only the cell magics need neither." in described
     )
     assert (
-        "Cells added without autoRun are not run: say they were added, not run, and offer to "
-        "run them." in described
+        "Code or cells you put there are not run: say they were added, not run, and ask the "
+        "user to press Run." in described
     )
-    assert "read the result before you answer" in described
+    assert "waits for the run" not in described
     state = _flat(tool["input_schema"]["properties"]["state"]["description"])
     assert '/python -> {"code": "<Python script>"} (the Python tab; add "newTab": true' in state
     assert '/notebook -> {"cells": ["<cell>", ...]} (the Notebook tab)' in state

@@ -18,9 +18,10 @@
 // Query it row).
 //
 // A parameterized table's query carries each of its parameters (REQ-1986), in the syntax its
-// surface takes them: a ``_nf_`` condition in Cypher and SQL, a root-field argument in GraphQL,
-// the ``params`` object in REST, JSON:API and gRPC. The model records no default for a
-// parameter, so each carries a placeholder to fill in, and the query opens without running.
+// surface takes them: a condition on its plain name in Cypher (REQ-2518) and on its ``_nf_`` column
+// in SQL, a root-field argument in GraphQL, the ``params`` object in REST, JSON:API and gRPC. The
+// model records no default for a parameter, so each carries a placeholder to fill in, and the
+// query opens without running.
 
 import { rootKey, type MetaReader } from "../../api/metaGraph";
 import { modelTableName, quoteIdent, tableSqlRef } from "../../naming";
@@ -111,7 +112,7 @@ export function tableCypher(tb: RelationshipQueryTable, graph: GraphSchemaDoc): 
   const node = graph.node_labels.find((n) => Number(n.table_id) === tb.id);
   if (!node) return null;
   const conditions = node.native_filter_columns.map(
-    (p) => `n._nf_${p.name} = ${cypherText(parameterPlaceholder(p.name))}`,
+    (p) => `n.${p.name} = ${cypherText(parameterPlaceholder(p.name))}`,
   );
   const where = conditions.length > 0 ? ` WHERE ${conditions.join(" AND ")}` : "";
   return `MATCH (n:${node.label})${where} RETURN n LIMIT ${LIMIT}`;

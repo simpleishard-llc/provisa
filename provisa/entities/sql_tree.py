@@ -410,10 +410,12 @@ def row_key_expr(
     columns: Iterable[str],
     name_of: Callable[[str], exp.Expr] = quoted_col,
 ) -> exp.Expr:
-    """The key of a source row of ``table_name``: the entity, the table and the row's key
+    """The locator of a source row of ``table_name``: the entity, the table and the row's key
     ``columns`` (each as ``name_of`` names it) as text, hashed (REQ-2281 amended 2026-12-02). A
     grounded edge source reads its rows by the same key, and a foreign key holding a row's
-    single-column key locates that row by it (:mod:`provisa.entities.graph`)."""
+    single-column key locates that row by it (:mod:`provisa.entities.graph`). A digest of values, so
+    it is written to no table a reader is served: a link holds the row's random key instead
+    (REQ-2394, ``build.ROW_KEY_COLUMNS``)."""
     parts: list[exp.Expr] = []
     for c in sorted(set(columns)):
         if parts:

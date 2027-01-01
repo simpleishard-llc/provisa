@@ -252,7 +252,7 @@ async def approved_not_grounded(conn: "Connection") -> dict[int, list[Finding]]:
         term_id: [
             _finding(
                 "approved_not_grounded",
-                "the term is approved but reaches no data, so no agent sees it",
+                "the term is approved but reaches no data, so AI does not see it",
             )
         ]
         for term_id, status in statuses.items()

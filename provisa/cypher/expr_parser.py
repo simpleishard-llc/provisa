@@ -52,7 +52,16 @@ from provisa.gql.expr_ast import (
     walk,
 )
 
-pp.ParserElement.enable_packrat()
+# Each level of a nested literal is tried by every operator-precedence alternative, so a parse
+# reaches the same position again through each one; pyparsing's default 128 entries forget it
+# before then, and a parse grows faster than the nesting (a 40-deep literal took 200 000 tries,
+# 13 times those of 15 000 a cache holding it needs). 16 384 entries hold the openCypher TCK's 40-deep literal whole (15 000), so the
+# parse grows with the text; the cache is emptied after each parse (_parse_cached), so it holds
+# one parse's entries at most. Unbounded, a 5 000-item list of maps held 4 GB.
+_PACKRAT_CACHE_SIZE = 16384
+# force: pyiceberg and matplotlib enable packrat at 128 entries as they are imported, and a later
+# enable_packrat without force keeps whichever size came first. The cache is one per process.
+pp.ParserElement.enable_packrat(_PACKRAT_CACHE_SIZE, force=True)
 
 
 # The grammar descends about 170 Python frames per level of nesting (its operator precedence
@@ -162,6 +171,7 @@ _sstring = pp.QuotedString("'", esc_char="\\", unquote_results=False).set_parse_
 _dstring = pp.QuotedString('"', esc_char="\\", unquote_results=False).set_parse_action(
     lambda t: _unescaped(str(t[0])[1:-1])
 )
+_quoted_name = pp.QuotedString("`", esc_quote="``")
 _string = (_sstring | _dstring).set_parse_action(lambda t: Literal(t[0], "string"))
 _true = pp.CaselessKeyword("TRUE").set_parse_action(lambda: Literal(True, "boolean"))
 _false = pp.CaselessKeyword("FALSE").set_parse_action(lambda: Literal(False, "boolean"))
@@ -171,6 +181,34 @@ _param = pp.Combine(
     pp.Suppress("$") + pp.Word(pp.alphanums + "_")
 ).set_parse_action(lambda t: Parameter(str(t[0])))
 _variable = _ident.copy().set_parse_action(lambda t: Variable(str(t[0])))
+
+#: One scalar literal of a list: a number (a minus before it), a string, true, false or null; each
+#: written as the grammar's own atoms read it (_number, _sstring, _dstring, _true, _false, _null).
+_SCALAR = (
+    r"""(?:-\s*)?(?:0[xX][0-9A-Fa-f]+|0o[0-7]+|(?:\d+\.\d+|\.\d+|\d+)(?:[eE][-+]?\d+)?)(?![\w.])"""
+    r"""|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|(?i:true|false|null)\b"""
+)
+_SCALAR_LIST = rf"\[\s*(?:(?:{_SCALAR})(?:\s*,\s*(?:{_SCALAR}))*\s*)?\]"
+_SCALAR_ITEM = re.compile(_SCALAR, re.DOTALL)
+
+
+def _scalar(text: str) -> CypherExpr:
+    """The tree of one scalar of :data:`_SCALAR`, as the grammar's atoms make it."""
+    first = text[0]
+    if first == "-":
+        return Unary(op="-", operand=_scalar(text[1:].lstrip()))
+    if first in "'\"":
+        return Literal(_unescaped(text[1:-1]), "string")
+    word = text.lower()
+    if word in ("true", "false"):
+        return Literal(word == "true", "boolean")
+    if word == "null":
+        return Literal(None, "null")
+    return _mk_number(cast(pp.ParseResults, [text]))
+
+
+def _scalar_list(text: str) -> ListLiteral:
+    return ListLiteral([_scalar(m.group()) for m in _SCALAR_ITEM.finditer(text, 1, len(text) - 1)])
 
 
 def _build_grammar() -> pp.ParserElement:
@@ -352,9 +390,19 @@ def _build_grammar() -> pp.ParserElement:
         lambda t: ListLiteral([_e(x) for x in t])
     )
 
+    # A list of scalar literals only, [0, 1.5, -2, 'a', true, null], read whole by one regular
+    # expression: through list_lit each element is tried by every operator-precedence level, about
+    # a millisecond an element and more once the packrat cache overflows, and a session script
+    # replays a write mode's scores as lists of thousands (REQ-2448, REQ-2446). It answers the
+    # tree list_lit answers; a list holding anything else is list_lit's.
+    scalar_list = pp.Regex(_SCALAR_LIST, flags=re.DOTALL).set_parse_action(
+        lambda t: _scalar_list(str(t[0]))
+    )
+
     # map literal: { key: value, ... }
-    # A map key is a name, keyword or not ({start: a, end: b}), or a quoted string.
-    map_entry = pp.Group((_ident_any | _sstring) + pp.Suppress(":") + expr)
+    # A map key is a name, keyword or not ({start: a, end: b}), one in backticks, or a quoted
+    # string.
+    map_entry = pp.Group((_ident_any | _quoted_name | _sstring) + pp.Suppress(":") + expr)
     map_lit = (_LBRC + pp.Optional(pp.DelimitedList(map_entry)) + _RBRC).set_parse_action(
         lambda t: MapLiteral([(str(e[0]), _e(e[1])) for e in t])
     )
@@ -380,6 +428,7 @@ def _build_grammar() -> pp.ParserElement:
         | quant
         | reduce_expr
         | func_call
+        | scalar_list
         | list_comp
         | pattern_comp
         | list_lit
@@ -420,7 +469,7 @@ def _build_grammar() -> pp.ParserElement:
         for suf in g.get("suffixes", []):
             name = suf.get_name()
             if name == "prop":
-                node = Property(obj=node, name=str(suf[0]))
+                node = Property(obj=node, name=str(suf[0]), written=True)
             elif name == "slice":
                 node = Slice(obj=node, start=_opt_e(suf.get("start")), stop=_opt_e(suf.get("stop")))
             elif name == "index":

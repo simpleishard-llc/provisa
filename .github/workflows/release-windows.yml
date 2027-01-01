@@ -135,7 +135,8 @@ jobs:
           name: windows-core-dist
           path: "packaging/windows/dist/${{ needs.metadata.outputs.windows_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the Windows installer to the draft release
         if: inputs.publish
@@ -200,7 +201,8 @@ jobs:
           name: windows-container-dist
           path: "packaging/windows/dist/${{ needs.metadata.outputs.windows_container_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the Windows container-tier installer to the draft release
         if: inputs.publish

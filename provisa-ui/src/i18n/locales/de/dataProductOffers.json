@@ -94,7 +94,7 @@
     "consumerKind_person": "Eine Person",
     "consumerKind_team": "Ein Team",
     "consumerKind_data_product": "Ein anderes Datenprodukt",
-    "consumerKind_agent": "Ein Agent",
+    "consumerKind_agent": "Ein KI-Client",
     "bidPurpose": "Zweck",
     "bidPurposeHint": "Beginnt mit der angegebenen Nutzung des Angebots; sagen Sie, wofür diese Anfrage ist.",
     "agreeToTerms": "Ich stimme den Nutzungsbedingungen dieses Angebots zu",

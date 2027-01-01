@@ -42,6 +42,7 @@ Un rôle détient l'union de ses propres capacités, restrictions de colonne, re
 
 Accorder à un rôle un domaine parent étend sa portée à chaque domaine situé dessous, à toute profondeur, y compris les domaines ajoutés plus tard. La portée descend et ne remonte jamais. Le filtre de lignes d'un domaine parent est combiné par AND dans les tables de chaque domaine enfant. Les colonnes `own-domain` font exception : seuls les rôles auxquels le domaine enfant est directement accordé les reçoivent, même quand la restriction de colonne nomme un rôle qui atteint ce domaine par un parent. Voir [Hiérarchie des domaines](access-model.md#domain-hierarchy).
 
+
 ## Modèle en couches {: #layered-model }
 
 ### Couche 0 : Filtrage de l'introspection {: #layer-0-introspection-filtering }
@@ -78,7 +79,7 @@ Vous ne pouvez pas filtrer sur une colonne masquée. `WHERE` et `HAVING` la refu
 
 ### Gouvernance des relations (V002) {: #relationship-governance-v002 }
 
-Une jointure SQL doit suivre une relation enregistrée et approuvée, et toute autre jointure est refusée. Chaque relation porte une raison et une description qui expliquent aux personnes et aux agents pourquoi ce chemin existe. Voyez-la comme une politique de gouvernance plutôt que comme une frontière de sécurité. Les couches 2 à 5 tiennent quelles que soient les jointures, si bien que contourner la garde n'expose rien que le rôle ne puisse lire avec deux requêtes séparées. Les tentatives de contournement sont journalisées.
+Une jointure SQL doit suivre une relation enregistrée et approuvée, et toute autre jointure est refusée. Chaque relation porte une raison et une description qui expliquent aux personnes et à l'IA pourquoi ce chemin existe. Voyez-la comme une politique de gouvernance plutôt que comme une frontière de sécurité. Les couches 2 à 5 tiennent quelles que soient les jointures, si bien que contourner la garde n'expose rien que le rôle ne puisse lire avec deux requêtes séparées. Les tentatives de contournement sont journalisées.
 
 Il y a deux façons de passer V002. La première est une capacité : un rôle qui détient `ignore_relationships` peut joindre des relations que le catalogue ne couvre pas. Parmi les rôles fournis, seul `modeler` la détient, parce que son travail consiste à établir le modèle ; `analyst` ne l'a pas.
 
@@ -154,6 +155,7 @@ Une attribution de rôle peut nommer une personne par son adresse e-mail plutôt
 
 L'attribution va à la personne dont le fournisseur d'identité se porte garant. Une personne qui contrôle un nom d'utilisateur ne contrôle pas automatiquement les attributions adressées à l'e-mail de ce nom.
 
+
 ### Rôles dérivés {: #derived-roles }
 
 Un rôle dérivé provient des attributs d'un utilisateur. L'organisation déclare quels attributs deviennent des rôles (`derived_roles`), chacun avec une description. Pour chaque attribut déclaré `a` dont la valeur `v` est fournie par les attributs de l'utilisateur, l'utilisateur détient le rôle parent `a` et son rôle de valeur `a__v` : `region = eu` donne `region` et `region__eu`. Sans valeur, il ne détient ni l'un ni l'autre.
@@ -198,9 +200,9 @@ Les droits et les données ne suivent que les rôles sous lesquels agit la requ�
 
 Les rôles dérivés nommés entrent comme qualificatifs. Un qualificatif n'a ni droits, ni accès aux domaines, ni masques, ni filtres de lignes propres, il n'est donc pas membre des droits du méta-rôle. Comme membre sans masques, il démasquerait chaque colonne, et comme membre qui ne lit aucune table, il mettrait fin à tout OR de filtres de lignes. Il n'entre que dans les listes de rôles. Une restriction de colonne ou une entrée de masque qui nomme `region__eu` atteint une requête qui nomme ce qualificatif à côté d'un rôle accordé.
 
-Un agent MCP n'agit jamais au-delà des rôles qui lui ont été donnés. Un agent distant ne nomme que des rôles que détient le principal de son jeton. Un agent local en stdio ne nomme que des rôles de l'ensemble fixé dans `mcp.role` (`PROVISA_MCP_ROLE`), et agit comme cet ensemble lorsqu'il n'en nomme aucun ; tout autre rôle est refusé par son nom. Un agent local agit pour le principal nommé dans `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), l'identifiant utilisateur que porte le jeton de connexion de cette personne : ses droits restreignent le rôle fixé exactement comme ils restreignent les requêtes de la même personne sur tout autre client. Un serveur MCP local dont la configuration ne nomme aucun principal refuse chaque appel en nommant le réglage ; un serveur qui nomme un principal absent de l'organisation refuse lui aussi chaque appel.
+Un client MCP n'agit jamais au-delà des rôles qui lui ont été donnés. Un client distant ne nomme que des rôles que détient le principal de son jeton. Un client local en stdio ne nomme que des rôles de l'ensemble fixé dans `mcp.role` (`PROVISA_MCP_ROLE`), et agit comme cet ensemble lorsqu'il n'en nomme aucun ; tout autre rôle est refusé par son nom. Un client local agit pour le principal nommé dans `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), l'identifiant utilisateur que porte le jeton de connexion de cette personne : ses droits restreignent le rôle fixé exactement comme ils restreignent les requêtes de la même personne sur tout autre client. Un serveur MCP local dont la configuration ne nomme aucun principal refuse chaque appel en nommant le réglage ; un serveur qui nomme un principal absent de l'organisation refuse lui aussi chaque appel.
 
-Un agent demande sous quel rôle il agit avec l'outil MCP `describe_role`. La réponse est ce rôle et ce à quoi il sert (un méta-rôle avec chacun de ses membres), ainsi que les rôles vers lesquels l'agent peut basculer, chacun avec sa description. Elle ne contient jamais de règle de lignes, de masque, de restriction de colonne ni de condition. Provisa ne dit jamais à un agent pourquoi un résultat a été restreint, et un résultat ne porte aucun indicateur « filtré », car les données d'un rôle sont toute sa vue, et une raison pour ce qui manque inviterait à le sonder.
+Un client MCP demande sous quel rôle il agit avec l'outil MCP `describe_role`. La réponse est ce rôle et ce à quoi il sert (un méta-rôle avec chacun de ses membres), ainsi que les rôles vers lesquels le client peut basculer, chacun avec sa description. Elle ne contient jamais de règle de lignes, de masque, de restriction de colonne ni de condition. Provisa ne dit jamais à un client pourquoi un résultat a été restreint, et un résultat ne porte aucun indicateur « filtré », car les données d'un rôle sont toute sa vue, et une raison pour ce qui manque inviterait à le sonder.
 
 ### Ce que signifie `+` {: #what-means }
 
@@ -436,7 +438,7 @@ L'héritage des rôles résout la chaîne pour les trois. Si une réponse renvoi
 
 ## Échantillonnage {: #sampling }
 
-Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec la variable d'environnement `PROVISA_SAMPLE_SIZE`.
+Chaque rôle reçoit un échantillon des résultats, 100 lignes par défaut, sauf s'il détient la capacité `full_results`. La taille se règle avec `server.limits.default_row_limit` ou la variable d'environnement `PROVISA_DEFAULT_ROW_LIMIT`.
 
 ## Journalisation d'audit {: #audit-logging }
 
@@ -462,6 +464,8 @@ Les deux niveaux couvrent les lectures, les écritures, chaque instruction d'une
 
 Le niveau Garanti ajoute à chaque instruction la durée d'un commit. Les instructions qui arrivent ensemble partagent un commit. Quand le stockage se bloque au lieu d'échouer, les premières instructions attendent jusqu'à 6 secondes avant d'être refusées, et les suivantes sont refusées immédiatement. Provisa demande une fois par seconde à un stockage en panne s'il accepte de nouveau des enregistrements, et l'avertissement disparaît quand c'est le cas. Le stockage de chaque organisation est jugé séparément, si bien qu'un stockage bloqué ne refuse que les instructions de sa propre organisation. Les résultats, les refus d'accès et les entrées de lacune sont séparés de la même façon : le journal de chaque organisation a sa propre file d'attente et son propre processus d'écriture en arrière-plan. Un appel à un stockage qui ne répond jamais est interrompu après 30 secondes, avec sa connexion, puis retenté. S'il a été interrompu pendant le commit, Provisa demande d'abord au stockage si le commit a eu lieu, de sorte qu'aucun enregistrement n'est sauvegardé deux fois. Tant que le stockage n'a pas terminé ce commit, rien d'autre n'est écrit dans ce journal.
 
+Un enregistrement nomme aussi l'étape de son environnement, que détient le plan de contrôle. Un journal qu'une région conserve dans un stockage à elle a donc aussi besoin du plan de contrôle. Tant que le plan de contrôle est indisponible, ses enregistrements attendent, puis sont abandonnés et comptés, comme lorsque le stockage lui-même est en panne.
+
 Sauvegardé signifie validé par un commit dans la base de données qui contient le journal d'audit de l'organisation. Un enregistrement validé est aussi durable que le permet la configuration de cette base : un serveur PostgreSQL avec `synchronous_commit` désactivé, ou une réplique promue avant d'avoir reçu le commit, peut le perdre.
 
 Au niveau Garanti, le journal conserve une instruction en deux lignes qui partagent un identifiant : son démarrage dans `query_audit_start` et son résultat dans `query_audit_log`. Aucune des deux lignes n'est jamais modifiée, le journal n'accepte donc toujours que des ajouts. Les tables d'exploitation `query_audit_log` et `queries` les joignent pour vous. Leur colonne `outcome` indique `recorded`, ou `unknown` pour une instruction dont le résultat n'est pas dans le journal : elle s'exécute encore, ou son processus s'est terminé avant. Les entrées de lacune sont dans la table d'exploitation `query_audit_gap`.
@@ -476,9 +480,9 @@ Les refus d'accès, et le SQL moteur qu'exécute un administrateur, ne sont aban
 
 Un serveur qui s'arrête proprement alors qu'un stockage d'audit est en panne conserve deux choses dans le dossier `audit-gaps` de son dossier de données : le nombre d'enregistrements manquants et les refus d'accès qu'il n'a pas pu sauvegarder. Un refus est conservé sous la forme de la ligne que contiendrait le journal. Son texte est expurgé, et chiffré avec la même clé que celui du journal. Un déploiement sans fournisseur de chiffrement y conserve le texte en clair, comme le fait son journal. Seul le compte sous lequel s'exécute le serveur peut lire les fichiers.
 
-Les fichiers sont écrits dès que le serveur reçoit l'ordre de s'arrêter, avant toute étape qui a besoin d'une base de données, puis de nouveau quand les enregistrements changent. Ils sont complets même si une base de données est en panne ou se bloque, ou si une requête ou un abonnement ouvert retient l'arrêt jusqu'à ce que le serveur soit tué.
+Les fichiers sont écrits dès que le serveur reçoit l'ordre de s'arrêter, avant toute étape qui a besoin d'une base de données, puis toutes les demi-secondes tant que les enregistrements changent. Cela vaut même si une base de données est en panne ou bloquée, ou si une requête ou un abonnement ouvert retient l'arrêt. Si le serveur est tué pendant qu'il attend, les enregistrements créés depuis la dernière écriture sont perdus.
 
-Pendant qu'il attend les requêtes ouvertes, un serveur qui s'arrête peut encore accepter des instructions. Il ne garde pas plus de leurs enregistrements en mémoire que d'habitude : les instructions au-delà sont comptées comme manquantes, et les refus d'accès attendent qu'une place se libère, comme ils le font quand la file d'attente est pleine.
+Pendant qu'il attend les requêtes ouvertes, un serveur qui s'arrête peut encore accepter des instructions. Il ne garde pas plus de leurs enregistrements en mémoire que d'habitude : les instructions au-delà sont comptées comme manquantes, et les refus d'accès attendent qu'une place se libère, comme ils le font quand la file d'attente est pleine. Les requêtes et abonnements ouverts ont 10 secondes pour se terminer, ou 5 secondes dans un bac à sable hébergé. Ceux qui sont encore ouverts à ce moment sont coupés, pour que le serveur puisse sauvegarder ses enregistrements et se terminer avant que Kubernetes ne le tue.
 
 Un refus d'accès est compté comme manquant jusqu'à ce que son texte soit chiffré. Si le service de clés de l'organisation ne répond pas, le refus reste dans le décompte. Les enregistrements des autres organisations sont conservés malgré tout, et l'arrêt se termine quand même.
 
@@ -487,10 +491,15 @@ Tout serveur qui utilise le même dossier récupère les fichiers, à son démar
 `/health` et la vue d'ensemble d'administration affichent un avertissement quand des enregistrements conservés demandent une intervention. Le journal du serveur en donne la raison :
 
 - Le dossier ne peut pas être lu, ou rien ne peut y être écrit parce qu'il est en lecture seule ou plein. Provisa essaie à son démarrage puis toutes les quelques secondes.
+- Un fichier de verrou (`.lock`) ne peut pas être ouvert, par exemple parce qu'un autre compte l'a créé. Les autres fichiers sont inscrits malgré tout.
 - Un fichier est endommagé, ou son écriture a été interrompue. Il est renommé pour se terminer par `.damaged`. L'avertissement reste jusqu'à ce que vous déplaciez le fichier.
 - Un fichier appartient à une organisation que ce serveur ne sert pas. Il est inscrit à la prochaine utilisation de l'organisation.
 
-Si le compte d'une personne a été supprimé après la conservation d'un fichier, ses refus d'accès sont inscrits sous le même jeton `deleted-user-` que le reste de ses enregistrements.
+Si le compte d'une personne a été supprimé après un refus d'accès, ce refus est inscrit sous le même jeton `deleted-user-` que le reste de ses enregistrements. Les deux heures viennent de l'horloge de la base de données du plan de contrôle : un serveur dont l'horloge est décalée ne change donc rien. Si l'heure d'un refus selon cette horloge n'est pas connue, il reçoit le jeton. Quand le fichier est inscrit, tout autre enregistrement de cette personne que le serveur arrêté a sauvegardé après la suppression reçoit lui aussi le jeton.
+
+Une suppression atteint aussi les fichiers qui attendent encore : les serveurs qui utilisent le dossier y remplacent l'identifiant de la personne, en général en une minute ou deux. Elle n'atteint pas un fichier situé dans un dossier qu'aucun serveur en marche n'utilise, un fichier conservé par une version plus récente que celle des serveurs, ni un fichier renommé pour se terminer par `.damaged` ; un tel fichier contient l'identifiant jusqu'à ce qu'un serveur l'inscrive ou que vous le supprimiez.
+
+Un enregistrement encore dans la mémoire d'un serveur au moment où le compte est supprimé est sauvegardé sous le jeton. Celui qui était en cours de sauvegarde à ce moment reçoit le jeton quelques secondes plus tard.
 
 Un serveur tué pendant son arrêt peut laisser une entrée de lacune qui compte quelques enregistrements de trop : ceux sauvegardés après la dernière conservation du décompte. Il en va de même pour un serveur dont le stockage n'a jamais confirmé le dernier commit. Même alors, un refus d'accès n'est inscrit qu'une fois : avant qu'un commit soit demandé, le fichier nomme sa transaction, et rien de ce que contient le fichier n'est inscrit tant que le stockage ne l'a pas terminée. Un serveur tué pendant qu'il écrit le fichier pour la première fois laisse un fichier tronqué, et ce qu'il aurait compté n'est pas connu.
 
@@ -564,9 +573,9 @@ Une source fédérée tient ses propres logs, que Provisa n'écrit pas et ne peu
 
 ## Statistiques par MCP {: #statistics-over-mcp }
 
-Les outils statistiques MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) exécutent le SQL défini par un agent dans le pipeline gouverné sous le rôle de l'agent, donc les règles de lignes, le masquage et l'expurgation s'appliquent à ce qu'ils analysent. Les outils statistiques ne renvoient que des résultats, donc les lignes derrière une analyse n'entrent jamais dans le contexte du modèle. C'est la minimisation des données par défaut.
+Les outils statistiques MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) exécutent le SQL défini par un client MCP dans le pipeline gouverné sous le rôle du client, donc les règles de lignes, le masquage et l'expurgation s'appliquent à ce qu'ils analysent. Les outils statistiques ne renvoient que des résultats, donc les lignes derrière une analyse n'entrent jamais dans le contexte du modèle. C'est la minimisation des données par défaut.
 
-Le contrôle d'accès est ce qui limite ce qu'un agent peut apprendre. Pour garder les identités hors de portée d'un agent, ne nommez son rôle que dans les restrictions des colonnes qui n'identifient personne ; un rôle qui peut lire une colonne peut l'agréger, et des agrégats sur de petits groupes peuvent encore identifier des individus.
+Le contrôle d'accès est ce qui limite ce que l'IA peut apprendre. Pour garder les identités hors de sa portée, ne nommez le rôle sous lequel elle agit que dans les restrictions des colonnes qui n'identifient personne ; un rôle qui peut lire une colonne peut l'agréger, et des agrégats sur de petits groupes peuvent encore identifier des individus.
 
 ## Couverture des colonnes sensibles {: #sensitive-column-coverage }
 
@@ -651,7 +660,11 @@ Retirer une attribution de rôle, une adhésion, un compte ou un jeton d'accès 
 
 La définition propre d'un rôle et ses filtres de lignes font partie du modèle. Une modification de ceux-ci s'applique quand chaque worker charge le modèle, dans l'[intervalle de rechargement des paramètres](environments.md#changing-the-model-of-a-running-server).
 
-Les comptes d'un fournisseur d'identité externe appartiennent à ce fournisseur. En désactiver un chez lui bloque la connexion suivante. Une connexion pgwire ou Bolt déjà ouverte continue jusqu'à l'expiration du jeton avec lequel elle s'est connectée ou, connectée avec un mot de passe, jusqu'à sa déconnexion. Un jeton de session fonctionne jusqu'à son expiration. Pour arrêter l'un ou l'autre plus tôt, retirez dans Provisa l'adhésion ou les attributions de l'utilisateur.
+Les comptes d'un fournisseur d'identité externe appartiennent à ce fournisseur. En désactiver un chez lui bloque la connexion suivante. Ce qu'il advient d'une connexion pgwire ou Bolt déjà ouverte dépend de la possibilité pour Provisa d'interroger à nouveau le fournisseur :
+
+- **Les comptes LDAP et Firebase, et les groupes issus de `auth.directory`,** sont relus par la première instruction dès que 5 secondes se sont écoulées depuis la dernière lecture. La connexion détient alors ce qu'une nouvelle connexion de l'utilisateur recevrait : ses rôles, ses listes de droits et ses attributs. Si le compte a été supprimé ou désactivé, la connexion est fermée. Pour LDAP, Provisa lit dans l'entrée du compte s'il est désactivé : `userAccountControl` dans Active Directory (`msDS-UserAccountDisabled` dans ses Lightweight Directory Services), `nsAccountLock` dans 389 Directory Server et FreeIPA, `pwdAccountLockedTime` valant `000001010000Z` dans OpenLDAP, et `loginDisabled` dans eDirectory. Le compte de service doit pouvoir lire cet attribut ; dans Active Directory, tant qu'il ne peut pas lire `userAccountControl`, les instructions d'une connexion sont refusées, de même que toute requête d'une session de navigateur (HTTP 503). Un compte qui a expiré, ou qui est verrouillé pour un temps après des mots de passe erronés, est refusé à sa prochaine authentification et garde les connexions qu'il a.
+- **Un jeton Firebase portant un claim que le compte n'a pas, ou a avec une autre valeur,** ferme la connexion, et l'erreur dit de se connecter à nouveau. Cela vaut pour les claims personnalisés et pour le profil : nom, adresse e-mail et si elle est vérifiée, photo et numéro de téléphone. Modifier un claim du compte, ou changer son nom ou son adresse, oblige donc à se connecter à nouveau. Placez les rôles, les listes et les attributs dans les [claims personnalisés du compte](sources.md#authentication).
+- **Les autres connexions OIDC, OAuth et SAML** ne peuvent pas être revérifiées auprès du fournisseur. Une connexion ou un jeton de session fonctionne jusqu'à l'expiration de son jeton. Pour arrêter l'un ou l'autre plus tôt, retirez dans Provisa l'adhésion ou les attributions de l'utilisateur.
 
 ### Surfaces et identifiants {: #surfaces-and-credentials }
 
@@ -662,7 +675,7 @@ Chaque surface authentifie les appelants par le même fournisseur : un identifia
 | HTTP (REST, JSON:API, GraphQL) | `Authorization: Basic` | `Authorization: Bearer` | `Authorization: Bearer` | via un proxy de terminaison |
 | pgwire | champ de mot de passe (en clair ou SCRAM) | champ de mot de passe, déploiements OIDC | champ de mot de passe | oui |
 | Bolt | schéma `basic` | schéma `bearer` | schéma `bearer` | oui |
-| Arrow Flight | — | `token` dans la poignée de main ou la charge utile du ticket ; en-tête d'appel `authorization: Bearer` sur `list_flights`, `get_flight_info` et `get_schema` | idem | oui |
+| Arrow Flight | — | `token` dans la charge utile du ticket ; en-tête d'appel `authorization: Bearer` sur `list_flights`, `get_flight_info`, `get_schema` et chaque appel Flight SQL ; la poignée de main n'accepte aucun identifiant | idem | oui |
 | gRPC | — | métadonnées `authorization` | métadonnées `authorization` | oui |
 | Airport (extension DuckDB `airport`, sur option) | — | `authorization: Bearer` (l'`auth_token` du secret) | idem | — |
 | MCP | — | `Authorization: Bearer` | `Authorization: Bearer` | via un proxy de terminaison |
@@ -682,6 +695,10 @@ Sur le réseau, il s'écrit `provisa_pat_` suivi de 43 caractères base64 sûrs 
 Seul le SHA-256 du secret est conservé. Vous voyez le secret une fois, à sa création, et il ne peut plus être récupéré ensuite ; la liste de vos jetons montre un préfixe d'affichage et des dates, jamais un identifiant utilisable. Vous créez, listez et révoquez vos propres jetons avec `POST /auth/tokens`, `GET /auth/tokens` et `DELETE /auth/tokens/{token_hash}`, ou dans la section des jetons de votre profil dans l'interface d'administration.
 
 Un jeton valide se résout vers le compte de son propriétaire, avec identifiant, e-mail et nom affiché : une ligne d'audit ou un rapport d'utilisation écrit sous un jeton nomme la personne et non l'identifiant. Lequel de ses jetons a agi est consigné à part, dans `raw_claims["token_name"]`. Un jeton peut porter une expiration, après laquelle il est refusé, et retirer l'appartenance d'un utilisateur révoque ses jetons avec elle.
+
+Avec un fournisseur d'identité externe, un jeton suit aussi l'authentification de son propriétaire. Avec LDAP et Firebase, Provisa relit le compte lorsque le jeton est utilisé. Avec Firebase, si les listes de droits du compte ont gagné une entrée depuis la dernière authentification, le jeton est refusé jusqu'à ce que son propriétaire se connecte à nouveau. OIDC, OAuth, Keycloak et SAML ne peuvent pas être interrogés : le jeton utilise donc les rôles et les listes de droits de la dernière authentification de son propriétaire. Une fois celle-ci expirée, le jeton est refusé jusqu'à ce que le propriétaire se connecte à nouveau, ce qui peut arrêter un script sans surveillance. Pour l'éviter, faites détenir les rôles par Provisa (`assignments_source: provisa`), n'incluez pas de listes de droits dans l'authentification et vérifiez que le jeton du fournisseur porte son heure d'émission (`iat`). Le jeton fonctionne alors jusqu'à son expiration ou sa révocation, ou jusqu'à ce que son propriétaire perde le rôle.
+
+**Mise à niveau depuis 0.1.0-alpha.521 ou une version antérieure.** Ces versions n'enregistraient pas les authentifications. Après la mise à niveau, un jeton dont le propriétaire a son compte chez un fournisseur d'identité externe est refusé jusqu'à ce que ce propriétaire se connecte une fois. Demandez aux propriétaires de jetons de se connecter avant la prochaine exécution de leurs scripts.
 
 ### SCRAM-SHA-256 sur pgwire {: #scram-sha-256-on-pgwire }
 
@@ -703,9 +720,9 @@ Les surcharges par protocole suivent le même nommage que les réglages TLS. Rie
 
 ### Versions de TLS {: #tls-versions }
 
-Chaque écouteur que Provisa termine (l'API HTTP et l'UI, pgwire, Bolt, MCP, gRPC et Arrow Flight) accepte TLS 1.2 et TLS 1.3, et refuse TLS 1.0 et 1.1. Provisa ne fixe elle-même ni version de protocole ni liste de chiffrements. Les écouteurs HTTP, pgwire et Bolt utilisent les valeurs par défaut serveur de `ssl` de Python (minimum TLS 1.2). gRPC et Arrow Flight utilisent les valeurs par défaut de gRPC (minimum TLS 1.2). Les versions ne sont pas configurables.
+Chaque écouteur que Provisa termine (l'API HTTP et l'UI, pgwire, Bolt, MCP, gRPC et Arrow Flight) accepte TLS 1.2 et TLS 1.3, et refuse TLS 1.0 et 1.1. Provisa ne fixe elle-même ni version de protocole ni liste de chiffrements. Les écouteurs pgwire et Bolt utilisent les valeurs par défaut serveur de `ssl` de Python (minimum TLS 1.2). gRPC et Arrow Flight utilisent les valeurs par défaut de gRPC (minimum TLS 1.2). Les versions ne sont pas configurables.
 
-**Changement prévu du listener HTTP.** Un listener HTTP compilé est livré avec Provisa mais désactivé, donc HTTPS se comporte comme décrit ci-dessus. Une version ultérieure l'active. À partir de là, l'API HTTP et l'UI refusent un client TLS 1.2 qui ne propose que des suites de chiffrement DHE ou CBC. Un client TLS 1.2 aura besoin d'une suite ECDHE avec AES-GCM ou ChaCha20-Poly1305. Les clients TLS 1.3 ne sont pas concernés, ni les autres listeners.
+**Clients TLS 1.2 de l'écouteur HTTP.** L'API HTTP et l'UI sont servies par un écouteur compilé. Il accepte un client TLS 1.2 qui propose une suite ECDHE avec AES-GCM ou ChaCha20-Poly1305, et refuse celui qui ne propose que des suites de chiffrement DHE ou CBC. Les clients TLS 1.3 ne sont pas concernés, ni les autres écouteurs. Sous Windows, l'écouteur HTTP utilise lui aussi les valeurs par défaut de `ssl` de Python.
 
 ### Limitation des connexions {: #login-throttling }
 
@@ -1037,7 +1054,9 @@ Deux refus, tous deux 403 :
 
 ### Approbations mémorisées {: #remembered-approvals }
 
-Vous pouvez faire mémoriser par Provisa les réponses du service pendant un court instant, afin que la même requête de la même personne ne soit pas redemandée pendant ce délai. C'est désactivé par défaut. Activez-le sous **Admin > Security > Approval Hook**, ou définissez `remember_s` dans le bloc du hook. Activé depuis la page, il commence à 5 secondes ; il peut être réglé de 1 à 60. Le réglage prend effet après un redémarrage.
+Vous pouvez faire mémoriser par Provisa les réponses du service pendant un court instant, afin que la même requête de la même personne ne soit pas redemandée pendant ce délai. C'est désactivé par défaut. Activez-le sous **Admin > Security > Approval Hook**, où il commence à 5 secondes.
+
+La durée est le paramètre `auth.approval_hook.remember_s`, en secondes entières. À 0, c'est désactivé ; elle peut être réglée de 1 à 60. Elle se trouve aussi dans la carte Sécurité de la page des paramètres. Pour un déploiement sans valeur enregistrée, définissez la variable d'environnement `PROVISA_APPROVAL_HOOK_REMEMBER_S` ou mettez `remember_s` dans le bloc du hook. Une valeur enregistrée l'emporte sur la variable d'environnement, qui l'emporte sur le fichier de configuration.
 
 ```yaml
 auth:
@@ -1046,6 +1065,8 @@ auth:
     url: "http://opa.internal:8181/v1/data/provisa/allow"
     remember_s: 5       # 0 (the default) asks the service for every query
 ```
+
+Une modification enregistrée ne demande pas de redémarrage. Le processus serveur qui l'enregistre l'utilise dès la requête suivante, et les autres la prennent en compte en quelques secondes.
 
 Lorsqu'il est activé, votre service d'approbation ne voit plus chaque requête, et une modification que vous apportez au service peut mettre jusqu'à `remember_s` secondes à prendre effet. La page l'indique à côté du réglage.
 
@@ -1056,7 +1077,7 @@ Ce qui est mémorisé, et pour quoi :
 - Un refus est mémorisé aussi longtemps qu'une approbation.
 - Le `additional_filter` d'une approbation est mémorisé avec elle et appliqué chaque fois que l'approbation est utilisée.
 - Une réponse que le service n'a pas donnée n'est jamais mémorisée : la réponse `fallback` pour un service indisponible, trop lent ou derrière un disjoncteur ouvert ne sert que pour cette requête.
-- Les réponses sont conservées dans la mémoire de chaque processus Provisa. Une modification de la configuration du hook repart sans aucune réponse mémorisée.
+- Les réponses sont conservées dans la mémoire de chaque processus Provisa. Une modification de la configuration du hook repart sans aucune réponse mémorisée, de même qu'une modification de `remember_s`.
 
 Le journal d'audit des requêtes indique quand une instruction a été laissée passer, ou refusée, sur une réponse mémorisée : sa colonne `enforced` contient `"approval": "remembered"`.
 

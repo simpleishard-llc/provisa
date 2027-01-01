@@ -26,7 +26,10 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 from datetime import date, datetime, timezone
 
@@ -36,6 +39,7 @@ from provisa.federation.execution_auth import (
     catalog_read_auth,
     read_as_system,
     run_as_system,
+    system_auth,
 )
 from provisa.executor.result import ArrowStreamResult
 from provisa.mv.bitemporal import append_trees, create_tree, system_columns_ddl, timestamp_node
@@ -48,10 +52,12 @@ from provisa.mv.store_sql import (
     delete_all,
     drop_table,
     insert_select,
+    max_of,
+    min_of,
     select_all,
 )
 from provisa.mv.bitemporal_inherit import InheritedBuild, inherited_build
-from provisa.mv.models import Definition, MVDefinition, MVStatus
+from provisa.mv.models import Definition, MVDefinition, MVStatus, stored_table
 from provisa.mv.registry import MVRegistry
 from provisa.observability.ops_schema import MV_REFRESH_LINEAGE_SPAN
 from provisa.otel_compat import detached_trace_context
@@ -64,6 +70,123 @@ _tracer = _get_tracer(__name__)
 def _now() -> datetime:
     """The wall clock in UTC: a live refresh's system time (REQ-1162)."""
     return datetime.now(timezone.utc)
+
+
+@dataclass(frozen=True)
+class _LogBuild:
+    """One append to a view's log (REQ-1162), and what the region's record says of the log.
+    ``stamp``: the time it is recorded at. ``since``: from when the log holds the versions of the
+    definition built, as recorded before it (REQ-2131; None: not known). ``after``: the append is
+    recorded after every version the log holds, or replaces them all. ``held``: when the latest of
+    versions not known to be of the definition built was recorded, and how many rows the log holds;
+    None where it holds none the append must supersede (:func:`_require_superseded`)."""
+
+    stamp: datetime
+    since: str | None
+    after: bool
+    held: tuple[datetime, int] | None = None
+
+
+async def _log_build(
+    engine,
+    mv: MVDefinition,
+    select: exp.Expr,
+    system_ts: datetime | None,
+    since: str | None,
+    *,
+    redefined: bool,
+    reason: str,
+) -> _LogBuild:
+    """The append a build of ``mv`` makes now. One of another definition than the log's versions are
+    of (``redefined``) recorded no later than the latest of them, or in the second a store keeping
+    whole seconds holds it at, is refused before anything is written: a read of the log now would
+    still answer the versions it was to replace."""
+    spec = mv.bitemporal
+    assert spec is not None
+    stamp = (system_ts if system_ts is not None else _now()).replace(tzinfo=None)
+    existing = await _target_columns(engine, mv, reason)
+    if existing is None:
+        return _LogBuild(stamp, since, True)
+    _, latest = await _log_span(engine, mv, reason)
+    if latest is None:
+        return _LogBuild(stamp, since, True)
+    # A store that keeps whole seconds would keep the two as one time.
+    one_second = latest.microsecond == 0 and stamp.replace(microsecond=0) == latest
+    replaces = redefined and since is None  # else a build of this definition is held already
+    if stamp > latest and not (replaces and one_second):
+        if since is not None:
+            return _LogBuild(stamp, since, True)
+        return _LogBuild(stamp, since, True, (latest, await _landed_count(engine, mv, reason)))
+    if not replaces:
+        return _LogBuild(stamp, since, False)
+    managed = {name for name, _ in system_columns_ddl(spec)}
+    built = list((await run_as_system(engine, shape_probe(select), reason)).column_names)
+    if built != [name for name in existing if name not in managed]:
+        return _LogBuild(stamp, since, True)  # its log is rebuilt
+    raise RuntimeError(
+        f"MV {mv.id}: its definition has changed, and a build of it recorded at "
+        f"{stamp.isoformat()} would be no later than the last version its history holds "
+        f"({latest.isoformat()}), which is of the definition before"
+    )
+
+
+async def _require_superseded(engine, mv: MVDefinition, build: _LogBuild, reason: str) -> None:
+    """Fail a build whose append, now made, does not supersede versions of another definition
+    (REQ-2131): the log's latest recorded time has not moved forward, so a read of the log now
+    would still answer them. It has not where the store keeps a coarser time than the two builds
+    are apart, or where a snapshot of the new definition has no row, which leaves no batch. A delta
+    append that wrote nothing found the rows held to be those of the new definition."""
+    if build.held is None:
+        return
+    spec = mv.bitemporal
+    assert spec is not None
+    latest, rows = build.held
+    _, last = await _log_span(engine, mv, reason)
+    if last is None or last > latest:  # none: its log was rebuilt, and holds no row
+        return
+    if spec.is_delta and await _landed_count(engine, mv, reason) == rows:
+        return
+    raise RuntimeError(
+        f"MV {mv.id}: a build of its definition recorded at {build.stamp.isoformat()} left the "
+        f"last version its history holds at {latest.isoformat()}, which is of the definition before"
+    )
+
+
+async def _log_span(
+    engine, mv: MVDefinition, reason: str
+) -> tuple[datetime | None, datetime | None]:
+    """When the first and the last version ``mv``'s log holds were recorded; None for none."""
+    spec = mv.bitemporal
+    assert spec is not None
+    table, column = mv.stored_table(), spec.system_column
+    [[first]] = await _store_statement(engine, min_of(table, column), reason)
+    [[last]] = await _store_statement(engine, max_of(table, column), reason)
+    return _instant(first), _instant(last)
+
+
+def _instant(value: Any) -> datetime | None:
+    """A stamp as an engine answers it, in the clock it was written in (:func:`_stamp`)."""
+    if value is None:
+        return None
+    read = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    return read.replace(tzinfo=None)
+
+
+async def _log_since(engine, mv: MVDefinition, build: _LogBuild, reason: str) -> str | None:
+    """From when ``mv``'s log holds the versions of the definition ``build`` built, now that it has
+    appended (REQ-2131): as recorded before it, else :data:`LOG_WHOLE` where no earlier version is
+    held, else its own time; None where its time does not tell its versions from those before."""
+    from provisa.mv.transform_view_rules import LOG_WHOLE  # noqa: PLC0415
+
+    if build.since is not None:
+        return build.since
+    if not build.after:
+        return None
+    first, last = await _log_span(engine, mv, reason)
+    if first is None or last is None or first == build.stamp:
+        return LOG_WHOLE
+    # A store may keep a coarser time than the stamp, rounded past it.
+    return max(build.stamp, last).isoformat()
 
 
 def _stamp(system_ts: datetime | None) -> exp.Expr:
@@ -90,6 +213,62 @@ def _mv_store_broker(engine):
     """The store broker an MV refresh writes through, or None when the engine writes the store as
     SQL. An engine terminal without the seam (a test fake, a non-native engine) has no broker."""
     return engine.mv_store_broker() if hasattr(engine, "mv_store_broker") else None
+
+
+def _store_commit(engine):
+    """How the engine commits several statements over its store together, or None when it commits
+    each alone. An engine terminal without the seam (a test fake) commits each alone."""
+    return engine.store_commit() if hasattr(engine, "store_commit") else None
+
+
+@dataclass(frozen=True)
+class _Rows:
+    """What a build the engine writes itself takes its rows from: the statement that reads them, and
+    the columns the view's own SELECT lands as where they were read to stage it. ``staged``: it
+    reads a table of this build's own, which holds the rows already."""
+
+    select: exp.Expr
+    columns: list[tuple[str, str]] | None = None
+    staged: bool = False
+
+
+def _stage(mv: MVDefinition) -> tuple[str, exp.Table]:
+    """The name of a table of one build's own beside the view's, and the table. One a stopped
+    process left is swept as an orphan (:func:`detect_orphans`)."""
+    name = f"stage_{uuid.uuid4().hex}"
+    table = stored_table(
+        mv.target_catalog,
+        mv.target_schema,
+        name,
+        catalog_qualified=mv.target_catalog_qualified,
+    )
+    return name, table
+
+
+async def _replace_rows(engine, mv: MVDefinition, rows: _Rows, reason: str) -> None:
+    """Put ``rows`` in the place of those the view stores.
+
+    REQ-1922: a view is read from its stored rows while it is refreshed too. Where the engine
+    commits its store's statements together, a reader is given the rows before or the rows after:
+    they are read into a table of this build's own first, by the engine's own terminal, unless
+    :func:`_rows_read` staged them already, and then replaced in one transaction."""
+    target = mv.stored_table()
+    commit = _store_commit(engine)
+    if commit is None:
+        await run_as_system(engine, delete_all(target), reason)
+        await run_as_system(engine, insert_select(target, rows.select), reason)
+        return
+    if rows.staged:
+        replaced = [delete_all(target), insert_select(target, rows.select)]
+        await _in_executor(lambda: commit(replaced))
+        return
+    _name, staged = _stage(mv)
+    try:
+        await run_as_system(engine, create_as(staged, rows.select), reason)
+        replaced = [delete_all(target), insert_select(target, select_all(staged))]
+        await _in_executor(lambda: commit(replaced))
+    finally:
+        await run_as_system(engine, drop_table(staged, if_exists=True), reason)
 
 
 def _require_broker_target(mv: MVDefinition) -> None:
@@ -139,8 +318,10 @@ async def _store_statement(engine, statement: exp.Expr, reason: str) -> list:
     DuckDB). ``reason``: what the statement is for (REQ-2302). Returns its rows."""
     broker = _mv_store_broker(engine)
     if broker is not None:
-        sql = statement.sql(dialect="duckdb")
-        return await _in_executor(lambda: broker.execute(sql))
+        from provisa.federation.store_changes import written_by  # noqa: PLC0415
+
+        sql, written = statement.sql(dialect="duckdb"), written_by(statement)
+        return await _in_executor(lambda: broker.execute(sql, written=written))
     return (await run_as_system(engine, statement, reason)).rows
 
 
@@ -358,6 +539,7 @@ async def apply_bitemporal_append(
     *,
     system_ts: datetime | None = None,
     whole: bool = False,
+    ledger=None,
 ) -> str:
     """Append one bitemporal refresh for ``mv`` and return the target ref (REQ-1162). The reusable
     entry point for BOTH refresh paths: the scheduled materializer (wall-clock stamp) and the
@@ -370,11 +552,17 @@ async def apply_bitemporal_append(
     is not the registered one is refused (:func:`_require_registered_definition`).
 
     ``whole``: the rows held are known, by the region's record, to be of another definition (the
-    event loop's start of the build asked it): a view inheriting its versions rebuilds them all."""
+    event loop's start of the build asked it): a view inheriting its versions rebuilds them all.
+
+    ``ledger``: the region's state store, on whose record of the view the event loop's build is
+    kept: from when the log holds this definition's versions is recorded there (REQ-2131)."""
     _require_registered_definition(registry, mv)
     target = _target_ref(mv)
     reason = f"mv_bitemporal_append:{mv.id}"
-    inherited = await _inherited(engine, mv, reason, full=whole or mv.built_for_another)
+    # Before any input is read: a definition saved meanwhile is not the one built here.
+    version = started_definition(mv).version if ledger is not None else None
+    redefined = whole or mv.built_for_another
+    inherited = await _inherited(engine, mv, reason, full=redefined)
     if inherited is not None and inherited.select is None:
         return target  # REQ-2109: no input row changed since its watermark — nothing appended
     select = (
@@ -382,31 +570,93 @@ async def apply_bitemporal_append(
         if inherited is not None and inherited.select is not None
         else await _build_refresh_sql(mv, engine)
     )
+    if ledger is None or version is None:  # the one is None with the other
+        await _append(engine, mv, target, select, system_ts, inherited, reason)
+        return target
+    from provisa.mv.coordination import begin_log, log_since, record_log_since  # noqa: PLC0415
+
+    known = await log_since(ledger, mv.id, version)
+    build = await _log_build(
+        engine, mv, select, system_ts, known, redefined=redefined, reason=reason
+    )
+    await begin_log(ledger, mv.id, version)
+    await _append(engine, mv, target, select, build.stamp, inherited, reason)
+    await _require_superseded(engine, mv, build, reason)
+    since = await _log_since(engine, mv, build, reason)
+    if since is not None and since != known:
+        await record_log_since(ledger, mv.id, version, since)
+    return target
+
+
+@asynccontextmanager
+async def _rows_read(
+    engine, mv: MVDefinition, select: exp.Expr, reason: str
+) -> AsyncIterator[_Rows]:
+    """What a build the engine writes itself takes its rows from: ``select``, or, for one that reads
+    a source's files, the rows it read, staged beside the view's table for the block. Files are
+    asked of again once they are read (REQ-788, ``file_reads.KeptRead``), and a statement that
+    reads and writes at once has published its rows by then: a history would hold them for good.
+
+    The staged table is made as the view's own is, so a row is stored as it would be with no stage:
+    with the columns ``select`` lands as (REQ-970), or, for a history, as the engine creates it.
+    An engine whose store is another database may create a type there as another: DuckDB makes a
+    ``HUGEINT``, a ``SUM`` of integers, a double on PostgreSQL.
+
+    The staged table is this build's alone: the event loop's append holds no claim on the view, so
+    another build of it can run beside this one."""
+    if not engine.reads_files(select, system_auth(reason, "")):
+        yield _Rows(select)
+        return
+    name, staged = _stage(mv)
+    columns = None
+    if mv.bitemporal is None and hasattr(engine, "reconcile_mv_table"):
+        columns = await output_columns(engine, select, reason=reason)
+    try:
+        if columns:
+            await engine.reconcile_mv_table(schema=mv.target_schema, table=name, columns=columns)
+            await run_as_system(engine, insert_select(staged, select), reason)
+        else:
+            await run_as_system(engine, create_as(staged, select), reason)
+        yield _Rows(select_all(staged), columns, staged=True)
+    finally:
+        await run_as_system(engine, drop_table(staged, if_exists=True), reason)
+
+
+async def _append(
+    engine,
+    mv: MVDefinition,
+    target: str,
+    select: exp.Expr,
+    system_ts: datetime | None,
+    inherited: InheritedBuild | None,
+    reason: str,
+) -> None:
+    """The append of :func:`apply_bitemporal_append`, written where the view's store is."""
     broker = _mv_store_broker(engine)
     if broker is not None:
         # REQ-1901: embedded DuckDB-file store — the broker writes the append (see refresh_mv).
         _require_broker_target(mv)
         plan = _bitemporal_plan(mv, target, _stamp(system_ts), inherited)
         await _in_executor(lambda: _write_via_broker(engine, broker, mv, select, plan, reason))
-        return target
+        return
     await run_as_system(
         engine,
         _create_schema_tree(engine, mv.target_catalog, mv.target_schema),
         reason,
     )
     existing = await _target_columns(engine, mv, reason)
-    await _refresh_bitemporal(
-        engine,
-        mv,
-        target,
-        select,
-        existing is not None,
-        existing if existing is not None else [],
-        system_ts=system_ts,
-        reason=reason,
-        inherited=inherited,
-    )
-    return target
+    async with _rows_read(engine, mv, select, reason) as rows:
+        await _refresh_bitemporal(
+            engine,
+            mv,
+            target,
+            rows.select,
+            existing is not None,
+            existing if existing is not None else [],
+            system_ts=system_ts,
+            reason=reason,
+            inherited=inherited,
+        )
 
 
 def _emit_column_lineage_span(
@@ -711,12 +961,13 @@ class SealedBuildRefused(ValueError):
 
 class SealedBuildNotDone(ValueError):
     """REQ-2120: a build sealed at a business day's close that appended nothing -- another
-    instance held the view's build, or nothing it reads changed since its last build -- so no
-    version is recorded at that close."""
+    instance held the view's build, nothing it reads changed since its last build, or this
+    process is stopping -- so no version is recorded at that close."""
 
     REASONS = {
         "held": "another build of it holds its claim",
         "unchanged": "nothing it reads changed since its last build",
+        "stopping": "the server is stopping",
     }
 
     def __init__(self, mv_id: str, day: date, reason: str) -> None:
@@ -750,11 +1001,11 @@ async def _sealed_stamp(mv: MVDefinition, day: date, store) -> datetime:  # REQ-
     return sealed.end
 
 
-async def _create_keyed(engine, mv: MVDefinition, select: exp.Expr, reason: str) -> bool:
+async def _create_keyed(engine, mv: MVDefinition, rows: _Rows, reason: str) -> bool:
     """Create the view's store table through the engine's reconcile, keyed by ``view_key``, as
     the event loop's reconcile keeps it (REQ-970). False when the engine gives no column types to
     create it from -- the reconcile then skips the view too, so neither keys its table."""
-    columns = await output_columns(engine, select, reason=reason)
+    columns = rows.columns or await output_columns(engine, rows.select, reason=reason)
     if not columns:
         return False
     await engine.reconcile_mv_table(
@@ -809,6 +1060,29 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
     REQ-877, REQ-1922: ``ledger`` is the org region's STATE store, which holds the row-delta
     ledger; ``store`` is its MODEL store, which holds the view's catalog row."""
+    from provisa.core import refresh_gate  # noqa: PLC0415
+
+    with refresh_gate.refresh() as admitted:
+        if not admitted:
+            log.info("MV %s: not refreshed, this process is stopping", mv.id)
+            if window is not None:
+                raise SealedBuildNotDone(mv.id, window, "stopping")
+            return
+        await _refresh_mv(engine, mv, registry, store, writer, ledger, full=full, window=window)
+
+
+async def _refresh_mv(
+    engine,
+    mv: MVDefinition,
+    registry: MVRegistry,
+    store,
+    writer: str | None,
+    ledger,
+    *,
+    full: bool,
+    window: date | None,
+) -> None:
+    """:func:`refresh_mv`, once it is admitted."""
     from provisa.mv.input_signals import (  # noqa: PLC0415
         WatermarkReadError,
         gather_input_signals,
@@ -922,12 +1196,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             if not await model_current(store):
                 # Recorded as the view's error: a rebuild waiting on it (view_rebuild) ends, and
                 # the model this worker loads next registers the view anew and builds it.
-                behind = (
-                    "its stored rows are of another definition and this worker has not loaded "
-                    "the model stored yet: it is built once it has"
-                )
-                registry.mark_refresh_failed(mv.id, behind)
-                log.info("MV %s not refreshed: %s", mv.id, behind)
+                registry.mark_refresh_failed(mv.id, MODEL_BEHIND)
+                log.info("MV %s not refreshed: %s", mv.id, MODEL_BEHIND)
                 if window is not None:
                     raise SealedBuildNotDone(mv.id, window, "held")
                 return
@@ -1153,7 +1423,20 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             return
 
         refuse_moved_inputs()
-        written = writes()
+        log_build: _LogBuild | None = None
+        if mv.bitemporal is not None:
+            known = None
+            if ledger is not None:
+                from provisa.mv.coordination import forget_log, log_since  # noqa: PLC0415
+
+                if coordinated:
+                    known = await log_since(ledger, mv.id, started.version)
+                else:
+                    await forget_log(ledger, mv.id)  # this instance's own log, on no record
+            log_build = await _log_build(
+                engine, mv, select, system_ts, known, redefined=redefined, reason=reason
+            )
+            system_ts = log_build.stamp
         broker = _mv_store_broker(engine)
         if broker is not None:
             # REQ-1901: the store is an embedded DuckDB file the engine connection never ATTACHes —
@@ -1169,8 +1452,15 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 if mv.bitemporal is not None
                 else _replace_plan(mv, target)
             )
+
+            def begun(existing: list[str] | None, names: list[str]) -> list[str]:
+                """``plan``, asked for once the rows are read, as the stored ones are replaced."""
+                nonlocal written
+                written = writes()
+                return plan(existing, names)
+
             row_count = await _in_executor(
-                lambda: _write_via_broker(engine, broker, mv, select, plan, reason)
+                lambda: _write_via_broker(engine, broker, mv, select, begun, reason)
             )
             if mv.bitemporal is None and hasattr(engine, "reconcile_mv_metadata"):
                 await engine.reconcile_mv_metadata(
@@ -1198,69 +1488,63 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 engine, mv, ledger, target, table_exists=table_exists, reason=reason
             )
 
-            if mv.bitemporal is not None:
-                # REQ-1162: append-only bitemporal maintenance — never DELETE/UPDATE the history.
-                await _refresh_bitemporal(
-                    engine,
-                    mv,
-                    target,
-                    select,
-                    table_exists,
-                    existing_cols,
-                    system_ts=system_ts,
-                    reason=reason,
-                    inherited=inherited,
-                )
-            else:
-                # DELETE+INSERT only reconciles rows, not shape. If the view SQL was edited so its
-                # column set no longer matches the existing target (count or names), INSERT would
-                # mismatch — "table T has N columns but M values were supplied". Rebuild instead.
-                if table_exists:
-                    new_cols = (
-                        await run_as_system(
-                            engine,
-                            shape_probe(select),
-                            reason,
-                        )
-                    ).column_names
-                    if new_cols != existing_cols:
-                        log.info(
-                            "MV %s: target %s shape drifted (%d→%d cols) — rebuilding",
-                            mv.id,
-                            target,
-                            len(existing_cols),
-                            len(new_cols),
-                        )
-                        await run_as_system(
-                            engine,
-                            drop_table(mv.stored_table()),
-                            reason,
-                        )
-                        table_exists = False
-
-                if not table_exists and hasattr(engine, "reconcile_mv_table"):
-                    # REQ-970: the store table is created as the event loop's reconcile keeps it
-                    # -- its columns and its key (declared, or its GROUP BY's) -- and then filled.
-                    # A CREATE TABLE AS built it with no key, which that reconcile took for drift:
-                    # it dropped and re-created the table empty while the view read as fresh.
-                    table_exists = await _create_keyed(engine, mv, select, reason)
-                if table_exists:
-                    await run_as_system(
+            async with _rows_read(engine, mv, select, reason) as rows:
+                written = writes()
+                if mv.bitemporal is not None:
+                    # REQ-1162: append-only bitemporal maintenance — never DELETE/UPDATE the history.
+                    await _refresh_bitemporal(
                         engine,
-                        delete_all(mv.stored_table()),
-                        reason,
-                    )
-                    await run_as_system(
-                        engine,
-                        insert_select(mv.stored_table(), select),
-                        reason,
+                        mv,
+                        target,
+                        rows.select,
+                        table_exists,
+                        existing_cols,
+                        system_ts=system_ts,
+                        reason=reason,
+                        inherited=inherited,
                     )
                 else:
-                    await run_as_system(
-                        engine,
-                        create_as(mv.stored_table(), select),
-                        reason,
-                    )
+                    # DELETE+INSERT only reconciles rows, not shape. If the view SQL was edited so its
+                    # column set no longer matches the existing target (count or names), INSERT would
+                    # mismatch — "table T has N columns but M values were supplied". Rebuild instead.
+                    if table_exists:
+                        new_cols = (
+                            await run_as_system(
+                                engine,
+                                shape_probe(rows.select),
+                                reason,
+                            )
+                        ).column_names
+                        if new_cols != existing_cols:
+                            log.info(
+                                "MV %s: target %s shape drifted (%d→%d cols) — rebuilding",
+                                mv.id,
+                                target,
+                                len(existing_cols),
+                                len(new_cols),
+                            )
+                            await run_as_system(
+                                engine,
+                                drop_table(mv.stored_table()),
+                                reason,
+                            )
+                            table_exists = False
+
+                    if not table_exists and hasattr(engine, "reconcile_mv_table"):
+                        # REQ-970: the store table is created as the event loop's reconcile keeps it
+                        # -- its columns and its key (declared, or its GROUP BY's) -- and then filled.
+                        # A CREATE TABLE AS built it with no key, which that reconcile took for drift:
+                        # it dropped and re-created the table empty while the view read as fresh.
+                        table_exists = await _create_keyed(engine, mv, rows, reason)
+                    if table_exists:
+                        await _replace_rows(engine, mv, rows, reason)
+                    else:
+                        await run_as_system(
+                            engine,
+                            create_as(mv.stored_table(), rows.select),
+                            reason,
+                        )
+            if mv.bitemporal is None:
                 # REQ-1652/1654/1655: the MV's keys, descriptions and tags converge onto the store table
                 # it was just created in (or refreshed into) -- on a store that can hold them.
                 if hasattr(engine, "reconcile_mv_metadata"):
@@ -1279,6 +1563,8 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 )
             ).rows[0][0]
 
+        if log_build is not None:
+            await _require_superseded(engine, mv, log_build, reason)
         refuse_moved_inputs()  # rows read of where one is now are not marked as of this model
         duration = time.time() - start
         if coordinated:
@@ -1287,6 +1573,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
             # lease (slow / crashed-then-revived) discards the result — never clobber a newer refresh.
             from provisa.mv.coordination import commit_refresh  # noqa: PLC0415
 
+            since = None if log_build is None else await _log_since(engine, mv, log_build, reason)
             committed = await commit_refresh(
                 ledger,
                 mv.id,
@@ -1295,6 +1582,7 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
                 input_version=target_token,
                 definition_version=started.version,
                 snapshot_id=None,
+                log_since=since,
             )
             if not committed:
                 log.warning("MV %s: lease lost during refresh — result discarded (fencing)", mv.id)
@@ -1333,6 +1621,14 @@ async def refresh_mv(  # REQ-135, REQ-160, REQ-235, REQ-879, REQ-1760
 
             left_unfinished(registry, mv.id, started.version)
         log.exception("Failed to refresh MV %s", mv.id)
+
+
+#: The failure of a refresh that would replace another definition's rows on a worker behind the
+#: model as stored: a caller that loads that model may ask for the refresh again.
+MODEL_BEHIND = (
+    "its stored rows are of another definition and this worker has not loaded "
+    "the model stored yet: it is built once it has"
+)
 
 
 def refresh_failure(mv: MVDefinition) -> str | None:
@@ -1510,7 +1806,10 @@ async def reclamation_loop(  # REQ-234
             without waking one. False leaves the sweep for a later one. ``None`` sweeps every
             time.
     """
-    orphan_tracker: dict[str, float] = {}
+    from provisa.federation.replica_address import is_replicas_schema
+
+    # Each schema's orphans apart: a sweep of one forgets every table that is not its own.
+    trackers: dict[tuple[str, str], dict[str, float]] = {}
 
     while True:
         try:
@@ -1528,7 +1827,10 @@ async def reclamation_loop(  # REQ-234
                 # Orphan detection across all enabled MVs
                 schemas_seen: set[tuple[str, str]] = set()
                 for mv in registry.all():
-                    schemas_seen.add((mv.target_catalog, mv.target_schema))
+                    # REQ-1915: the replicas schema, where entity views are stored, holds the
+                    # copies of source tables too. Those are convergence's to drop.
+                    if not is_replicas_schema(mv.target_schema):
+                        schemas_seen.add((mv.target_catalog, mv.target_schema))
                 for catalog, schema in schemas_seen:
                     orphans = await detect_orphans(engine, registry, schema, catalog)
                     # Use shortest grace period from any registered MV
@@ -1539,7 +1841,7 @@ async def reclamation_loop(  # REQ-234
                     )
                     await drop_expired_orphans(
                         engine,
-                        orphan_tracker,
+                        trackers.setdefault((catalog, schema), {}),
                         orphans,
                         grace,
                         schema,

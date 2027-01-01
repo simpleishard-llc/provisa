@@ -11,6 +11,7 @@
 // REQ-2115: Polly's read_screen reports the route, the open editor from its own state, the visible
 // labelled fields (a password as dots) and each result grid's columns and row count, never rows.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { executeClientTool, type ClientToolContext } from "../mcp/clientTools";
@@ -30,6 +31,8 @@ const ctx: ClientToolContext = {
   presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
+  refusals: new RefusedChanges(),
+  refusedBefore: String,
   changed: vi.fn(),
 };
 
@@ -39,7 +42,15 @@ function Editor({ route, editor }: { route: string; editor: ScreenEditor }) {
 }
 
 function Grid() {
-  useScreenGrid({ columns: ["name", "species"], rows: 3, partial: false });
+  useScreenGrid({
+    columns: ["name", "species"],
+    types: ["text", "text"],
+    rows: 3,
+    partial: false,
+    sample: null,
+    sort: [],
+    groupBy: [],
+  });
   return null;
 }
 
@@ -183,7 +194,15 @@ describe("read_screen", () => {
   it("reports a result grid's columns and row count, not its rows", async () => {
     render(<Grid />);
     expect((await screen()).results).toEqual([
-      { columns: ["name", "species"], rows: 3, partial: false },
+      {
+        columns: ["name", "species"],
+        types: ["text", "text"],
+        rows: 3,
+        partial: false,
+        sample: null,
+        sort: [],
+        groupBy: [],
+      },
     ]);
   });
 

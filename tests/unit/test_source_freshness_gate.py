@@ -33,33 +33,29 @@ def _src(sid: str, type_: SourceType, **kw) -> Source:
 
 
 def test_strategy_ttl():
-    s = _src("s", SourceType.grpc_remote, base_url="http://x", change_signal="ttl", cache_ttl=30)
+    s = _src("s", SourceType.rss, base_url="http://x", change_signal="ttl", cache_ttl=30)
     strat = source_strategy(s)
     assert strat == Ttl(30.0)
 
 
 def test_strategy_probe():
-    s = _src("s", SourceType.grpc_remote, base_url="http://x", change_signal="probe")
+    s = _src("s", SourceType.rss, base_url="http://x", change_signal="probe")
     assert source_strategy(s) == Probe()
 
 
 def test_strategy_ttl_probe():
-    s = _src(
-        "s", SourceType.grpc_remote, base_url="http://x", change_signal="ttl_probe", cache_ttl=60
-    )
+    s = _src("s", SourceType.rss, base_url="http://x", change_signal="ttl_probe", cache_ttl=60)
     assert source_strategy(s) == TtlThenProbe(60.0)
 
 
 def test_strategy_ttl_without_cache_ttl_raises():
-    s = _src("s", SourceType.grpc_remote, base_url="http://x", change_signal="ttl", cache_ttl=None)
+    s = _src("s", SourceType.rss, base_url="http://x", change_signal="ttl", cache_ttl=None)
     with pytest.raises(ValueError, match="requires cache_ttl"):
         source_strategy(s)
 
 
 def test_strategy_ttl_probe_without_cache_ttl_raises():
-    s = _src(
-        "s", SourceType.grpc_remote, base_url="http://x", change_signal="ttl_probe", cache_ttl=None
-    )
+    s = _src("s", SourceType.rss, base_url="http://x", change_signal="ttl_probe", cache_ttl=None)
     with pytest.raises(ValueError, match="requires cache_ttl"):
         source_strategy(s)
 
@@ -74,7 +70,7 @@ def test_strategy_push_signal_raises():
 
 
 def test_gate_requires_opt_in():
-    s = _src("s", SourceType.grpc_remote, base_url="http://x", change_signal="ttl", cache_ttl=30)
+    s = _src("s", SourceType.rss, base_url="http://x", change_signal="ttl", cache_ttl=30)
     # freshness_gate defaults False
     with pytest.raises(ValueError, match="freshness_gate is False"):
         gate_source(s, source_subject(refreshed_at=100.0), now=110.0)
@@ -83,7 +79,7 @@ def test_gate_requires_opt_in():
 def test_gate_ttl_fresh_within_window():
     s = _src(
         "s",
-        SourceType.grpc_remote,
+        SourceType.rss,
         base_url="http://x",
         change_signal="ttl",
         cache_ttl=30,
@@ -96,7 +92,7 @@ def test_gate_ttl_fresh_within_window():
 def test_gate_ttl_stale_past_window():
     s = _src(
         "s",
-        SourceType.grpc_remote,
+        SourceType.rss,
         base_url="http://x",
         change_signal="ttl",
         cache_ttl=30,
@@ -109,7 +105,7 @@ def test_gate_ttl_stale_past_window():
 def test_gate_probe_unchanged_is_fresh():
     s = _src(
         "s",
-        SourceType.grpc_remote,
+        SourceType.rss,
         base_url="http://x",
         change_signal="probe",
         freshness_gate=True,
@@ -121,7 +117,7 @@ def test_gate_probe_unchanged_is_fresh():
 def test_gate_probe_changed_is_stale():
     s = _src(
         "s",
-        SourceType.grpc_remote,
+        SourceType.rss,
         base_url="http://x",
         change_signal="probe",
         freshness_gate=True,
@@ -136,7 +132,7 @@ def test_gate_probe_changed_is_stale():
 def test_stale_gated_source_triggers_prep():
     api = _src(
         "api",
-        SourceType.grpc_remote,
+        SourceType.rss,
         base_url="http://x",
         change_signal="ttl",
         cache_ttl=30,
@@ -156,7 +152,7 @@ def test_stale_gated_source_triggers_prep():
 def test_fresh_gated_source_no_prep():
     api = _src(
         "api",
-        SourceType.grpc_remote,
+        SourceType.rss,
         base_url="http://x",
         change_signal="ttl",
         cache_ttl=30,
@@ -174,7 +170,7 @@ def test_fresh_gated_source_no_prep():
 
 def test_ungated_source_uses_generic_oracle():
     # freshness_gate off → is_stale drives prep even when a subject provider is present.
-    api = _src("api", SourceType.grpc_remote, base_url="http://x")
+    api = _src("api", SourceType.rss, base_url="http://x")
     plan = build_execution_plan(
         [api],
         build_trino_engine(),

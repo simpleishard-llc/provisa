@@ -300,9 +300,9 @@ def test_an_argument_is_declared_with_its_ir_type_so_its_default_is_valid_agains
     import jsonschema
 
     params = _search_parameters()
-    assert params["k"]["schema"] == {"type": ["integer", "null"], "default": 5}
-    assert params["weight"]["schema"]["type"] == ["number", "null"]
-    assert params["exact"]["schema"]["type"] == ["boolean", "null"]
+    assert params["k"]["schema"] == {"type": "integer", "default": 5}
+    assert params["weight"]["schema"]["type"] == "number"
+    assert params["exact"]["schema"]["type"] == "boolean"
     for name in ("k", "weight", "exact"):
         schema = params[name]["schema"]
         jsonschema.validate(schema["default"], schema)

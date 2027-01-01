@@ -187,6 +187,7 @@ function PasteAddress({
           problem={problem || undefined}
           action={
             <Button
+              data-changes="true"
               onClick={() => {
                 if (!required.validate()) return;
                 if (held === null) split();

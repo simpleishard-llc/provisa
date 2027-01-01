@@ -30,26 +30,21 @@ import psycopg
 import pytest
 
 from provisa.subscriptions import pg_logical
-from tests.embedded_pg import PASSWORD, ROLE
-
-
-_DB = "logical_feed"
+from tests.embedded_pg import PASSWORD, ROLE, own_database
 
 
 @pytest.fixture(scope="module")
 def logical_pg(embedded_postgres):
     """The session's cluster (run with wal_level=logical), and a database of this module's own."""
-    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as c:
-        c.execute(f"DROP DATABASE IF EXISTS {_DB}")
-        c.execute(f"CREATE DATABASE {_DB}")
-    yield embedded_postgres
-    with psycopg.connect(embedded_postgres.dsn(), autocommit=True) as c:
-        c.execute(f"DROP DATABASE {_DB} WITH (FORCE)")
+    with own_database(embedded_postgres, "logical_feed") as name:
+        yield SimpleNamespace(
+            port=embedded_postgres.port, database=name, dsn=embedded_postgres.dsn(name)
+        )
 
 
 @pytest.fixture
 def conn(logical_pg):
-    with psycopg.connect(logical_pg.dsn(_DB), autocommit=True) as c:
+    with psycopg.connect(logical_pg.dsn, autocommit=True) as c:
         # A change is decoded once its WAL is flushed: commit waits for that here.
         c.execute("SET synchronous_commit = on")
         c.execute('DROP TABLE IF EXISTS orders, refunds, "Mixed ""Case"""')
@@ -58,7 +53,7 @@ def conn(logical_pg):
         c.execute('CREATE TABLE "Mixed ""Case""" (id integer PRIMARY KEY)')
         yield c
         for (slot,) in c.execute(
-            "SELECT slot_name FROM pg_replication_slots WHERE database = %s", (_DB,)
+            "SELECT slot_name FROM pg_replication_slots WHERE database = %s", (logical_pg.database,)
         ).fetchall():
             c.execute("SELECT pg_drop_replication_slot(%s)", (slot,))
         for (pub,) in c.execute("SELECT pubname FROM pg_publication").fetchall():
@@ -71,7 +66,7 @@ def _source(pg, source_id: str = "shop") -> SimpleNamespace:
         type="postgresql",
         host="127.0.0.1",
         port=pg.port,
-        database=_DB,
+        database=pg.database,
         username=ROLE,
         password=PASSWORD,
     )

@@ -47,6 +47,12 @@ class _StrictConnection:
     def execute(self, sql: str, params: Any = None) -> _StrictResult:
         return _StrictResult(self, list(self._rows))
 
+    def register(self, name: str, data: Any) -> None:
+        self.sql(name)
+
+    def unregister(self, name: str) -> None:
+        self.sql(name)
+
     def sql(self, query: str) -> None:
         if self.open_result is not None:
             raise duckdb.Error("ResourceInUseException: result still open")
@@ -78,8 +84,8 @@ def test_first_row_empty_is_none() -> None:
 
 
 def test_filter_fetched_at_leaves_no_open_result() -> None:
-    from provisa.federation.store_connection import filter_fetched_at_duckdb_native
+    from provisa.federation.store_connection import filters_fetched_at_duckdb_native
 
-    con = _StrictConnection([(1,)])
-    filter_fetched_at_duckdb_native(con, catalog="c", schema="s", table="t", filter_hash="h")
+    con = _StrictConnection([("h", 1)])
+    filters_fetched_at_duckdb_native(con, catalog="c", schema="s", table="t", digests=["h"])
     con.sql("select 1")

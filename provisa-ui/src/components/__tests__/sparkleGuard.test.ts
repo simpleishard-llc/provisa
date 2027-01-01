@@ -20,6 +20,7 @@ const SRC = resolve(__dirname, "../..");
 
 /** The files that draw the sparkle, and the AI control each draws it on. */
 const AI_SPARKLE_FILES: Readonly<Record<string, string>> = {
+  "components/InlinePolly.tsx": "inline Polly's ask trigger and box (REQ-2436)",
   "components/navGroups.ts": "the AI models admin page",
   "components/admin/GlossaryTab.tsx": "the glossary's generate-with-AI menu",
   "components/relationships/DiscoverControls.tsx": "suggest relationships with AI",

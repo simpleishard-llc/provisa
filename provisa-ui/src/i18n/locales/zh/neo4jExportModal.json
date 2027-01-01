@@ -17,6 +17,7 @@
     "statementsImported_one": "已导入 {{count}} 条语句。",
     "statementsImported_other": "已导入 {{count}} 条语句。",
     "errorsSuffix_one": "（{{count}} 个错误：{{first}}）",
-    "errorsSuffix_other": "（{{count}} 个错误：{{first}}）"
+    "errorsSuffix_other": "（{{count}} 个错误：{{first}}）",
+    "keptAsText": "已保存为文本，因为 Neo4j 没有对应的类型：{{names}}"
   }
 }

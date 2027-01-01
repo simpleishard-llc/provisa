@@ -38,7 +38,7 @@ from provisa.auth.pat import PersonalAccessTokenStore
 from provisa.auth.wiring import build_auth_provider
 from provisa.core import schema_admin
 from provisa.core.database import Database, create_engine_from_url
-from provisa.core.schema_admin import orgs, personal_access_tokens
+from provisa.core.schema_admin import orgs, personal_access_tokens, simple_user_ids
 from provisa.security import role_probe
 
 pytestmark = pytest.mark.usefixtures("no_access_stamps")
@@ -62,6 +62,7 @@ def plane(tmp_path) -> Database:
     async def _seed() -> None:
         async with db.acquire() as conn:
             await conn.execute_core(insert(orgs).values(id=_ORG, name=_ORG))
+            await conn.execute_core(insert(simple_user_ids).values(username=_OWNER, user_id=_OWNER))
 
     asyncio.run(_seed())
     return db
@@ -70,17 +71,17 @@ def plane(tmp_path) -> Database:
 @pytest.fixture
 def holdings(monkeypatch) -> dict[str, list[str]]:
     """The roles each user holds now, whichever place the deployment reads them from: Provisa's
-    assignments, or what the user's identity provider last sent."""
+    assignments, or what the user's identity provider gives them."""
     held: dict[str, list[str]] = {_OWNER: ["analyst", "org_admin"]}
 
     async def _assigned(db_pool, identity, default_assignments):  # noqa: ARG001  # the reader's
         return [RoleAssignment(r, "*") for r in held.get(identity.user_id, [])]
 
-    async def _mirrored(db_pool, user_id):  # noqa: ARG001  # the reader's
-        return [RoleAssignment(r, "*") for r in held.get(user_id, [])]
+    def _sent(identity):
+        return [RoleAssignment(r, "*") for r in held.get(identity.user_id, [])]
 
     monkeypatch.setattr(held_assignments, "read_assignments", _assigned)
-    monkeypatch.setattr(held_assignments, "mirrored_claims", _mirrored, raising=False)
+    monkeypatch.setattr(held_assignments, "owner_claims", _sent)
     return held
 
 
@@ -121,7 +122,8 @@ def _auth_config(source: str) -> dict:
         "provider": "simple",
         "allow_simple_auth": True,
         "jwt_secret": "scopes-signing-key-at-least-32-bytes-long",
-        "simple": {"users": []},
+        # The tokens' owner: a token is held to what its owner's provider says of them now.
+        "simple": {"users": [{"username": _OWNER, "password_hash": "x", "roles": []}]},
         "role_mapping": [],
         "default_role": "analyst",
         "assignments_source": source,

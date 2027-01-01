@@ -454,6 +454,7 @@ class TestPgwireDispatchHopCount:
         state.federation_engine.execute_engine_sync.return_value = MagicMock(
             rows=[(1,)], column_names=["n"]
         )
+        state.federation_engine.bound.side_effect = physical_bound
         # REQ-1897: see the identical fix/comment in test_engine_route_streams_via_sync_terminal
         # above -- caching off is the NoopCacheStore.
         from provisa.cache.store import NoopCacheStore

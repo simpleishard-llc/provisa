@@ -225,6 +225,9 @@ def test_a_small_discovery_runs_end_to_end(server, endpoint):
         "source_domains": ["shop"],
         "threshold": 0.7,
         "samples_per_column": 5,
+        "sample_size": 10_000,
+        "contained_at": 0.95,
+        "shared_ceiling": 0.6,
     }
 
     models = _get(server, "/admin/discover/models")

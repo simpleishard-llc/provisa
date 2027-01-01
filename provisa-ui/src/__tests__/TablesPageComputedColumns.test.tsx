@@ -78,7 +78,12 @@ function column(id: number, name: string): TableColumn {
   };
 }
 
-const FULL_NAME = { name: "full_name", expression: "first_name || ' ' || last_name" };
+const FULL_NAME = {
+  name: "full_name",
+  expression: "first_name || ' ' || last_name",
+  dataType: "varchar",
+  piiTerm: null,
+};
 
 function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   const serving = "cache" as const;
@@ -114,6 +119,8 @@ function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     changeSignal: null,
     probeQuery: null,
     probeType: null,
+    freshnessCommand: null,
+    freshnessUnknown: null,
     columns: [column(1, "first_name"), column(2, "last_name")],
     writeGrants: [],
     uniqueConstraints: [],
@@ -135,6 +142,7 @@ function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     mvConsistency: "shared",
     mvPreprocess: null,
     mvHoldOnFailingChecks: false,
+    mdmMapping: false,
     businessKey: [],
     validTime: null,
     recordedTime: null,
@@ -157,6 +165,7 @@ function people(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
     live: null,
     implicitMeasures: [],
     implicitDimensions: [],
+    derivedTags: [],
     ...overrides,
   };
 }
@@ -181,12 +190,34 @@ const SOURCES = [
     description: "",
   },
 ];
+const TAGS = [
+  {
+    id: "pii",
+    description: "Personal data",
+    appliesTo: ["column"],
+    isSystem: true,
+    derived: false,
+    reasonPolicy: "optional",
+    expiresPolicy: "optional",
+    paramPolicy: "none",
+    sensitive: false,
+    paramValues: [],
+    requiresCitation: false,
+    required: false,
+    allowedDomains: [],
+    citations: [],
+  },
+];
 const DOMAINS = { domains: [{ id: "sales", description: "" }], loading: false, refetch: REFETCH };
 
 vi.mock("../hooks/useRegionQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useRegionQueries")>()),
   useRegionChoices: () => ({ regions: [], connected: null }),
   useSetTableRegion: () => vi.fn(),
+}));
+vi.mock("../hooks/useTagQueries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../hooks/useTagQueries")>()),
+  useTags: () => ({ tags: TAGS, loading: false, refetch: REFETCH }),
 }));
 vi.mock("../hooks/useAdminOpsQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminOpsQueries")>()),
@@ -243,6 +274,33 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
     expect(within(row).getByText(FULL_NAME.expression)).toBeInTheDocument();
   });
 
+  it("are tagged on its page as its own columns are", async () => {
+    render(<TablesPage />, { initialEntries: [COLUMNS_URL] });
+    const row = await screen.findByTestId("computed-column-full_name");
+    const own = screen.getByTestId("table-read-column-first_name");
+    expect(within(own).getByTestId("tag-picker-toggle")).toBeInTheDocument();
+    expect(within(row).getByTestId("tag-picker-toggle")).toBeInTheDocument();
+  });
+
+  it("show pii carried through their term, as its own columns do", async () => {
+    TABLES.tables = [people({ computedColumns: [{ ...FULL_NAME, piiTerm: "Person name" }] })];
+    render(<TablesPage />, { initialEntries: [COLUMNS_URL] });
+    const row = await screen.findByTestId("computed-column-full_name");
+    expect(within(row).getByTestId("tag-pill-pii")).toBeInTheDocument();
+    const own = screen.getByTestId("table-read-column-first_name");
+    expect(within(own).queryByTestId("tag-pill-pii")).toBeNull();
+  });
+
+  it("show the type derived from their expression under Type and keys", async () => {
+    render(<TablesPage />, { initialEntries: [COLUMNS_URL] });
+    await screen.findByTestId("computed-column-full_name");
+    expect(screen.queryByTestId("computed-column-type-full_name")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "Type and keys" }));
+    expect(await screen.findByTestId("computed-column-type-full_name")).toHaveTextContent(
+      "text", // as the page names a varchar, a stored column's too
+    );
+  });
+
   it("are listed in the editor too", async () => {
     await openEditor();
     const row = await screen.findByTestId("computed-column-full_name");
@@ -261,11 +319,18 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
     expect(await screen.findByTestId("computed-column-full_name")).toBeInTheDocument();
     await userEvent.click(screen.getByTestId("table-edit-save"));
     await waitFor(() => expect(updateTable).toHaveBeenCalledTimes(1));
-    expect(updateTable.mock.calls[0][0]).toMatchObject({ computedColumns: [FULL_NAME] });
+    expect(updateTable.mock.calls[0][0]).toMatchObject({
+      computedColumns: [{ name: FULL_NAME.name, expression: FULL_NAME.expression }],
+    });
   });
 
   it("edits and removes one, and Save sends what is left", async () => {
-    const initials = { name: "initials", expression: "left(first_name, 1)" };
+    const initials = {
+      name: "initials",
+      expression: "left(first_name, 1)",
+      dataType: "text",
+      piiTerm: null,
+    };
     TABLES.tables = [people({ computedColumns: [FULL_NAME, initials] })];
     updateTable.mockResolvedValue({ success: true, message: "" });
     await openEditor();
@@ -288,5 +353,27 @@ describe("a table's computed columns on its Columns section (REQ-2378)", () => {
     await openEditor();
     await userEvent.click(screen.getByTestId("table-edit-save"));
     expect(await screen.findByTestId("form-problem")).toHaveTextContent(refusal);
+  });
+});
+
+// REQ-2367 (amended 2026-12-24): a refused Save opens the page of the column it names.
+describe("a table's save refused over a column on another page", () => {
+  it.each([
+    ["column", { column: "c_120" }],
+    ["columns", { columns: "c_120, c_130" }],
+  ])("opens that column's page, named by %s", async (_name, params) => {
+    TABLES.tables = [
+      people({
+        columns: Array.from({ length: 150 }, (_, i) => column(i + 1, `c_${i}`)),
+        computedColumns: [],
+      }),
+    ];
+    updateTable.mockResolvedValue({ success: false, message: "refused", params });
+    await openEditor();
+    expect(await screen.findByTestId("column-row-c_0")).toBeInTheDocument();
+    expect(screen.queryByTestId("column-row-c_120")).toBeNull();
+    await userEvent.click(screen.getByTestId("table-edit-save"));
+    expect(await screen.findByTestId("column-row-c_120")).toBeInTheDocument();
+    expect(screen.queryByTestId("column-row-c_0")).toBeNull();
   });
 });

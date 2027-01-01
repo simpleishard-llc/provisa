@@ -43,10 +43,7 @@ async def plane(monkeypatch, control_plane) -> Database:
             insert(tags).values(id="regional", description="By region", applies_to=["table"])
         )
 
-    async def _pool():
-        return db
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", db)
     from provisa.api.admin import capabilities
 
     monkeypatch.setattr(capabilities, "require_capability", lambda _info, _cap: None)

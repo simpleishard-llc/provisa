@@ -16,7 +16,7 @@ declaration lives in the column's stored type, in one spelling — ``numeric(p,s
 :func:`numeric_type` and read by :func:`numeric_size`. Nothing else writes or parses it.
 """
 
-# Requirements: REQ-1961
+# Requirements: REQ-826, REQ-1961
 
 from __future__ import annotations
 
@@ -30,6 +30,27 @@ _SIZED = re.compile(r"^\s*(?:decimal|numeric)\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*$"
 FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
 _DECIMAL128_MAX_PRECISION = 38
 _DECIMAL256_MAX_PRECISION = 76
+
+
+_ADVICE = (
+    "register the column as numeric(p,s), s the most decimals and p - s the most digits before "
+    "the point a value of it can have"
+)
+#: :func:`size_not_held`, whole: names and a type, and no value.
+SIZE_NOT_HELD = re.compile(
+    r"column (?:'[^'\n]+'|\"[^\"\n]+\") of [^:\n]+ holds a value its registered type "
+    r"(?:decimal|numeric)\s*\(\s*\d+\s*,\s*\d+\s*\) does not hold: " + re.escape(_ADVICE),
+    re.IGNORECASE,
+)
+
+
+def size_not_held(column: str, table: str, data_type: str) -> str:
+    """The refusal of a value of ``column`` its registered ``data_type`` would round or cut
+    (REQ-826, REQ-1961): it names the column and the table, and never the value."""
+    return (
+        f"column {column!r} of {table} holds a value its registered type {data_type} does not "
+        f"hold: {_ADVICE}"
+    )
 
 
 class NumericSizeInvalid(ValueError):

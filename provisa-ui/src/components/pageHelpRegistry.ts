@@ -32,9 +32,9 @@ export interface PageHelpEntry {
 const p = (id: string) => `pageHelp.purpose.${id}`;
 
 export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
-  // Data and Context management pages (maintainer 2026-12-15): laid out as Explore, with no page
-  // title; their (?) is at the foot of the section's list. Their work surfaces (Lineage, Context
-  // Health, Ontology) keep the one page head of REQ-2277 rule 15.
+  // Data and Context pages (maintainer 2026-12-15, and 2026-12-24 for Lineage, Context Health and
+  // the Ontology): laid out as Explore, with no page title; their (?) is at the foot of the
+  // section's list.
   "/sources": {
     purpose: p("sources"),
     more: ["sourcesPage.purposeBody", "sourcesPage.purposeAdd"],
@@ -66,7 +66,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     placement: "list",
   },
   "/commands": { purpose: p("commands"), docs: "commands/", placement: "list" },
-  "/lineage": { purpose: p("lineage"), docs: "lineage/", placement: "title" },
+  "/lineage": { purpose: p("lineage"), docs: "lineage/", placement: "list" },
   "/data-products": {
     purpose: p("dataProducts"),
     more: ["dataProductsTab.purposeBody"],
@@ -93,7 +93,6 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
 
   // Explore: the query editors are work surfaces without a PageTitle.
   "/schema": { purpose: p("schema"), docs: "modeling/", placement: "list" },
-  "/nl": { purpose: p("nl"), docs: "api-reference/#post-querynl", placement: "list" },
   "/query": { purpose: p("graphql"), docs: "api-reference/#post-datagraphql", placement: "list" },
   "/graph": { purpose: p("cypher"), docs: "cypher/", placement: "list" },
   "/sparql": { purpose: p("sparql"), docs: "conformance/sparql/", placement: "list" },
@@ -115,7 +114,19 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     purpose: p("explore"),
     more: ["mcpExplore.intro"],
     docs: "conformance/mcp/",
-    placement: "list",
+    placement: "own",
+  },
+  "/agents": {
+    purpose: p("agents"),
+    more: ["agents.helpUse"],
+    docs: "commands/",
+    placement: "title",
+  },
+  "/agents/:name": {
+    purpose: p("agent"),
+    more: ["agents.helpViews", "agents.helpUpdates"],
+    docs: "commands/",
+    placement: "own",
   },
   "/python": { purpose: p("python"), docs: "python-client/", placement: "list" },
   "/notebook": {
@@ -128,7 +139,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
   "/context/health": {
     purpose: p("contextHealth"),
     docs: "ontology/#to-review",
-    placement: "title",
+    placement: "list",
   },
   "/context/glossary": {
     purpose: p("glossary"),
@@ -139,7 +150,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     purpose: p("ontology"),
     more: ["glossaryTab.purposeBody", "glossaryTab.purposeAdd"],
     docs: "ontology/",
-    placement: "title",
+    placement: "list",
   },
   "/context/metrics": {
     purpose: p("contextMetrics"),
@@ -293,7 +304,7 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
     docs: "secrets/#two-vaults-one-service",
     placement: "title",
   },
-  "/admin/import": { purpose: p("import"), docs: "import/", placement: "title" },
+  "/admin/migrations": { purpose: p("migrations"), docs: "import/", placement: "title" },
   "/admin/tags": {
     purpose: p("tags"),
     more: ["tagsTab.purposeBody", "tagsTab.purposeAdd"],

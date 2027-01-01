@@ -89,9 +89,11 @@ async def test_a_function_s_own_0a000_leaves_the_pooled_connection_usable(pg_dsn
         backend = _run(drv, "SELECT pg_backend_pid()")
         with pytest.raises(PassthroughFailure) as raised:
             _run(drv, "SELECT array_position('{{1,2},{3,4}}'::integer[], 3)")
+        # The words of an error a function raises are the source's, and are told by its condition
+        # (REQ-2087).
         assert (raised.value.sqlstate, str(raised.value)) == (
             "0A000",
-            "searching for elements in multidimensional arrays is not supported",
+            "feature not supported (SQLSTATE 0A000)",
         )
         for i in range(20):
             assert _run(drv, f"SELECT {i} AS n, 'v{i}'::text AS t") == [[str(i), f"v{i}"]]

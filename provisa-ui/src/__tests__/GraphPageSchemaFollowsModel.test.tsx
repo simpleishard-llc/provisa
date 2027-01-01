@@ -52,7 +52,10 @@ vi.mock("../apolloClient", async (importOriginal) => ({
     };
   },
 }));
-vi.mock("../components/graph/GraphCanvas", () => ({ GraphCanvas: () => null }));
+vi.mock("../components/graph/GraphCanvas", () => ({
+  GraphCanvas: () => null,
+  GraphCutNote: () => null,
+}));
 vi.mock("../components/graph/Neo4jExportModal", () => ({ Neo4jExportModal: () => null }));
 
 import { GraphPage } from "../pages/GraphPage";

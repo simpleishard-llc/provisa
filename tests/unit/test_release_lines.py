@@ -200,7 +200,7 @@ def _cut_index(text: str) -> int:
     return next(i for i, step in enumerate(_cut_steps()) if text in step.get("run", ""))
 
 
-def test_the_cut_gates_through_the_script_before_the_notes_and_the_tag():
+def test_the_cut_gates_through_the_script_before_the_tag():
     gate = _cut_index("scripts/release_gate.py")
     run = _cut_steps()[gate]["run"]
     assert run.startswith("set -euo pipefail")
@@ -208,15 +208,21 @@ def test_the_cut_gates_through_the_script_before_the_notes_and_the_tag():
         assert argument in run
     assert "continue-on-error" not in _cut_steps()[gate]
     assert "if" not in _cut_steps()[gate]
-    assert _cut_index('gen_release_notes.py --from "$PREVIOUS"') > gate
     assert _cut_index('git tag -a "$VERSION"') > gate
 
 
-def test_the_cut_writes_an_alphas_failures_into_its_notes_before_the_commit():
+def test_the_cut_lists_an_alphas_failures_on_its_release_page_and_not_in_the_build():
+    # After the tag, on the runner's copy of the page, which the draft release is then made from.
+    steps = _cut_steps()
     listed = _cut_index('>> "docs/releases/$VERSION.md"; fi')
-    assert "gate-failures.md" in _cut_steps()[listed]["run"]
-    assert _cut_index('gen_release_notes.py --from "$PREVIOUS"') < listed
-    assert listed < _cut_index('git tag -a "$VERSION"')
+    assert "gate-failures.md" in steps[listed]["run"]
+    [draft] = [
+        i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/ensure-release"
+    ]
+    assert steps[draft]["with"] == {"tag": "${{ inputs.version }}"}
+    assert _cut_index('git tag -a "$VERSION"') < listed < draft
+    assert draft < _cut_index("gh workflow run build-dmg.yml")
+    assert not any("git commit" in s.get("run", "") for s in steps)
 
 
 def test_an_alpha_that_did_not_package_is_not_tagged(tmp_path, monkeypatch, capsys):
@@ -350,7 +356,8 @@ def test_the_nightly_passes_the_cron_that_fired_and_full_history():
 
 
 def test_the_nightly_starts_every_gated_suite_and_the_dry_run_explicitly():
-    # A push by the workflow's token starts nothing, so each is dispatched on the new branch.
+    # A push by the workflow's token starts nothing, so each is dispatched on the new branch. The
+    # dry run is "Release: package"'s, on the notes commit it adds, so the cut can use it (REQ-1989).
     start = next(s for s in _nightly_steps() if "gh workflow run" in s.get("run", ""))
     run = start["run"]
     assert start["if"] == "steps.branch.outputs.version != ''"
@@ -358,9 +365,9 @@ def test_the_nightly_starts_every_gated_suite_and_the_dry_run_explicitly():
     assert 'scripts/release_gate.py --version "$VERSION" --list' in run
     assert 'gh workflow run "$workflow" --ref "release/$VERSION"' in run
     assert (
-        'gh workflow run build-dmg.yml --ref "release/$VERSION" '
-        '-f version="$VERSION" -f publish=false'
-    ) in run
+        'gh workflow run release-package.yml --ref "release/$VERSION" -f version="$VERSION"' in run
+    )
+    assert "gh workflow run build-dmg.yml" not in run
     assert "publish=true" not in run
 
 
@@ -604,6 +611,7 @@ _NO_DEV_BRANCH = re.compile(r"(?<![.])\bdev\b(?! container| box|/null)")
         ".github/CI.md",
         ".github/workflows/alpha-nightly.yml",
         ".github/workflows/release-cut.yml",
+        ".github/workflows/release-package.yml",
         ".github/workflows/release-publish.yml",
         ".github/workflows/unit-tests.yml",
         ".github/workflows/ui-unit-tests.yml",
@@ -630,8 +638,8 @@ def test_main_runs_the_fast_checks_and_publishes_the_demos_and_the_site():
         "devcontainer-smoke.yml",
         "demo-bundles.yml",
         "docs.yml",
-        # Primes the zaychik image in main's cache scope, only when zaychik/ or its action changes:
-        # a branch's integration run reads main's entry and builds nothing.
+        # Has main's zaychik image in the registry by its content, only when zaychik/ or its action
+        # changes: a branch's or a release's run pulls it and builds nothing.
         "zaychik-image.yml",
         # Keeps the pgwire bundles and the Trino plugins in main's cache scope, only when their pins,
         # their actions or a build input changes: a branch's integration run reads main's entries.

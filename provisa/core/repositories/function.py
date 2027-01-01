@@ -20,10 +20,12 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Table, delete as _delete, func as _sa_func, select, update as _update
 
-from provisa.core import builtin_commands, domain_policy
-from provisa.core.models import Function, FunctionArgument, InlineType, Webhook
+from provisa.core import builtin_commands, domain_policy, freshness_contract
+from provisa.core.freshness_contract import FreshnessContract
+from provisa.core.models import CommandBinding, Function, FunctionArgument, InlineType, Webhook
 from provisa.core.host_code import refuse_host_code
 from provisa.core.repositories import data_product as data_product_repo
+from provisa.core.repositories.command_template import refuse_unreturned_column
 from provisa.core.repositories.consequences import admit_delete
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.repositories.mask_lists import refuse_unreachable_masks
@@ -32,6 +34,16 @@ from provisa.core.schema_org import tracked_functions, tracked_webhooks
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+
+
+def stored_bindings(bindings: dict[str, CommandBinding]) -> dict[str, dict]:  # REQ-2168
+    """A command's bindings as stored: each language's, what it declares alone."""
+    return {k: v.model_dump(exclude_defaults=True) for k, v in bindings.items()}
+
+
+def stored_contract(contract: FreshnessContract | None) -> dict | None:  # REQ-858
+    """A command's freshness contract as its row holds it; None for one that declares none."""
+    return None if contract is None else contract.model_dump()
 
 
 async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-306
@@ -86,13 +98,13 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
         "materialize": func.materialize,
         "requires_approval": func.requires_approval,  # REQ-1924
         "writes_table": func.writes_table,  # REQ-1924, REQ-871
-        # REQ-2168: the command's name per language.
-        "language_bindings": {
-            k: v.model_dump(exclude_defaults=True) for k, v in func.language_bindings.items()
-        },
+        "language_bindings": stored_bindings(func.language_bindings),  # REQ-2168
         "source_type": func.source_type,  # REQ-1986
         "exposed_as_table": func.exposed_as_table,  # REQ-1986
+        "hints": func.hints.model_dump(),  # REQ-2478
+        "freshness_contract": stored_contract(func.freshness_contract),  # REQ-858
     }
+    await refuse_unreturned_column(conn, vals)  # REQ-2466
     update_cols = [
         "source_id",
         "schema_name",
@@ -113,6 +125,8 @@ async def upsert_function(  # REQ-205, REQ-206, REQ-207, REQ-304, REQ-305, REQ-3
         "language_bindings",
         "source_type",
         "exposed_as_table",
+        "hints",
+        "freshness_contract",
     ]
     function_id = await conn.upsert_returning(
         tracked_functions,
@@ -196,6 +210,7 @@ async def update_function(
     its grant is changed by :func:`set_system_grant` (REQ-1008)."""
     if builtin_commands.shipped(name) is not None:
         raise builtin_commands.SystemCommandReadOnly(name)
+    await refuse_unreturned_column(conn, {**values, "name": name})  # REQ-2466
     return await _update_one(conn, tracked_functions, name, values)
 
 
@@ -205,6 +220,30 @@ async def update_webhook(
     """Change the stored columns of tracked webhook ``name``: the admin edit. Returns the row
     count changed, 0 when there is no such webhook."""
     return await _update_one(conn, tracked_webhooks, name, values)
+
+
+async def freshness_contracts(conn: "Connection") -> dict[tuple[str, str], dict[str, Any]]:
+    """Every stored command and webhook that declares a freshness contract (REQ-858), its row:
+    read before a load writes, for :func:`ask_for_freshness_contracts` after."""
+    held: dict[tuple[str, str], dict[str, Any]] = {}
+    for table in (tracked_functions, tracked_webhooks):
+        rows = await conn.execute_core(
+            select(table).where(table.c.freshness_contract.is_not(None)).order_by(table.c.name)
+        )
+        held |= {(table.name, r.name): dict(r._mapping) for r in rows.fetchall()}
+    return held
+
+
+async def ask_for_freshness_contracts(
+    conn: "Connection",
+    held: dict[tuple[str, str], dict[str, Any]],
+    right: freshness_contract.ContractRight | None,
+) -> None:
+    """Asked by every load of a model once it has written, in its transaction: each freshness
+    contract stored now is one the store ``held`` before, or one ``right`` admits
+    (``freshness_contract.require_right``). A refusal takes back what the load wrote."""
+    for key, stored in (await freshness_contracts(conn)).items():
+        freshness_contract.require_right(held.get(key), stored, right)
 
 
 async def set_kind(
@@ -268,8 +307,8 @@ class CommandDeleteRefused(Exception):
 
 
 async def _delete_one(conn: "Connection", kind: str, table, name: str) -> bool:  # REQ-1918
-    """Delete one command or webhook through the dependency guard. Nothing in the model refers
-    to one today, so the guard returns nothing; what goes with it is its parts — the row filters
+    """Delete one command or webhook through the dependency guard: an agent that features it
+    blocks it and is named (REQ-2465). What goes with it is its parts — the row filters
     defined on it and its tag assignments — which no foreign key would remove. One transaction."""
     ref = ObjectRef(kind, name)
     async with conn.transaction():
@@ -315,6 +354,8 @@ async def upsert_webhook(
         "description": wh.description,
         "kind": wh.kind,
         "requires_approval": wh.requires_approval,  # REQ-209, REQ-1924
+        "hints": wh.hints.model_dump(),  # REQ-2478
+        "freshness_contract": stored_contract(wh.freshness_contract),  # REQ-858
     }
     webhook_id = await conn.upsert_returning(
         tracked_webhooks,
@@ -333,6 +374,8 @@ async def upsert_webhook(
             "description",
             "kind",
             "requires_approval",
+            "hints",
+            "freshness_contract",
         ],
     )
     return webhook_id
@@ -398,6 +441,8 @@ def function_from_dict(d: dict) -> Function:  # REQ-205, REQ-304
         language_bindings=d["language_bindings"],  # REQ-2168
         source_type=d.get("source_type"),  # REQ-1986
         exposed_as_table=d.get("exposed_as_table"),  # REQ-1986
+        hints=d["hints"],  # REQ-2478
+        freshness_contract=d["freshness_contract"],  # REQ-858
     )
 
 
@@ -416,4 +461,6 @@ def webhook_from_dict(d: dict) -> Webhook:  # REQ-209, REQ-210
         description=d.get("description"),
         kind=d.get("kind", "mutation"),
         requires_approval=bool(d["requires_approval"]),  # REQ-209, REQ-1924
+        hints=d["hints"],  # REQ-2478
+        freshness_contract=d["freshness_contract"],  # REQ-858
     )

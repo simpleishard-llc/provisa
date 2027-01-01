@@ -308,29 +308,92 @@ async def sync(conn: "Connection") -> bool:
     """Register a documents and a sections table for each domain a kept document relates to. A
     table already registered is left as it is, and stays registered when the domain's last
     document leaves it: emptied, it keeps the grant, masks and row rules its stewards gave it.
-    True when a registration was added."""
+    Each is recorded as generated, by its kind (REQ-1443, amended 2026-12-23), one registered
+    before the record was kept included. One whose definition is not the one generated now, as a
+    configuration file or another environment's model may bring, is given it (:func:`regenerate`).
+    True when a registration, a record or a definition was written."""
     from provisa.core.repositories import table as table_repo
 
     wanted = await domains_needing_tables(conn)
+    changed = bool(await regenerate(conn))
     held = await registered(conn)
-    changed = False
+    recorded = await _recorded_generated(conn, held.values())
+    for (kind, _), table_id in sorted(held.items()):
+        if table_id not in recorded:
+            await table_repo.record_generated_kind(conn, table_id, kind)
+            changed = True
     for domain_id in sorted(wanted):
         for kind in (DOCUMENTS, SECTIONS):
             if (kind, domain_id) not in held:
                 table_id = await table_repo.upsert(conn, _table(kind, domain_id))
+                if table_id is None:
+                    raise RuntimeError(f"domain {domain_id}'s {kind} table was not registered")
+                await table_repo.record_generated_kind(conn, table_id, kind)
                 if kind == SECTIONS:
                     await _tag_body(conn, table_id)
                 changed = True
     return changed
 
 
-async def _tag_body(conn: "Connection", table_id: int | None) -> None:
+def written_again(kind: str, name: str, domain_id: str) -> bool:
+    """Whether :func:`regenerate` writes the definition of table ``name`` of ``domain_id``, recorded
+    as of ``kind``. A table is named for its domain: one of another name is a definition for
+    another domain."""
+    return kind in (DOCUMENTS, SECTIONS) and name == table_name(kind, domain_id)
+
+
+async def regenerate(conn: "Connection") -> list[str]:
+    """REQ-2281 (amended 2026-12-29, A GENERATED VIEW'S SQL IS NOT EDITED): write the definition of
+    each table recorded as the library's again where it differs, and nothing else of it: its
+    grants, masks and row rules are its stewards', and a removed one stays removed. A person's view
+    carries no such record. Returns the names of those written."""
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.repositories.glossary import table_label
+    from provisa.core.schema_org import registered_tables as rt
+
+    rows = (
+        await conn.execute_core(
+            select(
+                rt.c.id,
+                rt.c.domain_id,
+                rt.c.table_name,
+                rt.c.alias,
+                rt.c.view_sql,
+                rt.c.generated_kind,
+            )
+            .where(rt.c.generated_kind.in_((DOCUMENTS, SECTIONS)))
+            .order_by(rt.c.id)
+        )
+    ).all()
+    written: list[str] = []
+    for row in rows:
+        if not written_again(row.generated_kind, row.table_name, row.domain_id):
+            continue
+        sql = view_sql(row.generated_kind, row.domain_id)
+        if row.view_sql != sql:
+            await table_repo.update_values(conn, row.id, {"view_sql": sql})
+            written.append(table_label(row.domain_id, row.table_name, row.alias))
+    return written
+
+
+async def _recorded_generated(conn: "Connection", table_ids: Collection[int]) -> set[int]:
+    """Those of ``table_ids`` recorded as generated (``registered_tables.generated_kind``)."""
+    from provisa.core.schema_org import registered_tables as rt
+
+    rows = (
+        await conn.execute_core(
+            select(rt.c.id).where(rt.c.id.in_(sorted(table_ids)), rt.c.generated_kind.is_not(None))
+        )
+    ).all()
+    return {r.id for r in rows}
+
+
+async def _tag_body(conn: "Connection", table_id: int) -> None:
     """Put :data:`SECTION_BODY_TAG` on a new sections table's body column (REQ-2282, amended
     2026-12-01: applied by the system). A steward may remove it as any tag."""
     from provisa.core.models import TagAssignment
     from provisa.core.repositories import tag as tag_repo
 
-    assert table_id is not None, "a registered table has an id"
     await tag_repo.assign(
         conn,
         TagAssignment(

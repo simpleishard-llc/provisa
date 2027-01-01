@@ -13,6 +13,8 @@ foreign schema. The live proof is tests/integration/test_pg_duckdb_motherduck_li
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from provisa.federation import pg_motherduck as md
@@ -46,6 +48,10 @@ class _Cursor:
     ):
         self.server, self.mapping = server, mapping
         self.statements: list[tuple[str, tuple]] = []
+        self.connection = SimpleNamespace(autocommit=True)
+        # this backend's DuckDB: pg_duckdb opens it on first use, on MotherDuck only when the
+        # current user is signed in by then, and keeps it until duckdb.recycle_ddb()
+        self._duckdb: str | None = None
         self._polls_left, self._schema = synced_after, schema
         # duckdb.tables, one answer per read: (OID, MotherDuck catalog version) of each table;
         # the last answer repeats
@@ -64,7 +70,11 @@ class _Cursor:
         elif sql.startswith("CREATE USER MAPPING"):
             self.mapping = [f"token={params[0]}"]
         elif "current_database()" in sql:
-            self._row = ("My_db",)
+            self._row = (self._open_duckdb(),)
+        elif "duckdb.raw_query(" in sql:
+            self._open_duckdb()
+        elif "duckdb.recycle_ddb()" in sql:
+            self._duckdb = None
         elif "FROM duckdb.tables" in sql:
             self._rows = self._snapshots.pop(0) if len(self._snapshots) > 1 else self._snapshots[0]
         elif "FROM pg_class" in sql:
@@ -72,7 +82,12 @@ class _Cursor:
                 self._polls_left -= 1
                 self._row = None
             else:
-                self._row = (self._schema,)
+                self._row = (self._schema,) if params[0].lower() == self._schema.lower() else None
+
+    def _open_duckdb(self):
+        if self._duckdb is None:
+            self._duckdb = "memory" if self.mapping is None else "My_db"
+        return self._duckdb
 
     def fetchone(self):
         return self._row
@@ -122,6 +137,36 @@ def test_the_engines_server_is_used_whatever_it_is_named(clock):
     md.attach(cur, _DETAILS, "md", "nyc", "taxi", 60, set())
     assert not [s for s, _ in cur.statements if s.startswith("CREATE")]
     assert ("their_md",) in [p for s, p in cur.statements if "pg_user_mappings" in s]
+
+
+def _at(cur, text):
+    [at] = [i for i, (s, _) in enumerate(cur.statements) if text in s]
+    return at
+
+
+def test_the_extension_is_installed_before_the_sign_in_starts_the_sync_worker(clock):
+    """Run 52323423580: the sign-in starts pg_duckdb's sync worker, and the worker and this backend
+    each installed the extension; DuckDB's install removes the file before it moves its own in,
+    so the other's load found none."""
+    cur = _Cursor()
+    md.attach(cur, _DETAILS, "md", "nyc", "taxi", 60, set())
+    lock, unlock = _at(cur, "pg_advisory_lock"), _at(cur, "pg_advisory_unlock")
+    installed, signed_in = _at(cur, "INSTALL motherduck"), _at(cur, "CREATE USER MAPPING")
+    assert lock < installed < signed_in < unlock
+
+
+def test_the_default_database_is_motherducks_after_the_install(clock):
+    """The install opens this backend's DuckDB before the sign-in, on no MotherDuck database."""
+    cur = _Cursor(schema="sales")
+    details = {**_DETAILS, "database": "my_db"}
+    read = md.attach(cur, details, "md", "sales", "orders", 60, set())
+    assert read.sql("postgres") == '"sales"."orders"'
+
+
+def test_an_engine_already_signed_in_installs_nothing(clock):
+    cur = _Cursor(server="motherduck", mapping=["token=s3cr3t-value"])
+    md.attach(cur, _DETAILS, "md", "nyc", "taxi", 60, set())
+    assert not [s for s, _ in cur.statements if "INSTALL" in s or "recycle_ddb" in s]
 
 
 def test_another_motherduck_account_is_refused_by_name(clock):

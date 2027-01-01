@@ -87,8 +87,15 @@ export function OverflowRow({
   // gains or loses a button lays itself out again from all of them.
   // `trying`: every button is tried in the row again, from a row that had some in the menu.
   const [fit, setFit] = useState({ total, shown: total, trying: false });
+  const [opened, setOpened] = useState(false);
+  // While the (...) menu is open, and through the click that closes it, no button leaves the menu:
+  // a button moved out of it is drawn anew, and a click coming down on the one in the menu is lost
+  // (the menu closes as the click comes down, and a browser draws that before the button has it).
+  // The row may still move a button into the menu; it takes back what has room once released.
+  const [releasing, setReleasing] = useState(false);
+  const holding = opened || releasing;
   const relaying = fit.total !== total;
-  const shown = relaying ? total : fit.shown;
+  const shown = relaying ? (holding ? Math.min(fit.shown, total) : total) : fit.shown;
   // The (...) stays the same button while the row tries itself out, not drawn when nothing is in
   // its menu: taken away and put back, it would be another button, and a press begun on the first
   // would be lost.
@@ -97,7 +104,13 @@ export function OverflowRow({
   // overflows.
   const growing = useRef(false);
   const lastWidth = useRef(0);
-  const [opened, setOpened] = useState(false);
+  /** Opens or closes the menu; closed, it holds what it had until the click closing it is done. */
+  const toggle = (open: boolean) => {
+    setOpened(open);
+    if (open) return;
+    setReleasing(true);
+    window.setTimeout(() => setReleasing(false), 0);
+  };
 
   // Measured before the first paint and after every render (a button appears, a label changes),
   // then again whenever the measured element changes size. Each pass moves one button at most, so
@@ -113,6 +126,13 @@ export function OverflowRow({
       if (overflows(measured)) {
         growing.current = false;
         if (shown > 0) setFit({ total, shown: shown - 1, trying: false });
+        return;
+      }
+      // Held, the row stays as it is and tries once released: wider, or with a button more or
+      // fewer, it is set to grow then.
+      if (holding && shown < total && (growing.current || relaying)) {
+        growing.current = true;
+        if (relaying) setFit({ total, shown, trying: false });
         return;
       }
       if (growing.current && shown < total) {
@@ -135,7 +155,7 @@ export function OverflowRow({
   // under), so it never comes back up.
   const closeOnCommand = (e: MouseEvent<HTMLDivElement>) => {
     const hit = (e.target as HTMLElement).closest("button, [role='menuitem'], a");
-    if (hit !== null && hit.closest("[aria-haspopup], [role='dialog']") === null) setOpened(false);
+    if (hit !== null && hit.closest("[aria-haspopup], [role='dialog']") === null) toggle(false);
   };
 
   const hidden = items.slice(shown);
@@ -148,7 +168,7 @@ export function OverflowRow({
       {(hidden.length > 0 || trying) && (
         <Menu
           opened={opened}
-          onChange={setOpened}
+          onChange={toggle}
           position="bottom-end"
           withinPortal
           keepMounted

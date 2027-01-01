@@ -132,7 +132,7 @@ async def test_an_import_naming_a_table_with_no_domain_is_refused_by_name(monkey
     from provisa.api.admin import import_router
     from provisa.api.errors import ApiError
 
-    async def _refuse(config):
+    async def _refuse(config, *, contract_right):
         raise domain_policy.TableDomainRequired("beer")
 
     monkeypatch.setattr("provisa.api.apply_dry_run.dry_run_configuration", _refuse)
@@ -166,14 +166,6 @@ for _role in ROLES.values():
 @pytest.fixture(autouse=True)
 def _served(monkeypatch):
     serve_every_column(monkeypatch)
-
-
-class _Pool:
-    def __init__(self, db: Database):
-        self._db = db
-
-    def acquire(self):
-        return self._db.acquire()
 
 
 async def _plane(control_plane, monkeypatch, *, ruled: bool) -> tuple[Database, dict[str, int]]:
@@ -249,11 +241,10 @@ def _info(role_id: str) -> Any:
     return types.SimpleNamespace(context={"request": request})
 
 
-def _move_patches(db: Database):
+def _move_patches():
     from provisa.core.models import Column
 
     return (
-        patch.object(schema_mutation, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
         patch.object(
             schema_mutation,
             "_build_columns_for_input",
@@ -271,7 +262,7 @@ def _move_patches(db: Database):
 
 async def _move(db: Database, role_id: str, to: str = "finance"):
     with ExitStack() as stack:
-        for p in _move_patches(db):
+        for p in _move_patches():
             stack.enter_context(p)
         return await schema_mutation.Mutation().update_table(  # pyright: ignore[reportCallIssue]
             _info(role_id), await as_read(db, _input(table_name="orders", domain_id=to))

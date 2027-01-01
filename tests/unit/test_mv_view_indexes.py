@@ -162,7 +162,7 @@ def _wanted(key: str = "id", join: str = "customer_id") -> list[ri.IndexSpec]:
 
 async def _due(db) -> list:
     async with db.acquire() as conn:
-        return await ri.due(conn)
+        return await ri.due(conn, lambda: "store-a")
 
 
 async def _index_state(db, mv_id: str = "view-gold") -> dict | None:
@@ -837,5 +837,5 @@ async def test_a_later_landing_timestamp_is_a_later_record(control_plane):
         await build_state.record_view_index_plan(
             conn, "view-gold", second, specs, ("mv_cache", "mv_gold")
         )
-        (item,) = await ri.due(conn)
+        (item,) = await ri.due(conn, lambda: "store-a")
     assert item.landed_at == second.isoformat()

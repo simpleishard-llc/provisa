@@ -27,6 +27,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.pgcatalog_core.pg17 import RELATIONS
+from provisa.pgcatalog_core.pg_text import PostgresText
 
 PG_CATALOG = "pg_catalog"
 INFORMATION_SCHEMA = "information_schema"
@@ -42,7 +43,7 @@ Place = Callable[[tuple[str, str], exp.TableAlias], exp.Expr | None]
 
 def parse(sql: str) -> exp.Expr:
     """A client's statement, read as PostgreSQL writes it."""
-    return sqlglot.parse_one(sql, read="postgres")
+    return sqlglot.parse_one(sql, read=PostgresText)
 
 
 def relation_of(db: str, name: str) -> tuple[str, str] | None:
@@ -132,14 +133,23 @@ def address(tree: exp.Expr, place: Place) -> exp.Expr:
     each column it qualifies by a catalog schema (``pg_catalog.pg_class.oid``) qualified by its
     table alone."""
     ctes = cte_names(tree)
+    tree = tree.copy()
+    for table in list(tree.find_all(exp.Table)):
+        if not isinstance(table.this, (exp.Identifier, str)):
+            continue
+        kept = addressed(table, ctes, place)
+        if kept is not table:
+            # The joins the parser hangs on the first item of a parenthesised join.
+            joins = table.args.get("joins")
+            table.set("joins", None)
+            table.replace(kept)
+            kept.set("joins", joins)
 
-    def _address(node: exp.Expr) -> exp.Expr:
-        if isinstance(node, exp.Table) and isinstance(node.this, (exp.Identifier, str)):
-            return addressed(node, ctes, place)
+    def _qualified(node: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Column):
             qualifier = node.args.get("db")
             if qualifier is not None and qualifier.name.lower() in CATALOG_SCHEMAS:
                 return exp.column(node.name, table=node.table)
         return node
 
-    return tree.transform(_address)
+    return tree.transform(_qualified, copy=False)

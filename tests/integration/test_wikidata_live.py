@@ -11,15 +11,20 @@
 """Wikidata's queries against live Wikidata endpoints (REQ-1923). The large starters and the
 class tables of large classes run against the QLever Wikidata mirror, which has no 60-second
 limit, so their answers -- every row, each label joined to its id -- are checked whatever the
-public service's load. A small set runs against the public query service through the product's
-own call (``wikidata.select``). Reads live services: run as a targeted CI run, never in a
-sweep."""
+public service's load. The mirror gives each address a budget of query time and refuses what is
+past it (429), saying how long to wait: a read waits that long and is sent again, as the product
+does with the public service's own 429, and a query two tests read is sent once. A small set runs
+against the public query service through the product's own call (``wikidata.select``). Reads live
+services: run as a targeted CI run, never in a sweep."""
 
 # Requirements: REQ-1923
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
+import time
 
 import httpx
 import pytest
@@ -33,14 +38,35 @@ from provisa.sparql.source import extract_variables, sparql_headers
 QLEVER = "https://qlever.dev/api/wikidata"
 #: How long a QLever read may take: the largest here answers in about 10 s.
 QLEVER_TIMEOUT = 300.0
+#: What a 429 of the mirror's says of when the address has query time again.
+_RETRY_IN = re.compile(r"Please retry in (\d+)\s?s\b")
+#: The mirror's answers by query, each read once: a budget of query time is not spent twice on one.
+_ANSWERS: dict[str, list[dict]] = {}
 
 
 async def _qlever(query: str) -> list[dict]:
+    if query not in _ANSWERS:
+        async with httpx.AsyncClient() as client:
+            _ANSWERS[query] = await _read(client, query)
+    return _ANSWERS[query]
+
+
+async def _read(client: httpx.AsyncClient, query: str) -> list[dict]:
+    """The mirror's rows for ``query``, a 429 waited out for the time it names while that fits in
+    QLEVER_TIMEOUT. One that names no time, or a longer one, fails as any other refusal does."""
     headers = {**sparql_headers(), "Content-Type": "application/x-www-form-urlencoded"}
-    async with httpx.AsyncClient() as client:
+    deadline = time.monotonic() + QLEVER_TIMEOUT
+    while True:
         resp = await client.post(
-            QLEVER, data={"query": query}, headers=headers, timeout=QLEVER_TIMEOUT
+            QLEVER,
+            data={"query": query},
+            headers=headers,
+            timeout=deadline - time.monotonic(),
         )
+        named = _RETRY_IN.search(resp.text) if resp.status_code == 429 else None
+        if named is None or time.monotonic() + int(named[1]) >= deadline:
+            break
+        await asyncio.sleep(int(named[1]))
     # The mirror's error answer names its cause (a JSON body with an "exception"): kept in the
     # failure, which raise_for_status alone would drop.
     assert resp.status_code == 200, f"{resp.status_code}: {resp.text[:1000]}"
@@ -63,6 +89,31 @@ def _assert_answer(rows: list[dict], columns: list[str], linked: list[str]) -> N
     for name in linked:
         assert all(f"{name}_id" in row for row in rows if name in row), name
     assert sum("name" in row for row in rows) > 0.8 * len(rows)
+
+
+async def test_a_read_past_the_mirrors_budget_waits_the_time_it_names(monkeypatch):
+    refusal = {
+        "exception": "The query was rejected because the queries from 192.0.2.1 have used up"
+        " their budget of 30s of query time per 60s. Please retry in 26s"
+    }
+    answers = [
+        httpx.Response(429, json=refusal),
+        httpx.Response(200, json={"results": {"bindings": [{"id": {"value": "Q515"}}]}}),
+        httpx.Response(429, json={"exception": "refused"}),
+    ]
+    waited = []
+
+    async def _sleep(seconds: float) -> None:
+        waited.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", _sleep)
+    transport = httpx.MockTransport(lambda _request: answers.pop(0))
+    async with httpx.AsyncClient(transport=transport) as client:
+        assert await _read(client, "SELECT") == [{"id": {"value": "Q515"}}]
+        assert waited == [26]
+        with pytest.raises(AssertionError, match="^429: .*refused"):  # no time named: a failure
+            await _read(client, "SELECT")
+    assert not answers
 
 
 _STARTER = {s.name: s for s in wikidata.STARTER_TABLES}

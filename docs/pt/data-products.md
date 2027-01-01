@@ -14,14 +14,14 @@ As tabelas e comandos que são membros de um produto de dados são suas **portas
 
 ## Ofertas {: #offers }
 
-O acesso a um produto de dados se dá por ofertas. Um produto começa com uma oferta, `default`: a função `viewer`, os dados completos, com resultados de qualidade de dados, sem perfis, não aberta. Qualquer outra oferta cabe ao dono acrescentar.
+O acesso a um produto de dados se dá por ofertas. Um produto começa com uma oferta, `default`: a função `viewer`, os dados completos, com resultados de qualidade de dados e sem perfis. Ela não está marcada como aberta. Qualquer outra oferta cabe ao dono acrescentar.
 
 Cada oferta tem:
 
 | Campo | Notas |
 | --- | --- |
 | `name` | Único dentro do produto |
-| `role_id` | A função que a aceitação da oferta concede. Deve ser uma função que o dono pode conceder: uma que a lista de direitos `roles` dele alcança, por meio de uma função em que ele atua e que tem `assign_entitlements` ou `user_management`. Salvar qualquer outra função é recusado pelo nome |
+| `role_id` | A função que a aceitação da oferta concede. Deve ser uma função que o dono pode conceder: uma que a lista de direitos `roles` dele alcança, por meio de uma função em que ele atua e que tem `assign_entitlements` ou `user_management`. Salvar qualquer outra função é recusado |
 | `data_level` | `full` (os datasets do produto), `sample` (uma ou mais views existentes sobre os datasets, nomeadas em `sample_views`, que juntas leem todo dataset e nada mais) ou `synthetic` (todo dataset deve ter um profiler) |
 | `dq_results` | Se os resultados de qualidade de dados do produto estão incluídos |
 | `profiles` | Se os perfis dos datasets estão incluídos. Uma oferta sintética não tem |
@@ -58,6 +58,18 @@ Com uma duração, as entradas terminam depois dela, e também a concessão de f
 Um cancelamento aceito remove o que só a concessão do lance acrescentou: as suas entradas, com o vencimento delas, e a função se a concessão a criou. Ele não traz de volta uma data estendida. Onde o provedor de identidade detém o acesso, uma decisão apenas atualiza o status da solicitação.
 
 Uma oferta aberta cujos dados deixam de ser públicos é listada para revisão (`review`). Aceitar uma oferta sintética é recusado por enquanto, porque nenhuma leitura ainda serve a uma função os dados sintéticos do produto.
+
+### Solicitações de funções e colunas {: #role-and-column-requests }
+
+Em **Admin > Requests**, **Request access** pede uma função nova, leitura de colunas, ou as duas coisas em um só formulário. As colunas que um solicitante pode nomear são as que o catálogo lista para ele.
+
+- Uma solicitação de função nova vai para quem tem `user_management`. Aceitá-la cria a função e a atribui ao solicitante. A função não lê nada até receber colunas.
+- Uma solicitação de colunas vai para os data stewards do domínio das colunas, uma solicitação por domínio. Aceitá-la acrescenta a função aos leitores dessas colunas. Um domínio sem data steward é recusado.
+- As solicitações de colunas enviadas com uma função nova ficam retidas até essa função ser aceita. Recusar ou retirar a solicitação de função as encerra.
+
+Com um hook de solicitações configurado, as duas são enviadas a ele como `"kind": "role"` e `"kind": "columns"`, e as suas decisões voltam pelo mesmo endpoint de decisão. Uma solicitação retida é enviada quando é liberada.
+
+Quem decide uma solicitação de colunas ou uma proposta de aquisição vê até onde vai a função em questão: as pessoas que a têm e as regras que a atribuem. Essa pessoa pode recusar porque a função é ampla demais. O solicitante recebe então uma solicitação de função já preenchida com as mesmas colunas.
 
 ## Contratos {: #contracts }
 

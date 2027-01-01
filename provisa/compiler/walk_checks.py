@@ -16,13 +16,26 @@ by something other than an equality of their columns, which the relationship gua
 (provisa.compiler.join_guard). The maintainer's decision (2026-11-03): the guard exempts the
 walk's own trail check, and only it. The compiler records each check it writes, as PostgreSQL
 SQL; the guard skips a condition only when it is one of those, written exactly so. A statement
-a client writes has no recorded check of its own making."""
+a client writes has no recorded check of its own making.
+
+A walk written out hop by hop reads a node's keys through its relations, where governance puts
+each column as the role reads it: masked, a key joins nothing, or everything. The compiler marks
+the keys it reads of a table to join on and to name a relationship taken by (:func:`as_key`), and
+gives each a column of its own, which nothing the statement answers reads. Governance carries the
+real value there (``stage2.approved_join_key``), as it does for a join's own condition (REQ-603).
+The mark is keyed (``trusted_mark``): no column a client writes carries it."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
 
 import sqlglot.expressions as exp
+
+from provisa.core.domain_policy import trusted_mark
+
+#: On a column: a walk reads it as a key. On a condition: it is a check the compiler recorded.
+_KEY = trusted_mark("provisa_walk_key")  # REQ-039: keyed, as every trusted mark is
+_CHECK = trusted_mark("provisa_walk_check")  # REQ-039: keyed
 
 #: How many distinct checks are kept: one per walk shape a model's relationships give.
 _KEPT = 4096
@@ -35,12 +48,31 @@ def _written(condition: exp.Expr) -> str:
 
 def record(condition: exp.Expr) -> exp.Expr:
     """``condition``, recorded as a walk's trail check the compiler wrote."""
+    condition.meta[_CHECK] = True
     written = _written(condition)
     _RECORDED[written] = None
     _RECORDED.move_to_end(written)
     while len(_RECORDED) > _KEPT:
         _RECORDED.popitem(last=False)
     return condition
+
+
+def record_as_named(tree: exp.Expr) -> None:
+    """Record again each check in ``tree``, whose columns were named anew since it was recorded."""
+    for condition in list(tree.find_all(exp.EQ)):
+        if condition.meta.get(_CHECK):
+            record(condition)
+
+
+def as_key(column: exp.Column) -> exp.Column:
+    """``column``, of a table, marked as one a walk reads as a key, in place."""
+    column.meta[_KEY] = True
+    return column
+
+
+def is_key(column: exp.Expr) -> bool:
+    """Whether ``column`` is marked as one a walk reads as a key (:func:`as_key`)."""
+    return bool(column.meta.get(_KEY))
 
 
 def compiled(condition: exp.Expr) -> bool:

@@ -29,6 +29,9 @@ class RelationshipCandidate:  # REQ-018, REQ-612
     confidence: float
     reasoning: str
     suggested_name: str = ""
+    #: A declared key of several columns: each of its columns with the one it references, in order
+    #: (``source_column`` and ``target_column`` list them). Empty: it joins one column to one.
+    key: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

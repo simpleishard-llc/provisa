@@ -20,6 +20,7 @@ loads it locally; the warehouse lane's secret in CI)."""
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -86,6 +87,56 @@ def test_the_pg_engine_reads_a_motherduck_table_pg_duckdb_synced(runtime):
     # pg_duckdb's sync created the table in the schema of its naming, where the attach found it
     synced = runtime.run_sync(pg("SELECT to_regclass('\"ddb$sample_data$nyc\".taxi') IS NOT NULL"))
     assert synced.rows[0][0] is True
+
+
+def test_the_extension_is_on_disk_before_the_sign_in_and_never_replaced(monkeypatch):
+    """The sign-in starts pg_duckdb's sync worker, which loads the extension at the same time as
+    this engine does. On a new engine both installed it, and one's install removed the file the
+    other was loading (run 52323423580). It is there before the sign-in, and is the same file
+    once the table is read."""
+    import psycopg
+
+    from provisa.federation import pg_motherduck
+    from provisa.federation.pg_runtime import PgFederationRuntime
+    from tests.embedded_pg import start_local_postgres
+
+    engine = start_local_postgres(preload=("pg_duckdb",), fdws=True)
+
+    def on_disk() -> list[tuple[Path, int]]:
+        found = (engine.data / "pg_duckdb").rglob("motherduck.duckdb_extension")
+        return [(f, f.stat().st_ino) for f in found]
+
+    at_sign_in: list[list[tuple[Path, int]]] = []
+
+    class _Watched:
+        """The engine's cursor, noting the extension's files as the sign-in is sent."""
+
+        def __init__(self, cur):
+            self._cur = cur
+
+        def __getattr__(self, name):
+            return getattr(self._cur, name)
+
+        def execute(self, sql, params=None):
+            if sql.startswith("CREATE USER MAPPING"):
+                at_sign_in.append(on_disk())
+            return self._cur.execute(sql, params)
+
+    attach = pg_motherduck.attach
+    monkeypatch.setattr(pg_motherduck, "attach", lambda cur, *args: attach(_Watched(cur), *args))
+    try:
+        with psycopg.connect(engine.dsn(), autocommit=True) as conn:
+            conn.execute("CREATE EXTENSION pg_duckdb")
+        rt = PgFederationRuntime(engine_dsn=engine.dsn())
+        try:
+            rt.attach_source(_motherduck("md-sample", "nyc", "taxi"))
+        finally:
+            rt.close()
+        [installed] = at_sign_in
+        assert len(installed) == 1
+        assert on_disk() == installed
+    finally:
+        engine.stop()
 
 
 def test_another_table_of_the_database_is_read_on_the_same_sign_in(runtime):

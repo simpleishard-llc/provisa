@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import (
     has_platform_settings,
-    require_org_settings,
+    require_org_wide_settings,
     require_platform_settings,
 )
 from provisa.api.errors import ApiError
@@ -69,22 +69,23 @@ async def _described(request: Request, org_id: str) -> dict:
 async def get_redaction(request: Request) -> dict:
     """Every rule that applies to the acting org, by where it is set; the automatic rule's
     secrets by name only, never a value."""
-    require_org_settings(request)
+    await require_org_wide_settings(request)
     return await _described(request, require_active_org_id(request))
 
 
 @router.put("/admin/redaction")
 async def put_org_redaction(body: RulesBody, request: Request) -> dict:
     """Replace the acting org's own rules."""
-    require_org_settings(request)
-    from provisa.api.app import state
+    await require_org_wide_settings(request)
+    from provisa.api.admin.orgs_router import _org_model_db
     from provisa.core.org_settings import write_org_overrides
 
     org_id = require_active_org_id(request)
     rules = _parsed(body, "org", server_references=not held(org_id))
-    assert state.model_db is not None
+    # REQ-1539: the org's own store, prod's, which refresh_org loads the rules from -- not the
+    # store of the environment serving the request.
     await write_org_overrides(
-        state.model_db,
+        await _org_model_db(org_id),
         {redaction.ORG_BLOCK: {"rules": rules} if rules else None},
         updated_by=_updated_by(request),
     )

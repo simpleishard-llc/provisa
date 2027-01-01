@@ -126,6 +126,9 @@ def server(request):
         control_plane="own",
         app=app,
         loop=loop,
+        # Past the start's own GraphQL read (REQ-2403): it reads this server's one table, so one
+        # still running after /health answered is a second reader in the source's record.
+        health="/ready",
     )
     try:
         srv.start()

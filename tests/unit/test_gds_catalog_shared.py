@@ -32,6 +32,7 @@ from provisa.api import graph_session
 from provisa.api.errors import ApiError
 from provisa.core.schema_org import graph_projections
 from provisa.graph_analytics import catalog
+from tests.unit.gds_graphs import compiled_graph, nodes_of, relationships_of
 from tests.unit.test_cypher_page_session import _state, ended  # noqa: F401
 from tests.unit.test_graph_session_cache import worker, workers  # noqa: F401
 
@@ -46,7 +47,7 @@ def _projected(name: str = "g") -> catalog.Projection:
     graph.add_edge(1, -2, type="TREATED_BY")
     return catalog.Projection(
         name=name,
-        graph=graph,
+        graph=compiled_graph(graph),
         projected={"nodeQuery": "q"},
         configuration={"parameters": {}},
         orientations={"TREATED_BY": "NATURAL"},
@@ -82,8 +83,11 @@ async def test_a_projection_made_on_one_worker_is_read_on_another(workers):  # n
         assert await catalog.names(two) == ["g"]
         held = await catalog.get(two, "g")
     made = _projected()
-    assert dict(held.graph.nodes(data=True)) == dict(made.graph.nodes(data=True))
-    assert sorted(held.graph.edges(data=True)) == sorted(made.graph.edges(data=True))
+    assert nodes_of(held.graph) == {
+        1: {"labels": ("Pet",), "properties": {"age": 3}},
+        -2: {"labels": ("Note", "Vet"), "properties": {}},
+    }
+    assert relationships_of(held.graph) == [(1, -2, {"type": "TREATED_BY"})] * 2
     assert (held.projected, held.orientations) == (made.projected, made.orientations)
 
 
@@ -97,7 +101,8 @@ async def test_a_property_set_on_one_worker_is_read_on_another(workers):  # noqa
         read = await catalog.get(one, "g")
         with pytest.raises(ApiError) as caught:
             await catalog.mutate(one, "gds.x.mutate", held, "pr", {1: 0.1})
-    assert dict(read.graph.nodes(data="properties")) == {1: {"age": 3, "pr": 0.5}, -2: {"pr": 1.5}}
+    properties = {node: of["properties"] for node, of in nodes_of(read.graph).items()}
+    assert properties == {1: {"age": 3, "pr": 0.5}, -2: {"pr": 1.5}}
     assert read.modified > read.created
     assert caught.value.code == "gds.property_exists"
 

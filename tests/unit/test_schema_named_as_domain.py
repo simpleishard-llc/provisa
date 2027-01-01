@@ -34,6 +34,7 @@ from provisa.mv.registry import MVRegistry
 from provisa.security.masking import MaskingRule, MaskType
 from tests.helpers import RendersTrees
 from tests.write_governance import grants_over
+from tests.hot_rows import ProcessMarks, hold
 
 pytestmark = pytest.mark.unit
 
@@ -112,7 +113,8 @@ class _Model:
     def hold(self, table_id: int) -> None:
         catalog, schema = self.addresses[table_id]
         rows = _SALES_ROWS if table_id == SALES else _HR_ROWS
-        self.manager.hold(
+        hold(
+            self.manager,
             HotTableEntry(
                 table_id=table_id,
                 table_name="customer",
@@ -122,7 +124,7 @@ class _Model:
                 rows=[{"id": i, "name": name} for i, name in _hot(rows)],
                 column_names=["id", "name"],
                 column_types={"id": "integer", "name": "varchar"},
-            )
+            ),
         )
 
     async def sql(self, role: str, statement: str) -> list[tuple]:
@@ -306,7 +308,9 @@ def model(monkeypatch, request):
     put("schema_build_cache", {"tables": tables})
     put("view_sql_map", {})
     put("mv_registry", MVRegistry())
-    manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
     put("hot_manager", manager)
     # Each case plans its statement anew: nothing a case before it kept answers for it.
     monkeypatch.setattr(CompiledQueryCache, "get", lambda _self, _key: None)

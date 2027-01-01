@@ -124,7 +124,8 @@ jobs:
           name: linux-dist
           path: "packaging/linux/dist/${{ needs.metadata.outputs.linux_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the AppImage to the draft release
         if: inputs.publish

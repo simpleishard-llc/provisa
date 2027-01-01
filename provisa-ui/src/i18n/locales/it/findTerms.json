@@ -71,13 +71,13 @@
     "failed": "La scansione si è interrotta: {{error}}",
     "summary": "{{passages}} passaggi letti, {{mentions}} menzioni, {{candidates}} termini candidati.",
     "leftOut": "Esclusi: {{count}} che non sono concetti dell'ontologia (come persone o aziende con nome proprio), {{misquoted}} non citati dal loro passaggio, {{unresolved}} non ricondotti a un termine.",
+    "leftOutEveryday": "Parole comuni usate ma non spiegate: {{n}}.",
     "filterToReview": "Da rivedere",
     "filterAll": "Tutti",
     "selectAll": "Seleziona tutte le bozze da rivedere",
     "acceptSelected": "Accetta selezionate",
     "acceptSelectedHint": "Ogni bozza selezionata viene decisa come propone: un nuovo termine viene aggiunto, una corrispondenza viene unita al termine corrispondente.",
     "bulkDone_one": "{{count}} bozza decisa.",
-    "bulkDone_many": "{{count}} di bozze decise.",
     "bulkDone_other": "{{count}} bozze decise.",
     "bulkRefused": "{{name}}: {{message}}",
     "proposeRelationships": "Proponi relazioni",
@@ -113,7 +113,6 @@
     "variantReference": "riferimento",
     "noSynonyms": "Nessuno trovato.",
     "passages_one": "{{count}} passaggio di origine",
-    "passages_many": "{{count}} di passaggi di origine",
     "passages_other": "{{count}} passaggi di origine",
     "passageWhere": "{{document}}, {{where}}",
     "section": "sezione {{section}}",
@@ -135,6 +134,8 @@
     "name": "Nome",
     "acceptDone": "{{name}} aggiunto all'ontologia.",
     "mergeDone": "{{name}} unito.",
-    "rejectDone": "{{name}} rifiutato."
+    "rejectDone": "{{name}} rifiutato.",
+    "bulkDone_many": "{{count}} di bozze decise.",
+    "passages_many": "{{count}} di passaggi di origine"
   }
 }

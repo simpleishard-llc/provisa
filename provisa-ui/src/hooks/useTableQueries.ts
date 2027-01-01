@@ -25,7 +25,7 @@ import {
   TableRowsQuery as TABLE_ROWS_QUERY,
   TablesQuery as TABLES_QUERY,
 } from "./admin.graphql";
-import { servedSchemasChanged } from "../api/metaGraph";
+import { forgetTables } from "../apolloClient";
 import { firstLoad } from "./firstLoad";
 import { useBulkDelete } from "./useBulkDelete";
 
@@ -94,25 +94,13 @@ export function useTableDetails({ includeWithdrawn = false }: { includeWithdrawn
   };
 }
 
-const TABLE_QUERY_NAMES = ["TablesQuery", "TableListQuery", "TableRowsQuery"];
-
 /** The table queries a view is showing, for a table write's refetchQueries: the write refetches
- * those and no other, and drops every cached table list so none is read stale. A `{ query: TablesQuery }` entry fetched the editor's whole catalog on every
- * write whether or not anything showed it. */
+ * those and no other, and drops every cached table list so none is read stale (forgetTables). A
+ * `{ query: TablesQuery }` entry fetched the editor's whole catalog on every write whether or not
+ * anything showed it. */
 export function useShownTableQueries(): () => string[] {
   const client = useApolloClient();
-  return useCallback(() => {
-    // A write changed the catalog: every cached table list is stale, shown or not. A list nothing
-    // shows is not refetched by name, and a page that reads it cache-first (`inPage`) would
-    // otherwise serve the old one -- a relationship's tables missing from it hid its query links.
-    client.cache.evict({ fieldName: "tables" });
-    client.cache.gc();
-    // REQ-2252 (amended 2026-11-22): the server rebuilt the served schemas before it answered the
-    // write, so what each role is served -- a table's query links -- is read again.
-    servedSchemasChanged();
-    const shown = new Set([...client.getObservableQueries("active")].map((oq) => oq.queryName));
-    return TABLE_QUERY_NAMES.filter((name) => shown.has(name));
-  }, [client]);
+  return useCallback(() => forgetTables(client), [client]);
 }
 
 /** A read of every table's full row, current: for a save that writes whole rows back (the update

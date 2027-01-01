@@ -68,6 +68,57 @@
   "sqlJoinCanvas": {
     "removeMetric": "Quitar métrica {{metricName}}",
     "dimensionsHeading": "Dimensiones",
-    "noDimensions": "No se encontraron columnas de dimensión relacionadas"
+    "noDimensions": "No se encontraron columnas de dimensión relacionadas",
+    "count": "Tablas: {{tables}} · Joins: {{joins}}",
+    "dropHint": "Arrastre tablas desde la barra lateral a este lienzo",
+    "sqlError": "El SQL tiene un error en la línea {{line}}, columna {{col}}: {{message}}. El lienzo muestra la consulta tal como se leyó por última vez.",
+    "sqlErrorNoPosition": "El SQL tiene un error: {{message}}. El lienzo muestra la consulta tal como se leyó por última vez.",
+    "readFailed": "El lienzo no pudo leer el SQL: {{reason}}",
+    "editRefused": "Sin cambios: {{reason}}",
+    "readOnly": "El lienzo muestra esta consulta en solo lectura; edítela en el SQL.",
+    "metricNeedsEmpty": "Una métrica inicia su propia consulta: primero vacíe el SQL.",
+    "notApproved": "No es una relación aprobada",
+    "removeJoin": "Quitar este join",
+    "changeJoinType": "Tipo de join: {{type}}. Cambiar",
+    "joinKeeps": {
+      "inner": "Solo las filas que coinciden",
+      "left": "También las filas sin coincidencia en {{table}}",
+      "right": "Todas las filas de {{table}}, coincidan o no",
+      "full": "Todas las filas de ambos lados, coincidan o no"
+    },
+    "alsoInSql": "También en el SQL (solo lectura)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Subconsulta u otro origen",
+      "select": "Expresión",
+      "on": "Condición de join",
+      "using": "Join USING",
+      "union": "Rama UNION",
+      "statement": "Sentencia",
+      "statements": "Más sentencias"
+    },
+    "onlyMatches": "Conservar solo coincidencias",
+    "onlyMatchesHelp": "Desactivado: las filas sin coincidencia permanecen en el resultado. Activado: cada unión conserva solo las filas que coinciden.",
+    "connect": {
+      "ask": "¿Cómo se conectan?",
+      "pickHint": "Haga clic con Mayús en dos o más tablas para ver cómo se conectan",
+      "heading": "¿Cómo se conectan {{tables}}?",
+      "headingRest": "¿Cómo se conecta {{table}} con el resto?",
+      "close": "Cerrar",
+      "looking": "Buscando conexiones…",
+      "failed": "No se pudieron leer las conexiones: {{reason}}",
+      "none": "Ninguna relación aprobada conecta estas tablas.",
+      "noneInDomains": "Ninguna relación aprobada conecta estas tablas dentro de los dominios seleccionados.",
+      "noneWithin": "No se encontró ninguna conexión con hasta {{max}} tablas intermedias.",
+      "cut": "Puede haber más formas: solo se muestran las más cortas.",
+      "one": "Cada fila de {{from}} coincide con una fila de {{to}}.",
+      "many": "Cada fila de {{from}} puede coincidir con muchas filas de {{to}}.",
+      "oneThrough": "Cada fila de {{from}} coincide con una fila de {{to}}, a través de {{through}}.",
+      "manyThrough": "Cada fila de {{from}} puede coincidir con muchas filas de {{to}}, a través de {{through}}.",
+      "allDirect": "Estas tablas se unen entre sí directamente.",
+      "allThrough": "Todas estas tablas se conectan a través de {{tables}}.",
+      "onCanvas": "Ya está en el lienzo",
+      "add": "Añadir estas tablas"
+    }
   }
 }

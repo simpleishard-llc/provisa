@@ -90,6 +90,13 @@
     "deleteAria": "Eliminar {{name}}",
     "filterPlaceholder": "Filtrar disparadores y columnas",
     "closeForm": "Cerrar el formulario",
-    "noMatch": "Ningún disparador coincide"
+    "noMatch": "Ningún disparador coincide",
+    "kindAgent": "Agente",
+    "agentLabel": "Agente",
+    "agentPlaceholder": "Seleccione un agente…",
+    "agentHint": "Actúa por usted, dentro de lo que aprobó en su página. Sin una aprobación no hace nada.",
+    "personLabel": "Actúa por",
+    "validationAgentRequired": "Elija el agente que inicia.",
+    "agentsLoadFailed": "No se pudieron leer los agentes: {{error}}"
   }
 }

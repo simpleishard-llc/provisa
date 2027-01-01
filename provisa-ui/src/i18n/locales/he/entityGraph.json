@@ -8,24 +8,24 @@
       "states": "מ-{{from}} אל {{to}}:"
     },
     "instance": {
-      "entity": "ישות",
-      "entityPlaceholder": "בחירת ישות",
       "record": "חיפוש רשומה",
       "recordPlaceholder": "שם, כינוי או מזהה",
       "recordMore": "יש רשומות מתאימות נוספות: הקלידו חלק גדול יותר מהשם.",
       "searching": "מחפש...",
       "noRecord": "אין רשומה מתאימה.",
       "gone": "אין רשומה כזו, או שאין לך הרשאה לקרוא אותה.",
-      "backToMap": "חזרה למפה",
       "graphLabel": "{{name}} ושכניו",
       "expand": "הרחבה",
       "collapse": "כיווץ",
-      "showOnMap": "הצגה במפה",
+      "showOnMap": "הצגה ב-ERD",
       "edges": "קשתות: {{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "עוד {{type}}",
       "moreEdges": "הצגת עוד",
       "hint": "לחיצה כפולה על רשומה מרחיבה או מכווצת אותה",
+      "noRelationships": "לישות {{entity}} אין קשרים לישויות אחרות.",
+      "addRelationship": "הוסיפו קשר בדף הקשרים.",
+      "noConnections": "{{name}} אינה מחוברת לאף רשומה אחרת.",
       "pickHint": "בחרו רשומה או קו כדי לראות את הפרטים.",
       "fromRelationship": "מהקשר"
     }

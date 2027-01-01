@@ -69,13 +69,8 @@ vi.mock("../../../api/entityText", async (importOriginal) => ({
   ...textApi,
 }));
 
-// REQ-2281 (amended 2026-12-03): the map tab draws the ontology graph flipped (EntityMap), stood in
-// for here by what it is opened on.
-vi.mock("../../../components/graph3d/OntologyGraph", () => ({
-  EntityMap: ({ focus }: { focus: string | null }) => (
-    <div data-testid="entity-map-stub">{focus ?? "every entity"}</div>
-  ),
-}));
+// REQ-2459: the ERD, drawn in the list's place, stood in for by what it is opened on.
+vi.mock("../../../components/erd/ErdView", () => import("../../../test-utils/erdViewStub"));
 
 import { EntitiesPage } from "../EntitiesPage";
 import { PAGE_HELP } from "../../../components/pageHelpRegistry";
@@ -101,6 +96,7 @@ const EMAIL: TermGrounding = {
   suggested: { role: "identifier", key_space: "email_address" },
   source: true,
   not_a_source: null,
+  attribute: false,
   references: null,
 };
 
@@ -108,6 +104,8 @@ const PARTY: EntityDetail = {
   name: "party",
   term_id: 7,
   hub_table_id: -1007,
+  text_type: null,
+  definition_generated: false,
   kind: "resolved",
   definition: "Someone we deal with",
   normalization: {},
@@ -119,6 +117,7 @@ const PARTY: EntityDetail = {
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-11-30T10:00:00Z",
   domains: ["crm"],
@@ -155,13 +154,17 @@ const PARTY: EntityDetail = {
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.fetchGoldenRecords.mockResolvedValue({ views: [], hidden_count: 0, domains: [] });
+  api.fetchGoldenRecords.mockResolvedValue({
+    views: [],
+    hidden_count: 0,
+    domains: [],
+    built: true,
+  });
   localStorage.clear();
   navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({ references: {}, hidden_count: 0 });
@@ -182,7 +185,9 @@ describe("Entities page help", () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [party] });
     api.fetchEntity.mockResolvedValue(party);
     const user = userEvent.setup();
-    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    render(<EntitiesPage />, {
+      initialEntries: ["/context/entities?entity=party&section=overview"],
+    });
     const panel = await screen.findByTestId("entity-detail-party");
     // An explanation is the (?)'s name and nowhere in the page's text.
     const behindHelp = (text: string) => {

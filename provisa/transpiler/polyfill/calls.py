@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import END, MARK
 from provisa.transpiler.polyfill import clickhouse, json_built, json_literal, trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.matching import graft
@@ -59,7 +60,7 @@ _CH_SERIES = (
     "arrayJoin(if(isNull($a) OR isNull($b) OR isNull($s), [], "
     "range(ifNull($a, 0), ifNull($b, 0) + if(ifNull($s, 1) > 0, 1, -1), "
     "ifNull($s, 1) + throwIf(ifNull($s = 0, 0), "
-    "'postgresql-error 22023: step size cannot equal zero<end of postgresql-error>'))))"
+    f"'{MARK} 22023: step size cannot equal zero{END}'))))"
 )
 
 

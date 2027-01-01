@@ -73,6 +73,7 @@
     "editGrantAria": "Rollen bearbeiten, denen {{name}} gewährt ist",
     "grantDefault": "Standardrollen: {{roles}}",
     "useDefaultGrant": "Standardrollen verwenden",
-    "grantResetMessage": "\"{{name}}\" ist wieder seinen Standardrollen gewährt"
+    "grantResetMessage": "\"{{name}}\" ist wieder seinen Standardrollen gewährt",
+    "typeAgent": "Agent"
   }
 }

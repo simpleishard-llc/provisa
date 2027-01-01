@@ -15,7 +15,7 @@ import { useMemo, useRef, useState } from "react";
 import { Chip, Group, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
 import { useTranslation } from "react-i18next";
-import { Ban, Copy, Zap } from "lucide-react";
+import { Ban, Copy, Radio, Zap } from "lucide-react";
 import { SourceLogo } from "./SourceLogo";
 import { Tip } from "./Tip";
 import { getStoredJson, setStored } from "../lib/browserStorage";
@@ -27,7 +27,7 @@ export interface PickerItem {
   /** The plain name, shown with ``reach`` as an icon; ``label`` carries the select's text suffix. */
   name?: string;
   reach?: {
-    tag: "live" | "liveDev" | "liveDevIdentity" | "replica" | "unreachable";
+    tag: "live" | "liveDev" | "liveDevIdentity" | "push" | "pull" | "unreachable";
     liveEngines: string[];
   };
   /** A connector's own image (a data: URI), shown in place of the type's logo. */
@@ -116,6 +116,8 @@ export function SourceTypePicker(props: PickerProps) {
       opened={props.opened}
       onClose={props.onClose}
       size="90%"
+      // The list scrolls on its own, under the search box, the chips and the legend.
+      fill
       title={t("sourceTypePicker.title")}
       closeButtonProps={{ "data-testid": "source-type-picker-close" } as object}
       data-testid="source-type-picker"
@@ -135,11 +137,13 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
         ? t("sourceTypePicker.reachLiveDev")
         : r.tag === "liveDevIdentity"
           ? t("sourceTypePicker.reachLiveDevIdentity")
-          : r.tag === "replica"
-            ? t("sourceTypePicker.reachReplica")
-            : r.liveEngines.length
-              ? t("sourceTypePicker.reachLiveOn", { engines: r.liveEngines.join(", ") })
-              : t("sourceTypePicker.reachNone");
+          : r.tag === "push"
+            ? t("sourceTypePicker.reachPush")
+            : r.tag === "pull"
+              ? t("sourceTypePicker.reachPull")
+              : r.liveEngines.length
+                ? t("sourceTypePicker.reachLiveOn", { engines: r.liveEngines.join(", ") })
+                : t("sourceTypePicker.reachNone");
   const anyLiveDev = groups.some((g) => g.items.some((i) => i.reach?.tag === "liveDev"));
   const anyLiveDevIdentity = groups.some((g) =>
     g.items.some((i) => i.reach?.tag === "liveDevIdentity"),
@@ -257,7 +261,7 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
   );
 
   return (
-    <Stack gap="sm" onKeyDown={onKeyDown}>
+    <Stack gap="sm" onKeyDown={onKeyDown} style={{ flex: "1 1 auto", minHeight: 0 }}>
       <TextInput
         data-autofocus
         value={query}
@@ -270,7 +274,7 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
       <Chip.Group multiple={false} value={category} onChange={(v) => setCategory(v as string)}>
         <Group gap={6}>
           <Chip size="xs" value="__all__" data-testid="source-type-picker-cat-all">
-            {t("sourceTypePicker.all")}
+            {t("sourceTypePicker.all")} ({groups.reduce((n, g) => n + g.items.length, 0)})
           </Chip>
           {groups.map((g) => (
             <Chip
@@ -311,14 +315,25 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
             </Text>
           </Group>
         )}
+        {/* REQ-2492: LIVE, PUSH and PULL, the three reaches. */}
+        <Group gap={4}>
+          <Radio size={13} aria-hidden="true" color="var(--mantine-color-violet-6)" />
+          <Text size="xs" c="dimmed">
+            {t("sourceTypePicker.reachPush")}
+          </Text>
+        </Group>
         <Group gap={4}>
           <Copy size={13} aria-hidden="true" color="var(--mantine-color-blue-6)" />
           <Text size="xs" c="dimmed">
-            {t("sourceTypePicker.reachReplica")}
+            {t("sourceTypePicker.reachPull")}
           </Text>
         </Group>
       </Group>
-      <div ref={bodyRef} data-testid="source-type-picker-body">
+      <div
+        ref={bodyRef}
+        style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto" }}
+        data-testid="source-type-picker-body"
+      >
         {recentItems.length > 0 && (
           <div style={{ marginBottom: 12 }}>
             <Text size="xs" fw={700} c="dimmed" tt="uppercase" mb={4}>
@@ -374,8 +389,8 @@ function PickerBody({ onClose, groups, value, onPick }: PickerProps) {
 }
 
 // REQ-1938: how the current engine reaches a type, as a small icon (its text is the tooltip and
-// the accessible name): live in place, live in dev mode alone, through a replica, or not from
-// this engine.
+// the accessible name): live in place, live in dev mode alone, pushed by its own process, pulled
+// into a refreshed copy (REQ-2492), or not from this engine.
 function ReachIcon({ reach, label }: { reach: NonNullable<PickerItem["reach"]>; label: string }) {
   const common = { size: 13, "aria-label": label, role: "img" } as const;
   const testId = `source-reach-${reach.tag}`;
@@ -384,7 +399,10 @@ function ReachIcon({ reach, label }: { reach: NonNullable<PickerItem["reach"]>; 
   // REQ-2267: live in dev mode, its built sources copied.
   if (reach.tag === "liveDev" || reach.tag === "liveDevIdentity")
     return <Zap {...common} data-testid={testId} color="var(--mantine-color-yellow-7)" />;
-  if (reach.tag === "replica")
+  // REQ-2492: written by its own process.
+  if (reach.tag === "push")
+    return <Radio {...common} data-testid={testId} color="var(--mantine-color-violet-6)" />;
+  if (reach.tag === "pull")
     return <Copy {...common} data-testid={testId} color="var(--mantine-color-blue-6)" />;
   return <Ban {...common} data-testid={testId} color="var(--mantine-color-gray-6)" />;
 }

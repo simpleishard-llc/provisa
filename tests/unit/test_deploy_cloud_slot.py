@@ -139,7 +139,8 @@ _FAKES = {
     "docker": _TOOL + 'for a in "$@"; do case "$a" in type=local,dest=*) d="${a#type=local,dest=}";'
     ' mkdir -p "$d"; touch "$d/provisa-0-manylinux_2_28_$(basename "$d").whl" ;; esac; done\n',
     # unzip -q -o <wheel> <pattern> -d <dir>: the encoders module under <dir>/provisa.
-    "unzip": _TOOL + 'mkdir -p "$6/provisa"; touch "$6/provisa/_encoders.so"\n',
+    "unzip": _TOOL
+    + 'mkdir -p "$6/provisa"; touch "$6/provisa/_encoders.so" "$6/provisa/provisa-connectors"\n',
 }
 
 

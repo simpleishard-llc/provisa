@@ -31,7 +31,7 @@ def _block(**kw):
     # relies on to serialize `resp.content` for the awaiting_client_tools event (REQ-1795), and
     # to drop ParsedTextBlock's SDK-internal `parsed_output` field (REQ-1838/1839's regression fix)
     # via `exclude=getattr(b, "__api_exclude__", None)`.
-    def _dump(exclude=None):
+    def _dump(exclude=None, exclude_unset=False):  # every field given here is one that was set
         d = dict(kw)
         for field in exclude or ():
             d.pop(field, None)
@@ -168,10 +168,25 @@ def _state():
     return grant_system_commands(
         RoleState(
             contexts={"analyst": ctx},
-            config=SimpleNamespace(roles=[SimpleNamespace(id="analyst", domain_access=["sales"])]),
+            config=SimpleNamespace(
+                roles=[SimpleNamespace(id="analyst", domain_access=["sales"])],
+                nl=SimpleNamespace(rate_limit=None),
+            ),
         ),
         "analyst",
     )
+
+
+def _developer_state():
+    """_state, its analyst holding query_development: who the Explore pages open to (REQ-2469)."""
+    state = _state()
+    state.roles["analyst"] = {
+        "id": "analyst",
+        "description": "Queries sales.",
+        "capabilities": ["chat", "query_development"],
+        "domain_access": ["sales"],
+    }
+    return state
 
 
 async def _async_result(value):
@@ -785,6 +800,7 @@ class TestWebTools:  # REQ-1796
                 ),
                 _block(
                     type="web_search_tool_result",
+                    tool_use_id="w1",
                     content=_block(type="web_search_tool_result_success"),
                 ),
                 _block(type="text", text="Found the FRED API docs."),
@@ -803,6 +819,7 @@ class TestWebTools:  # REQ-1796
         assert types == ["tool_use", "tool_result", "text", "usage", "done"]
         assert events[0]["name"] == "web_search"
         assert events[1]["name"] == "web_search"
+        assert events[0]["id"] == events[1]["id"] == "w1"  # REQ-2470: the end names its call
         assert events[1]["is_error"] is False
 
 
@@ -1288,7 +1305,7 @@ class TestTextBesideAToolCallIsNotShown:
         events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
         assert [e["text"] for e in events if e["type"] == "text"] == [_ANSWER]
         resent = holder["client"].messages.calls[1]["messages"][-2]["content"]
-        assert resent[0].text == _NARRATION
+        assert resent[0]["text"] == _NARRATION
 
     async def test_anthropic_beside_a_client_tool(self, monkeypatch):
         resp = SimpleNamespace(
@@ -1300,7 +1317,7 @@ class TestTextBesideAToolCallIsNotShown:
         )
         _install_fake_anthropic(monkeypatch, [resp])
         convo = [{"role": "user", "content": "open the SQL page"}]
-        events = [ev async for ev in chat_mod.run_chat(_state(), "analyst", convo)]
+        events = [ev async for ev in chat_mod.run_chat(_developer_state(), "analyst", convo)]
         assert not [e for e in events if e["type"] == "text"]
         paused = next(e for e in events if e["type"] == "awaiting_client_tools")
         assert paused["assistant_content"][0]["text"].startswith("Done --")

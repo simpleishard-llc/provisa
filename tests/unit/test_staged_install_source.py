@@ -237,17 +237,18 @@ def test_the_index_job_checks_every_wheel_against_its_recorded_sha256_before_usi
 
 def test_the_index_job_asks_no_index_for_a_first_party_requirement():
     """The run's own wheels are named as files; the DuckDB extension requirements the service
-    stages are fetched with --no-index from the run's wheels when they are first-party, and only
-    the third-party ones from PyPI."""
+    stages, all first-party since provisa-duckdb-ext carries DuckDB's core extensions, are fetched
+    with --no-index from the run's wheels alone."""
     runs = _runs(_jobs(INSTALL_LEG)["local-pip-index"]["steps"])
     (fetch,) = [r for r in runs if "pip wheel --wheel-dir closure" in r]
     assert 'pip wheel --wheel-dir closure "${provisa}[embedded]" "$notebook"' in fetch
     assert "pip install --quiet --no-index --find-links closure" in fetch
     assert "from provisa.federation.duckdb_extensions import wheel_requirements" in fetch
     assert (
-        'provisa*) "$py" -m pip download --no-deps --only-binary=:all: --no-index'
-        " --find-links first-party --dest closure" in fetch
+        '"$py" -m pip download --no-deps --only-binary=:all: --no-index'
+        ' --find-links first-party --dest closure "$req"' in fetch
     )
+    assert fetch.count("pip download") == 1
 
 
 def test_the_install_reads_only_the_checked_local_index():

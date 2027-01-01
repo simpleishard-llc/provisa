@@ -209,6 +209,7 @@ async def test_the_form_declares_a_size_by_giving_one_other_than_the_measured(
 
     monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _listed)
     monkeypatch.setattr(table_repo, "stored_column_types", _stored)
+    monkeypatch.setattr(table_repo, "listed_types", _stored)
     asked = SimpleNamespace(source_id="pg", schema_name="s", table_name="t", query_template=None)
     column = Column(name="ratio", data_type=given, visible_to=[])
     assert await _table_ops._settle_nested_columns(_Pool(), asked, [column]) is None

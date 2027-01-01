@@ -73,7 +73,7 @@ def _demo_schema(monkeypatch) -> dict:
 
 def _petstore_manifest(directory: Path):
     builtin._openapi_code(directory, "petstore-api", str(_PETSTORE_SPEC), {}, None)
-    return builtin.read_code(directory, builtin.module_of("openapi").ENTRY)
+    return builtin.served(directory, "openapi")[0]
 
 
 def _graphql_manifest(directory: Path, monkeypatch):
@@ -93,7 +93,7 @@ def _graphql_manifest(directory: Path, monkeypatch):
         )
     )
     builtin.module_of("graphql_remote").write_code(directory, config)
-    return builtin.read_code(directory, builtin.module_of("graphql_remote").ENTRY)
+    return builtin.served(directory, "graphql_remote")[0]
 
 
 def _exports(manifest, kind: str) -> set[str]:

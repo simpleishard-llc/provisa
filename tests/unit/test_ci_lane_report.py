@@ -104,3 +104,15 @@ def test_no_integration_test_writes_a_folder_beside_the_lane_results():
         for found in re.finditer(r'"results"\s*/\s*"([^"]+)"\s*/', path.read_text()):
             offenders.append(f"{path.relative_to(REPO)}: results/{found.group(1)}/")
     assert offenders == []
+
+
+def test_the_report_job_does_not_run_on_a_cancelled_run():
+    # A cancelled run uploads no lane results, so the report would fail with "No results" and the
+    # cancelled run would read as red: run 52038139782, replaced by a newer dispatch on its ref
+    # before any lane got a runner, became a fix job. A lane that failed is still a failed job.
+    import yaml
+
+    lanes = yaml.safe_load(
+        (REPO / ".github" / "workflows" / "integration-suite-lanes.yml").read_text()
+    )
+    assert lanes["jobs"]["report"]["if"] == "${{ !cancelled() }}"

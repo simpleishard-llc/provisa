@@ -979,6 +979,7 @@ export function ConfigFileSection() {
           <Group gap="sm" mt="sm">
             <Tip text={t("adminPage.downloadPatchTitle")}>
               <Button
+                data-changes="true"
                 variant="default"
                 onClick={handleDownloadPatch}
                 disabled={revisedConfig === diffOriginal}
@@ -987,6 +988,7 @@ export function ConfigFileSection() {
               </Button>
             </Tip>
             <Button
+              data-changes="true"
               onClick={() => upload(revisedConfig)}
               disabled={uploading || revisedConfig === diffOriginal}
               loading={uploading}

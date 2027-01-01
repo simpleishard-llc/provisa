@@ -73,7 +73,7 @@ async def test_a_config_declared_source_is_written_with_its_rows_address(monkeyp
     """The startup seed of a config-declared built-in source is given its row's address."""
     seeded: dict = {}
 
-    async def _seed(source_id, source_type, mapping, path, ctx, limits, *, base_url):
+    async def _seed(source_id, source_type, mapping, path, ctx, limits, *, base_url, reached):
         seeded[source_id] = base_url
         raise BundleRefused("stop", "stop after the seed", source=source_id)
 

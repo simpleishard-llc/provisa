@@ -41,7 +41,7 @@ case "$ONLY" in
   ""|parquet_fdw|parquet_s3_fdw|pg_analytics) ;;
   *) echo "unknown PG_EXT_ONLY=$ONLY (parquet_fdw | parquet_s3_fdw | pg_analytics)"; exit 1 ;;
 esac
-PGDUCKDB_TAG="${PG_DUCKDB_TAG:-v1.1.1}"
+PGDUCKDB_TAG="${PG_DUCKDB_TAG:-v1.2.3}"
 CACHE="${PROVISA_FDW_CACHE:-$HOME/.cache/provisa-fdw}"
 PREFIX="$CACHE/pg${PG_VERSION//./}"              # cached PG-from-source install (headers + pg_config)
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -69,6 +69,17 @@ else
   OUT="${OUT:-$ROOT/dist/pg-ext/$BUNDLE}"
 fi
 NPROC="$( (command -v nproc >/dev/null && nproc) || sysctl -n hw.ncpu )"
+
+# In CI every source vcpkg downloads (the extras' and pg_duckdb's) goes through vcpkg_fetch.sh, which
+# reads those not on GitHub from the set this repository holds; vcpkg checks each file's SHA-512.
+# What it did is printed when the build ends, failed or not. A build by hand downloads as vcpkg does.
+if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+  mkdir -p "$CACHE"
+  export VCPKG_FETCH_LOG="$CACHE/vcpkg-fetch.log"
+  : > "$VCPKG_FETCH_LOG"
+  trap 'echo "== where vcpkg read its sources =="; cat "$VCPKG_FETCH_LOG"' EXIT
+  export X_VCPKG_ASSET_SOURCES="x-script,bash $ROOT/scripts/ci/vcpkg_fetch.sh {url} {sha512} {dst}"
+fi
 
 echo "== build PG $PG_VERSION from source (minimal) + core contrib (file_fdw, postgres_fdw) =="
 PREFIX_FRESH=0
@@ -215,6 +226,18 @@ vcpkg_install() {  # $@ vcpkg ports, for this platform's triplet, into $VCPKG_RO
   [ -n "${VCPKG_TARGET_TRIPLET:-}" ] || { echo "FAIL: VCPKG_TARGET_TRIPLET is not set"; exit 1; }
   run_logged "$HOME/vcpkg/vcpkg" install --classic --triplet "$VCPKG_TARGET_TRIPLET" "$@"
 }
+vcpkg_version() {  # $1 port: the version installed for this triplet, without its port revision
+  "$HOME/vcpkg/vcpkg" list --classic "$1" \
+    | awk -v p="$1:$VCPKG_TARGET_TRIPLET" '$1 == p {sub(/#.*/, "", $2); print $2}'
+}
+require_fixed_brotli() {  # $1 what holds it, $2 its version
+  # CVE-2026-111497: Brotli's decoder before 1.2.1 writes out of bounds, and an outside Parquet file
+  # reaches it through every module that reads Parquet.
+  [ -n "$2" ] || { echo "FAIL: no Brotli version read from $1"; exit 1; }
+  [ "$(printf '%s\n' 1.2.1 "$2" | sort -V | head -1)" = 1.2.1 ] \
+    || { echo "FAIL: $1 holds Brotli $2; 1.2.1 is the first with the fixed decoder (CVE-2026-111497)"; exit 1; }
+  echo "  Brotli $2 ($1)"
+}
 cmake_link() {  # $1 CMake find_package lines, $2 static targets: their link line from vcpkg
   # The static link line of vcpkg packages as CMake resolves it. vcpkg deletes aws-sdk-cpp's
   # pkg-config files (dry run 46744098356, parquet_s3_fdw on every platform: "No package
@@ -333,6 +356,7 @@ case "$ONLY" in
     # The port links every codec (brotli, bzip2, lz4, snappy, zlib, zstd) as a plain dependency;
     # it has no codec features ("arrow has no feature named zstd", dry run 46717409445).
     vcpkg_install "arrow[core,parquet]"
+    require_fixed_brotli "vcpkg's Arrow" "$(vcpkg_version brotli)"
     # Assigned first: a failing $(...) inside a command's arguments would not stop the script.
     link="$(cmake_link 'find_package(Parquet CONFIG REQUIRED)' \
       'Parquet::parquet_static Arrow::arrow_static')"
@@ -341,6 +365,7 @@ case "$ONLY" in
   parquet_s3_fdw)
     echo "== build parquet_s3_fdw (Arrow/Parquet + aws-sdk-cpp s3 from vcpkg, static) =="
     vcpkg_install "arrow[core,parquet]" "aws-sdk-cpp[core,s3]"
+    require_fixed_brotli "vcpkg's Arrow" "$(vcpkg_version brotli)"
     link="$(cmake_link 'find_package(Parquet CONFIG REQUIRED)
 find_package(aws-cpp-sdk-core CONFIG REQUIRED)
 find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)' \
@@ -358,6 +383,29 @@ find_package(aws-cpp-sdk-s3 CONFIG REQUIRED)' \
     perl -pi -e 's#github\.com/paradedb/duckdb-rs\.git#github.com/duckdb/duckdb-rs.git#g;
       s#github\.com/paradedb/wrappers\.git#github.com/supabase/wrappers.git#g' \
       "$src/Cargo.toml" "$src/tests/Cargo.toml" "$src/Cargo.lock"
+    # pg_analytics compiles the DuckDB 1.1.1 that duckdb-rs carries as an archive, and no release of it
+    # has Brotli 1.2.1's decoder fix (CVE-2026-111497): the archive is patched in a copy of duckdb-rs
+    # at the commit Cargo.lock names, and cargo builds that copy.
+    rs="$CACHE/duckdb-rs-fixed-brotli-pg$PG_MAJOR"
+    rev="$(sed -n 's/.*duckdb-rs\.git?rev=[0-9a-f]*#\([0-9a-f]\{40\}\)".*/\1/p' "$src/Cargo.lock" | sort -u)"
+    if [ ! -e "$rs/patched" ]; then
+      [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL: $src/Cargo.lock names no single duckdb-rs commit: $rev"; exit 1; }
+      rm -rf "$rs"; git init -q "$rs"
+      git -C "$rs" fetch -q --depth 1 https://github.com/duckdb/duckdb-rs.git "$rev"
+      git -C "$rs" checkout -q FETCH_HEAD
+      ( cd "$rs/crates/libduckdb-sys" && tar xzf duckdb.tar.gz \
+        && patch -d duckdb -p1 --fuzz=0 < "$ROOT/packaging/pg-ext/patches/duckdb-1.1.1-brotli-cve-2026-111497.patch" \
+        && COPYFILE_DISABLE=1 tar czf duckdb.tar.gz duckdb && rm -r duckdb )
+      touch "$rs/patched"
+    fi
+    tar xzOf "$rs/crates/libduckdb-sys/duckdb.tar.gz" duckdb/third_party/brotli/dec/decode.cpp \
+      | grep BROTLI_DECODER_ERROR_FORMAT_BLOCK_SWITCH > /dev/null \
+      || { echo "FAIL: $rs still holds the unfixed Brotli decoder"; exit 1; }
+    grep -q '^\[patch\."https://github.com/duckdb/duckdb-rs.git"\]' "$src/Cargo.toml" \
+      || printf '\n[patch."https://github.com/duckdb/duckdb-rs.git"]\nduckdb = { path = "%s/crates/duckdb" }\n' "$rs" >> "$src/Cargo.toml"
+    ( cd "$src" && cargo tree --no-default-features --features "pg$PG_MAJOR" -i libduckdb-sys ) > "$CACHE/duckdb-rs-tree.txt"
+    grep -F "libduckdb-sys v1.1.1 ($rs/" "$CACHE/duckdb-rs-tree.txt" \
+      || { echo "FAIL: pg_analytics does not build the patched DuckDB:"; cat "$CACHE/duckdb-rs-tree.txt"; exit 1; }
     # cargo-pgrx must be the version of the pgrx the extension pins.
     pgrx="$(sed -n 's/^pgrx = "=\{0,1\}\([0-9.]*\)".*/\1/p' "$src/Cargo.toml")"
     [ -n "$pgrx" ] || { echo "FAIL: no pgrx pin in $src/Cargo.toml"; exit 1; }
@@ -548,6 +596,10 @@ if [ "$OS" = darwin ]; then
     [ -e "$dir/$name" ] && return 0
     cp -L "$src" "$dir/$name"; chmod 755 "$dir/$name"
     readlink -f "$src" > "$VSRC/$name"
+    # Homebrew's libcurl loads Homebrew's Brotli: the copy a bundle ships is the fixed one.
+    case "$name" in libbrotli*)
+      require_fixed_brotli "$src" "$(otool -L "$src" | sed -n '2s/.*current version \([0-9.]*\)).*/\1/p')" ;;
+    esac
     install_name_tool -id "@rpath/$name" "$dir/$name"
     for rp in $(rpaths "$dir/$name"); do  # its own install's run paths mean nothing here
       [ "$rp" = "@loader_path" ] || install_name_tool -delete_rpath "$rp" "$dir/$name"

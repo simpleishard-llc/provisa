@@ -23,6 +23,7 @@ distinct from its physical one, and none of the three tables declares a primary 
 from __future__ import annotations
 
 import json
+from typing import Any
 from unittest.mock import MagicMock
 
 import httpx
@@ -35,6 +36,7 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
+from provisa.security.masking import MaskingRule, MaskType
 from tests.role_state import with_surfaces
 from tests.helpers import stand_in_plan
 
@@ -141,7 +143,7 @@ def answer(monkeypatch):
     from provisa.executor import json_encoders
 
     real = json_encoders.jsonapi
-    rows: dict[str, list[dict]] = {"rows": _permits(_NEIGHBORHOOD)}
+    rows: dict[str, Any] = {"rows": _permits(_NEIGHBORHOOD), "masks": {}}
 
     def encode(batches, columns, *args, **kwargs):
         return real(_batches(columns, rows["rows"]), columns, *args, **kwargs)
@@ -188,7 +190,7 @@ def client(monkeypatch, answer):
         }
     }
     with_surfaces(state)
-    state.masking_rules = {}
+    state.masking_rules = answer["masks"]
     state.source_types = {"shelter-sqlite": "sqlite"}
     state.source_dialects = {"shelter-sqlite": "sqlite"}
 
@@ -334,6 +336,34 @@ async def test_a_two_hop_dotted_include_includes_every_resource_along_it(client,
     assert body["data"][0]["relationships"]["permit_neighborhood_dimension"] == {
         "data": {"type": "permit_neighborhood_dimension", "id": "Mission"}
     }
+
+
+@pytest.mark.anyio
+async def test_included_rows_pointed_at_by_a_column_read_as_null_stay_distinct(client, answer):
+    """REQ-742, REQ-2131: the role reads neighborhood_name as NULL while the join reads the real
+    name. Each permit links to its own neighborhood; the two are not one resource "null"."""
+    nulled = (MaskingRule(mask_type=MaskType.constant, value=None), "varchar(100)")
+    answer["masks"][(2, "org_admin")] = {"neighborhood_name": nulled}
+    first, second = _permits({**_NEIGHBORHOOD, "neighborhoodName": None})
+    second["permitNeighborhoodDimension"] = {
+        "neighborhoodName": None,
+        "districtCode": "D2",
+        "population": 90000,
+    }
+    answer["rows"] = [first, second]
+    r = await _get(
+        client,
+        "/data/jsonapi/shelter/building_permits",
+        {"include": "permit_neighborhood_dimension"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    included = {i["id"]: i["attributes"] for i in body["included"]}
+    linked = [
+        d["relationships"]["permit_neighborhood_dimension"]["data"]["id"] for d in body["data"]
+    ]
+    assert [included[i]["population"] for i in linked] == [60000, 90000]
+    assert [included[i]["neighborhood_name"] for i in linked] == [None, None]
 
 
 @pytest.mark.anyio

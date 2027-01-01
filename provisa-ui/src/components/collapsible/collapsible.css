@@ -125,3 +125,15 @@
   display: inline-block;
   transform: scaleX(-1);
 }
+
+/* A panel beside what it explains (SideFold): a card while open, the edge bar while closed. */
+.provisa-side-fold {
+  height: 100%;
+  padding: var(--mantine-spacing-md);
+  border: 1px solid var(--border);
+  border-radius: var(--mantine-radius-md);
+  background: var(--surface);
+}
+.provisa-side-fold-bar {
+  height: 100%;
+}

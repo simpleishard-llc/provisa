@@ -29,7 +29,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import require_org_settings
+from provisa.api.admin._platform_guard import require_org_wide_settings
 from provisa.api.errors import ApiError
 
 log = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ def _admin_pool():
 @router.get("/admin/org-encryption")
 async def get_org_encryption(request: Request):
     """What may be told about the org's key: its fingerprint, id, provenance and ring depth."""
-    require_org_settings(request)
+    await require_org_wide_settings(request)
     from provisa.core.org_encryption import org_key_status
 
     org_id = require_active_org_id(request)
@@ -72,7 +72,7 @@ async def put_org_encryption(body: OrgKeyBody, request: Request):
     Rotation is the same call: a ring already holding a key gets a new active entry and keeps the
     old one, so what was written under the old key still reads. It is not re-encryption.
     """
-    require_org_settings(request)
+    await require_org_wide_settings(request)
     from provisa.core.org_encryption import OrgKeyError, load_org_ring, set_org_key
     from provisa.encryption.runtime import set_org_encryption
 

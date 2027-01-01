@@ -31,6 +31,7 @@ from provisa.cache.parts import PART_BATCH_BYTES, Keep, ListRoot, PartsStore
 from provisa.cache.store import RedisCacheStore
 from provisa.core import settings_registry
 from provisa.core.redis_factory import SharedRedis
+from tests.hot_rows import ProcessMarks
 
 
 class _Server(SharedRedis):
@@ -203,14 +204,14 @@ async def test_wide_rows_are_pushed_before_the_batch_is_full_of_rows():
 
 async def test_hot_rows_with_no_room_are_hot_in_the_process_alone(monkeypatch):
     monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 1))
-    manager = HotTableManager(None, auto_threshold=100, max_rows=100)
+    manager = HotTableManager(None, auto_threshold=100, max_rows=100, marks=ProcessMarks())
     server = _Server(maxmemory=10_000, decode_responses=True)
     manager._redis = server
     old, new = [{"id": 1}], [{"id": 2}]
-    await manager._store_rows(7, "regions", old, "id", "pg", "public", {})
+    await manager._store_rows(7, "regions", old, "id", "pg", "public", {}, await manager.reading(7))
     assert len(server.client().keys(hot_tables.HOT_PREFIX + "*")) == 1
     server.used = 9_000
-    await manager._store_rows(7, "regions", new, "id", "pg", "public", {})
+    await manager._store_rows(7, "regions", new, "id", "pg", "public", {}, await manager.reading(7))
     # The blob of the rows they replace is gone, so nothing reads the old ones.
     assert server.client().keys(hot_tables.HOT_PREFIX + "*") == []
     assert manager.is_hot(7)

@@ -31,7 +31,7 @@
     "lastPage": "Letzte Seite",
     "pageOf": "Seite {{page}} / {{totalPages}}",
     "purposeTitle": "Wozu Beziehungen dienen",
-    "purposeBody": "Eine Beziehung deklariert, wie zwei Tabellen verknüpft werden, auch über verschiedene Quellen hinweg. Ist eine deklariert, können eine Abfrage, ein Agent oder das ERD von einer Tabelle zur anderen traversieren, ohne einen Join zu raten. Joins werden gesteuert, daher traversiert eine Rolle nur die Beziehungen, für die sie Rechte hat.",
+    "purposeBody": "Eine Beziehung deklariert, wie zwei Tabellen verknüpft werden, auch über verschiedene Quellen hinweg. Ist eine deklariert, können eine Abfrage, KI oder das ERD von einer Tabelle zur anderen traversieren, ohne einen Join zu raten. Joins werden gesteuert, daher traversiert eine Rolle nur die Beziehungen, für die sie Rechte hat.",
     "purposeAdd": "Legen Sie eine Beziehung selbst an, wenn Sie die Schlüssel kennen, oder lassen Sie mit „Suggest with AI“ Kandidaten vorschlagen und nehmen Sie jeden einzeln an oder ab.",
     "purposeAria": "Über Beziehungen",
     "erdHelpTitle": "Entity-Relationship-Diagramm",

@@ -53,7 +53,7 @@ fi
 `config.yaml` is a **whole config**: the launcher sets `PROVISA_CONFIG` to it in place of the
 standard demo config (`config/provisa-install.yaml`), so the demo is exactly what the file lists.
 A `--source` toy source is still overlaid on top. A demo may instead ship a `fragment.yaml`,
-overlaid on the standard config; a demo with neither, or with both, is refused by name. The name
+overlaid on the standard config; a demo with neither, or with both, is refused. The name
 itself is not in any registry or allowlist.
 
 ## The one-start-point invariant
@@ -166,7 +166,7 @@ The role value determines what the bundle build does with each store:
   names, copied out to `dump/<service>/`.
 - `graph`: a Neo4j service, stopped, with its `neo4j` database dumped to
   `dump/<service>/neo4j.dump`. It is dumped after every other store.
-- `seeder`: run once during the build (and during development starts); never in a bundle.
+- `seeder`: run once during the build (and during development starts). A bundle leaves it out.
 - `client`: a client of the demo's own that reads the Provisa a start runs on (the provisioning
   demo's `consumer`). The build does not start it. It runs a client a `client:` step of
   `setup.yaml` names against its own setup server instead.
@@ -231,7 +231,7 @@ tables:
 ```
 
 `query_template` is a Cypher query whose result set becomes the table. Write it from the actual
-schema your generation scripts produce, not from an assumed schema. Each column entry matches
+schema your generation scripts produce. Each column entry matches
 Provisa's `Column` model shape: `name`, `data_type`, optional `is_primary_key`, and
 `visible_to` (list of role names).
 
@@ -584,8 +584,8 @@ Each step has:
 | `as_recorded` | an ISO 8601 time | SQL explorer's "As recorded at" picker; the statements after it read bitemporal views as Provisa had recorded them then |
 | `as_recorded_from` | `{step: <an earlier sql step's key>, row: <0-based>, column: <a column it returns>}` | SQL explorer's "As recorded at" picker, set to that value of the earlier step's answer when the step runs |
 | `notebook` | `true` | Notebook tab: the demo's `notebook.ipynb` cells added to the open notebook and run |
-| `mcp` | a natural-language question | MCP explorer (`/explore`): its agent answers live, as the header's role, its tool calls shown as they run |
-| `mcp_explain` | `true` | MCP explorer: the explain of the agent's last `run_sql` call, the statement it sent beside the statement that ran for the role |
+| `mcp` | a natural-language question | MCP explorer (`/explore`): its assistant answers live, as the header's role, its tool calls shown as they run |
+| `mcp_explain` | `true` | MCP explorer: the explain of the assistant's last `run_sql` call, the statement it sent beside the statement that ran for the role |
 | `mcp_connect` | `true` | MCP explorer: the Connect Claude Desktop panel, opened |
 | `find_terms` | a document's address, one the demo's `setup.yaml` scans, or `{url, domains}` with the demo's domains its scan is curated in | Ontology (`/context/ontology`): Find terms opened, the address typed, a scan started and cancelled; the stopped scan explained |
 | `scan` | a document's address, one the demo's `setup.yaml` scans | Ontology: the scan of it done ahead, opened from Find terms' list, its candidate terms shown |
@@ -607,10 +607,10 @@ when the demo ships no notebook, when its first code cell does not import `provi
 call `provisa_client.sign_in()`, and when a statement it reads (`provisa_client.query("...")`)
 names anything but the demo's own tables and views.
 
-An `mcp` step hands its question to the MCP explorer, which shows what an outside agent sees over
-Provisa's MCP server; unlike a `polly` step, the agent answers it live, on the sandbox's model. The
+An `mcp` step hands its question to the MCP explorer, which shows what an outside AI client sees over
+Provisa's MCP server; unlike a `polly` step, the assistant answers it live, on the sandbox's model. The
 step waits until the answer is in. An `mcp_explain` step opens the explain of the last `run_sql`
-call that answer made: the statement the agent sent, and the statement the pipeline ran for the
+call that answer made: the statement the assistant sent, and the statement the pipeline ran for the
 role, with the row filters and masks governance added. Next closes it. The tour test refuses an
 `mcp_explain` step with no `mcp` step before it, and any of the three off `/explore`. The
 `agentdata` demo walks all three.

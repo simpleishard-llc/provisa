@@ -15,10 +15,12 @@ use ops_token::{Principals, Watch};
 use tokio::sync::Notify;
 
 use crate::core::org::locked;
-use crate::core::{Fault, Meter, Named, Recorder, Replica, Run, Servable};
+use crate::core::{Fault, Meter, Named, Passes, Recorder, Replica, Run, Servable, Teller};
 use crate::http::{Ask, Headers, Surface, FAILURE_HEADER};
 use crate::json::bindable;
 use crate::rate::Rates;
+use crate::sessions::Sessions;
+use crate::stats::FieldStats;
 
 /// The most names of hosts, and failures held for Python, at a time. Past it they are learned
 /// again.
@@ -37,6 +39,9 @@ pub struct Field {
     pub replicas: Vec<Replica>,
     /// None when its record would be read by nobody.
     pub recorder: Option<Arc<dyn Recorder>>,
+    /// Its part of the query stats; None when its role may not be shown them (REQ-2155), and for a
+    /// SQL request's statement.
+    pub stats: Option<FieldStats>,
 }
 
 /// A served request as its span and its metrics have it.
@@ -47,6 +52,8 @@ pub struct Seen {
     pub dialled: SocketAddr,
     pub host: Option<Box<str>>,
     pub agent: Option<Box<str>>,
+    /// A `GET`'s query string, as this request sent it.
+    pub string: Option<Box<str>>,
     pub at: SystemTime,
     pub took: Duration,
     /// How long each root field's read took.
@@ -83,9 +90,11 @@ pub struct Cached {
     pub names: Vec<Box<[u8]>>,
     /// Each root field's records; None when they would be read by nobody.
     pub recorders: Vec<Option<Arc<dyn Recorder>>>,
+    /// Whether its role may be shown the query stats.
+    pub stats: bool,
 }
 
-/// A SQL request's answer the response cache keeps, encoded as Python last wrote it
+/// A SQL or a Cypher request's answer the response cache keeps, encoded as Python last wrote it
 /// (provisa/cache/encoded.py).
 pub struct Encoded {
     pub store: Arc<Store>,
@@ -96,28 +105,37 @@ pub struct Encoded {
     /// The hash of its encoded forms, and the name this one has there.
     pub beside: Box<str>,
     pub field: Box<str>,
+    /// What of the document stands before each of its parts, and after the last.
+    pub around: Vec<Box<[u8]>>,
 }
 
-/// A kept SQL read: its one statement, and what of its answer is the same each time.
+/// A kept SQL or Cypher read: its one statement, and what of its answer is the same each time.
 pub struct Statement {
+    /// Its `open` is all of the document before the rows.
     pub read: Field,
-    /// What follows the rows: `,"columns":[..],"column_types":[..]`.
-    pub columns: Box<[u8]>,
+    /// What follows the rows, but for the document's last brace.
+    pub tail: Box<[u8]>,
+    /// Whether the document says its warnings too, as SQL's does; Cypher's are its head's alone.
+    pub says_warnings: bool,
     /// The role's own value of each session variable the statement reads, for a caller whose
     /// session holds none of that name.
     pub constants: Vec<(Box<str>, Box<str>)>,
+    /// The document's end: its last brace, or nothing where its rows' encoder writes it all.
+    pub close: Box<[u8]>,
 }
 
 /// What answers a kept read.
 pub enum Reads {
     /// Its statements, run.
     Fields(Vec<Field>),
-    /// A SQL request's one statement, run.
+    /// A SQL or a Cypher request's one statement, run.
     Statement(Box<Statement>),
     /// The response cache; Python when it keeps no answer now.
     Cached(Cached),
-    /// As `Cached`, of a SQL request.
+    /// As `Cached`, of a SQL or a Cypher request.
     Encoded(Encoded),
+    /// A Bolt RUN's one statement, whose rows are records.
+    Bolt(Box<crate::bolt::Read>),
 }
 
 /// The role's requests a second (REQ-369): the bucket it is counted in, and its limit.
@@ -136,6 +154,21 @@ pub struct Served {
     pub recorder: Option<Arc<dyn Recorder>>,
     /// None when nothing is traced or counted.
     pub tracer: Option<Arc<dyn Tracer>>,
+    /// Of a Cypher read, whose caller's graph session may hold rows of its own: what says the
+    /// session is empty, and the org schema it is kept in.
+    pub sessions: Option<(Arc<Sessions>, Box<str>)>,
+}
+
+impl Served {
+    /// Whether a request of it that asks for the query stats is answered with them here; one that
+    /// is not is Python's, which refuses it when its role may not be shown them.
+    pub fn shows_stats(&self) -> bool {
+        match &self.reads {
+            Reads::Fields(fields) => fields.iter().all(|field| field.stats.is_some()),
+            Reads::Cached(cached) => cached.stats,
+            Reads::Statement(_) | Reads::Encoded(_) | Reads::Bolt(_) => false,
+        }
+    }
 }
 
 impl Servable for Served {
@@ -149,6 +182,7 @@ impl Servable for Served {
         match &self.reads {
             Reads::Fields(fields) => fields.iter().any(closed),
             Reads::Statement(statement) => closed(&statement.read),
+            Reads::Bolt(read) => read.closed(),
             Reads::Cached(_) | Reads::Encoded(_) => false,
         }
     }
@@ -162,6 +196,11 @@ impl Named for Ask<'_> {
         match self.surface {
             Surface::GraphQl => Stage::GraphQl,
             Surface::Sql => Stage::Sql,
+            Surface::Cypher => Stage::Cypher,
+            Surface::Sparql => Stage::Sparql,
+            Surface::Rest => Stage::Rest,
+            Surface::JsonApi => Stage::JsonApi,
+            Surface::OData => Stage::OData,
         }
     }
 
@@ -181,6 +220,9 @@ impl Named for Ask<'_> {
         }
         if let Some((paged, given)) = self.body.sql {
             digester.part(b'p', &[paged.into(), given.into()]);
+        }
+        if let Some(asked) = &self.body.sparql {
+            digester.part(b'r', &asked.parts());
         }
         digester.finish()
     }
@@ -252,8 +294,9 @@ pub struct Front {
     /// Each org served here, with the model stamp its runtime was loaded at.
     pub orgs: HashMap<Arc<str>, (Arc<Org>, u64)>,
     pub anonymous: Arc<str>,
-    /// `Surface::GraphQl`'s, then `Surface::Sql`'s.
-    pub answers: [Answers; 2],
+    /// Each surface's: GraphQL's, SQL's, Cypher's, SPARQL's one for each form of its answer, in the
+    /// order of `sparql::Format`, REST's, JSON:API's and OData's.
+    pub answers: [Answers; 10],
     /// Whether an answer has a Date.
     pub dated: bool,
     /// The rows Python reads of a statement before it answers: one that fails within them fails
@@ -265,10 +308,17 @@ pub struct Front {
 }
 
 impl Front {
-    pub fn answers(&self, surface: Surface) -> &Answers {
-        match surface {
+    /// How `ask` is answered. A SPARQL read is kept only of a request whose SELECT and ASK are
+    /// answered in one form, or of a SELECT (provisa/api/http_sparql.py): the SELECT's is its own.
+    pub fn answers(&self, ask: &Ask<'_>) -> &Answers {
+        match ask.surface {
             Surface::GraphQl => &self.answers[0],
             Surface::Sql => &self.answers[1],
+            Surface::Cypher => &self.answers[2],
+            Surface::Sparql => &self.answers[3 + ask.body.sparql.map_or(0, |asked| asked.select.index())],
+            Surface::Rest => &self.answers[7],
+            Surface::JsonApi => &self.answers[8],
+            Surface::OData => &self.answers[9],
         }
     }
 }
@@ -277,7 +327,9 @@ impl Front {
 #[derive(Debug, PartialEq, Eq)]
 pub struct LogLine {
     pub client: SocketAddr,
-    pub path: &'static str,
+    pub method: &'static str,
+    /// As it was sent, its query string with it.
+    pub target: Box<str>,
     pub status: u16,
 }
 
@@ -291,9 +343,13 @@ pub struct Adapter {
     failures: Mutex<HashMap<u64, (usize, Fault)>>,
     failed: AtomicU64,
     served: AtomicU64,
+    /// The requests that were Python's, by why.
+    pub(crate) passes: Passes,
     log: Mutex<Vec<LogLine>>,
     /// The root fields whose rows failed part way, and why, for Python's log.
     cut: Mutex<Vec<(String, String)>>,
+    /// Says what is told of a statement that failed part way.
+    pub(crate) teller: Arc<dyn Teller>,
     egress: Meter,
     /// Each org's sources a kept read's statement was sent to since Python last took them: each
     /// counts as answered (REQ-2404, amended 2026-12-23), as a read Python compiles does.
@@ -302,7 +358,7 @@ pub struct Adapter {
 }
 
 impl Adapter {
-    pub fn new(secret: &str) -> Self {
+    pub fn new(secret: &str, teller: Arc<dyn Teller>) -> Self {
         Self {
             front: RwLock::new(None),
             hosts: Mutex::default(),
@@ -310,8 +366,10 @@ impl Adapter {
             failures: Mutex::default(),
             failed: AtomicU64::new(0),
             served: AtomicU64::new(0),
+            passes: Passes::default(),
             log: Mutex::default(),
             cut: Mutex::default(),
+            teller,
             egress: Meter::default(),
             answered: Mutex::default(),
             stopping: Notify::new(),
@@ -376,9 +434,19 @@ impl Adapter {
         }
     }
 
+    /// A RUN is answered here, whose bytes its own front meters.
+    pub(crate) fn count_run(&self) {
+        self.served.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// The requests answered here since the start.
     pub fn served(&self) -> u64 {
         self.served.load(Ordering::Relaxed)
+    }
+
+    /// The requests that were Python's since the last call, by why.
+    pub fn take_passes(&self) -> Vec<(&'static str, u64)> {
+        self.passes.take()
     }
 
     /// The requests answered since the last call, for the access log.
@@ -437,8 +505,9 @@ mod tests {
             epochs: Arc::new(epochs()),
             valid_until: None,
             destination: Destination { source_id: "s".into(), pool: "s".into() },
+            tables: [].into(),
             role_limit_ms: None,
-            served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None },
+            served: Served { reads: Reads::Fields(Vec::new()), rate: None, recorder: None, tracer: None, sessions: None },
             bytes: 0,
         }
     }
@@ -449,11 +518,11 @@ mod tests {
 
     fn with<T>(query: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
         let sent = body(query);
-        then(&Ask::of(Surface::GraphQl, &[], sent.as_bytes()).unwrap())
+        then(&Ask::of("/data/graphql", &[], sent.as_bytes()).unwrap())
     }
 
     fn asked<T>(sent: &str, then: impl FnOnce(&Ask<'_>) -> T) -> T {
-        then(&Ask::of(Surface::Sql, &[("content-type", "application/json")], sent.as_bytes()).unwrap())
+        then(&Ask::of("/data/sql", &[("content-type", "application/json")], sent.as_bytes()).unwrap())
     }
 
     #[test]
@@ -506,7 +575,7 @@ mod tests {
     struct Idle;
 
     impl crate::core::Statements for Idle {
-        fn start(&self, _values: Vec<ops_bind::Value>, _until: std::time::Instant) -> Option<crate::core::Started> {
+        fn ready(self: Arc<Self>, _bound: ops_bind::Bound) -> Option<crate::core::Ready> {
             None
         }
 
@@ -530,10 +599,11 @@ mod tests {
         let field = Field {
             open: (*b"\"a\":").into(),
             template: Template::new(Arc::new(written), Arc::new([])).unwrap(),
-            run: Run::Python { statements: Arc::new(Idle), list: true },
+            run: Run { statements: Arc::new(Idle), encoder: Arc::new(crate::core::Texts { list: true }) },
             cut_at: None,
             replicas: vec![replica],
             recorder: None,
+            stats: None,
         };
         let mut kept = plan();
         kept.served.reads = Reads::Fields(vec![field]);
@@ -565,6 +635,20 @@ mod tests {
     }
 
     #[test]
+    fn a_table_s_reads_that_differ_only_in_a_bound_filter_value_share_one_plan() {
+        let org = org();
+        let sent = |value: &str, limit: u8| {
+            format!(r#"/data/rest/s/o?filter=[{{"field":"id","comparator":"gt","value":{value}}}]&limit={limit}"#)
+        };
+        let find = |target: &str| org.find(&Ask::of(target, &[], b"").unwrap(), "r").is_some();
+        assert!(org.keep(&Ask::of(&sent("5", 1), &[], b"").unwrap(), "r", vec!["0".into()], plan()));
+        assert!(find(&sent("7", 1)));
+        for other in [sent("\"7\"", 1), sent("7.5", 1), sent("7", 2), sent("7", 1).replace("gt", "lt"), "/data/rest/s/o".into()] {
+            assert!(!find(&other), "{other}");
+        }
+    }
+
+    #[test]
     fn a_value_the_plan_reads_stays_in_its_key() {
         let org = org();
         assert!(with(&by_id("5"), |ask| org.keep(ask, "r", vec![], plan())));
@@ -572,9 +656,18 @@ mod tests {
         assert!(with(&by_id("7"), |ask| org.find(ask, "r")).is_none());
     }
 
+    /// Of an adapter whose statements do not fail.
+    struct Silent;
+
+    impl Teller for Silent {
+        fn told(&self, _failure: crate::core::Untold) -> Option<String> {
+            None
+        }
+    }
+
     #[test]
     fn each_source_a_statement_was_sent_to_is_taken_once() {
-        let adapter = Adapter::new("s");
+        let adapter = Adapter::new("s", Arc::new(Silent));
         let (org, other): (Arc<str>, Arc<str>) = ("o".into(), "p".into());
         for (at, source) in [(&org, "a"), (&org, "a"), (&org, "b"), (&other, "a"), (&org, "")] {
             adapter.asked(at, &source.into());

@@ -90,6 +90,13 @@
     "deleteAria": "{{name}} verwijderen",
     "filterPlaceholder": "Triggers en kolommen filteren",
     "closeForm": "Formulier sluiten",
-    "noMatch": "Geen triggers gevonden"
+    "noMatch": "Geen triggers gevonden",
+    "kindAgent": "Agent",
+    "agentLabel": "Agent",
+    "agentPlaceholder": "Kies een agent…",
+    "agentHint": "Hij handelt voor u, binnen wat u op zijn pagina hebt goedgekeurd. Zonder goedkeuring doet hij niets.",
+    "personLabel": "Handelt voor",
+    "validationAgentRequired": "Kies de agent die hij start.",
+    "agentsLoadFailed": "De agents konden niet worden gelezen: {{error}}"
   }
 }

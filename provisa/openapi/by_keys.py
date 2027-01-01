@@ -270,6 +270,12 @@ def keys_sent(style: str, parameter: str | None, values: list) -> tuple[dict, An
     return {parameter: _SEPARATOR[style].join(str(v) for v in values)}, None
 
 
+def separator(style: str) -> str | None:
+    """What joins the values a fetch sends as ``style`` says in its one parameter; None where it
+    sends them apart (:data:`REPEATED`) or in the body."""
+    return _SEPARATOR.get(style)
+
+
 def stored(fetch: KeyFetch, table: OpenAPIQuery, spec: dict) -> dict:
     """``fetch`` as a registered table ``table`` keeps it with its spec (REQ-2100, the source's
     ``mapping["tables"][<table>]["by_keys"][<column>]``, graphql_remote.by_keys's layout): JSON,

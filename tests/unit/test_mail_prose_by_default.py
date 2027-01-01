@@ -159,9 +159,6 @@ async def org(request, monkeypatch, control_plane, tmp_path):
             )
         )
 
-    async def _pool():
-        return db
-
     engine = Engine(str(tmp_path / "store.duckdb"))
     config = types.SimpleNamespace(graphql_remote=types.SimpleNamespace(max_rows=1000))
     for name, value in {
@@ -173,7 +170,6 @@ async def org(request, monkeypatch, control_plane, tmp_path):
     }.items():
         monkeypatch.setattr(appmod.state, name, value, raising=False)
     for module in (schema_mutation, schema_mutation_ops):
-        monkeypatch.setattr(module, "_get_pool", _pool)
         monkeypatch.setattr(module, "_rebuild_schemas", _nothing)
     monkeypatch.setattr(schema_mutation_ops, "reprovision_source_after_registration", _nothing)
     monkeypatch.setattr("provisa.dq.scan.reschedule_org_checkers", _nothing)

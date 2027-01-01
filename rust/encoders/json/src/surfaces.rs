@@ -73,7 +73,7 @@ impl Sink for Stream<'_> {
 
 /// `serialize_rows`' rows written as a JSON array's items at `depth`, the tree's rows after a
 /// streamed flat answer (none) or the one-to-many answer's (written here).
-fn rows_into(batches: &[Batch], p: &Plan, spec: &[Col], limit: Option<usize>, depth: usize, out: &mut Vec<u8>) -> Res<Written> {
+fn rows_into(batches: &[Batch], p: &Plan, limit: Option<usize>, depth: usize, out: &mut Vec<u8>) -> Res<Written> {
     let keys = relationship_keys(p);
     let mut e = Encoder::new(p);
     let mut s = Stream { out, limit, written: 0, depth, keys: &keys, counts: vec![0; keys.len()] };
@@ -97,7 +97,7 @@ pub fn graphql_field(batches: &[Batch], spec: &[Col], limit: Option<usize>) -> R
     let p = nest::plan(spec);
     let mut out = Vec::new();
     out.push(b'[');
-    let w = rows_into(batches, &p, spec, limit, 4, &mut out)?;
+    let w = rows_into(batches, &p, limit, 4, &mut out)?;
     out.push(b']');
     Ok((out, w))
 }
@@ -110,20 +110,26 @@ pub fn graphql_aggregate(batches: &[Batch], spec: &[Col], agg_alias: &str) -> Re
     Ok(out)
 }
 
+/// The nesting level a row of a REST answer is written at.
+pub const REST_DEPTH: usize = 3;
+
+/// REST: an aggregate's answer, the object its columns make under `agg_alias`.
+pub fn rest_aggregate(batches: &[Batch], spec: &[Col], agg_alias: &str, out: &mut Vec<u8>) -> Res<()> {
+    let (t, _, inner) = nest::aggregate(batches, spec, agg_alias)?;
+    t.write_obj(inner, out, 2)
+}
+
 /// REST: `{"data": rows}` (rows and group-by), or `{"data": aggregate}`.
 pub fn rest(batches: &[Batch], spec: &[Col], agg_alias: Option<&str>) -> Res<(Vec<u8>, Written)> {
     let mut out = Vec::new();
     let mut w = Written::default();
     out.extend_from_slice(b"{\"data\":");
     match agg_alias {
-        Some(alias) => {
-            let (t, _, inner) = nest::aggregate(batches, spec, alias)?;
-            t.write_obj(inner, &mut out, 2)?;
-        }
+        Some(alias) => rest_aggregate(batches, spec, alias, &mut out)?,
         None => {
             let p = nest::plan(spec);
             out.push(b'[');
-            w = rows_into(batches, &p, spec, None, 3, &mut out)?;
+            w = rows_into(batches, &p, None, REST_DEPTH, &mut out)?;
             out.push(b']');
         }
     }

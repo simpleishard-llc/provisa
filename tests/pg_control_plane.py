@@ -156,9 +156,13 @@ class ControlPlane:
             holds=holds,
         )
 
-    def close(self) -> None:
+    def disconnect(self) -> None:
+        """Close every connection to the database, which can then be cloned."""
         for engine in self._engines:
             engine.dispose()
+
+    def close(self) -> None:
+        self.disconnect()
         _admin(self.pg, f'DROP DATABASE IF EXISTS "{self.name}" WITH (FORCE)')
 
 

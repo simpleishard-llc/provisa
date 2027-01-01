@@ -69,6 +69,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   suggested: { role: "identifier", key_space: "email_address" },
   source: false,
   not_a_source: "role_unconfirmed",
+  attribute: false,
   references: null,
   ...over,
 });
@@ -255,13 +256,13 @@ describe("TermEntityAction", () => {
       "Identifier",
       "Alias",
       "Undecided",
-      "Not a source",
+      "Leave out",
     ]);
     const role = screen.getByTestId("term-entity-role-1.id");
     expect((await options(user, role)).map((o) => o.textContent)).toEqual([
       "Authoritative key",
       "Undecided",
-      "Not a source",
+      "Leave out",
     ]);
     // Maintainer 2026-12-09 (REQ-2281): the explanation is behind the field's (?), not inline.
     const keyLocates =
@@ -321,7 +322,7 @@ describe("TermEntityAction", () => {
       "Alias",
       "Authoritative key",
       "Undecided",
-      "Not a source",
+      "Leave out",
     ]);
   });
 
@@ -374,7 +375,7 @@ describe("TermEntityAction", () => {
     expect((await options(user, key)).map((o) => o.textContent)).toEqual([
       "Authoritative key",
       "Undecided",
-      "Not a source",
+      "Leave out",
     ]);
   });
 
@@ -385,7 +386,7 @@ describe("TermEntityAction", () => {
     await user.click(screen.getByTestId("term-make-entity"));
     const role = await screen.findByTestId("term-entity-role-1.headcount");
     const offered = await options(user, role);
-    expect(offered.map((o) => o.textContent)).toEqual(["Identifier", "Undecided", "Not a source"]);
+    expect(offered.map((o) => o.textContent)).toEqual(["Identifier", "Undecided", "Leave out"]);
     await user.click(offered[0]);
     const kind = await screen.findByTestId("term-entity-kind-1.headcount");
     expect((await options(user, kind)).map((o) => o.textContent)).toEqual(["us_ssn US SSN"]);
@@ -484,7 +485,7 @@ describe("TermEntityAction", () => {
     const user = userEvent.setup();
     render(<TermEntityAction term={TERM} />);
     await user.click(screen.getByTestId("term-make-entity"));
-    expect(await screen.findByTestId("term-entity-role-1.email")).toHaveValue("Not a source");
+    expect(await screen.findByTestId("term-entity-role-1.email")).toHaveValue("Leave out");
     await user.click(screen.getByTestId("term-entity-submit"));
     expect(api.createEntity).toHaveBeenCalledWith({
       term_id: 7,
@@ -502,6 +503,35 @@ describe("TermEntityAction", () => {
     });
   });
 
+  it("makes a column left out an attribute, and sends nothing for one that is one already", async () => {
+    // REQ-2281 (amended 2026-12-27, ATTRIBUTE IS A CHOICE).
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const none = { role: null, key_space: null, suggested: null, source: false, attribute: true };
+    const LEFT_OUT = grounding({ ...none, not_a_source: "withdrawn" });
+    const KEPT = grounding({ ...none, column_name: "city", not_a_source: "role_unconfirmed" });
+    api.fetchTermGroundings.mockResolvedValue(listing([LEFT_OUT, KEPT, NAME]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const kept = "Attribute (value kept, not matched)";
+    const email = await screen.findByTestId("term-entity-role-1.email");
+    expect(email).toHaveValue("Leave out");
+    expect(screen.getByTestId("term-entity-role-1.city")).toHaveValue(kept);
+    const offered = await options(user, email);
+    await user.click(offered.find((o) => o.textContent === kept) as HTMLElement);
+    await user.click(screen.getByTestId("term-entity-submit"));
+    const { sources, not_sources } = api.createEntity.mock.calls[0][0];
+    expect(sources).toContainEqual({
+      table_id: 1,
+      column_name: "email",
+      role: "attribute",
+      key_space: null,
+      separator: null,
+    });
+    expect(sources).toHaveLength(2);
+    expect(not_sources).toBeUndefined();
+  });
+
   it("records a column set Not a source as withdrawn with the entity, and sends no undecided column", async () => {
     // Maintainer 2026-12-11 (REQ-2281, amended 2026-12-08, NOT A SOURCE IS KEPT): Not a source
     // chosen while making the entity is recorded as withdrawn in the same create; undecided stays
@@ -512,8 +542,8 @@ describe("TermEntityAction", () => {
     await user.click(screen.getByTestId("term-make-entity"));
     const email = await screen.findByTestId("term-entity-role-1.email");
     const offered = await options(user, email);
-    await user.click(offered.find((o) => o.textContent === "Not a source") as HTMLElement);
-    expect(screen.getByTestId("term-entity-role-1.email")).toHaveValue("Not a source");
+    await user.click(offered.find((o) => o.textContent === "Leave out") as HTMLElement);
+    expect(screen.getByTestId("term-entity-role-1.email")).toHaveValue("Leave out");
     expect(screen.getByTestId("term-entity-role-1.id")).toHaveValue("Undecided");
     await user.click(screen.getByTestId("term-entity-submit"));
     expect(api.createEntity).toHaveBeenCalledWith({

@@ -281,10 +281,14 @@ def invalidate() -> None:
 
 
 def held_windows(db: Database) -> tuple[DebugWindow, ...] | None:
-    """The open windows as this process read them within the last ``SNAPSHOT_TTL_SECONDS``; None
-    when it has not."""
+    """The open windows as this process read them within the last ``SNAPSHOT_TTL_SECONDS``, or
+    earlier while another thread reads them again: the snapshot :func:`current_snapshot` serves
+    every request meanwhile (REQ-2404). None when it has not read them, or they are older and no
+    read of them is under way."""
     held = _held
-    if held is None or held[0] is not db or _monotonic() - held[1] >= SNAPSHOT_TTL_SECONDS:
+    if held is None or held[0] is not db:
+        return None
+    if _monotonic() - held[1] >= SNAPSHOT_TTL_SECONDS and not _refreshing.locked():
         return None
     return held[2].windows
 

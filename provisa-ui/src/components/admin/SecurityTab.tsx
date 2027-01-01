@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Stack, Text } from "@mantine/core";
 import { Select } from "../Select";
@@ -58,7 +59,7 @@ export function SecurityTab() {
   };
 
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("securityTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("securityTab.loading")} />;
 
   const modeData = s.modes.map((m) => ({ value: m.key, label: m.label }));
 

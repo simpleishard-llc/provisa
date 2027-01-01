@@ -66,7 +66,7 @@ regions:
   - { id: us, engine: us_engine, replicas: us_data, views: us_data, cache: us_cache, state: us_data, record: us_data }
 ```
 
-Quando la configurazione viene caricata, viene rifiutata, nominando il problema, se le regioni non sono coerenti. Una regione deve nominare uno store dichiarato per ogni ruolo. I suoi `replicas` e `views` devono essere lo stesso store, e il suo store del motore deve nominare un `kind` di motore. Con più di una regione di piattaforma, un file di motore embedded viene rifiutato perché le altre regioni non possono raggiungerlo.
+Quando la configurazione viene caricata, viene rifiutata, nominando il problema, se le regioni non sono coerenti. Una regione deve nominare uno store dichiarato per ogni ruolo. I suoi `replicas` e `views` devono essere lo stesso store, e il suo store del motore deve nominare un `kind` di motore. Con più di una regione di piattaforma, un motore ClickHouse embedded viene rifiutato perché le altre regioni non possono raggiungerlo.
 
 Più regioni possono condividere lo stesso database o object store. Ogni schema e ogni chiave che una regione conserva porta la regione, quindi gli store non collidono.
 

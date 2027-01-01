@@ -25,7 +25,7 @@ client and the Flight server — the relay holds no key — and every Flight RPC
 with a ticket included, works unchanged.
 
 THREADS (REQ-1882). A relayed connection has two threads, one per direction, each blocked in
-``recv`` or in waiting for room to send (``select``) with the GIL released. They are transport
+``recv`` or in waiting for room to send (``poll``) with the GIL released. They are transport
 plumbing below the request, the same role the front loop plays for HTTP ("accepts connections and
 relays I/O"): no request runs on them. The Flight handler thread pyarrow gives the RPC still runs
 the whole request — auth, governance, execution and the result stream — exactly as it did when
@@ -207,8 +207,13 @@ def _bound_sends(sock: socket.socket) -> None:
 
 def _wait_writable(sock: socket.socket) -> None:
     """Block until ``sock`` is writable (on macOS: has room for a whole send, _bound_sends), or
-    has failed -- the send that follows then says how."""
-    select.select([], [sock], [])
+    has failed -- the send that follows then says how.
+
+    ``poll``, never ``select``: select refuses descriptor numbers from 1024 up, which a busy
+    worker reaches."""
+    writable = select.poll()
+    writable.register(sock, select.POLLOUT)
+    writable.poll()
 
 
 def _send_all(sink: socket.socket, data: memoryview) -> None:

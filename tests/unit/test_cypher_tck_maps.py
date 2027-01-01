@@ -137,6 +137,18 @@ def test_a_value_the_client_gives_is_read_by_a_key_or_index_it_gives(query, para
     assert _bound(query, params)[1] == [(value,)]
 
 
+@pytest.mark.parametrize("idx", [0, 12.3])
+def test_a_map_the_client_gives_read_by_a_number_is_a_type_error(idx):
+    # Map2 [6], [7]: MapElementAccessByNonString, never a character of the map's JSON text.
+    from provisa.gql.translator_types import CypherTranslateError
+
+    with pytest.raises(CypherTranslateError, match="string key"):
+        _bound(
+            "WITH $expr AS expr, $idx AS idx RETURN expr[idx] AS value",
+            {"expr": {"name": "Apa"}, "idx": idx},
+        )
+
+
 @pytest.mark.parametrize(
     ("elt", "coll", "result"),
     [

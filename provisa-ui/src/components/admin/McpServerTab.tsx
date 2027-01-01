@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { Alert, Badge, Group, Stack, Table, Text, Title } from "@mantine/core";
+import { PageLoading } from "../PageLoading";
 import { fetchMcpServer, type McpServerStatus } from "../../api/admin";
 import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
@@ -30,7 +31,7 @@ export function McpServerTab() {
   }, []);
 
   if (error) return <Alert color="red">{error}</Alert>;
-  if (!status) return <Text>{t("mcpServerTab.loading")}</Text>;
+  if (!status) return <PageLoading message={t("mcpServerTab.loading")} />;
 
   return (
     <Stack gap="md" maw={720}>
@@ -114,26 +115,28 @@ export function McpServerTab() {
 
       <Title order={4}>{t("mcpServerTab.toolsHeading")}</Title>
       <SortGroupTable
-          testPrefix="mcp-tools"
-          minWidth={480} testId="mcp-tools"
-          rows={status.tools}
-          columns={[
-            { key: "tool", label: t("mcpServerTab.colTool"), sortValue: (x) => x.name },
-            { key: "description", label: t("mcpServerTab.colDescription"), sortValue: (x) => x.description },
-          ]}
-          headers={[
-            { col: "tool" },
-            { col: "description" },
-          ]}
-          colSpan={2}
-          rowKey={(tool) => tool.name}
-          render={(tool) => (
-              <ListRow key={tool.name}>
-                <Table.Td ff="monospace">{tool.name}</Table.Td>
-                <Table.Td>{tool.description}</Table.Td>
-              </ListRow>
-            )}
-        />
+        testPrefix="mcp-tools"
+        minWidth={480}
+        testId="mcp-tools"
+        rows={status.tools}
+        columns={[
+          { key: "tool", label: t("mcpServerTab.colTool"), sortValue: (x) => x.name },
+          {
+            key: "description",
+            label: t("mcpServerTab.colDescription"),
+            sortValue: (x) => x.description,
+          },
+        ]}
+        headers={[{ col: "tool" }, { col: "description" }]}
+        colSpan={2}
+        rowKey={(tool) => tool.name}
+        render={(tool) => (
+          <ListRow key={tool.name}>
+            <Table.Td ff="monospace">{tool.name}</Table.Td>
+            <Table.Td>{tool.description}</Table.Td>
+          </ListRow>
+        )}
+      />
     </Stack>
   );
 }

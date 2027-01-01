@@ -23,6 +23,7 @@
     "copyValue": "複製值",
     "resizePanel": "調整檢視面板大小",
     "junctionTable": "來自 {{table}} 的屬性",
+    "virtual": "虛擬：由此查詢產生，不會儲存在任何位置",
     "openTable": "開啟其資料表",
     "openRelationship": "開啟其關係"
   }

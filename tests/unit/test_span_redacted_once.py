@@ -20,15 +20,42 @@ One redacted copy goes everywhere, and since REQ-2442 it is made off the request
 from __future__ import annotations
 
 
+def _provider():
+    from opentelemetry.sdk.trace import Resource
+
+    from provisa.api import otel_setup
+
+    return otel_setup._process_tracer_provider(
+        otel_setup._trace_detail_sampler(1.0), Resource.create({"service.name": "once"})
+    )
+
+
+def test_a_test_leaves_a_processor_of_its_own_on_the_process_provider():
+    """What the span recorder's tests do (test_otel_span_cost.py), each with a span switch. The
+    process has one provider for all its tests: a processor left on it redacts every later span
+    once more, as seven did for the test below (runs 51708925637 and 51707767495). It ends with
+    its test (tests/conftest.py). This one redacts on the thread that ends the span, so left
+    behind it always shows below."""
+    from opentelemetry.sdk.trace import SpanProcessor
+
+    from provisa.observability import redaction_otel
+
+    class _Redacts(SpanProcessor):
+        def on_end(self, span):
+            redaction_otel.redacted_span(span)
+
+    provider, left = _provider(), _Redacts()
+    provider.add_span_processor(left)
+    assert left in provider._active_span_processor._span_processors
+
+
 def test_an_ended_span_is_redacted_once_for_the_view_and_every_channel(monkeypatch):
-    from opentelemetry.sdk.trace import ReadableSpan, Resource
+    from opentelemetry.sdk.trace import ReadableSpan
 
     from provisa.api import otel_setup
     from provisa.observability import redaction_otel
 
-    provider = otel_setup._process_tracer_provider(
-        otel_setup._trace_detail_sampler(1.0), Resource.create({"service.name": "once"})
-    )
+    provider = _provider()
     exports = otel_setup._span_exports
     assert exports is not None  # built with the provider
     calls: list[str] = []

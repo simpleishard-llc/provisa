@@ -18,6 +18,7 @@ masks) apply as on queries, since each batch is answered as the table's own quer
 
 from __future__ import annotations
 
+import asyncio
 import duckdb
 import pytest
 from graphql import (
@@ -513,6 +514,65 @@ async def test_the_subscription_transport_sends_each_batch_as_an_sse_frame(db):
     frames = [json.loads(str(c).removeprefix("data: ")) for c in chunks]
     assert _ids(frames, "order_lines_stream") == [[2, 3, 4, 5], [6, 7]]
     assert roles == ["admin", "admin"] and len(asked) == 2
+
+
+async def test_a_stream_waiting_for_rows_reads_as_the_lists_its_owner_check_found(db, monkeypatch):
+    """REQ-2440: a stream with nothing to send reads on in the context it began in; its reads are
+    narrowed by the lists the owner check read last all the same."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from provisa.api.data import subscription_sse
+    from provisa.entitlements.runtime import bound_request, entitlements_scope
+    from provisa.subscriptions import owner as owner_mod
+
+    schema, ctx = _built("hasura_graphql")
+
+    def person(*tables: str):
+        return SimpleNamespace(
+            user_id="alice",
+            raw_claims={"groups": [f"provisa:admin:tables:{t}" for t in tables]},
+            entitlements_claim=None,
+        )
+
+    async def answer(*_args):
+        bound = bound_request()
+        assert bound is not None
+        if len(bound.idp["admin"]["tables"]) == 2:
+            return {"data": {"order_lines_stream": []}}
+        return {"errors": [{"message": "read as the lists held now"}]}  # ends the stream
+
+    async def check(_state, _owner, reads):
+        reads.now(person("sales.orders"), {})
+
+    doc = parse(
+        "subscription { order_lines_stream(batch_size: 4,"
+        " cursor: {initial_value: {id: 1}}) { id } }"
+    )
+    raw_request = MagicMock()
+    raw_request.headers = {}
+    raw_request.is_disconnected = AsyncMock(return_value=False)
+    state = MagicMock()
+    state.masking_rules = {}
+    monkeypatch.setattr(owner_mod, "RECHECK", 0.05)
+    with (
+        patch(
+            "provisa.api.role_surface.built_surface",
+            return_value=SimpleNamespace(schema=schema, context=ctx),
+        ),
+        patch.object(subscription_sse, "_answer", answer),
+        patch.object(subscription_sse, "STREAM_REFETCH_SECONDS", 0.01),
+        patch("provisa.subscriptions.owner.owner_of", return_value=object()),
+        patch("provisa.subscriptions.owner.ensure_held", check),
+        patch("provisa.api.request_timeout.outlive_deadline"),
+    ):
+        with entitlements_scope(person("sales.orders", "hr.pay")):
+            response = await subscription_sse.handle_subscription_sse(
+                doc, ctx, None, state, None, {"id": "admin"}, "admin", raw_request
+            )
+            async with asyncio.timeout(5):
+                chunks = [c async for c in response.body_iterator]  # type: ignore[union-attr]
+    assert len(chunks) == 1 and "read as the lists held now" in str(chunks[0])
 
 
 async def test_the_subscription_transport_refuses_a_masked_cursor_by_name(db):

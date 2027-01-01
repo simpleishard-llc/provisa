@@ -316,8 +316,6 @@
       }
     },
     "detailPanel": "Detalle del producto de datos",
-    "tagFacetLabel": "Etiquetas",
-    "tagFacetPlaceholder": "Filtrar por etiqueta",
     "noMatch": "Ningún producto de datos coincide con los filtros",
     "colSync": "Sincronización",
     "syncNone": "Sin sincronizar",

@@ -1,5 +1,6 @@
-// A kept SQL read answered: its one statement, and the document of POST /data/sql around its rows
-// (provisa/api/data/endpoint_dev.py).
+// A kept SQL, Cypher, SPARQL, REST, JSON:API or OData read answered: its one statement, and the document of POST /data/sql
+// (provisa/api/data/endpoint_dev.py) or POST /data/cypher (provisa/api/rest/cypher_router.py) around
+// its rows.
 
 use std::time::{Duration, Instant};
 
@@ -8,7 +9,7 @@ use ops_pgexec::Failure;
 use ops_token::SessionValue;
 
 use crate::answer::Caller;
-use crate::core::{bind, pending, record, Client, Fault, Judged, Limits, Pending, Short, Source};
+use crate::core::{bind, pending, record, Client, Fault, Judged, Limits, Pending, Short, Source, Why};
 use crate::front::{Adapter, Statement};
 use crate::json;
 use crate::sending::{warned, Sending};
@@ -32,18 +33,26 @@ impl Inputs for Values<'_> {
 
     /// What the request binds, over the role's own (`request_context.session_vars_for`).
     fn session(&self, name: &str) -> Option<Box<str>> {
-        let bound = self.caller.session.iter().find(|(held, _)| **held == *name);
-        match bound {
-            Some((_, SessionValue::One(text))) => Some(text.clone()),
-            Some((_, SessionValue::Each(texts))) => Some(texts.join(",").into()),
-            None => self.constants.iter().find(|(held, _)| **held == *name).map(|(_, text)| text.clone()),
-        }
+        session_value(&self.caller.session, self.constants, name)
+    }
+}
+
+/// What a caller's `session` binds for the variable `name`, over the role's own in `constants`.
+pub(crate) fn session_value(
+    session: &[(Box<str>, SessionValue)],
+    constants: &[(Box<str>, Box<str>)],
+    name: &str,
+) -> Option<Box<str>> {
+    match session.iter().find(|(held, _)| **held == *name) {
+        Some((_, SessionValue::One(text))) => Some(text.clone()),
+        Some((_, SessionValue::Each(texts))) => Some(texts.join(",").into()),
+        None => constants.iter().find(|(held, _)| **held == *name).map(|(_, text)| text.clone()),
     }
 }
 
 impl Adapter {
     /// The statement run and the document written around its rows, none of it sent: its length is
-    /// in its head. How many rows, and how long the statement took.
+    /// in its head. How many rows the source gave, and how long the statement took.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn statement<C: Client>(
         &self,
@@ -56,21 +65,21 @@ impl Adapter {
         sending: &mut Sending<'_>,
     ) -> Result<(u64, Duration), Short> {
         let read = &statement.read;
-        let ready = bind(&read.template, &read.run, values).ok_or(Short::Python)?;
+        let ready = bind(&read.template, &read.run.statements, values).ok_or(Short::Python(Why::Value))?;
         let mut source = Source::new(batch_rows, true);
-        sending.text.extend_from_slice(b"{\"data\":{");
         sending.text.extend_from_slice(&read.open);
-        let (said, _) = source.statement(&read.run, ready, read.cut_at, limits, sending).await.map_err(|stopped| {
+        let (said, rows) = source.statement(&read.run, ready, read.cut_at, limits, sending).await.map_err(|stopped| {
             match stopped.short(0) {
                 // The source's error quotes the statement around the value that failed, and Python's
                 // statement has the session's values in its text: only Python's own says it.
-                Short::Failed(_, Fault::Statement(Failure::Server(_))) if reads_session(statement) => Short::Python,
+                Short::Failed(_, Fault::Statement(Failure::Server(_))) if reads_session(statement) => {
+                    Short::Python(Why::Failure)
+                }
                 short => short,
             }
         })?;
         source.done();
-        sending.text.push(b'}');
-        sending.text.extend_from_slice(&statement.columns);
+        sending.text.extend_from_slice(&statement.tail);
         let mut warnings = judged.warnings;
         for warning in said.warnings {
             if !warnings.contains(&warning) {
@@ -79,17 +88,19 @@ impl Adapter {
         }
         if !warnings.is_empty() {
             sending.frame.warned = warned(&warnings);
-            let warnings = warnings.join(",");
-            sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+            if statement.says_warnings {
+                let warnings = warnings.join(",");
+                sending.text.extend_from_slice(&[b",\"extensions\":{\"warnings\":[", warnings.as_bytes(), b"]}"].concat());
+            }
         }
-        sending.text.push(b'}');
+        sending.text.extend_from_slice(&statement.close);
         // The statement's record is the request's: one, from its governance to its last row.
-        let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(said.rows)) };
+        let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(rows)) };
         let took = read_from.duration;
         if let Some(recorder) = read.recorder.as_deref() {
             record(recorder, read_from)?;
         }
-        Ok((said.rows, took))
+        Ok((rows, took))
     }
 }
 

@@ -268,6 +268,13 @@ def _search(org: Org) -> list[dict]:
     return response.json()["data"]["sql"]
 
 
+def _why_not_searched(org: Org) -> str:
+    """The end of the server's log from its last warning of a column not searched: the answer says
+    only that a database answered with an error (REQ-2282), and the log what the error was."""
+    log = org.server.dump_stderr_debug()
+    return log[max(log.rfind("text search: "), 0) :][:6000]
+
+
 def test_a_comment_is_found_by_meaning_with_no_one_marking_a_key(org, registered):
     tables = _ask(org.server, "{ tables { id columns { columnName isPrimaryKey } } }")["tables"]
     keys = {t["id"]: [c["columnName"] for c in t["columns"] if c["isPrimaryKey"]] for t in tables}
@@ -279,7 +286,7 @@ def test_a_comment_is_found_by_meaning_with_no_one_marking_a_key(org, registered
     while not (
         found := [r for r in _search(org) if r["not_searched"] is None and r["typed"] is None]
     ):
-        assert time.monotonic() < deadline, _search(org)
+        assert time.monotonic() < deadline, f"{_search(org)}\n{_why_not_searched(org)}"
         time.sleep(2)
     assert [(r["row_key"], r["snippet"]) for r in found] == [(_LATE["Id"], _LATE["CommentBody"])]
     assert found[0]["ranked_by"].startswith("meaning")

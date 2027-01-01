@@ -104,6 +104,30 @@ class TestDeclaredByItsOwnPackage:
         assert not any(m.startswith("provisa.core.") for m in std._declaring_modules())
 
 
+class TestTracesLandsDark:
+    """REQ-2494: the traces type is a SourceType with its descriptor, but no entry offers it until
+    its collector config, compaction and form are delivered (traces-ui-form)."""
+
+    def test_traces_is_a_source_type_with_a_descriptor(self):
+        assert "traces" in SourceType.__members__
+        assert std.descriptor("traces").live_only
+
+    def test_no_picker_entry_offers_traces(self):
+        assert "traces" not in {d.backend_type for d in st.source_types()}
+        assert "traces" not in {d.name for d in st.source_types()}
+
+    def test_the_generated_picker_file_holds_no_traces_entry(self):
+        import json
+
+        generated = json.loads(
+            (_REPO / "provisa-ui/src/generated/sourceTypes.json").read_text(encoding="utf-8")
+        )
+        assert '"traces"' not in json.dumps(generated)
+
+    def test_traces_is_the_one_unreleased_type(self):
+        assert st.UNRELEASED_TYPES == {"traces"}
+
+
 class TestGeneratedSetsEqualTheHandKept:
     """Each set a descriptor fact generates equals the hand-kept set it stands for."""
 
@@ -125,7 +149,8 @@ class TestGeneratedSetsEqualTheHandKept:
         assert std.types_with("time_travel") == {"iceberg", "delta_lake"}
 
     def test_live_only(self):
-        assert std.types_with("live_only") == {"qdrant"}
+        # REQ-2494: a traces source's spans are pushed by its collector, never replicated.
+        assert std.types_with("live_only") == {"qdrant", "traces"}
 
     def test_wrapper_stubs(self):
         assert st.WRAPPER_STUBS == {
@@ -176,8 +201,8 @@ class TestGeneratedSetsEqualTheHandKept:
     def test_routed_through_the_engine(self):
         from provisa.transpiler.router import VIRTUAL_SOURCES
 
+        # REQ-1660 (amended 2026-12-23): a SQLite file is read directly where it answers alike.
         assert VIRTUAL_SOURCES == {
-            "sqlite",
             "mongodb",
             "cosmosdb",
             "jdbc",
@@ -191,6 +216,7 @@ class TestGeneratedSetsEqualTheHandKept:
             "google_sheets",
             "prometheus",
             "kafka",
+            "traces",
         } | set(CODE_SOURCE_TYPES)
 
     def test_scanned_in_place(self):

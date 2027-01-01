@@ -40,6 +40,7 @@ from provisa.codesource.languages import (
     BUILTIN_TYPES,
     CONTENT_HASH,
     LANGUAGES,
+    TABLES_RECORDED_TYPES,
 )
 
 if TYPE_CHECKING:
@@ -87,19 +88,23 @@ OBJECT_ROWS: dict[str, ObjectRow] = {
     ),
 }
 
-#: What no save of the object sets: storage keys, what Provisa records of its own work on the row,
-#: and the class term, which the glossary settles.
+#: What no save of the object sets: storage keys, what Provisa records of its own work on the row
+#: or of its source (REQ-2320), and the class term, which the glossary settles.
 NOT_EDITED: tuple[str, ...] = (
     "id",
     "created_at",
     "class_term_id",
     "class_term_derived",
+    "class_name",
     "source_tags_applied",
     "source_tags",
+    "generated_kind",
     "l1_cluster",
     "l2_cluster",
     "l3_cluster",
     "clusters_computed_at",
+    "listed_type",
+    "listed_by",
 )
 
 
@@ -155,8 +160,9 @@ def _code_recorded() -> str:
     field ``content_hash``, not ``mapping`` (REQ-2098, REQ-1914). What a read of it reaches is what
     it was: a configuration declares no hash, and the code it declared is pinned once its model is
     built (a language's reference is an exact one: a package's version, a commit, an upload's hash,
-    the text entered); and a built-in source's code is first written when its service first
-    answers."""
+    the text entered); a built-in source's code is first written when its service first
+    answers; and a Redis source's is written again as tables are registered on it, reached where
+    it was (REQ-2489)."""
 
     def mapping(row: str) -> str:
         held = f"{row}->'mapping'"
@@ -170,7 +176,9 @@ def _code_recorded() -> str:
         f"AND ({was}->{pinned} IS NULL) <> ({now}->{pinned} IS NULL) "
         f"AND {was} - {pinned} = {now} - {pinned}) "
         f"OR (v_new->>'type' = ANY ({_literals(tuple(BUILTIN_TYPES))}) "
-        f"AND {was} = {now} - {recorded})) THEN "
+        f"AND {was} = {now} - {recorded}) "
+        f"OR (v_new->>'type' = ANY ({_literals(TABLES_RECORDED_TYPES)}) "
+        f"AND {was} - {recorded} = {now} - {recorded})) THEN "
         f"v_changed := array_replace(v_changed, 'mapping', {pinned}); "
         "END IF; "
     )

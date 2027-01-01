@@ -42,12 +42,15 @@ from provisa.compiler.governed_relation import (
     ReadThrough,
     read_name,
     read_through,
+    reads_now,
 )
+from provisa.compiler.join_groups import groups_flattened
 from provisa.compiler.name_binding import bind_schema_qualified_columns
 from provisa.compiler.ontology_classes import is_class_table_id
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.ir_types import EPOCH_UNITS
+from provisa.pgcatalog_core.pg_text import pg_tokens
 
 if TYPE_CHECKING:
     from provisa.compiler.stage2 import RelationNames
@@ -56,8 +59,8 @@ if TYPE_CHECKING:
 def split_sql_statements(sql: str) -> list[str]:
     """Split a batch into statements on TOP-LEVEL semicolons ONLY, statement-aware.
 
-    Uses sqlglot's tokenizer so a ``;`` inside a string literal, quoted identifier, comment, or a
-    dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
+    Uses PostgreSQL's tokenizer (pg_text) so a ``;`` inside a string literal, quoted identifier,
+    comment, or a dollar-quoted block does NOT mis-split (a naive ``str.split(';')`` turns ``SELECT 'a;b'`` into two
     malformed fragments). Original statement text is preserved (sliced between top-level semicolon
     tokens, not re-rendered), so COPY/CTAS regex matching and governance see EXACTLY what executes —
     closing the parser-differential where the batch was tokenized one way for governance and another
@@ -78,7 +81,7 @@ def _split_kept(sql: str) -> tuple[str, ...]:
 
 
 def _split(sql: str) -> tuple[str, ...]:
-    tokens = sqlglot.tokenize(sql, read="postgres")
+    tokens = pg_tokens(sql)
     stmts: list[str] = []
     start = 0
     held = False  # the segment since the last ';' holds a token: comments are not tokens
@@ -111,6 +114,7 @@ _NUMERIC_TYPES = {
     "bigint",
     "real",
     "double",
+    "double precision",  # REQ-2378: a computed column's type, as PostgreSQL names it
     "decimal",
     "numeric",
 }
@@ -596,6 +600,11 @@ def physical_relations(ctx: CompilationContext) -> dict[int, tuple[str, str, str
     return physical
 
 
+def _registered_places(ctx: CompilationContext) -> frozenset[tuple[str, str, str]]:  # REQ-1366
+    """The catalog-physical name of every registered table, served to the role or not."""
+    return frozenset((held.catalog, held.schema, held.physical) for held in ctx.registry)
+
+
 def _renamed_elsewhere(ctx: CompilationContext, physical: TableKey) -> bool:  # REQ-1366
     """Whether ``physical``'s schema-only name ``(None, schema, table)`` is a key either lowering's
     rename (:func:`_semantic_to_physical`, :func:`_semantic_to_catalog_physical`) addresses as
@@ -626,12 +635,17 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
         ctx, "table_lookups", _table_lookups
     )
     ranked, ranked_physical = context_derived(ctx, "ranked_names", _ranked_names)
+    # REQ-1366: a view a rule reads through is its lowered definition, which names a table by where
+    # it is; one the role is not served is that table still, never one of the role's that shares
+    # its schema and name.
+    placed = context_derived(ctx, "registered_places", _registered_places)
 
     from provisa.compiler import temp_tables
     from provisa.compiler.naming import registered_name, relation_key
 
     # The alias pinned below hides the table's schema-qualified name from its column references.
     bind_schema_qualified_columns(tree)
+    groups_flattened(tree)  # the steps after this read a SELECT's relations off its FROM and joins
     quoted_aliases: set[str] = set()
 
     def _rewrite(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -677,7 +691,9 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
                 by_catalog_name.get((catalog.lower(), db.lower(), name.lower()))
                 if catalog
                 else None
-            ) or by_schema_name.get((db.lower(), name.lower()))
+            )
+            if canonical is None and not (reads_now(node) and (catalog, db, name) in placed):
+                canonical = by_schema_name.get((db.lower(), name.lower()))
             if canonical:
                 catalog_q, schema_q, table_q = canonical
             else:
@@ -733,13 +749,12 @@ def normalized_tables(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # R
             # REQ-1934: a TABLESAMPLE on the ref is part of what it reads; rebuilt without it, a
             # block-sampled profile statement became a whole-table read.
             sample=node.args.get("sample"),
+            # TRUNCATE ONLY t: without it PostgreSQL empties the tables that inherit from t too.
+            only=node.args.get("only") if truncated else None,
+            # The JOINs the parser hangs on the ref: those of a join group it is the first item
+            # of, of ``a JOIN b JOIN c ON .. ON ..`` (``c`` on ``b``), of an UPDATE's FROM.
+            joins=node.args.get("joins"),
         )
-        if isinstance(node.parent, exp.Join):
-            # The JOINs written on a joined ref: ``a JOIN b JOIN c ON .. ON ..`` hangs ``c`` on
-            # ``b``. Those of a parenthesised group (a row rule's: a statement's is flattened or
-            # refused, stage2.parenthesised_join_tables) are not carried: ClickHouse reads a name
-            # of the group as the row's, and serves rows the rule excludes.
-            new_tbl.set("joins", node.args.get("joins"))
         if node.meta.get(RULE_FREE):
             new_tbl.meta[RULE_FREE] = True
         return new_tbl
@@ -928,14 +943,14 @@ def _published_columns(ctx: CompilationContext) -> dict[int, dict[str, str]]:
     """Per table id, each published column name that is not the column's physical name,
     lowercased, to that physical name -- an ``alias``, or a SQL naming convention's rename
     (``CompilationContext.physical_to_sql``). A published name that is another physical column of
-    the same physical table is left out: it names that column. The one record of what a published
-    name reads: lowering renames by it (``_column_renames``) and governance decides by it
-    (``stage2.GovernanceContext.published``)."""
+    the same physical table, served to the role or not, is left out: it names that column. The
+    one record of what a published name reads: lowering renames by it (``_column_renames``) and
+    governance decides by it (``stage2.GovernanceContext.published``)."""
     by_id: dict[int, tuple[str, str]] = {
         m.table_id: (m.schema_name.lower(), m.table_name.lower()) for m in _all_table_metas(ctx)
     }
     physical: dict[tuple[str, str], set[str]] = {}
-    for (table_id, phys), _ in ctx.physical_to_sql.items():
+    for table_id, phys in (*ctx.physical_to_sql, *ctx.withheld_to_sql):
         if table_id in by_id:
             physical.setdefault(by_id[table_id], set()).add(phys.lower())
     out: dict[int, dict[str, str]] = {}
@@ -953,6 +968,16 @@ def _published_columns(ctx: CompilationContext) -> dict[int, dict[str, str]]:
     return out
 
 
+def materialized_tables(ctx: CompilationContext) -> frozenset[int]:
+    """The tables read from what they were materialized as (a hot VALUES CTE, an engine-cache
+    table), whose columns there are the SQL convention's names: an API's (REQ-301). The one rule
+    for the lowering and for what governance reads of a source (``stage2._source_column``)."""
+    from provisa.compiler.complexity import api_source_types
+
+    api_backed = api_source_types()
+    return frozenset(m.table_id for m in _all_table_metas(ctx) if m.source_type in api_backed)
+
+
 def _column_renames(ctx: CompilationContext) -> dict[tuple[str, str], dict[str, str]]:
     """:func:`_derived_column_renames`, derived once per context."""
     return context_derived(ctx, "column_renames", _derived_column_renames)
@@ -964,15 +989,10 @@ def _derived_column_renames(ctx: CompilationContext) -> dict[tuple[str, str], di
     safe on SQL that is already physical. An API-backed table has no physical spelling to lower
     to: it is read from what it was materialized as (a hot VALUES CTE, an engine-cache table),
     whose columns are the SQL names (REQ-301)."""
-    from provisa.compiler.complexity import api_source_types
-
-    api_backed = api_source_types()
-    by_id: dict[int, tuple[str, str]] = {}
-    materialized: set[int] = set()
-    for m in _all_table_metas(ctx):
-        by_id[m.table_id] = (m.schema_name.lower(), m.table_name.lower())
-        if m.source_type in api_backed:
-            materialized.add(m.table_id)
+    by_id = {
+        m.table_id: (m.schema_name.lower(), m.table_name.lower()) for m in _all_table_metas(ctx)
+    }
+    materialized = materialized_tables(ctx)
     out: dict[tuple[str, str], dict[str, str]] = {}
     for table_id, names in published_columns(ctx).items():
         if table_id not in materialized:
@@ -1037,7 +1057,8 @@ def _lower_column_aliases(tree: exp.Expression, ctx: CompilationContext) -> None
         for col in scope.columns:
             if col.meta.get(RULE_NAME_AS_JUDGED):
                 # REQ-263: a row rule's subquery is read as its guard judged it, by the names
-                # it writes (rls.qualified_filter).
+                # it writes (rls.qualified_filter); and governance reads each column of a table by
+                # the name the table holds it under (stage2._source_column).
                 continue
             published = col.name
             key = published.lower()
@@ -1107,6 +1128,8 @@ def rename_write_columns(
             continue
         if col.table and folded(col.table) not in names:
             continue
+        if col.meta.get(RULE_NAME_AS_JUDGED):
+            continue  # named as the table holds it already (stage2._source_column)
         physical = mapping.get(col.name.lower())
         if physical is None:
             continue
@@ -1243,7 +1266,9 @@ def lowered_to_physical(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  #
 def _physical_reads_marked(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:  # REQ-913
     """``tree``, in physical table names, with the reads its context types by the model marked,
     in place: an epoch-stored temporal (REQ-1908), a subtyped column's operations and reads and an
-    instant in JSON (REQ-2171), a natively nested column (REQ-1965)."""
+    instant in JSON (REQ-2171), a natively nested column (REQ-1965). A read of a column whose type
+    at its source is no longer the recorded one is refused (REQ-2320)."""
+    from provisa.compiler.drifted_columns import refuse_drifted_reads
     from provisa.compiler.json_instants import state_json_instants_tree
     from provisa.compiler.native_nested import mark_native_nested_reads_tree
     from provisa.compiler.native_subtype import (
@@ -1252,8 +1277,9 @@ def _physical_reads_marked(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:
         mark_subtype_reads_tree,
     )
 
+    refuse_drifted_reads(tree, ctx.drifted_columns)
     translate_epoch_temporal_columns_tree(tree, ctx.epoch_columns)
-    mark_subtype_operations_tree(tree, ctx.subtype_columns)
+    mark_subtype_operations_tree(tree, ctx.subtype_columns, ctx.registered_columns)
     mark_subtype_comparisons_tree(tree, ctx.read_columns)
     mark_subtype_reads_tree(tree, ctx.read_columns)
     state_json_instants_tree(tree, ctx.instant_columns)

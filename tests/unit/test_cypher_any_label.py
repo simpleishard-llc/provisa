@@ -24,6 +24,7 @@ from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, NodeMapping
 from provisa.gql.translator import cypher_to_sql
 from provisa.transpiler.transpile import transpile_to_duckdb
+from tests.unit.table_ids import table_id
 
 pytestmark = pytest.mark.unit
 
@@ -34,7 +35,7 @@ def _node(label: str, columns: dict[str, str]) -> NodeMapping:
         type_name=label,
         domain_label=None,
         table_label=label,
-        table_id=hash(label) % 1000,
+        table_id=table_id(label),
         source_id="s",
         id_column="id",
         pk_columns=["id"],

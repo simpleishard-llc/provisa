@@ -5,9 +5,11 @@
       "identifier": "識別子",
       "attribute": "属性",
       "alias": "別名",
-      "key": "権威キー"
+      "key": "権威キー",
+      "locator": "同一性リレーションシップ"
     },
-    "none": "ソースではない",
+    "none": "除外する",
+    "keepAttribute": "属性（値を保持、照合しない）",
     "undecided": "未決定",
     "columnOf": "{{term}} に紐付け · {{type}} · 候補：{{suggested}}",
     "typeUnknown": "型不明",

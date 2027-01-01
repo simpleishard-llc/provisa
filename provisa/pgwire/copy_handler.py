@@ -11,13 +11,14 @@
 """COPY TO STDOUT and COPY FROM STDIN for the pgwire server.
 
 COPY TO: runs governance pipeline, executes via Flight SQL (the engine) or direct,
-         serialises result to PG COPY text/csv wire format.
+         serialises result to PG COPY text/csv wire format; FORMAT binary is written by the
+         Rust encoder from the result as the engine gave it, as a SELECT's rows are (REQ-2498).
 COPY FROM: a bulk INSERT into an existing registered table, admitted like one (the write
            right and the role's insert grant and its columns before any data is asked for, the
            grant's check over every row before any row is written), then written at the source in bulk.
 """
 
-# Requirements: REQ-038, REQ-040, REQ-129, REQ-266, REQ-272, REQ-586
+# Requirements: REQ-038, REQ-040, REQ-129, REQ-266, REQ-272, REQ-586, REQ-2498
 
 from __future__ import annotations
 
@@ -28,30 +29,29 @@ import io
 import logging
 import re
 import struct
+from collections.abc import Callable, Coroutine, Iterator
+from contextlib import closing, contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import sqlglot.expressions as exp
+from buenavista.core import wire_type_name
 
 from provisa.compiler.definitions import NotAvailableHere
+from provisa.compiler.served_statements import StatementNotServed
 from provisa.core.session_time_zone import bind_zone, reset_zone
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import refuse_other_zone
-from provisa.pgwire.copy_binary import (
-    _arrow_binary_tag,
-    _rows_to_copy_binary,
-    _sql_binary_tag,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    import pyarrow as pa
     from buenavista.postgres import BVContext
 
     from provisa.api.org_runtime import SourcesRead
-    from provisa.executor.result import QueryResult
+    from provisa.executor.result import ResultStream
     from provisa.compiler.sql_gen import TableMeta
-    from provisa.pgwire.server import ProvisaSession
+    from provisa.compiler.sql_types import CompilationContext
+    from provisa.pgwire.server import ProvisaQueryResult, ProvisaSession
     from provisa.pgwire._pipeline import _Plan
 
 
@@ -108,6 +108,9 @@ _PARSE_FROM_RE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+#: A COPY whose rows go to or come from the client: the only ones served.
+_WITH_THE_CLIENT_RE = re.compile(r"\b(?:TO\s+STDOUT|FROM\s+STDIN)\b", re.IGNORECASE)
+
 # PG COPY wire message codes (appended to ServerResponse in postgres.py)
 _COPY_OUT_RESPONSE = b"H"
 _COPY_IN_RESPONSE = b"G"
@@ -156,45 +159,34 @@ def _rows_to_copy_csv(rows: Sequence[Sequence[object]], col_count: int) -> bytes
     return out.getvalue().encode("utf-8")
 
 
-def _arrow_table_to_copy_bytes(table: pa.Table, fmt: str) -> bytes:
-    col_count = table.num_columns
-    rows = table.to_pylist()
-    col_names = table.column_names
-    row_lists = [[row.get(n) for n in col_names] for row in rows]
-    if fmt == "binary":
-        tags = [_arrow_binary_tag(f.type) for f in table.schema]
-        return _rows_to_copy_binary(row_lists, tags)
-    if fmt == "csv":
-        return _rows_to_copy_csv(row_lists, col_count)
-    return _rows_to_copy_text(row_lists, col_count)
-
-
-def _queryresult_to_copy_bytes(result: QueryResult, fmt: str) -> bytes:
-    col_count = len(result.column_names)
-    if fmt == "binary":
-        types = result.column_types or []
-        tags = [_sql_binary_tag(types[i] if i < len(types) else None) for i in range(col_count)]
-        return _rows_to_copy_binary(result.rows, tags)
-    if fmt == "csv":
-        return _rows_to_copy_csv(result.rows, col_count)
-    return _rows_to_copy_text(result.rows, col_count)
-
-
-def _copy_out_messages(
-    rows: Sequence[Sequence[object]], col_count: int, fmt: str, binary_tags: list[str]
-) -> list[bytes]:
-    """The CopyData payloads of a COPY TO, one per row as PostgreSQL sends them (a client reads a
-    row from each CopyData message: psycopg's copy.rows()). In binary the stream's header goes
-    with the first row and its trailer in a message of its own."""
-    if fmt == "binary":
-        empty = _rows_to_copy_binary([], binary_tags)
-        header, trailer = empty[:-2], empty[-2:]
-        bodies = [_rows_to_copy_binary([row], binary_tags)[len(header) : -2] for row in rows]
-        if not bodies:
-            return [empty]
-        return [header + bodies[0], *bodies[1:], trailer]
+def _copy_out_messages(rows: Sequence[Sequence[object]], col_count: int, fmt: str) -> list[bytes]:
+    """The CopyData payloads of a COPY TO in text or csv, one per row as PostgreSQL sends them (a
+    client reads a row from each CopyData message: psycopg's copy.rows())."""
     encode = _rows_to_copy_csv if fmt == "csv" else _rows_to_copy_text
     return [encode([row], col_count) for row in rows]
+
+
+def _binary_copy(result: ProvisaQueryResult, write: Callable[[bytes], object]) -> int:
+    """``result`` as the CopyData messages of a binary COPY, handed to ``write``; its row count.
+    A message a row, as PostgreSQL sends them."""
+    from provisa._encoders import pgwire as encoder
+    from provisa.pgwire import server as _srv
+
+    count = result.column_count()
+    types = [wire_type_name(result.column(i)[1]) for i in range(count)]
+    data = _srv._ReadData(result.data())
+    try:
+        if data.rows:
+            return encoder.copy_rows_stream(
+                data.take(), types, write, result.coercers(), result.kinds(), row_messages=True
+            )
+        return encoder.copy_stream(data.take(), types, write, result.coercers(), row_messages=True)
+    except _srv._SourceFailed as failed:
+        # The source's own error, met as its rows were read: the statement's.
+        assert failed.__cause__ is not None
+        raise failed.__cause__
+    except (ValueError, OverflowError) as error:
+        raise _srv._unsendable(error) from error
 
 
 def _unescape_copy_text(s: str) -> str | None:
@@ -318,6 +310,8 @@ async def _insert_rows(
     col_names: list[str],
     rows: list[list],
     versions: SourcesRead | None,
+    *,
+    served: CompilationContext | None = None,
 ) -> int:
     """Write *rows* into a table of a writable source in bulk (REQ-586): by the source's own COPY
     where it has one, by INSERTs of many rows elsewhere, whole or not at all where the source can
@@ -346,6 +340,7 @@ async def _insert_rows(
         table,
         col_names,
         whole,
+        served=served,
     )
     return len(whole)
 
@@ -400,6 +395,10 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 )
             return self._handle_copy_from(ctx, sql, schema, table, explicit_cols, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
+        if _WITH_THE_CLIENT_RE.search(sql) is None:
+            # A file or a program of the server's: refused with the message every surface gives.
+            raise StatementNotServed
         raise ValueError(f"Cannot parse COPY statement: {sql!r}")
 
     # ------------------------------------------------------------------
@@ -442,22 +441,32 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         try:
             # REQ-1914: a data write (COPY (<write> RETURNING ...) TO STDOUT) runs through the one
             # write terminal every surface's write passes; only a read streams from the engine.
-            if (
+            from_engine = (
                 plan.route == Route.ENGINE
                 and not plan.writes_tables
                 and streams_from_terminal(plan)
-            ):
+            )
+            if fmt == "binary":
+                messages, nrows, ncols = self._exec_binary(
+                    plan, ClientStatement(query), from_engine
+                )
+            elif from_engine:
                 messages, nrows, ncols = self._exec_engine_flight(plan, fmt)
             else:
                 messages, nrows, ncols = self._exec_direct_plan(plan, fmt)
-        except Exception:
-            self._finalize_audit(plan, 500, session)
+        except Exception as exc:
+            from provisa.audit.pipeline import failed_status
+
+            self._finalize_audit(plan, failed_status(exc), session)  # REQ-1386: refused, 403
             raise
         plan.row_count = nrows
         self._finalize_audit(plan, 200, session)
 
         self._send_copy_out_response(fmt, ncols)
-        self._send_copy_data(messages)
+        if fmt == "binary":
+            self._send_framed(messages)
+        else:
+            self._send_copy_data(messages)
         self._send_copy_done()
         return nrows
 
@@ -474,8 +483,10 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
             _srv._run_with_org(session, finalize_audit(plan, status_code)), timeout=30
         )
 
-    def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int, int]:
-        """The CopyData payloads, the row count and the column count of the engine's answer."""
+    @staticmethod
+    def _ready_on_engine(plan: _Plan) -> tuple[Any, Any, Any]:
+        """The engine that answers ``plan``, its statement and its authorization, with what the
+        plan reads landed."""
         from provisa.api.app import state
         from provisa.federation.execution_auth import plan_authorization
         from provisa.federation.query_residency import make_resident
@@ -492,27 +503,56 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         # the identical ENGINE-route bypass fixes elsewhere (pgwire/server.py, api/flight/server.py,
         # api/airport/query.py).
         run_on_connection_loop(make_resident(state, plan), timeout=request_timeout_for("pgwire"))
+        engine = state.federation_engine
+        return engine, engine_statement(plan, engine), plan_authorization(plan)
+
+    def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int, int]:
+        """The CopyData payloads, the row count and the column count of the engine's answer."""
+        engine, statement, authorization = self._ready_on_engine(plan)
         # Arrow Flight is an advertised, engine-specific transport (REQ-825): route through the
         # bound engine, which fails closed if the engine lacks ARROW or the proxy is unconfigured.
-        engine = state.federation_engine
-        table = engine.execute_engine_arrow(
-            engine_statement(plan, engine), authorization=plan_authorization(plan)
-        )
+        table = engine.execute_engine_arrow(statement, authorization=authorization)
         names = table.column_names
         rows = [[row.get(n) for n in names] for row in table.to_pylist()]
-        tags = [_arrow_binary_tag(f.type) for f in table.schema]
-        messages = _copy_out_messages(rows, table.num_columns, fmt, tags)
+        messages = _copy_out_messages(rows, table.num_columns, fmt)
         return messages, table.num_rows, table.num_columns
 
     def _exec_direct_plan(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int, int]:
         """The CopyData payloads, the row count and the column count of the pipeline's answer."""
+        result = self._pipelines_answer(plan)
+        count = len(result.column_names)
+        return _copy_out_messages(result.rows, count, fmt), len(result.rows), count
+
+    @staticmethod
+    def _pipelines_answer(plan: _Plan) -> ResultStream:
         from provisa.pgwire._pipeline import _execute_plan
 
-        result = run_on_connection_loop(_execute_plan(plan), timeout=request_timeout_for("pgwire"))
-        count = len(result.column_names)
-        types = result.column_types or []
-        tags = [_sql_binary_tag(types[i] if i < len(types) else None) for i in range(count)]
-        return _copy_out_messages(result.rows, count, fmt, tags), len(result.rows), count
+        return run_on_connection_loop(_execute_plan(plan), timeout=request_timeout_for("pgwire"))
+
+    def _exec_binary(
+        self, plan: _Plan, statement: ClientStatement, from_engine: bool
+    ) -> tuple[list[bytes], int, int]:
+        """A binary COPY's CopyData messages, its row count and its column count (REQ-2498). The
+        rows are read and typed as the same SELECT's are (``ProvisaQueryResult``) and written by
+        the same encoder, straight from the engine's batches: each column goes out in the binary
+        form of the type the SELECT describes it with. Written whole before the client is told of
+        the COPY, so an error is the statement's."""
+        from provisa.pgwire import server as _srv
+
+        if from_engine:
+            engine, bound, authorization = self._ready_on_engine(plan)
+            answered = engine.execute_engine_sync(
+                bound, session_hints=plan.session_hints, authorization=authorization
+            )
+        else:
+            answered = self._pipelines_answer(plan)
+        result = _srv.ProvisaQueryResult(
+            answered, statement, read_shape=_srv._undescribed_read_shape(plan, None)
+        )
+        with closing(result):
+            messages: list[bytes] = []
+            count = _binary_copy(result, messages.append)
+        return messages, count, result.column_count()
 
     def _send_copy_out_response(self, fmt: str, col_count: int) -> None:
         """CopyOutResponse as PostgreSQL sends it: the overall format (0 text and csv, 1 binary),
@@ -535,6 +575,12 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
                 batch.clear()
         if batch:
             self._h.wfile.write(bytes(batch))
+        self._h.wfile.flush()
+
+    def _send_framed(self, messages: list[bytes]) -> None:
+        """Whole CopyData messages, as the encoder framed them, a batch of rows to a write."""
+        for data in messages:
+            self._h.wfile.write(data)
         self._h.wfile.flush()
 
     def _send_copy_done(self) -> None:
@@ -560,7 +606,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         from provisa.api.org_runtime import sources_of
 
         versions = sources_of(_state)  # REQ-1914: before anything of the model is read
-        tm, col_names = _find_table_meta(schema, table, role_id)
+        with self._refusal_recorded(_ctx, sql, _state, role_id):
+            tm, col_names = _find_table_meta(schema, table, role_id)
 
         use_cols = explicit_cols if explicit_cols else col_names
         if not use_cols:
@@ -580,14 +627,16 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
         _surface = built_surface(_state.surfaces[role_id])  # one snapshot: parts of one build
         _gov = role_governance(_state, _surface, role_id)
-        admit_rows(_gov, tm.table_id, table, use_cols)
+        with self._refusal_recorded(_ctx, sql, _state, role_id, tm.table_id):
+            admit_rows(_gov, tm.table_id, table, use_cols)
         _gov = self._approved(_ctx, sql, _state, _gov, tm.table_id, use_cols, role_id)
 
         self._send_copy_in_response(fmt)
 
         all_data = self._read_copy_in()
         rows = _parse_copy_data(all_data, fmt)
-        admit_rows(_gov, tm.table_id, table, use_cols, rows, session_vars_for(_role))
+        with self._refusal_recorded(_ctx, sql, _state, role_id, tm.table_id):
+            admit_rows(_gov, tm.table_id, table, use_cols, rows, session_vars_for(_role))
 
         # The table's own address at the source: its physical schema and name, not the name the
         # statement reached it by (a domain), which is no schema there.
@@ -598,7 +647,15 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
 
         try:
             inserted = run_on_connection_loop(
-                _insert_rows(tm.source_id, target_schema, target_table, use_cols, rows, versions),
+                _insert_rows(
+                    tm.source_id,
+                    target_schema,
+                    target_table,
+                    use_cols,
+                    rows,
+                    versions,
+                    served=_state.contexts[role_id],
+                ),
                 timeout=request_timeout_for("pgwire"),
             )
         except RowsMayRemain:
@@ -639,24 +696,37 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
     ) -> Any:  # REQ-203
         """``gov`` once the approval hook has been asked for the load, with any filter it adds
         among its rules."""
-        from provisa.audit.context import with_audit_identity
         from provisa.compiler.approval_filter import narrowed
-        from provisa.pgwire import server as _srv
         from provisa.pgwire._pipeline import approved_load
 
+        rule = self._as_caller(ctx, approved_load(sql, role_id, state, gov, table_id, columns))
+        return gov if rule is None else narrowed(gov, {table_id: rule})
+
+    @staticmethod
+    def _as_caller(ctx: BVContext, work: Coroutine[Any, Any, Any]) -> Any:
+        """``work`` run on this connection's loop as the session's user, in its org."""
+        from provisa.audit.context import with_audit_identity
+        from provisa.pgwire import server as _srv
+
         session: Any = ctx.session
-        rule = run_on_connection_loop(
-            _srv._run_with_org(
-                session,
-                with_audit_identity(
-                    session.user_id,
-                    "pgwire",
-                    approved_load(sql, role_id, state, gov, table_id, columns),
-                ),
-            ),
+        return run_on_connection_loop(
+            _srv._run_with_org(session, with_audit_identity(session.user_id, "pgwire", work)),
             timeout=request_timeout_for("pgwire"),
         )
-        return gov if rule is None else narrowed(gov, {table_id: rule})
+
+    @contextmanager
+    def _refusal_recorded(
+        self, ctx: BVContext, sql: str, state: Any, role_id: str, *table_ids: int
+    ) -> Iterator[None]:  # REQ-1386
+        """Record the refusal of the load that leaves the block, as the pipeline records a refused
+        INSERT's: a load is no statement of the pipeline's. The approval stage records its own."""
+        from provisa.audit.pipeline import write_denial
+
+        try:
+            yield
+        except PermissionError:
+            self._as_caller(ctx, write_denial(sql, role_id, None, None, state, named=table_ids))
+            raise
 
     def _read_copy_in(self) -> bytes:
         """Every CopyData the client sends up to its CopyDone; a CopyFail ends the COPY."""

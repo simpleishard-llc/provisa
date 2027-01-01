@@ -16,7 +16,7 @@ seed and copied to no sandbox, and the sandbox's convergence asked for a build t
 source -- "This organisation has not connected microsoft_365 yet" (demo-bundles run 46287962805,
 query 1-review-queue)."""
 
-# Requirements: REQ-2031, REQ-2049, REQ-2089
+# Requirements: REQ-2031, REQ-2049, REQ-2089, REQ-2487
 
 from __future__ import annotations
 
@@ -57,10 +57,11 @@ def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkey
     """The reviews tour's graph step joins the Cypher table of what was bought together: it is
     built into the template, so a sandbox's first graph step reads its copy and never waits on
     Neo4j's 16,000 pairs. Every other table the sandbox's engine reads from a replica is built in
-    with it (REQ-2006, amended 2026-11-30): the never-expiring MongoDB ratings pipeline, the
-    Elasticsearch reviews and Neo4j's customers and purchases, none of which DuckDB reads in place.
-    DuckDB reads the MongoDB products collection in place, and the parameterized search
-    (reviews_matching) has no whole to copy: neither is built ahead."""
+    with it (REQ-2006, amended 2026-11-30): the never-expiring MongoDB ratings pipeline and Neo4j's
+    customers and purchases, and the MongoDB products collection, none of which DuckDB reads in
+    place (its mongo extension has no 2.0.1 build). The Elasticsearch reviews are read live through
+    their built-in code source (REQ-2487), and the parameterized search (reviews_matching) has no
+    whole to copy: neither is built ahead."""
     from provisa.api.demo_templates import replicated_tables
     from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_bundles import store_namespaces
@@ -70,11 +71,11 @@ def test_the_reviews_graph_step_reads_only_tables_built_into_the_template(monkey
         monkeypatch.setenv(name, value)
     config = parse_config_dict(read_config_with_includes(_REVIEWS))
     assert sorted((t.source_id, t.table_name) for t in replicated_tables(config)) == [
+        ("catalog", "products"),
         ("catalog", "ratings_by_product"),
         ("purchases", "bought_together"),
         ("purchases", "customers"),
         ("purchases", "purchases"),
-        ("reviews", "reviews"),
     ]
 
 

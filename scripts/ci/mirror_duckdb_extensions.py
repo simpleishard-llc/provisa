@@ -13,10 +13,9 @@
 version, into a self-hostable repo layout -- and prove each LOADs.
 
 Family A (contrast Family B, the PG extensions). The standalone DuckDB engine (build_duckdb_engine)
-reaches its sources by LOADing DuckDB extensions, staged offline from PyPI. For DuckDB 2.0 the core
-extensions come from third-party per-extension PyPI wheels (REQ-1142 amendment, TEMPORARY EXTENSION
-SOURCES FOR DUCKDB 2.0; provisa.federation.duckdb_extensions.CORE_EXTENSION_WHEELS), so this mirrors
-only what those wheels lack: the community extensions the connector definitions declare (single
+reaches its sources by LOADing DuckDB extensions, staged offline from PyPI. This mirrors every one of
+them: DuckDB's own (provisa.federation.duckdb_extensions.CORE_EXTENSIONS) from its core repository,
+as it signs them, the community extensions the connector definitions declare (single
 source of truth) and the extensions DuckDB's own repositories do not carry
 (provisa.federation.duckdb_extensions.EXTENSION_REPOSITORIES: crypto and airport, from Query.Farm's repository),
 installed from the named repository their publisher documents, and the extensions Provisa builds
@@ -28,10 +27,10 @@ Output (into $OUT, default dist/duckdb-ext/<platform>):
   <duckdb_version>/<platform>/<name>.duckdb_extension    the mirrored, signed extension binaries
   <duckdb_version>/<platform>/repositories/<repo>/<name>.duckdb_extension(.info)
                    a named repository's extension, in DuckDB's own layout (LOAD <name> FROM <repo>)
-  manifest.json    {duckdb_version, platform, extensions:[{name,repo:community|<repo>,file,
+  manifest.json    {duckdb_version, platform, extensions:[{name,repo:core|community|<repo>,file,
                                                             sha256,loaded,required}]}
 
-Required members (crypto, airport, the patched ones) must load; community members are best-effort (availability varies per version/
+Required members (the core ones, crypto, airport, the patched ones) must load; community members are best-effort (availability varies per version/
 platform) and recorded but non-fatal. Usage: python mirror_duckdb_extensions.py [out-dir]
 """
 
@@ -43,6 +42,7 @@ import json
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import duckdb
@@ -52,19 +52,22 @@ import duckdb
 _REQUIRED = {"crypto", "airport"}
 
 
-def _patched():
-    """packaging/duckdb-ext/patched_extensions.py: the extensions Provisa builds patched, each
-    taken from the release its pin names."""
-    path = (
-        Path(__file__).resolve().parents[2] / "packaging" / "duckdb-ext" / "patched_extensions.py"
-    )
-    spec = importlib.util.spec_from_file_location("patched_extensions", path)
+def _packaging(name: str):
+    """packaging/duckdb-ext/<name>.py, which nothing installs."""
+    path = Path(__file__).resolve().parents[2] / "packaging" / "duckdb-ext" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     # Registered before it runs: its dataclass looks its own module up by name.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _patched():
+    """patched_extensions.py: the extensions Provisa builds patched, each taken from the release its
+    pin names."""
+    return _packaging("patched_extensions")
 
 
 def _mirror_patched(out: Path, scratch: Path, raw_version: str, platform: str) -> list[dict]:
@@ -91,10 +94,69 @@ def _mirror_patched(out: Path, scratch: Path, raw_version: str, platform: str) -
     return records
 
 
+def _mirror_driver(out: Path, scratch: Path, raw_version: str, platform: str) -> dict:
+    """Build the Rust driver of the engine's kept reads for this platform (REQ-2404,
+    packaging/duckdb-ext/driver_extension.py), sign it, and mirror it beside the patched extensions
+    with the ``provisa`` repository's anchor, which then knows them all. Each of them is LOADed
+    with that anchor, and the driver runs a statement and ends one."""
+    patched, driver = _patched(), _packaging("driver_extension")
+    built, anchor = driver.signed(platform, scratch / "driver", driver.rustc_command())
+    dst_dir = out / raw_version / platform / "repositories" / patched.REPOSITORY
+    both = driver.merged_anchor([dst_dir / patched.ANCHOR, anchor], scratch / "provisa-anchor.json")
+    installs, repositories = scratch / "patched-install", scratch / "patched-repositories"
+    installed, _info = patched.install(driver.NAME, built, both, installs, repositories)
+    _prove_driver(installs, repositories, patched.patched_names())
+    _copy_extension(installed, dst_dir)
+    shutil.copy(both, dst_dir / patched.ANCHOR)
+    print(f"  OK   {driver.NAME:12} ({patched.REPOSITORY})")
+    return {"name": driver.NAME, "repo": patched.REPOSITORY,
+            "file": (dst_dir / installed.name).relative_to(out).as_posix(),
+            "sha256": _sha256(dst_dir / installed.name), "loaded": True,
+            "required": True}  # fmt: skip
+
+
+def _prove_driver(installs: Path, repositories: Path, beside: list[str]) -> None:
+    """The installed driver loads with the ``beside`` extensions, answers a statement, and ends one
+    at an interrupt, on this platform."""
+    from provisa.federation.duckdb_driver import RustDriver
+    from provisa.federation.duckdb_extensions import load_statement
+
+    config = {
+        "extension_directory": str(installs),
+        "extension_repository_directory": str(repositories),
+    }
+    con = duckdb.connect(config=config)
+    try:
+        for name in beside:
+            con.execute(load_statement(name))
+        rust = RustDriver.load(con.cursor(), 1)
+        if rust is None:
+            raise RuntimeError("provisa_driver installed but did not load beside its database")
+        lease = rust.lease()
+        rows = lease.run("SELECT ? + 1 AS n", rust.bound([1])).read_all().to_pylist()
+        if rows != [{"n": 2}]:
+            raise RuntimeError(f"provisa_driver answered {rows}")
+        stop = threading.Timer(1, lease.interrupt)
+        stop.start()
+        try:
+            lease.run(
+                "SELECT count(*) FROM range(100000000000) t(i) WHERE hash(i) = 1", rust.bound([])
+            )
+        except duckdb.InterruptException:
+            pass
+        else:
+            raise RuntimeError("an interrupt did not end provisa_driver's statement")
+        finally:
+            stop.cancel()
+            lease.close()
+            rust.close()
+    finally:
+        con.close()
+
+
 def _extension_list() -> list[str]:
     """Every community extension the DuckDB engine's own connectors declare (the engine is built
-    as the runtime builds it, so a connector moved between modules is still found). Core ones come
-    from the third-party wheels, not from this mirror."""
+    as the runtime builds it, so a connector moved between modules is still found)."""
     from provisa.federation.engine import build_duckdb_engine
 
     return sorted(
@@ -108,11 +170,12 @@ def _extension_list() -> list[str]:
 
 
 def _sources() -> dict[str, str]:
-    """name -> the repository it is installed from: community, or the named repository
-    (EXTENSION_REPOSITORIES) its publisher documents."""
-    from provisa.federation.duckdb_extensions import EXTENSION_REPOSITORIES
+    """name -> the repository it is installed from: DuckDB's own (core), community, or the named
+    repository (EXTENSION_REPOSITORIES) its publisher documents."""
+    from provisa.federation.duckdb_extensions import CORE_EXTENSIONS, EXTENSION_REPOSITORIES
 
     sources = dict.fromkeys(_extension_list(), "community")
+    sources.update(dict.fromkeys(CORE_EXTENSIONS, "core"))
     sources.update({name: repo for name, (repo, _prefix) in EXTENSION_REPOSITORIES.items()})
     return sources
 
@@ -178,22 +241,23 @@ def main(out: Path) -> int:
     sources = _sources()
     failures: list[str] = []
     records = _mirror_patched(out, scratch, raw_version, platform)
+    records.append(_mirror_driver(out, scratch, raw_version, platform))
     for name in sorted(sources):
         repo = sources[name]
-        required = name in _REQUIRED
-        named = repo != "community"
+        required = name in _REQUIRED or repo == "core"
+        named = repo not in ("core", "community")
         real_name = name  # the INSTALL alias may differ from the real extension name (sqlite->sqlite_scanner)
         try:
             con.execute(f"INSTALL {name} FROM {repo}")
             con.execute(f"LOAD {name}" + (f" FROM {repo}" if named else ""))
             row = con.execute(
-                "SELECT extension_name, loaded FROM duckdb_extensions() "
-                "WHERE extension_name = ? OR list_contains(aliases, ?)",
+                "SELECT extension_name FROM duckdb_extensions() "
+                "WHERE loaded AND (extension_name = ? OR list_contains(aliases, ?))",
                 [name, name],
             ).fetchone()
             if row:
                 real_name = row[0]
-            ok = bool(row and row[1])
+            ok = row is not None
         except Exception as e:  # noqa: BLE001
             ok = False
             if required:

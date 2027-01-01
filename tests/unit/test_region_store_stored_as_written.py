@@ -62,12 +62,16 @@ async def test_the_regions_tiers_stores_are_stored_as_the_file_wrote_them(tier_e
     async def before_ref_removal(conn):
         return None
 
+    async def no_contracts(conn):
+        return {}
+
     async def upsert_sources(conn, config, recorded):
         raise _Stop
 
     monkeypatch.setattr(region_repo, "upsert_store", upsert_store)
     monkeypatch.setattr(region_repo, "upsert_region", upsert_region)
     monkeypatch.setattr(config_loader.glossary_repo, "before_ref_removal", before_ref_removal)
+    monkeypatch.setattr(config_loader.function_repo, "freshness_contracts", no_contracts)
     monkeypatch.setattr(config_loader, "_upsert_sources", upsert_sources)
     monkeypatch.setattr(config_loader, "_refuse_placed_outside_one_domain", lambda config: None)
 

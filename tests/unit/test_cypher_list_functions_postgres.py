@@ -253,3 +253,20 @@ def test_trino_keeps_its_own_list_functions(statement, rows, trino_function):
     assert "ARRAY(SELECT" not in sql.upper(), sql
     assert not list(tree.find_all(exp.Collate)), sql
     assert not [w for w in tree.find_all(exp.With) if w.args.get("recursive")], sql
+
+
+def test_the_set_keys_of_an_object_on_postgres_are_read_by_name():
+    # REQ-2168: keys() of a node held as its JSON.
+    tree = _postgres("WITH apoc.create.vNode(['A'], {a: 1}) AS v RETURN keys(v) AS k")
+    assert not list(tree.find_all(exp.JSONKeys)), tree.sql("postgres")
+    assert "JSON_OBJECT_KEYS(" in tree.sql("postgres").upper(), tree.sql("postgres")
+    # Each member is read by its key, never by a JSONPath, which PostgreSQL's -> takes as a key.
+    assert "$." not in tree.sql("postgres"), tree.sql("postgres")
+
+
+def test_a_list_of_json_values_on_postgres_is_its_elements():
+    # REQ-2168: a path's nodes and relationships, read from its JSON.
+    read = "SELECT CAST(JSON_EXTRACT(v, '$.nodes') AS JSON[]) AS n FROM t"
+    sql = transpile(read, "postgres", generated=False)
+    assert "JSON_ARRAY_ELEMENTS(" in sql.upper(), sql
+    assert "JSON[]" not in sql.upper(), sql

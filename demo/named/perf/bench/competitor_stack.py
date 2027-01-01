@@ -752,6 +752,8 @@ class Stack:
         self._server._extra_env.update(  # noqa: SLF001
             {
                 "UVICORN_WORKERS": str(self.workers),
+                # As the shipped launch waits on a busy worker (docker-compose.app.yml says why).
+                "UVICORN_TIMEOUT_WORKER_HEALTHCHECK": "120",
                 "UVICORN_UDS": str(self._supervisor_socket()),
                 "PROVISA_WORKERS": str(self.workers),
                 "PROVISA_HTTP_LISTEN": f"127.0.0.1:{self._server.http_port}",

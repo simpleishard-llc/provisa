@@ -164,6 +164,9 @@ READY_TIMEOUT_S = 240.0
 _READY_POLL_S = 0.5
 #: How long a stopped child is given to exit after SIGTERM before it is killed.
 STOP_GRACE_S = 20.0
+#: How long a child's open requests go on after SIGTERM: what is left of the grace is for the
+#: child's own shutdown, which writes its audit records (REQ-2410).
+_REQUESTS_END_S = 5
 #: The key the children of one supervisor prove themselves to each other with: a template's
 #: process asks a sandbox's own to finish its open (provisa/api/sandbox_process.py). Minted by the
 #: supervisor at its start and given to every child it starts, so no request from outside the
@@ -1013,6 +1016,7 @@ def uvicorn_command(org: str, port: int) -> list[str]:
     host = os.environ["PROVISA_SANDBOX_CHILD_HOST"]
     argv = [sys.executable, "-m", "uvicorn", "main:app", "--host", host, "--port", str(port)]
     argv += ["--timeout-keep-alive", "620", "--workers", "1"]
+    argv += ["--timeout-graceful-shutdown", str(_REQUESTS_END_S)]
     tls = _tls()
     if tls is not None:
         argv += ["--ssl-certfile", tls[0], "--ssl-keyfile", tls[1]]

@@ -1,10 +1,13 @@
 {
   "provisaGraph": {
     "legend": "लेजेंड",
+    "expandBox": "{{name}} को उसकी टेबलों में विस्तृत करें",
+    "collapseBox": "{{name}} को संक्षिप्त करें",
     "hint": "खिसकाने के लिए खींचें · आगे बढ़ने के लिए स्क्रॉल करें · ज़ूम के लिए Ctrl/⌘ के साथ स्क्रॉल करें",
     "layingOut": "लेआउट बनाया जा रहा है…",
     "type": {
       "product": "डेटा उत्पाद",
+      "entity": "एंटिटी",
       "source": "स्रोत",
       "domain": "डोमेन",
       "group": "समूह",
@@ -34,8 +37,10 @@
     "overCapDomains": "डोमेन चुनें",
     "overCapFilter": "फ़िल्टर",
     "includeParameterized": "पैरामीटरयुक्त टेबल शामिल करें",
-    "parameterizedHidden": "छिपी पैरामीटरयुक्त टेबल: {{n}}",
     "includeViews": "व्यू शामिल करें",
-    "viewsHidden": "छिपे व्यू: {{n}}"
+    "standing": {
+      "source": "एंटिटी का स्रोत",
+      "reference": "एंटिटी को संदर्भित करता है"
+    }
   }
 }

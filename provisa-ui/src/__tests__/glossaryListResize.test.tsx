@@ -101,6 +101,7 @@ beforeEach(() => {
     command_refs: [],
     edges_out: [],
     edges_in: [],
+    table_relationships: [],
     edges_rejected: [],
     uncovered: [],
     experts: [],

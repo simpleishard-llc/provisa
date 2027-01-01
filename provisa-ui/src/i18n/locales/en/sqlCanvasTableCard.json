@@ -4,7 +4,10 @@
     "toggleColumn": "Toggle selection of column {{columnName}}",
     "connectColumn": "Start relationship from {{columnName}}",
     "allColumns": "All columns ({{selected}} of {{total}})",
+    "aliasTitle": "Alias in the SQL: {{alias}}",
     "unjoined": "{{tables}} isn't joined to the other tables",
-    "joinsUnavailable": "The joins this role may write could not be read: {{reason}}"
+    "joinsUnavailable": "The joins this role may write could not be read: {{reason}}",
+    "notConnected": "Not connected",
+    "notConnectedMeans": "Every row of this table is paired with every row of the others until it is joined."
   }
 }

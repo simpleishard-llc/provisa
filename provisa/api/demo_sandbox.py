@@ -1262,6 +1262,7 @@ async def housekeep(supervisor_used: datetime, busy: bool, started: datetime) ->
     templates are being prepared (``busy``). ``started``: when the supervisor started, the tier's
     start. The sandboxes reaped."""
     from provisa import sandbox_wake
+    from provisa.api.demo_visits import forget_old
 
     reaped = await reap_visitors_of_another_release(started)
     reaped += await reap_expired()
@@ -1269,6 +1270,8 @@ async def housekeep(supervisor_used: datetime, busy: bool, started: datetime) ->
         from provisa.scheduler.jobs import stop_idle_sandbox_vm
 
         await stop_idle_sandbox_vm(datetime.now(UTC) if busy else supervisor_used)
+    # Last: a visit that cannot be deleted must not keep the idle VM running.
+    await forget_old()
     return reaped
 
 

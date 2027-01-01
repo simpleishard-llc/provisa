@@ -25,6 +25,7 @@ const api = vi.hoisted(() => ({
   fetchLibrary: vi.fn(),
   fetchLibraryDocument: vi.fn(),
   fetchCitedBy: vi.fn(),
+  fetchDocumentTerms: vi.fn(),
   retryLibraryDocument: vi.fn(),
   addLibraryDocument: vi.fn(),
   setLibraryDomains: vi.fn(),
@@ -73,6 +74,9 @@ import { LibraryPage } from "../pages/library/LibraryPage";
 import { editorOf, languageOf, typeInto } from "../test-utils/codeEditor";
 import { IS_MAC } from "../components/modal/modalKeys";
 
+// A name is a link for a viewer who may open its page (EntityLink); this one may open none.
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ capabilities: [] }) }));
+
 const URL_DOC = {
   id: 3,
   title: "Client onboarding policy",
@@ -109,6 +113,17 @@ beforeEach(() => {
   rights.canEdit = true;
   api.fetchWritableDomains.mockResolvedValue({ domains: ["sales", "finance"], whole_org: true });
   api.fetchCitedBy.mockResolvedValue({ terms: [], drifted: 0, tags: [], tag_assignments: [] });
+  api.fetchDocumentTerms.mockResolvedValue({
+    state: "done",
+    reason: null,
+    step: null,
+    batch: null,
+    batches: null,
+    scan_id: null,
+    found: 0,
+    waiting: 0,
+    terms: [],
+  });
   api.fetchLibrary.mockResolvedValue([URL_DOC]);
   api.fetchCollections.mockResolvedValue({ collections: [], defaults: DEFAULTS });
   api.fetchLibraryDocument.mockResolvedValue({ ...URL_DOC, passage_list: [] });

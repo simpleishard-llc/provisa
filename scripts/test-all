@@ -13,6 +13,7 @@
 #   e2e       tests/e2e                  (own isolated stack, ephemeral ports)
 #   cluster   opt-in: TEST_ALL_CLUSTER=1 (helm/minikube against a live cluster)
 #   leak      opt-in: TEST_ALL_LEAK=1 (one server's growth under a long request loop, ~30 min)
+#   measure   opt-in: TEST_ALL_MEASURE=1 (measurements; needs the UI toolchain)
 #   packaging opt-in: TEST_ALL_PACKAGING=1 (installer/packaging flow)
 #
 # Usage: scripts/test-all [extra pytest args...]
@@ -87,7 +88,7 @@ rc=0
 # (by path, with .env creds loaded). Excluding them from every default lane means they are never
 # collected credential-less and so never surface as phantom skips in core.
 # requires_alation: the live Alation e2e runs by hand only; the project has no instance yet (REQ-2330).
-_BASE_NO_BENCH="not packaging and not cluster and not isolated and not requires_warehouse and not requires_vector and not demo_walk and not leak and not requires_alation"
+_BASE_NO_BENCH="not packaging and not cluster and not isolated and not requires_warehouse and not requires_vector and not demo_walk and not leak and not measure and not requires_alation"
 _BASE="$_BASE_NO_BENCH and not bench"
 # On a macOS host the RLIMIT_AS cap tests (linux_mem) cannot discriminate — Darwin ignores the cap —
 # so they @skipif on macOS and would surface as phantom skips in the default lanes. The linux-mem
@@ -174,6 +175,12 @@ fi
 if [[ "${TEST_ALL_LEAK:-}" == "1" ]]; then
   echo "== lane: leak (one server's growth under a long mixed request loop and an org churn) =="
   COVERAGE_FILE=.coverage.leak pytest tests/integration tests/steps -o addopts="" -m "leak and not requires_warehouse" "${COV_ARGS[@]}" "$@" || rc=1
+fi
+if [[ "${TEST_ALL_MEASURE:-}" == "1" ]]; then
+  echo "== lane: measure (measurements, their tables written beside the junit file) =="
+  _MEASURE_OUT="$(mktemp -d)"
+  echo "results: $_MEASURE_OUT"
+  COVERAGE_FILE=.coverage.measure pytest tests/integration tests/steps -o addopts="" -m "measure and not requires_warehouse" --junitxml="$_MEASURE_OUT/junit.xml" "${COV_ARGS[@]}" "$@" || rc=1
 fi
 echo "== lane: bench (every benchmark feature over the bench's four sources) =="
 # REQ-1911: its own compose project of the four bench sources (tests/integration/test_bench_features_e2e.py).

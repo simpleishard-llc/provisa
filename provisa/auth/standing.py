@@ -30,19 +30,24 @@ as each HTTP request does, each statement renews an idle expiry (REQ-1600): a se
 its environment.
 
 A statement already running finishes under the rights it began with. An account an outside directory
-holds (LDAP, Firebase) moves no stamp here when it changes there: the directory is asked again
-(:func:`again`) by the first statement once 5 seconds have passed since it was last asked, the
+holds (LDAP, Firebase), or whose groups one does (REQ-2440), a personal access token's owner's
+included, moves no stamp here when it changes there: the directory is asked again (:func:`again`)
+by the first statement once 5 seconds have passed since it was last asked, the
 5 seconds within which an access change holds. One it cannot be asked refuses the statement and
-keeps the connection, as a control plane that cannot be read does. What only an issuer's signed
-token says (OIDC, SAML) cannot be asked again; it holds until the token ends."""
+keeps the connection, as a control plane that cannot be read does. What it
+answers is what a new sign-in would be given, no more and no less (``AuthProvider.ask_again``); a
+Firebase token that says what the account does not hold ends the connection
+(:class:`SignInOutdated`). What only an issuer's signed token says (OIDC, SAML) cannot be asked
+again; it holds until the token ends."""
 
-# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600
+# Requirements: REQ-2404, REQ-1263, REQ-2266, REQ-1523, REQ-1600, REQ-2440, REQ-2219
 
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy.exc as sa_exc
@@ -54,8 +59,6 @@ from provisa.core.environments import PROD
 from provisa.core.request_context import active_env, reset_current_org, set_current_org
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from provisa._encoders.token import Planes, Reading
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.models import AuthIdentity
@@ -89,8 +92,20 @@ class SignInExpired(SignInEnded):
 
     sqlstate = "28000"
 
+    def __init__(
+        self,
+        message: str = "the credential this connection signed in with has expired; sign in again",
+    ) -> None:
+        super().__init__(message)
+
+
+class SignInOutdated(SignInExpired):  # REQ-2440
+    """The credential a connection signed in with says of the account what it does not hold."""
+
     def __init__(self) -> None:
-        super().__init__("the credential this connection signed in with has expired; sign in again")
+        super().__init__(
+            "the account no longer holds what this connection signed in with; sign in again"
+        )
 
 
 class EnvironmentEnded(SignInEnded):
@@ -113,12 +128,19 @@ class Standing:
         self._outside = False
         self._asked_at = time.monotonic()
         self._asks_outside = False
+        self._again_at: int | None = None
 
     def presented(self, identity: AuthIdentity) -> None:
         """The credential the connection signed in with: called once it is checked."""
         self._credential_ends = identity.credential_ends
-        # A personal access token is Provisa's own: its row is watched like any write here.
-        self._asks_outside = self._outside and identity.credential != "pat"
+        if identity.directory_asked_at is not None:
+            # REQ-2440: a kept answer has aged already, and its age counts toward the 5 seconds.
+            self._asked_at = min(self._asked_at, identity.directory_asked_at)
+        # A personal access token's row is watched like any write here, but it reads no more than
+        # its owner (REQ-1263): a directory that holds the owner's account is asked again too, and
+        # the end of the owner's last sign-in, where that is all there is, has it resolved again.
+        self._asks_outside = self._outside
+        self._again_at = identity.proven_until if identity.credential == "pat" else None
 
     def in_org(self, org_id: str, env: str) -> None:
         """The roles are read in ``env`` of ``org_id``: called before they are."""
@@ -134,7 +156,10 @@ class Standing:
         """Whether nothing it rests on changed, an outside directory's answer included.
         :class:`SignInExpired` once its credential ended; :class:`access_watch.Unconfirmed` when
         this worker cannot say."""
-        self._unexpired(int(time.time()))
+        now = int(time.time())
+        self._unexpired(now)
+        if self._again_at is not None and now >= self._again_at:
+            return False
         return not self._asks_outside or time.monotonic() - self._asked_at < _ASK_AGAIN_S
 
     def _unexpired(self, now: int) -> None:
@@ -200,6 +225,64 @@ class _Watched(Standing):
         )
 
 
+class ReachInForce:
+    """What a connection's person reads by beside the roles acted as, as it was when last looked
+    at: the entitlement lists (REQ-2219) and the attributes a row rule compares (REQ-1382). What a
+    connection still has open was read under those."""
+
+    def __init__(self) -> None:
+        self._read_from: tuple[Any, ...] = ()
+        self._until: datetime | None = None
+        self._lists: Mapping[str, Any] = {}
+        self._attributes: Mapping[str, str] | None = None  # None: not looked at yet
+
+    def moved(self, state: Any, identity: AuthIdentity, role_ids: Iterable[str]) -> bool:
+        """Whether the person's attributes, or the lists of any role looked at before and acted
+        as still, are others now. Read in the org and environment the connection is served by, in
+        memory. It holds for every list and attribute: the identity provider's, those Provisa
+        holds, which move no access stamp, and an entry whose own date has passed."""
+        from provisa.auth.attributes import TOKEN_CLAIMS
+        from provisa.auth.derived_roles import principal_of
+        from provisa.entitlements import runtime
+        from provisa.entitlements.lists import EntitlementClaimError, parse_idp_entitlements
+
+        held = runtime.held_of(state, identity.user_id)
+        roles = {role_id: state.roles.get(role_id) for role_id in role_ids}
+        now = datetime.now(UTC)
+        recorded = state.user_attributes.get(identity.user_id)  # None: the org records none
+        read_from = (identity, recorded, held, *roles, *roles.values())
+        if (
+            len(read_from) == len(self._read_from)
+            and all(a is b for a, b in zip(read_from, self._read_from, strict=True))
+            and (self._until is None or now < self._until)
+        ):
+            return False
+        lists: dict[str, Any]
+        try:
+            idp = parse_idp_entitlements(identity.raw_claims, identity.entitlements_claim)
+        except EntitlementClaimError as unread:
+            # Lists that cannot be read are none it read under before; each statement is refused
+            # for them where it binds them.
+            lists = dict.fromkeys(roles, str(unread))
+        else:
+            lists = {
+                role_id: runtime.role_lists(role, role_id, idp, held, now)
+                for role_id, role in roles.items()
+                if role is not None  # a qualifier with no record of its own has no lists
+            }
+        bound, _derived = principal_of(state, identity)
+        # What a token says of itself is the sign-in's alone: the account read again has none of it.
+        attributes = {name: value for name, value in bound.items() if name not in TOKEN_CLAIMS}
+        others = self._attributes is not None and self._attributes != attributes
+        self._attributes = attributes
+        before, self._lists = self._lists, lists
+        self._read_from = read_from
+        self._until = min((r.ends_at for r in held.expiries if r.ends_at > now), default=None)
+        return others or any(
+            before[role_id] != lists[role_id] for role_id in before.keys() & lists.keys()
+        )
+
+
 async def admit_statement(state: Any, standing: Standing, org_id: str, env: str) -> None:
     """Admit one statement of a connection served ``env`` of ``org_id`` as HTTP admits a request
     served it (REQ-1523, REQ-1600): :class:`EnvironmentEnded` once the environment is deleted or
@@ -219,7 +302,10 @@ async def admit_statement(state: Any, standing: Standing, org_id: str, env: str)
 def begin(state: Any) -> Standing:
     """The standing of a connection about to sign in."""
     began = Standing() if state.admin_db is None else _Watched(state)
-    began._outside = state.auth_config["provider"] in _OUTSIDE_ACCOUNTS
+    # REQ-2440: a token's subject may have its groups in a directory of the deployment's.
+    began._outside = state.auth_config["provider"] in _OUTSIDE_ACCOUNTS or bool(
+        state.auth_config.get("directory")
+    )
     return began
 
 
@@ -340,33 +426,33 @@ async def _loaded(state: Any, org_id: str, roles: Iterable[str]) -> None:
 async def _identity_now(state: Any, identity: AuthIdentity) -> AuthIdentity:
     """``identity`` read again where it is held: a personal access token's row, an account of the
     deployment's own, or one an outside directory answers for again (REQ-812)."""
+    from provisa.auth.models import SignInAgain
+    from provisa.auth.wiring import build_auth_provider
+
+    provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
     if identity.credential == "pat":
+        from provisa.auth.models import OwnerListsUnread
         from provisa.auth.pat import PersonalAccessTokenStore, TokenRefused
 
         assert identity.credential_id is not None  # a token is known by its hash
         try:
-            return await PersonalAccessTokenStore(state.admin_db).by_hash(identity.credential_id)
+            now = await PersonalAccessTokenStore(state.admin_db).by_hash(identity.credential_id)
+            return await provider.with_owner_lists(now)
         except TokenRefused as gone:
             if gone.reason == "expired":
                 raise SignInExpired from gone
             raise SignInEnded from gone
-    from provisa.auth.wiring import build_auth_provider
-
-    provider = build_auth_provider(state.auth_config, admin_pool=state.admin_db)
-    if not provider.rereads:
+        except OwnerListsUnread as unread:
+            raise SignInEnded(str(unread)) from unread
+        except ValueError as gone:  # its owner no longer signs in
+            raise SignInEnded from gone
+    directory = state.auth_config.get("directory")
+    if not (provider.rereads or directory or identity.before_directory):
         return identity
     try:
-        now = await provider.reread(identity)
+        return await provider.ask_again(identity)
+    except SignInAgain as outdated:
+        raise SignInOutdated from outdated
     except ValueError as gone:
         # A provider raises ValueError for an account that no longer signs in, as sign-in does.
         raise SignInEnded from gone
-    # The account is read again, not the credential: what the credential decided (its kind, its
-    # end, the org and environment it names) stands as it was checked.
-    return replace(
-        now,
-        credential=identity.credential,
-        credential_id=identity.credential_id,
-        credential_ends=identity.credential_ends,
-        active_org_id=identity.active_org_id,
-        credential_env=identity.credential_env,
-    )

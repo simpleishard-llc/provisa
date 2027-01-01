@@ -18,5 +18,9 @@ from __future__ import annotations
 from provisa.compiler.rls_validate import RuleNaming
 
 PLAIN_NAMING = RuleNaming(
-    naming_rules=[], domain_prefix=False, domain_aliases={}, source_conventions={}
+    naming_rules=[],
+    domain_prefix=False,
+    domain_aliases={},
+    source_conventions={},
+    columns_outside_relation=frozenset(),
 )

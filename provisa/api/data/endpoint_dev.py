@@ -19,6 +19,7 @@ each module under the project's 1000-line limit.
 
 from __future__ import annotations
 
+from provisa.api.person_schema import served_proto
 from provisa.api.role_surface import role_surface
 
 import logging
@@ -50,7 +51,8 @@ from provisa.api.error_answer import error_answer
 from provisa.core import domain_policy
 from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import GovernanceRefused
-from provisa.security.rights import Capability, InsufficientRightsError, check_capability
+from provisa.security.rights import Capability
+from provisa.api.data.endpoint_helpers import _check_role_capability
 from provisa.compiler.complexity import ComplexityLimitExceeded
 
 log = logging.getLogger(__name__)
@@ -211,7 +213,8 @@ async def proto_endpoint(role_id: str, request: Request, domains: str = ""):  # 
             proto = generate_proto(si)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        return Response(content=proto, media_type="text/plain")
+        # REQ-2478: as the person is served it.
+        return Response(content=served_proto(state, role_id, proto), media_type="text/plain")
 
     if role_id not in state.proto_files:
         # Each reason is its own answer: the model has not been built, the role does not exist,
@@ -228,7 +231,9 @@ async def proto_endpoint(role_id: str, request: Request, domains: str = ""):  # 
             "no domain or holds only control-plane rights",
             role_id=role_id,
         )
-    return Response(content=state.proto_files[role_id], media_type="text/plain")
+    return Response(
+        content=served_proto(state, role_id, state.proto_files[role_id]), media_type="text/plain"
+    )
 
 
 def _with_cache_headers(payload, cache_headers: dict[str, str]):  # REQ-536
@@ -248,16 +253,30 @@ async def _column_types(result) -> list[str] | None:  # REQ-1961
     """The result's column types, parallel to its columns, as text; ``None`` when the engine reported
     none. The UI types a column's filter from them (REQ-1937). A registered integer column is
     listed as the ``integer`` its values are written as (:func:`_typed_rows`), not the engine's
-    decimal(10,0); any other column keeps the engine's type."""
+    decimal(10,0), and a column written as its JSON that the engine types otherwise as ``json``;
+    any other column keeps the engine's type."""
+    from provisa.compiler.sql_types import is_json_type
+
     types = result.column_types
     if types is None:
         return None
     integers = await _registered_integers(result)
-    return ["integer" if integer else str(t) for t, integer in zip(types, integers, strict=True)]
+    return [
+        "integer" if integer else "json" if json and not is_json_type(str(t)) else str(t)
+        for t, integer, json in zip(types, integers, await _json_columns(result), strict=True)
+    ]
 
 
 async def _registered_integers(result) -> list[bool]:  # REQ-1961
-    """For each result column, whether it is a registered column the model types integer.
+    """For each result column, whether it is a registered column the model types integer
+    (:func:`_registered_as`)."""
+    from provisa.compiler.sql_types import is_integer_type
+
+    return await _registered_as(result, is_integer_type)
+
+
+async def _registered_as(result, is_type) -> list[bool]:  # REQ-1961
+    """For each result column, whether it is a registered column whose type in the model ``is_type``.
 
     A result column that IS a registered column (``compiler.result_shape.RegisteredType``) is
     written as its registered type, whatever the engine read it as: Trino reads Oracle's
@@ -265,12 +284,11 @@ async def _registered_integers(result) -> list[bool]:  # REQ-1961
     for it (``ctx.integer_columns``). Matched by name, as every surface reads the shape
     (``federation.runtime_support.read_targets``). Any other column keeps the engine's type."""
     from provisa.compiler.result_shape import RegisteredType
-    from provisa.compiler.sql_types import is_integer_type
 
     shape = None if result.result_shape is None else await result.result_shape()
     by_name = dict(shape or [])
     return [
-        isinstance(declared := by_name.get(name), RegisteredType) and is_integer_type(declared)
+        isinstance(declared := by_name.get(name), RegisteredType) and is_type(declared)
         for name in result.column_names
     ]
 
@@ -289,21 +307,54 @@ async def _written_integers(result) -> list[bool]:  # REQ-1867, REQ-1961
     ]
 
 
+async def _json_columns(result) -> list[bool]:  # REQ-1867, REQ-1965
+    """For each result column, whether it is written as the JSON its text holds: a registered json
+    or jsonb column, whatever the engine types it (DuckDB types one it reads of a PostgreSQL source
+    VARCHAR, and the same one held hot JSON), or one the engine types so (a replica's array),
+    unless it is written as an integer."""
+    from provisa.compiler.sql_types import is_json_type
+
+    integers = await _written_integers(result)
+    registered = await _registered_as(result, is_json_type)
+    types = result.column_types or [None] * len(result.column_names)
+    return [
+        not integer and (json or is_json_type(None if t is None else str(t)))
+        for integer, json, t in zip(integers, registered, types, strict=True)
+    ]
+
+
 async def _typed_rows(result) -> list[list]:  # REQ-1867, REQ-1961
-    """The result's rows, each integer column's value as the number it is, and each element of an
-    array of decimals as a decimal is written (REQ-2171)."""
+    """The result's rows, each integer column's value as the number it is, each element of an
+    array of decimals as a decimal is written (REQ-2171), and each value of a JSON column
+    (:func:`_json_columns`) handed over as its text as the JSON that text holds, as the answer's
+    other formats write it (REQ-1965)."""
+    from provisa.compiler.sql_types import ColumnRef
+    from provisa.core.settings_catalog_responses import exact_decimals
     from provisa.executor.money_typing import decimal_arrays, decimal_elements
-    from provisa.executor.serialize import integer_value
+    from provisa.executor.serialize import column_value, integer_value
 
     integers = await _written_integers(result)
     arrays = await decimal_arrays(result, result.result_shape)
     names = result.column_names
-    if not any(integers) and not any(arrays):
+    exact = exact_decimals()
+    jsons = [
+        ColumnRef(None, name, name, None, json=True, exact_decimals=exact) if json else None
+        for name, json in zip(names, await _json_columns(result), strict=True)
+    ]
+    if not any(integers) and not any(arrays) and not any(jsons):
         return [list(row) for row in result.rows]
     return [
         [
-            integer_value(v, name) if integer else decimal_elements(v) if array else v
-            for v, name, integer, array in zip(row, names, integers, arrays, strict=True)
+            integer_value(v, name)
+            if integer
+            else decimal_elements(v)
+            if array
+            else column_value(v, json)
+            if json is not None and isinstance(v, str)
+            else v
+            for v, name, integer, array, json in zip(
+                row, names, integers, arrays, jsons, strict=True
+            )
         ]
         for row in result.rows
     ]
@@ -562,12 +613,11 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
                 cache_headers,
             )
         from provisa.compiler.sql_gen import ColumnRef
-        from provisa.compiler.sql_types import is_json_type
         from provisa.core.settings_catalog_responses import exact_decimals
 
-        # A column the engine types json or jsonb is written as its JSON (REQ-1867); a registered
-        # integer column as its number (REQ-1961).
-        types = result.column_types or [None] * len(result.column_names)
+        # A json or jsonb column is written as its JSON (REQ-1867); a registered integer column
+        # as its number (REQ-1961).
+        jsons = await _json_columns(result)
         integers = await _written_integers(result)
         exact = exact_decimals()
         columns = [
@@ -576,11 +626,11 @@ async def sql_endpoint(  # REQ-264, REQ-266, REQ-267
                 column=c,
                 field_name=c,
                 nested_in=None,
-                json=is_json_type(t),
+                json=j,
                 integer=i,
                 exact_decimals=exact,
             )
-            for c, t, i in zip(result.column_names, types, integers, strict=True)
+            for c, j, i in zip(result.column_names, jsons, integers, strict=True)
         ]
         return _with_cache_headers(
             _format_response(result, columns, "sql", output_format), cache_headers
@@ -661,6 +711,7 @@ async def _written_as(result) -> "Written":  # REQ-2404
         list(result.column_names),
         await _column_types(result),
         await _written_integers(result),
+        await _json_columns(result),
         any(await decimal_arrays(result, result.result_shape)),
     )
 
@@ -758,12 +809,12 @@ async def sql_explain_endpoint(  # REQ-1519
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-def _check_sql_capabilities(role) -> None:
-    if role:
-        try:
-            check_capability(role, Capability.QUERY_DEVELOPMENT)
-        except InsufficientRightsError as e:
-            raise HTTPException(status_code=403, detail=str(e))
+def _check_sql_capabilities(role: dict | None) -> None:
+    """Refuse (403) a role without QUERY_DEVELOPMENT. A missing or empty role record holds no
+    capability (REQ-042), so it is refused too."""
+    if not role:
+        _check_role_capability(None, Capability.QUERY_DEVELOPMENT)
+    _check_role_capability(role, Capability.QUERY_DEVELOPMENT)
 
 
 def _check_qualifier_binding(tree) -> str | None:
@@ -869,16 +920,23 @@ async def _run_table_selection(
 ) -> set[str]:
     from provisa.llm.client import ProvisaLLMClient
 
-    table_list = ", ".join(
-        f"{sql_domain_fn(nm.domain_id)}.{nm.table_name}" for nm in user_nodes.values()
-    )
+    def _listed(nm) -> str:
+        # REQ-603: a table that requires a parameter answers only for a value the question gives.
+        required = [p.name for p in nm.parameters if p.required]
+        name = f"{sql_domain_fn(nm.domain_id)}.{nm.table_name}"
+        return f"{name} (requires {' and '.join(required)})" if required else name
+
+    table_list = ", ".join(_listed(nm) for nm in user_nodes.values())
     _table_selector = ProvisaLLMClient("table_selection", config=config, api_keys=api_keys)
     pass1_text = await _table_selector.complete(
         prompt=f"Tables: {table_list}\n\nQuestion: {question}",
         system=(
             "You are a table selector. Given a natural-language question and a list of available tables, "
             "reply with ONLY a comma-separated list of the table names (without domain prefix) that are "
-            "needed to answer the question. No explanation. No punctuation other than commas."
+            "needed to answer the question. A table marked (requires ...) returns rows only for a "
+            "value of each parameter it names: choose it only when the question states that value, "
+            "and otherwise choose a table that lists such rows without one. "
+            "No explanation. No punctuation other than commas."
         ),
         # Room for the names of every table of a large schema (about 4 tokens a name).
         max_tokens=1024,
@@ -944,6 +1002,16 @@ def _build_relevant_type_names(selected_types: set[str], lm, user_nodes: dict) -
     return selected_types | hop_type_names
 
 
+def _parameters_in_sql(ctx, table_id: int) -> dict:  # REQ-355, REQ-1986
+    """Each parameter of a table, by the name SQL binds it under: its own, or its column's where
+    its own name is read as a result column (``CompilationContext.parameter_names``)."""
+    bound = ctx.parameter_names.get(table_id, {})
+    return {
+        (fact.name if fact.name.lower() in bound else fact.column): fact
+        for fact in ctx.parameters.get(table_id, ())
+    }
+
+
 def _build_schema_block(
     all_tables: list,
     relevant_type_names: set[str],
@@ -953,7 +1021,8 @@ def _build_schema_block(
     scope: "frozenset[str] | None",
 ) -> tuple[str, dict[str, set[str]]]:
     """``scope`` (REQ-2253): no approved join to a table outside the selected domains is listed;
-    ``None`` lists every join of the role's surface."""
+    ``None`` lists every join of the role's surface. A table's parameters are listed apart from its
+    columns (REQ-355)."""
     from provisa.compiler.sql_rewrite import semantic_table_name
 
     schema_lines: list[str] = []
@@ -967,9 +1036,17 @@ def _build_schema_block(
         ]
         col_list = ", ".join(col_names)
         tbl_sql = semantic_table_name(tbl)
-        table_columns[tbl_sql.lower()] = {c.lower() for c in col_names}
+        parameters = _parameters_in_sql(ctx, tbl.table_id)
+        table_columns[tbl_sql.lower()] = {c.lower() for c in (*col_names, *parameters)}
         schema_lines.append(f"Table {sql_domain_fn(tbl.domain_id)}.{tbl_sql}")
         schema_lines.append(f"  Columns: {col_list or '(unknown)'}")
+        for label, required in (("Needs a value", True), ("Takes a value", False)):
+            if named := [
+                f"{name} ({fact.type})"
+                for name, fact in parameters.items()
+                if fact.required is required
+            ]:
+                schema_lines.append(f"  {label}: {', '.join(named)}")
         for (src_type, _), jm in ctx.joins.items():
             if src_type == tbl.type_name and (scope is None or jm.target.domain_id in scope):
                 tgt_sql = semantic_table_name(jm.target)
@@ -1112,9 +1189,11 @@ async def _run_sql_generation_loop(
     import sqlglot
     from provisa.llm.client import ProvisaLLMClient
     from provisa.compiler.sql_validator import validate_sql
-    from provisa.nl.prompt import BEST_EFFORT_RETRY
+    from provisa.nl.prompt import BEST_EFFORT_RETRY, EVERY_COLUMN, NEEDS_A_VALUE
+    from provisa.compiler import pivot
     from provisa.nl.sql_group_by import (
         GROUP_BY_GUIDANCE,
+        PIVOT_GUIDANCE,
         check_distinct_json_agg,
         check_group_by_semantics,
     )
@@ -1125,7 +1204,9 @@ async def _run_sql_generation_loop(
         f"Available tables and approved joins:\n{schema_block}\n\n"
         "STRICT RULES — violating any rule causes a validation error:\n"
         "1. Table names: use domain.table_name exactly as listed (e.g. pet_store.pets). Never quote schema names.\n"
-        "2. Column names: use ONLY the column names listed under each table, exactly as shown (case-sensitive). Never invent names.\n"
+        "2. Column names: use ONLY the column names listed under each table, exactly as shown (case-sensitive). Never invent names. "
+        f"{NEEDS_A_VALUE} In SQL such a name is listed under 'Needs a value' or 'Takes a value': "
+        "give it by equality in WHERE or an approved join, and never select it.\n"
         "3. JOINs: use ONLY the 'Approved JOIN' conditions listed above, character for character. "
         "Never write a JOIN ON condition that is not in the list above.\n"
         "4. Include a LIMIT clause (default 100).\n"
@@ -1148,7 +1229,9 @@ async def _run_sql_generation_loop(
         "Never return the bare column when the question asks for one of these — wrap it in the "
         "matching aggregate function.\n"
         f"8. {GROUP_BY_GUIDANCE}\n"
-        "9. Output only the SQL statement — no explanation, no markdown fences."
+        f"9. {PIVOT_GUIDANCE} Its source's alias and its name are the only aliases allowed.\n"
+        f"10. {EVERY_COLUMN['sql']}\n"
+        "11. Output only the SQL statement — no explanation, no markdown fences."
     )
 
     _sql_gen = ProvisaLLMClient("sql_generation", config=config, api_keys=api_keys)
@@ -1185,6 +1268,13 @@ async def _run_sql_generation_loop(
         try:
             tree = sqlglot.parse_one(last_sql, read="postgres")
         except Exception as exc:
+            last_error = str(exc)
+            continue
+
+        try:
+            # REQ-2474: judged as the plain SQL a PIVOT stands for; the statement keeps it.
+            pivot.rewrite(tree, pivot.served_columns(gov_ctx))
+        except pivot.PivotRefused as exc:
             last_error = str(exc)
             continue
 
@@ -1242,7 +1332,7 @@ class NLToSQLRequest(BaseModel):
 
 
 @router.post("/nl-to-sql")
-async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, REQ-359
+async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, REQ-359, REQ-2469
     raw_request: Request,
     request: NLToSQLRequest,
     x_provisa_role: str | None = Header(None),
@@ -1252,11 +1342,15 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
     Validates the generated SQL with sqlglot and retries (up to 3 attempts)
     feeding parse errors back to Claude.
     """
+    from provisa.api.admin.capabilities import require_capability_request
     from provisa.api.app import state
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.core.org_secrets import read_org_api_keys
     from provisa.pgwire.governed_plan import role_governance
     from provisa.core.org_settings import resolve_org_config
+
+    # REQ-2469: the right the SQL page asks for, before anything is spent on the question.
+    require_capability_request(raw_request, Capability.QUERY_DEVELOPMENT.value)
 
     role_id = _resolve_role_id(raw_request, x_provisa_role, request)
     surface = role_surface(state, role_id)  # one snapshot: the parts are of one build

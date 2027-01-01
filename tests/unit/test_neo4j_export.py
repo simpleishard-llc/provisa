@@ -21,14 +21,23 @@ import pytest
 
 from provisa.api.rest.graph_tools_router import (
     Neo4jExportRequest,
-    _neo4j_cypher_literal,
-    neo4j_export,
+    send_to_neo4j,
 )
+from provisa.api.rest.neo4j_statements import ModelTypes, literal
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+async def neo4j_export(body: Neo4jExportRequest):
+    """The export of ``body``, of a model with none of its labels."""
+    return await send_to_neo4j(body, ModelTypes())
+
+
+def _neo4j_cypher_literal(value: object) -> str:
+    return literal(value).text
 
 
 def _make_request(
@@ -39,13 +48,15 @@ def _make_request(
     nodes: list[dict] | None = None,
     edges: list[dict] | None = None,
 ) -> Neo4jExportRequest:
-    return Neo4jExportRequest(
-        url=url,
-        username=username,
-        password=password,
-        database=database,
-        nodes=nodes or [],
-        edges=edges or [],
+    return Neo4jExportRequest.model_validate(
+        {
+            "url": url,
+            "username": username,
+            "password": password,
+            "database": database,
+            "nodes": nodes or [],
+            "edges": edges or [],
+        }
     )
 
 
@@ -65,13 +76,13 @@ def _mock_neo4j_response(errors: list | None = None, status_code: int = 200) -> 
 class TestNeo4jExportRequest:
     def test_model_accepts_required_fields(self):
         """REQ-713: Neo4jExportRequest accepts url, credentials, database, nodes, edges."""
-        req = Neo4jExportRequest(
+        req = _make_request(
             url="bolt://localhost:7687",
             username="neo4j",
             password="pass",
             database="mydb",
             nodes=[{"id": 1, "label": "Person", "properties": {"name": "Alice"}}],
-            edges=[{"start": 1, "end": 2, "type": "KNOWS"}],
+            edges=[{"id": 1, "start": 1, "end": 2, "type": "KNOWS"}],
         )
         assert req.url == "bolt://localhost:7687"
         assert req.username == "neo4j"
@@ -244,6 +255,7 @@ class TestEdgeMergeStatements:
         body = _make_request(
             edges=[
                 {
+                    "id": 1,
                     "start": 10,
                     "end": 20,
                     "type": "KNOWS",
@@ -277,6 +289,7 @@ class TestEdgeMergeStatements:
         body = _make_request(
             edges=[
                 {
+                    "id": 1,
                     "start": 1,
                     "end": 2,
                     "type": "OWNS",
@@ -413,7 +426,14 @@ class TestImportedResponse:
                 {"id": 2, "tableLabel": "B", "label": "B", "properties": {}},
             ],
             edges=[
-                {"start": 1, "end": 2, "type": "LINKS", "startNodeLabel": "A", "endNodeLabel": "B"}
+                {
+                    "id": 1,
+                    "start": 1,
+                    "end": 2,
+                    "type": "LINKS",
+                    "startNodeLabel": "A",
+                    "endNodeLabel": "B",
+                }
             ],
         )
 
@@ -487,7 +507,14 @@ class TestBatchingBehavior:
                 {"id": 2, "tableLabel": "B", "label": "B", "properties": {"y": 2}},
             ],
             edges=[
-                {"start": 1, "end": 2, "type": "REL", "startNodeLabel": "A", "endNodeLabel": "B"}
+                {
+                    "id": 1,
+                    "start": 1,
+                    "end": 2,
+                    "type": "REL",
+                    "startNodeLabel": "A",
+                    "endNodeLabel": "B",
+                }
             ],
         )
         captured: list[dict] = []
@@ -517,7 +544,14 @@ class TestBatchingBehavior:
         body = _make_request(
             nodes=[{"id": 1, "tableLabel": "A", "label": "A", "properties": {}}],
             edges=[
-                {"start": 1, "end": 2, "type": "HAS", "startNodeLabel": "A", "endNodeLabel": "B"}
+                {
+                    "id": 1,
+                    "start": 1,
+                    "end": 2,
+                    "type": "HAS",
+                    "startNodeLabel": "A",
+                    "endNodeLabel": "B",
+                }
             ],
         )
         captured: list[dict] = []
@@ -586,6 +620,7 @@ class TestEdgeLookupIndex:
         body = _make_request(
             edges=[
                 {
+                    "id": 1,
                     "start": 1,
                     "end": 2,
                     "type": "OWNS",
@@ -601,7 +636,10 @@ class TestEdgeLookupIndex:
             "CREATE INDEX IF NOT EXISTS FOR (n:`Owner`) ON (n._provisa_id)",
             "CREATE INDEX IF NOT EXISTS FOR (n:`Pet`) ON (n._provisa_id)",
         ]
-        assert any("MERGE (a)-[:`OWNS`]->(b)" in s["statement"] for s in captured[1]["statements"])
+        assert any(
+            "MERGE (a)-[r:`OWNS` {_provisa_id: 1}]->(b)" in s["statement"]
+            for s in captured[1]["statements"]
+        )
 
     def test_nodes_alone_need_no_index(self):
         body = _make_request(
@@ -612,7 +650,16 @@ class TestEdgeLookupIndex:
 
     def test_an_index_that_could_not_be_made_is_said(self):
         body = _make_request(
-            edges=[{"start": 1, "end": 2, "type": "R", "startNodeLabel": "A", "endNodeLabel": "B"}]
+            edges=[
+                {
+                    "id": 1,
+                    "start": 1,
+                    "end": 2,
+                    "type": "R",
+                    "startNodeLabel": "A",
+                    "endNodeLabel": "B",
+                }
+            ]
         )
         calls = {"n": 0}
 

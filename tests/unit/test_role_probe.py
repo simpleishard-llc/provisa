@@ -160,7 +160,11 @@ def test_the_shared_authorizer_records_the_event_and_says_nothing(monkeypatch):
     monkeypatch.setattr("provisa.auth.held_assignments.held_assignments", _held)
     monkeypatch.setattr(bearer, "authorize_role", _refuse)
     identity = SimpleNamespace(
-        user_id="ada", credential="pat", credential_id="h1", raw_claims={"scopes": ["analyst"]}
+        user_id="ada",
+        credential="pat",
+        credential_id="h1",
+        raw_claims={"scopes": ["analyst"]},
+        before_directory=None,
     )
     import asyncio
 

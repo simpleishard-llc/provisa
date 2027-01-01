@@ -19,14 +19,13 @@ query response) over a real DB — no resolver shortcuts.
 from __future__ import annotations
 
 import uuid
-from contextlib import asynccontextmanager
-from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
 from provisa.core.database import create_engine_from_url
 
+from provisa.api import app as appmod
 from provisa.api.admin.schema import admin_schema
 from provisa.core.database import Database
 from provisa.core.schema_org import calendars
@@ -39,7 +38,7 @@ def _async_dsn(pg_dsn: str) -> str:
 
 
 @pytest_asyncio.fixture
-async def pool(pg_dsn):
+async def pool(pg_dsn, monkeypatch):
     """A real PG-backed control-plane Database in a throwaway schema, wired in as the admin pool."""
     schema = f"cale2e_{uuid.uuid4().hex[:12]}"
     engine = create_engine_from_url(_async_dsn(pg_dsn))
@@ -49,17 +48,8 @@ async def pool(pg_dsn):
         calendars.metadata.create_all(c, tables=[calendars])
     db = Database(engine, name="cale2e", search_path=schema)
 
-    @asynccontextmanager
-    async def _acquire():
-        async with db.acquire() as conn:
-            yield conn
-
-    fake_pool = type("P", (), {"acquire": staticmethod(_acquire)})()
-    with (
-        patch("provisa.api.admin.schema_mutation._get_pool", return_value=fake_pool),
-        patch("provisa.api.admin.schema_query._get_pool", return_value=fake_pool),
-    ):
-        yield
+    monkeypatch.setattr(appmod.state, "model_db", db)
+    yield
     with engine.begin() as c:
         c.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
     engine.dispose()

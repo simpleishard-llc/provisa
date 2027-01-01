@@ -229,7 +229,7 @@ def served(monkeypatch, pg):
         "top_customers": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bob"}],
     }
 
-    async def _invoke(name, _args, _state, _role_id):
+    async def _invoke(name, _args, _state, _role_id, *, capped=True):
         return copy.deepcopy(answers[name])
 
     monkeypatch.setattr(mutations, "invoke_tracked_function", _invoke)

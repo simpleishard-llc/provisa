@@ -248,7 +248,6 @@ class _Acquire:
 
 
 async def test_refreshing_statistics_analyzes_a_replica_served_table_at_its_replica(monkeypatch):
-    from provisa.api.admin import schema_mutation
     from provisa.api.admin.schema_mutation import Mutation
     from tests.unit.gate_identity import grant
 
@@ -257,15 +256,15 @@ async def test_refreshing_statistics_analyzes_a_replica_served_table_at_its_repl
 
     rt = _Runtime()
     state = SimpleNamespace(
-        federation_engine=rt, catalog_for=lambda sid: sid, model_stamp=1, org_registry={}
+        federation_engine=rt,
+        catalog_for=lambda sid: sid,
+        model_stamp=1,
+        org_registry={},
+        model_db=SimpleNamespace(acquire=lambda: _Acquire()),
     )
     info, _ = grant(monkeypatch, "source_registration", state=state)
     monkeypatch.setattr("provisa.api.app.state", state)
 
-    async def _pool() -> Any:
-        return SimpleNamespace(acquire=lambda: _Acquire())
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
     recorded: list = []
     monkeypatch.setattr(
         "provisa.audit.pipeline.enqueue_audit", lambda pending, *_a, **_k: recorded.append(pending)

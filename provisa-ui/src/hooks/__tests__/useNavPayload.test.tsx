@@ -69,6 +69,13 @@ describe("useNavPayload", () => {
     expect(screen.getByTestId("state").textContent).toBe("null");
   });
 
+  it("leaves a press in Favorites for what opens the favorite", () => {
+    const seen = vi.fn();
+    renderAt({ favoriteOpened: 1 }, seen);
+    expect(seen).not.toHaveBeenCalled();
+    expect(screen.getByTestId("state").textContent).toBe('{"favoriteOpened":1}');
+  });
+
   it("ignores a navigation that carries no payload", () => {
     const seen = vi.fn();
     renderAt(null, seen);

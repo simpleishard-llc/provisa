@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "Materializar una vista requiere los derechos create_view y materialize_view en todos los dominios a los que pertenece o de los que lee, y usted no los tiene todos. Al guardar se envía una solicitud y nada cambia hasta que se apruebe.",
+    "asks": "Solicita",
+    "create": "Crear una vista materializada",
+    "materialize": "Materializar una vista existente",
+    "query": "Cambiar la consulta de una vista materializada",
+    "domains": "Dominios donde se necesita el derecho"
+  }
+}

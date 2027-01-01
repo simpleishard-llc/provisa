@@ -6,10 +6,11 @@
     "recent": "Usati di recente",
     "noMatch": "Nessun tipo di origine corrisponde.",
     "browse": "Sfoglia…",
-    "reachLive": "Live (letto sul posto)",
+    "reachLive": "Live (letto sul posto, sempre aggiornato)",
     "reachLiveDev": "Live in modalità sviluppo; le sorgenti compilate vengono copiate",
     "reachLiveDevIdentity": "Live in modalità sviluppo; le sorgenti compilate richiedono la directory di identità del motore",
-    "reachReplica": "Replica (copia aggiornata)",
+    "reachPush": "Push (scritto dal proprio processo)",
+    "reachPull": "Pull (una copia che Provisa aggiorna)",
     "reachLiveOn": "Live solo su {{engines}}",
     "reachNone": "Non raggiungibile da questo motore",
     "categories": {

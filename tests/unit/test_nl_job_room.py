@@ -121,7 +121,11 @@ async def test_a_submitted_job_with_no_room_answers_503_and_never_runs(monkeypat
     monkeypatch.setattr(nl_router, "_run_job", _never)
     role = {"id": "analyst", "capabilities": [], "domain_access": ["*"], "relationship_guard": True}
     state = SimpleNamespace(
-        rate_limiter=None, config=None, security_high=False, roles={"analyst": role}
+        rate_limiter=None,
+        config=None,
+        security_high=False,
+        auth_middleware_active=False,
+        roles={"analyst": role},
     )
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     app = FastAPI()

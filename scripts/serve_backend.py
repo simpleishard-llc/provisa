@@ -19,8 +19,9 @@ The first server only: once a reload has happened, a failed start is a bad edit,
 keeps waiting for the next one.
 
 Usage: serve_backend.py uvicorn main:app [uvicorn options]. The word ``uvicorn`` is required so
-the command line still matches ``pgrep -f "uvicorn main:app"``, which is how the launch scripts
-find a backend to stop.
+the command line still matches ``pgrep -f "uvicorn main:app"``, which is how the profilers
+(scripts/ci/lanes/pyspy-watch.sh) find a backend. The launch scripts end a backend by the pid they
+recorded (scripts/own-processes.sh).
 """
 
 from __future__ import annotations

@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "אסימון פועל בסביבה אחת: זו שבה צפיתם כשהנפקתם אותו. אסימון חדש יפעל ב-{{env}}.",
     "patRoles": "תפקידים",
     "patRolesHelp": "האסימון יכול לפעול רק בתפקידים שתבחרו כאן, ורק כל עוד הם ברשותכם.",
-    "patRolesPlaceholder": "בחרו תפקידים"
+    "patRolesPlaceholder": "בחרו תפקידים",
+    "preferencesHeading": "העדפות",
+    "pollyHints": "רמזים של Polly",
+    "pollyHintsHelp": "הכפתור של Polly מנצנץ כשהיא יכולה לעשות את מה שאתם עושים ידנית."
   }
 }

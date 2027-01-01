@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete as _delete, select
 
+from provisa.api.admin._platform_guard import is_anonymous, request_identity
 from provisa.api.errors import ApiError
 from provisa.core.database import Database
 from provisa.core.org_invite import (
@@ -33,6 +35,9 @@ from provisa.core.org_invite import (
 )
 from provisa.core.schema_admin import org_invites, orgs, user_org_memberships
 from provisa.security.rights import Capability, can_act_cross_org
+
+if TYPE_CHECKING:
+    from provisa.api.admin.env_rights import EnvRights
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +64,7 @@ def _holds_cross_org(identity) -> bool:  # REQ-1327, REQ-1337
 
 async def _require_org_admin(
     request: Request, org_id: str, *, allow_cross_org: bool = False
-) -> None:  # REQ-1266, REQ-1327
+) -> "EnvRights | None":  # REQ-1266, REQ-1327, REQ-1503, REQ-1539
     """Raise 403 unless the caller is the org_admin of exactly ``org_id``: authority confined to
     the org the caller is currently acting in (active_org_id) and backed by an admin-plane
     membership row. Dev/no-auth (anonymous) is allowed, matching _require_platform_admin.
@@ -72,29 +77,31 @@ async def _require_org_admin(
     config is that org's data at rest (REQ-1605) — platform_admin sees it only where it also holds
     an actual org_admin assignment (seeded, REQ-1599's sandbox, or a REQ-1303 grant taken for that
     org), the same gate any other caller passes below.
-    """
-    from provisa.api.app import state as _app_state
-    from provisa.api.admin.capabilities import _resolved_capabilities
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
-        return  # dev mode — no auth configured
+    REQ-1539: the subject is the organization, not the environment serving the request, so the
+    rights read are prod's roles and assignments (:func:`env_rights.org_rights`), and a token
+    issued for another environment is refused (REQ-1503). Returns those rights, for the checks
+    that follow; None for the anonymous caller and for a platform administrator's pass.
+    """
+    from provisa.api.admin.capabilities import _resolved_capabilities
+    from provisa.api.admin.env_rights import org_rights, refuse_token_for_another
+
+    if is_anonymous(request):
+        return None  # dev mode — no auth configured
+    identity = request_identity(request)
     if allow_cross_org and _holds_cross_org(identity):
-        return  # holds cross_org — acts in any org
+        refuse_token_for_another(request, org_id)  # REQ-1503, as org_rights below
+        return None  # holds cross_org — acts in any org
     # REQ-1337: RIGHTS, not role names. Issuing an invitation is user management, and the right is
     # confined to the org being acted in because the caller does not hold cross_org. The org is
     # compared first: the org's own rights are read from the org the request is bound to, and a
     # request bound to another org (or, on the platform plane, to none) acts with none of them.
     active_org = getattr(request.state, "active_org_id", None)
-    if active_org != org_id or (
-        Capability.USER_MANAGEMENT.value not in _resolved_capabilities(identity, _app_state)
-    ):
-        raise ApiError(
-            403,
-            "invites.user_management_in_org_required",
-            f"user_management in {org_id} required",
-            org_id=org_id,
-        )
+    if active_org != org_id:
+        raise _user_management_refusal(org_id)
+    held = await org_rights(request, org_id)
+    if Capability.USER_MANAGEMENT.value not in _resolved_capabilities(held.identity, held):
+        raise _user_management_refusal(org_id)
     async with _pool(request).acquire() as conn:
         result = await conn.execute_core(
             select(user_org_memberships.c.org_id).where(
@@ -106,6 +113,16 @@ async def _require_org_admin(
             raise ApiError(
                 403, "invites.not_org_member", f"Not a member of {org_id}", org_id=org_id
             )
+    return held
+
+
+def _user_management_refusal(org_id: str) -> ApiError:
+    return ApiError(
+        403,
+        "invites.user_management_in_org_required",
+        f"user_management in {org_id} required",
+        org_id=org_id,
+    )
 
 
 class CreateInviteBody(BaseModel):
@@ -171,9 +188,12 @@ def _check_env_policy(body: CreateInviteBody) -> None:
         raise ApiError(400, "invites.invalid_max_uses", "max_uses must be at least 1, or null")
 
 
-async def _require_org_admin_rights(request: Request, org_id: str) -> None:  # REQ-1327
+async def _require_org_admin_rights(
+    request: Request, org_id: str
+) -> "EnvRights | None":  # REQ-1327, REQ-1539
     """Raise 403 unless the caller is an org_admin of ``org_id``: :func:`_require_org_admin`, then
-    every right the org_admin role carries there (REQ-1337: rights, not the role's name).
+    every right the org_admin role carries there (REQ-1337: rights, not the role's name), both as
+    prod defines and assigns them (REQ-1539). Returns those rights, as :func:`_require_org_admin`.
 
     REQ-1327 (amended 2026-11-16): deleting an organization and granting org_admin are an
     org_admin's acts; user_management alone allows neither. The platform administrator
@@ -181,21 +201,19 @@ async def _require_org_admin_rights(request: Request, org_id: str) -> None:  # R
     """
     from provisa.api.admin._platform_guard import org_admin_refusal
     from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state as _app_state
     from provisa.security.rights import ORG_ADMIN_ROLE, org_admin_rights_missing
 
-    await _require_org_admin(request, org_id, allow_cross_org=True)
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
-        return  # dev mode — no auth configured, as _require_org_admin
-    if _holds_cross_org(identity):
-        return  # the platform administrator: an org's lifecycle and the appointment of its admins
-    caps = _resolved_capabilities(identity, _app_state)
-    # The request acts in org_id (_require_org_admin confined it there), so state.roles is that
-    # org's: org_admin is a standard role, seeded in every org.
-    missing = org_admin_rights_missing(_app_state.roles[ORG_ADMIN_ROLE]["capabilities"], caps)
+    held = await _require_org_admin(request, org_id, allow_cross_org=True)
+    if held is None:
+        # dev mode (no auth configured), or the platform administrator: an org's lifecycle and
+        # the appointment of its admins
+        return None
+    caps = _resolved_capabilities(held.identity, held)
+    # org_admin is a standard role, seeded in every environment of every org.
+    missing = org_admin_rights_missing(held.roles[ORG_ADMIN_ROLE]["capabilities"], caps)
     if missing:
         raise org_admin_refusal(missing)
+    return held
 
 
 async def _org_role_rows(org_id: str) -> list[dict]:
@@ -230,8 +248,11 @@ async def _invited_role_capabilities(
     return frozenset(effective_capabilities(resolved, role_rows))
 
 
-async def _require_inviter(request: Request, org_id: str, role_id: str | None) -> None:  # REQ-1327
-    """Raise 403 unless the caller may issue this invitation into ``org_id``.
+async def _require_inviter(
+    request: Request, org_id: str, role_id: str | None
+) -> "EnvRights | None":  # REQ-1327
+    """Raise 403 unless the caller may issue this invitation into ``org_id``. Returns the org's
+    administrator's rights in it (:func:`_require_org_admin`), None for the platform's pass.
 
     The org's own administrator (:func:`_require_org_admin`) issues any invitation into its org.
     The platform appoints an org's admins (REQ-1327), so a platform administrator — the deployment
@@ -241,10 +262,12 @@ async def _require_inviter(request: Request, org_id: str, role_id: str | None) -
     invitation from the platform is refused by name.
     """
     from provisa.api.admin._platform_guard import has_deployment_settings
+    from provisa.api.admin.env_rights import refuse_token_for_another
 
+    # REQ-1503: before either pass, so the platform's never stands in for a refused token.
+    refuse_token_for_another(request, org_id)
     try:
-        await _require_org_admin(request, org_id)
-        return
+        return await _require_org_admin(request, org_id)
     except ApiError:
         if not has_deployment_settings(request):
             raise
@@ -257,6 +280,7 @@ async def _require_inviter(request: Request, org_id: str, role_id: str | None) -
             "carry user_management there; every other invitation is the org administrator's",
             org_id=org_id,
         )
+    return None
 
 
 async def resolve_invite_role(
@@ -335,7 +359,7 @@ async def create_invite(body: CreateInviteBody, request: Request):  # REQ-125
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     # REQ-1327: an invitation seats a member of the org, which that org's admin issues; the
     # platform issues only an invitation appointing an org admin (_require_inviter).
-    await _require_inviter(request, body.org_id, body.role_id)
+    held = await _require_inviter(request, body.org_id, body.role_id)
     _check_env_policy(body)
     created_by = identity.user_id
     # token and expiry are computed app-side (portable) rather than via
@@ -369,10 +393,18 @@ async def create_invite(body: CreateInviteBody, request: Request):  # REQ-125
     # REQ-1313/REQ-1314: resolve the default and validate against the target org's roles BEFORE the
     # insert, so a refused role leaves no invitation row behind and the inviter sees the refusal
     # rather than the invitee hitting it at redemption.
-    from provisa.api.admin._platform_guard import granter_capabilities
+    from provisa.api.admin._platform_guard import granter_capabilities, granter_capabilities_in
 
+    # REQ-1539: the org's administrator grants with what prod gives them; the platform's pass
+    # (and dev mode) grants as granter_capabilities always has.
     role_id = await resolve_invite_role(
-        body.org_id, body.role_id, granter_capabilities=granter_capabilities(request)
+        body.org_id,
+        body.role_id,
+        granter_capabilities=(
+            granter_capabilities(request)
+            if held is None
+            else granter_capabilities_in(request, held)
+        ),
     )
     async with pool.acquire() as conn:
         result = await conn.execute_core(
@@ -544,15 +576,22 @@ async def _administered_org_scope(request: Request) -> str | None:  # REQ-1266
     their right is over their own org, so an unbound request has nothing for them to administer."""
     from provisa.api.app import state as _app_state
     from provisa.api.admin.capabilities import _resolved_capabilities
+    from provisa.api.admin.env_rights import org_rights, refuse_token_for_another
 
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if is_anonymous(request):
         return None  # dev mode
+    identity = request_identity(request)
     caps = _resolved_capabilities(identity, _app_state)
     active_org = getattr(request.state, "active_org_id", None)
+    refuse_token_for_another(request, active_org)  # REQ-1503, as org_rights refuses it below
     if can_act_cross_org(caps):
         return active_org
-    if Capability.USER_MANAGEMENT.value not in caps or active_org is None:
+    if active_org is None:
+        raise ApiError(403, "invites.user_management_required", "user_management required")
+    # REQ-1539: an org's invitations are the organization's, so prod's roles and assignments say
+    # whether the caller manages its people, whichever environment serves the request.
+    held = await org_rights(request, active_org)
+    if Capability.USER_MANAGEMENT.value not in _resolved_capabilities(held.identity, held):
         raise ApiError(403, "invites.user_management_required", "user_management required")
     return active_org
 

@@ -2654,6 +2654,20 @@
           "at": "input"
         },
         {
+          "name": "use_https",
+          "at": "federationHintsJson",
+          "note": "left out, plain http",
+          "choices": [
+            "true",
+            "false"
+          ]
+        },
+        {
+          "name": "reach",
+          "at": "federationHintsJson",
+          "note": "'scan' reads it live through its built-in code; left out, a copy"
+        },
+        {
           "name": "username",
           "at": "input"
         },
@@ -2665,7 +2679,10 @@
       ],
       "note": "",
       "mapping_json": [],
-      "federation_hints": [],
+      "federation_hints": [
+        "use_https",
+        "reach"
+      ],
       "setup_flow": true
     },
     {
@@ -2726,6 +2743,11 @@
           "name": "username",
           "at": "input",
           "when": "auth=basic"
+        },
+        {
+          "name": "reach",
+          "at": "federationHintsJson",
+          "note": "'scan' reads it live through its built-in code; left out, a copy"
         }
       ],
       "note": "",
@@ -2735,7 +2757,8 @@
         "auth"
       ],
       "federation_hints": [
-        "default_graph_uri"
+        "default_graph_uri",
+        "reach"
       ],
       "setup_flow": true
     },
@@ -3335,6 +3358,62 @@
         "capabilities",
         "writes",
         "max_pages"
+      ],
+      "federation_hints": [],
+      "setup_flow": true
+    },
+    {
+      "name": "powerbi",
+      "label": "Power BI",
+      "category": "API",
+      "default_port": 443,
+      "managed": null,
+      "backend_type": "powerbi",
+      "brand": null,
+      "carrier": null,
+      "code": null,
+      "create": {
+        "via": "admin_mutation",
+        "mutation": "createSource"
+      },
+      "fields": [
+        {
+          "name": "path",
+          "at": "input",
+          "required": true,
+          "note": "the Power BI REST API root, https://api.powerbi.com/v1.0/myorg"
+        },
+        {
+          "name": "fabric_url",
+          "at": "mappingJson",
+          "required": true,
+          "note": "the Fabric REST API root, https://api.fabric.microsoft.com/v1"
+        },
+        {
+          "name": "auth",
+          "at": "mappingJson",
+          "required": true,
+          "note": "{type: oauth2_client_credentials, token_url: https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token, client_id, client_secret}: the service principal, its client secret a ${secret:NAME} reference"
+        },
+        {
+          "name": "workspaces",
+          "at": "mappingJson",
+          "required": true,
+          "note": "the ids of the workspaces read"
+        },
+        {
+          "name": "activity_days",
+          "at": "mappingJson",
+          "required": true,
+          "note": "the days of the activity log read, 1 to 28 (what Power BI keeps)"
+        }
+      ],
+      "note": "",
+      "mapping_json": [
+        "fabric_url",
+        "auth",
+        "workspaces",
+        "activity_days"
       ],
       "federation_hints": [],
       "setup_flow": true
@@ -4626,6 +4705,56 @@
       "setup_flow": true
     },
     {
+      "name": "looker",
+      "label": "Looker",
+      "category": "Enterprise",
+      "default_port": 443,
+      "managed": null,
+      "backend_type": "openapi",
+      "brand": "looker",
+      "carrier": "openapi",
+      "code": null,
+      "create": {
+        "via": "admin_request",
+        "method": "POST",
+        "path": "/admin/openapi/register"
+      },
+      "fields": [
+        {
+          "name": "source_id",
+          "at": "body",
+          "required": true
+        },
+        {
+          "name": "brand",
+          "at": "body",
+          "required": true,
+          "value": "looker"
+        },
+        {
+          "name": "base_url",
+          "at": "setup",
+          "required": true,
+          "note": "matches https?://[^\\s{}/]+(/[^\\s{}]*[^\\s{}/])?"
+        },
+        {
+          "name": "client_id",
+          "at": "body",
+          "required": true
+        },
+        {
+          "name": "client_secret",
+          "at": "body",
+          "required": true,
+          "secret": true
+        }
+      ],
+      "note": "",
+      "mapping_json": [],
+      "federation_hints": [],
+      "setup_flow": true
+    },
+    {
       "name": "wikipedia",
       "label": "Wikipedia",
       "category": "File",
@@ -5046,6 +5175,7 @@
     "stripe": "openapi",
     "openmetadata": "openapi",
     "datahub": "openapi",
+    "looker": "openapi",
     "wikipedia": "files",
     "wikidata": "sparql",
     "sap": "odata"
@@ -5057,6 +5187,7 @@
     "stripe": "token",
     "openmetadata": "token",
     "datahub": "token",
+    "looker": "client_credentials",
     "wikipedia": "none",
     "wikidata": "none",
     "sap": "choice"

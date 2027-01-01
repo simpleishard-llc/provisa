@@ -1033,9 +1033,11 @@ class TestReq586CopyFromAdmitted:
                 }
             ],
             relationships=[],
+            model_stamp=1,
         )
 
     def _refused(self, state, raised, match):
+        """The audit rows the refusal wrote: each one's status, statement, tables, role and user."""
         from types import SimpleNamespace
 
         from provisa.pgwire.copy_handler import CopyHandler
@@ -1043,9 +1045,19 @@ class TestReq586CopyFromAdmitted:
         handler = object.__new__(CopyHandler)
         handler._h = MagicMock()
         ctx = MagicMock()
+        ctx.session = _session()
         ctx.session.role_id = "dev"
+        ctx.session.user_id = "ada"
         tm = SimpleNamespace(source_id="pg", table_id=1, domain_id="sales", table_name="orders")
+        rows: list[tuple] = []
+
+        async def _write(pending, status, *_args, **_named):
+            rows.append(
+                (status, pending.query_text, pending.table_ids, pending.role_id, pending.user_id)
+            )
+
         with (
+            patch("provisa.audit.pipeline.write_audit", _write),
             patch("provisa.pgwire.copy_handler._find_table_meta", return_value=(tm, ["id"])),
             patch("provisa.pgwire.copy_handler.state", state),
         ):
@@ -1053,12 +1065,17 @@ class TestReq586CopyFromAdmitted:
                 handler.handle(ctx, "COPY sales.orders (id) FROM STDIN")
         handler._h.wfile.write.assert_not_called()  # no CopyInResponse: no data asked for
         handler._h.rfile.read.assert_not_called()
+        return rows
 
-    def test_a_role_without_the_write_right_is_refused_before_any_data_is_asked_for(self):
+    def test_a_role_without_the_write_right_is_refused_before_any_data_is_asked_for(
+        self, pgwire_loop
+    ):
         from provisa.compiler.write_admission import WriteNotAdmitted
 
         state = self._state(["query_development"], ["delete", "insert", "update"])
-        self._refused(state, WriteNotAdmitted, "'write' right")
+        rows = self._refused(state, WriteNotAdmitted, "'write' right")
+        # REQ-1386: recorded on the connection's own loop, as the session's user
+        assert rows == [(403, "COPY sales.orders (id) FROM STDIN", [1], "dev", "ada")]
 
     def test_copy_from_a_source_that_takes_no_writes_is_refused(self):
         # executor/write_capability.py: a table whose source takes no inserts refuses a bulk load
@@ -1066,7 +1083,8 @@ class TestReq586CopyFromAdmitted:
         from provisa.compiler.write_admission import WriteNotSupported
 
         state = self._state(["query_development", "write"], [])
-        self._refused(state, WriteNotSupported, "'orders' does not take INSERT")
+        rows = self._refused(state, WriteNotSupported, "'orders' does not take INSERT")
+        assert rows == []  # nothing was denied to the role
 
     def test_copy_from_column_list_inferred_when_not_provided(self):
         from provisa.pgwire.copy_handler import _PARSE_FROM_RE

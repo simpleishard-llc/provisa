@@ -25,6 +25,8 @@ import logging
 
 from fastapi import APIRouter, Query, Request
 
+from provisa.api.admin._platform_guard import is_unsecured
+from provisa.api.demo_visits import CAME_FROM
 from provisa.api.errors import ApiError
 
 log = logging.getLogger(__name__)
@@ -36,6 +38,9 @@ router = APIRouter(prefix="/public/demos", tags=["demo sandboxes"])
 #: The ticket a page sends with its open and with its status asks while it waits: a random id the
 #: page mints for each open, by which the status says where its sandbox is in line.
 _TICKET = Query(default=None, pattern=r"^[A-Za-z0-9-]{8,64}$")
+#: The link that brought a visit, which the demo page sends with its open (demo_visits.py). An open
+#: with none is the deployment's own (demo_template_prepare.py, scripts/demo_walk.py): no visit.
+_FROM = Query(default=None, alias="from", pattern=CAME_FROM)
 #: A named ("Try it Out") sandbox, opened by a signed-in person (REQ-2006).
 named_router = APIRouter(prefix="/sandboxes", tags=["demo sandboxes"])
 #: What a sandbox's address is asked before anyone is signed in. Served by the deployment's own API,
@@ -81,8 +86,11 @@ async def _visitor_left(request: Request) -> bool:
 
 
 @router.post("/{name}")
-async def open_demo(name: str, request: Request, ticket: str | None = _TICKET) -> dict:
+async def open_demo(
+    name: str, request: Request, ticket: str | None = _TICKET, came_from: str | None = _FROM
+) -> dict:
     from provisa.api.demo_sandbox import VISITOR, mark_closing, open_sandbox, warm
+    from provisa.api.demo_visits import record_open
 
     _require_tier()
     opened = await open_sandbox(name, kind=VISITOR, ticket=ticket)
@@ -98,6 +106,11 @@ async def open_demo(name: str, request: Request, ticket: str | None = _TICKET) -
         )
         await mark_closing(opened.org_id)
         return {"org_id": opened.org_id, "demo": opened.demo, "token": opened.token}
+    if came_from is not None:
+        try:
+            await record_open(opened.org_id, opened.demo, came_from)
+        except Exception:  # allow-ble: REQ-2006 (maintainer 2026-12-28), a visit that cannot be counted still gets its demo; logged with its cause
+            log.exception("the visit to demo %s was not counted", opened.demo)
     await warm(request.app, opened, {"Authorization": f"Bearer {opened.token}"})
     return {"org_id": opened.org_id, "demo": opened.demo, "token": opened.token}
 
@@ -134,6 +147,22 @@ async def closing(request: Request) -> None:
         raise ApiError(403, "sandbox.not_its_visitor", "Only the sandbox's visitor closes it")
 
 
+@named_router.post("/queried", status_code=204)
+async def queried(request: Request) -> None:
+    """The visitor of this sandbox ran a query, said by their tab: the server alone cannot tell it
+    from the queries the pages run for themselves. Counted for the visit (demo_visits.py)."""
+    from provisa.api.demo_sandbox import visitor_user_id
+    from provisa.api.demo_visits import record_query
+    from provisa.core.request_context import require_current_org
+
+    _require_tier()
+    org_id = require_current_org()
+    identity = getattr(request.state, "identity", None)
+    if identity is None or identity.user_id != visitor_user_id(org_id):
+        raise ApiError(403, "sandbox.not_its_visitor", "Only the sandbox's visitor says this")
+    await record_query(org_id)
+
+
 async def _kind_of(org_id: str) -> str | None:
     from sqlalchemy import select
 
@@ -158,7 +187,7 @@ async def open_named(name: str, request: Request) -> dict:
 
     _require_tier()
     identity = getattr(request.state, "identity", None)
-    if identity is None or identity.user_id == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(401, "sandbox.sign_in_required", "Sign in to open your own sandbox")
     existing = await named_sandbox_of(identity.user_id, name)
     if existing is not None:

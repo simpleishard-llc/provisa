@@ -12,7 +12,8 @@
 // element (its props and its children) reads a status or a state is a status drawn around the one
 // StatusBadge; a file that declares a component named StatusBadge is a second status badge.
 
-/** The end of the opening tag that starts at ``start`` (the index of its "<"), past its ">". */
+/** The end of the opening tag that starts at ``start`` (the index of its "<"), past its ">". A
+ * comment between its props is passed over: an apostrophe there opens no string. */
 function openingTagEnd(source: string, start: number): number {
   let depth = 0;
   let quote: string | null = null;
@@ -21,6 +22,13 @@ function openingTagEnd(source: string, start: number): number {
     if (quote) {
       if (c === "\\") i++;
       else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === "/" && (source[i + 1] === "/" || source[i + 1] === "*")) {
+      const [closer, past] = source[i + 1] === "/" ? ["\n", 0] : ["*/", 1];
+      const close = source.indexOf(closer, i + 2);
+      if (close < 0) return source.length;
+      i = close + past;
       continue;
     }
     if (c === '"' || c === "'" || c === "`") quote = c;

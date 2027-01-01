@@ -1,0 +1,10 @@
+{
+  "materializeRequest": {
+    "notice": "物化视图需要在其所属或所读取的每个域中都拥有 create_view 和 materialize_view 权限，而您并未全部拥有。保存将发送请求，在获得批准之前不会有任何更改。",
+    "asks": "请求内容",
+    "create": "创建物化视图",
+    "materialize": "将现有视图物化",
+    "query": "更改物化视图的查询",
+    "domains": "需要该权限的域"
+  }
+}

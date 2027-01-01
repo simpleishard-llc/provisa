@@ -14,6 +14,7 @@
 
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
 import type { Dependent } from "../lib/dependents";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -118,6 +119,10 @@ export interface CopyReport {
   // REQ-1506: the paths a scoped merge named, and what they required that it did not name.
   selection?: string[] | null;
   pulled_in?: string[];
+  // REQ-2281: the generated views written again from what generates them in the target, by name.
+  regenerated?: string[];
+  // REQ-2281: the generated views a fetched commit gave SQL of its own, which is not used.
+  kept_generated?: string[];
   [key: string]: unknown;
 }
 
@@ -154,6 +159,8 @@ export interface RepoCommit {
   author: string;
   message: string;
   committed_at: number;
+  // REQ-2467: the improvement requests this change was named as answering.
+  requests: number[];
 }
 
 /**
@@ -311,7 +318,9 @@ export async function mergeEnvironment(
     selection?: string[] | null;
   },
 ): Promise<MergeOutcome> {
-  const res = await fetch(`${base(orgId)}/${encodeURIComponent(name)}/merge`, json("POST", body));
+  const res = await changesTables(
+    fetch(`${base(orgId)}/${encodeURIComponent(name)}/merge`, json("POST", body)),
+  );
   return ok(res, "mergeEnvironment");
 }
 
@@ -369,7 +378,9 @@ export async function rebuildEnvironment(
   orgId: string,
   name: string,
 ): Promise<{ sha: string | null; drifted: boolean }> {
-  const res = await fetch(`${base(orgId)}/${encodeURIComponent(name)}/rebuild`, { method: "POST" });
+  const res = await changesTables(
+    fetch(`${base(orgId)}/${encodeURIComponent(name)}/rebuild`, { method: "POST" }),
+  );
   return ok(res, "rebuildEnvironment");
 }
 
@@ -390,7 +401,9 @@ export async function pullEnvironment(
   request?: MergeRequest;
   requires_approval?: boolean;
 }> {
-  const res = await fetch(`${base(orgId)}/${encodeURIComponent(name)}/pull`, { method: "POST" });
+  const res = await changesTables(
+    fetch(`${base(orgId)}/${encodeURIComponent(name)}/pull`, { method: "POST" }),
+  );
   // REQ-1556: a divergence is refused, and the refusal names the objects both lines moved. That
   // list is the whole point of the refusal -- "the two lines diverged" is not a statement about any
   // particular object -- so it is carried on the error rather than flattened into its message.
@@ -455,7 +468,9 @@ export async function undoEnvironment(
   orgId: string,
   name: string,
 ): Promise<Position | ProposedStep> {
-  const res = await fetch(`${base(orgId)}/${encodeURIComponent(name)}/undo`, { method: "POST" });
+  const res = await changesTables(
+    fetch(`${base(orgId)}/${encodeURIComponent(name)}/undo`, { method: "POST" }),
+  );
   return ok(res, "undoEnvironment");
 }
 
@@ -464,7 +479,9 @@ export async function redoEnvironment(
   orgId: string,
   name: string,
 ): Promise<Position | ProposedStep> {
-  const res = await fetch(`${base(orgId)}/${encodeURIComponent(name)}/redo`, { method: "POST" });
+  const res = await changesTables(
+    fetch(`${base(orgId)}/${encodeURIComponent(name)}/redo`, { method: "POST" }),
+  );
   return ok(res, "redoEnvironment");
 }
 
@@ -522,9 +539,11 @@ export async function decideMergeRequest(
   approve: boolean,
   note?: string,
 ): Promise<MergeRequest> {
-  const res = await fetch(
-    `${base(orgId)}/-/merge-requests/${requestId}/decide`,
-    json("POST", { approve, note: note ?? null }),
+  const res = await changesTables(
+    fetch(
+      `${base(orgId)}/-/merge-requests/${requestId}/decide`,
+      json("POST", { approve, note: note ?? null }),
+    ),
   );
   const answer = await ok<{ request: MergeRequest }>(res, "decideMergeRequest");
   return answer.request;
@@ -568,7 +587,9 @@ export async function deployEnvironment(
   name: string,
   body: { ref: string; dry_run?: boolean; message?: string },
 ): Promise<LoadOutcome> {
-  const res = await fetch(`${base(orgId)}/${encodeURIComponent(name)}/deploy`, json("POST", body));
+  const res = await changesTables(
+    fetch(`${base(orgId)}/${encodeURIComponent(name)}/deploy`, json("POST", body)),
+  );
   return ok(res, "deployEnvironment");
 }
 

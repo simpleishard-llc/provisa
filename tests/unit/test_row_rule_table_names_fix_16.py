@@ -89,15 +89,17 @@ async def test_a_write_reading_one_source_is_not_carried_by_its_keys(elsewhere):
 
 
 @pytest.mark.asyncio
-async def test_a_write_without_a_key_reading_another_source_is_refused_by_name(
+async def test_a_write_without_a_key_reading_another_source_is_refused_naming_none_of_its_rule(
     elsewhere,  # noqa: F811
 ):
-    """With no registered key the write cannot be carried by its keys: refused, naming the
-    sources, never sent to one."""
+    """With no registered key the write cannot be carried by its keys: refused, never sent to one
+    source. The source its row rule reads is not named to the caller (REQ-039)."""
     _writable(elsewhere, _RULE, "grant rows")
     elsewhere.state.contexts["analyst"].pk_columns.pop(1)
-    with pytest.raises(PermissionError, match="other"):
+    with pytest.raises(PermissionError, match="another source through a row rule") as refused:
         await _planned(elsewhere, _WRITES["delete"])
+    told = str(refused.value).replace("another source through a row rule", "")
+    assert "other" not in told, refused.value
 
 
 def test_the_router_refuses_a_write_reading_several_sources():

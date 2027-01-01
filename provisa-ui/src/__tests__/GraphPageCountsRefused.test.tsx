@@ -66,7 +66,7 @@ function serve(
       if (String(url).includes("/data/graph-schema")) return schema();
       // The graph session (REQ-2176): empty, so it adds nothing to what these tests count.
       if (String(url).includes("/data/cypher/session"))
-        return ok({ labels: [], types: [], empty: true });
+        return ok({ labels: [], types: [], statements: 0, empty: true });
       return ok({});
     }),
   );

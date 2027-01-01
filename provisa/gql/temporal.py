@@ -65,6 +65,9 @@ SQL_TYPES = {
     DURATION: "INTERVAL",
 }
 _DATED = {DATE, LOCALDATETIME, DATETIME}
+#: The kinds that are a point in time, and the engine types they are held as.
+POINTS_IN_TIME = (DATE, LOCALTIME, TIME, LOCALDATETIME, DATETIME)
+TEMPORAL_TYPES = frozenset(SQL_TYPES[kind] for kind in POINTS_IN_TIME)
 
 #: The functions on durations this module lowers (lower-cased).
 DURATION_FUNCTIONS = frozenset(
@@ -86,6 +89,12 @@ def parameter_key(name: str) -> str:
     """A ``$name`` parameter's entry among the kinds and zones of variables (``$`` keeps it apart
     from a variable of that name)."""
     return f"${name}"
+
+
+def constructed_kind(expr: CypherExpr) -> str | None:
+    """The point in time ``expr`` constructs (``date('2026-01-02')``), None for anything else."""
+    name = expr.name.lower() if isinstance(expr, FunctionCall) else None
+    return name if name in POINTS_IN_TIME else None
 
 
 def kind_of(
@@ -1017,8 +1026,10 @@ def cypher_text(value: "datetime.date | datetime.time | datetime.datetime") -> s
         text = f"{value.date().isoformat()}T{_clock(value)}{_offset(value)}"
         from zoneinfo import ZoneInfo
 
-        # A date time in a region names the region after its offset.
-        return f"{text}[{value.tzinfo.key}]" if isinstance(value.tzinfo, ZoneInfo) else text
+        # A date time in a region names the region after its offset. UTC is the offset zero, not a
+        # region (ir_arrow._zone): DuckDB's own rows hold it as zoneinfo's since 2.0.1.
+        region = value.tzinfo.key if isinstance(value.tzinfo, ZoneInfo) else "UTC"
+        return text if region == "UTC" else f"{text}[{region}]"
     if isinstance(value, _dt.time):
         return f"{_clock(value)}{_offset(value)}"
     return value.isoformat()
@@ -1908,7 +1919,12 @@ def value_zone(value: object) -> str | None:
 
 def bindable(value: object) -> object:
     """A client's value as the engine is handed it: a temporal value as the text its placeholder
-    is cast from (:func:`value_kind`), a point as its list, anything else as it is."""
+    is cast from (:func:`value_kind`), a point as its list, a map or a list holding one as its
+    JSON text (provisa.gql.given_maps), anything else as it is."""
+    from provisa.gql import given_maps
+
+    if given_maps.holds_map(value):
+        return given_maps.encoded(value)
     if isinstance(value, Duration):
         return f"{value.months} months {value.days} days {value.micros} microseconds"
     if isinstance(value, spatial.Point):

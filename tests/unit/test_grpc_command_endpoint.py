@@ -64,6 +64,7 @@ def _state():
         "arguments": [],
     }
     return SimpleNamespace(
+        auth_middleware_active=False,
         # both plain and domain-prefixed keys point at the same dict (mirrors app_loaders)
         tracked_functions={
             "random_grpc_set": grpc_fn,

@@ -551,7 +551,7 @@ def http_points(stack: cs.Stack, binary: Path, args: argparse.Namespace) -> list
                     body,
                     headers,
                     clients,
-                    len(answer.content),
+                    loadgen.data_size(answer.content),
                     args.warmup_s,
                     args.window_s * (4 if size == max(SIZES) else 1),
                     {

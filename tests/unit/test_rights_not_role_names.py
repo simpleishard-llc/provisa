@@ -274,7 +274,7 @@ class _Request:
         self.state = type("S", (), {"identity": identity, "active_org_id": "acme"})()
 
 
-def _guard(identity, roles=SEEDED_ROLES, *, monkeypatch=None):
+def _guard(identity, roles=SEEDED_ROLES, *, monkeypatch=None, multitenancy=False):
     """Run the platform-settings gate against a roles registry.
 
     The gate resolves the caller's claims through the live app state, so the registry is swapped
@@ -283,25 +283,35 @@ def _guard(identity, roles=SEEDED_ROLES, *, monkeypatch=None):
     """
     import provisa.api.app as app_mod
     from provisa.api.admin._platform_guard import require_platform_settings
+    from provisa.core.request_context import require_current_org
 
     # platform_settings is a platform right, read from the deployment org's definitions
-    # (REQ-1337); the registry under test is that org's.
-    monkeypatch.setattr(
-        app_mod, "state", type("S", (), {"roles": roles, "platform_roles": roles})()
-    )
+    # (REQ-1337); the registry under test is that org's, and the request is bound to it.
+    state = {
+        "roles": roles,
+        "platform_roles": roles,
+        "multitenancy": multitenancy,
+        "org_id": require_current_org(),
+    }
+    monkeypatch.setattr(app_mod, "state", type("S", (), state)())
     return require_platform_settings(_Request(identity))  # pyright: ignore[reportArgumentType]
 
 
 def test_platform_settings_allows_a_holder_of_the_right(monkeypatch):
     # platform_admin holds platform_settings in BOTH tenancy modes.
-    _guard(_Identity("root", ["platform_admin"]), monkeypatch=monkeypatch)
+    for multitenancy in (False, True):
+        _guard(
+            _Identity("root", ["platform_admin"]),
+            monkeypatch=monkeypatch,
+            multitenancy=multitenancy,
+        )
 
 
 def test_platform_settings_denies_a_multitenant_org_admin(monkeypatch):
     # org_admin's seeded list carries no platform_settings: this is the multitenant grant, and the
     # deployment-wide settings surface is closed to it.
     with pytest.raises(HTTPException) as ei:
-        _guard(_Identity("alice", ["org_admin"]), monkeypatch=monkeypatch)
+        _guard(_Identity("alice", ["org_admin"]), monkeypatch=monkeypatch, multitenancy=True)
     assert ei.value.status_code == 403
 
 
@@ -319,5 +329,10 @@ def test_platform_settings_allows_a_single_tenant_org_admin(monkeypatch):
 
 
 def test_platform_settings_allows_dev_anonymous(monkeypatch):
-    _guard(None, monkeypatch=monkeypatch)
-    _guard(_Identity("anonymous", []), monkeypatch=monkeypatch)
+    import provisa.api.app as app_mod
+    from provisa.api.admin._platform_guard import require_platform_settings
+
+    unsecured = type("S", (), {"auth_middleware_active": False})()  # no sign-in configured
+    monkeypatch.setattr(app_mod, "state", unsecured)
+    require_platform_settings(_Request(None))  # pyright: ignore[reportArgumentType]
+    require_platform_settings(_Request(_Identity("anonymous", [])))  # pyright: ignore[reportArgumentType]

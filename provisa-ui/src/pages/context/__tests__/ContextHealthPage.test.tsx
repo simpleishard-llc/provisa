@@ -40,6 +40,7 @@ const api = vi.hoisted(() => ({
   fetchUnresolvableTables: vi.fn(),
   fetchEntityBlocks: vi.fn(),
   fetchCrosswalkRefusals: vi.fn(),
+  fetchHeldHubRows: vi.fn(),
   fetchSuspiciousRelationships: vi.fn(),
   fetchRelationshipConsistency: vi.fn(),
   fetchColumnCoverage: vi.fn(),
@@ -62,11 +63,7 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
-  fetchEntities: api.fetchEntities,
-  fetchEntityVetoes: api.fetchEntityVetoes,
-  fetchUnresolvableTables: api.fetchUnresolvableTables,
-  fetchEntityBlocks: api.fetchEntityBlocks,
-  fetchCrosswalkRefusals: api.fetchCrosswalkRefusals,
+  ...api,
 }));
 vi.mock("../../../api/referenceLibrary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/referenceLibrary")>()),
@@ -363,6 +360,7 @@ beforeEach(() => {
     hidden_count: 1,
   });
   api.fetchCrosswalkRefusals.mockResolvedValue({ refusals: [], hidden_count: 0 });
+  api.fetchHeldHubRows.mockResolvedValue({ held: [], hidden_count: 0 });
   api.fetchReview.mockImplementation(async (id: string) => {
     if (id === "purview") throw new Error("reading 'purview' failed: timed out");
     return { id, total: 5 };
@@ -372,7 +370,15 @@ beforeEach(() => {
 const count = async (testId: string) => screen.findByTestId(testId);
 
 describe("Context Health's cards, from real reads", () => {
-  it("counts terms visible to agents, approved from data, reaching no data, and drafts", async () => {
+  // REQ-2277 (amended 2026-12-24): no title and no empty header above the page's first content.
+  it("starts with the steward summary, with no page title above it", async () => {
+    render(<ContextHealthPage />, { initialEntries: ["/context/health"] });
+    const summary = await screen.findByTestId("glossary-stewardship");
+    expect(document.querySelector(".page-header, [data-testid='page-title']")).toBeNull();
+    expect(screen.getByTestId("context-health").firstElementChild).toContainElement(summary);
+  });
+
+  it("counts terms visible to AI, approved from data, reaching no data, and drafts", async () => {
     render(<ContextHealthPage />);
     expect(await count("health-terms-agent-visible")).toHaveTextContent("3");
     expect(screen.getByTestId("health-terms-from-data")).toHaveTextContent("2");
@@ -653,7 +659,7 @@ describe("the stewardship summary's three lists", () => {
   });
 
   // REQ-2277 (amended 2026-12-20): the list with a status column counts each status.
-  it("counts the terms agents see by status, and narrows to a status chip", async () => {
+  it("counts the terms AI sees by status, and narrows to a status chip", async () => {
     render(<ContextHealthPage />);
     const strip = await screen.findByTestId("stewardship-agent-visible-counts");
     expect(within(strip).getByTestId("stewardship-agent-visible-counts-total")).toHaveTextContent(
@@ -833,8 +839,9 @@ describe("Context Health's oversized blocks (REQ-2374)", () => {
     await count("health-terms-agent-visible");
     expect(screen.queryByTestId("health-blocks")).not.toBeInTheDocument();
     expect(api.fetchEntityBlocks).not.toHaveBeenCalled();
-    // REQ-2281 (amended 2026-12-20): nor are refused cross-reference rows.
+    // REQ-2281 (amended 2026-12-24), REQ-2375: nor are crosswalk rows not applied or held merges.
     expect(screen.queryByTestId("health-crosswalk")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("health-held")).not.toBeInTheDocument();
   });
 });
 
@@ -984,6 +991,7 @@ describe("Context Health under the navbar Domains filter", () => {
     "fetchUnresolvableTables",
     "fetchEntityBlocks",
     "fetchCrosswalkRefusals",
+    "fetchHeldHubRows",
     "fetchSuspiciousRelationships",
     "fetchRelationshipConsistency",
     "fetchColumnCoverage",

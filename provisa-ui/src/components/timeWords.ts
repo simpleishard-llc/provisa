@@ -47,3 +47,11 @@ export function exactTime(value: TimeValue, language: string): string {
     millis(value),
   );
 }
+
+/** `value`'s date and time to the minute, in `language`'s words: for a time named inside a translated
+ * sentence, where RelativeTime cannot stand. */
+export function minuteTime(value: TimeValue, language: string): string {
+  return new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(
+    millis(value),
+  );
+}

@@ -52,3 +52,5 @@ jobs:
           path: dist-python-runtime/
           if-no-files-found: error
           compression-level: 0
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5

@@ -124,6 +124,19 @@ def given_names(fact: ParameterFact) -> list[str]:
     return list(dict.fromkeys([fact.name, *([alias] if alias else [])]))
 
 
+def plain_names(fact: ParameterFact) -> set[str]:
+    """Every spelling of the names a caller gives a parameter by (:func:`given_names`),
+    lowercased: each as declared and in its canonical one."""
+    names = given_names(fact)
+    return {n.lower() for n in [*names, *(canonical_name(n) for n in names)]}
+
+
+def is_stored_name(name: str) -> bool:
+    """Whether ``name`` is spelled as a parameter column is stored (``_nf_<name>``), which Cypher
+    does not know (REQ-2518)."""
+    return name.lower().startswith(NF_PREFIX)
+
+
 def required_parameters(columns: Iterable[Any]) -> list[str]:
     """The parameters of ``columns`` a read must give, by the name a caller gives each: what the
     Register Table picker names a table by before it is registered."""

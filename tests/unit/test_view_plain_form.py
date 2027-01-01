@@ -26,10 +26,10 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.compiler.naming import apply_sql_name
 from provisa.compiler.rls import ORG_SCOPED_SIGNALS_RULE, read_rule
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.mv.transform_view_rules import ViewNotPlain, reader_rows, rule_input
+from provisa.mv.plain_form import ViewNotPlain
+from provisa.mv.transform_view_rules import reader_rows, rule_input
 from provisa.security.masking import MaskingRule, MaskType
 
 pytestmark = pytest.mark.unit
@@ -120,6 +120,7 @@ def _state(gov: GovernanceContext, relationships: list[dict] | None = None) -> S
         entity_held_whole=frozenset(),
         entity_held_inputs=[],
         owned_view_reads=set(),
+        source_types={"fx": "postgresql"},
         roles={},
         role_build_inputs={
             # The build keeps the inputs every role's row rule reads, this one's among them.
@@ -215,7 +216,7 @@ def test_an_output_is_never_read_in_clear_by_a_role_narrowed_on_what_it_is_compu
                     relationships=case.get("relationships"),
                 )
             except PermissionError as refused:
-                assert "[V003]" in str(refused)
+                assert str(refused).startswith(("[V003]", "[V005]"))
                 assert "gives no one output" not in str(refused)  # refused for its form
             else:
                 assert output not in _clear(read), (output, table_id, column)
@@ -237,7 +238,7 @@ def test_a_role_nothing_narrows_reads_every_definitions_rows_as_stored(case):
     read = _read(
         case["sql"], _gov(case["model"], outputs), model=case["model"], views=case.get("views")
     )
-    assert _clear(read) == {apply_sql_name(name) for name in outputs}
+    assert _clear(read) == set(outputs)
     assert not read.args.get("where")
 
 
@@ -259,6 +260,7 @@ def _masked(definition: str, *outputs: str, **given) -> dict[str, str]:
         "e.ssn || '-' || e.name",
         "coalesce(e.ssn, e.name)",
         "e.ssn::text",
+        "pg_catalog.md5(e.ssn)",
         "CAST(e.ssn AS text)",
         "substring(e.ssn from 1 for 3)",
         "trim(both ' ' from e.ssn)",
@@ -276,11 +278,25 @@ def test_an_output_of_a_plain_view_is_masked_where_it_is_computed_from_a_masked_
     assert read == {"id": '"v"."id"', "x": _MASKED, "n": '"v"."n"'}
 
 
-def test_a_masked_column_that_chooses_the_rows_masks_every_output():
-    assert _masked("SELECT id, name FROM fx.emp WHERE ssn > 'S1'", "id", "name") == {
-        "id": _MASKED,
-        "name": _MASKED,
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT id, name AS x FROM fx.emp WHERE ssn > 'S1'",
+        "SELECT d.id, d.label AS x FROM fx.dept d JOIN fx.emp e ON e.id = d.emp_id AND e.ssn = '1'",
+        "SELECT d.id, d.label AS x FROM fx.dept d JOIN fx.w w ON w.id = d.emp_id AND w.s = '1'",
+        "SELECT w.id, w.id AS x FROM fx.below w",
+    ],
+)
+def test_a_view_whose_rows_a_masked_column_chooses_is_refused(definition):
+    views = {
+        "fx.w": "SELECT id, upper(ssn) AS s FROM fx.emp",
+        "fx.below": "SELECT id FROM fx.emp WHERE ssn > 'S1'",
     }
+    gov = _gov("emp", ["id", "x"])
+    gov.table_map |= {"fx.below": 20, "below": 20}
+    gov.all_columns[20] = [("id", "integer")]
+    with pytest.raises(PermissionError, match=r"\[V005\] Column 'ssn' is masked .* WHERE, ON or"):
+        _read(definition, _narrow(gov, 1, "ssn", "masked"), views=views)
 
 
 def test_a_column_transforms_outputs_are_masked_with_what_it_is_given():
@@ -332,7 +348,7 @@ def _ruled() -> GovernanceContext:
 @pytest.mark.parametrize("alias", ["e", "E", '"E"'])
 def test_a_row_rule_filters_a_plain_views_rows_over_the_input_its_build_keeps(alias):
     definition = f"SELECT {alias}.id, {alias}.name FROM fx.emp AS {alias}"
-    kept = rule_input("E" if alias == '"E"' else "e", "region")
+    kept = rule_input(alias.strip('"'), "region")
     read = _read(definition, _ruled(), stored=frozenset({kept}))
     assert read.args["where"].this.sql(dialect="postgres") == f'"v"."{kept}" = \'east\''
 
@@ -368,6 +384,125 @@ def test_a_view_below_that_nothing_narrows_may_be_of_any_form():
     over = "SELECT w.id, w.s, e.ssn AS x FROM fx.w AS w JOIN fx.emp AS e ON e.id = w.id"
     read = _masked(over, "id", "s", "x", views=folded)
     assert read == {"id": '"v"."id"', "s": '"v"."s"', "x": _MASKED}
+
+
+_FORMS = [
+    # a row, whole or as text, and a value of one
+    "SELECT e.id, enrich(e) FROM fx.emp AS e",
+    "SELECT e.id, e.*::text AS x FROM fx.emp AS e",
+    "SELECT e.id, (SELECT e.name) AS x FROM fx.emp AS e",
+    "SELECT e.id, unnest(ARRAY[e.name]) AS x FROM fx.emp AS e",
+    "SELECT e.id, u AS x FROM fx.emp AS e CROSS JOIN unnest(ARRAY[e.name]) AS u",
+    "SELECT e.id, u.x FROM fx.emp AS e CROSS JOIN LATERAL (VALUES (e.name)) AS u(x)",
+    "SELECT e.id, u.x FROM fx.emp AS e, unnest(ARRAY[e.name]) WITH ORDINALITY AS u(x, n)",
+    # the columns of a table or of a nested query named anew
+    "SELECT id, x FROM fx.emp AS p(id, x, name)",
+    "SELECT p.id, p.a AS x FROM (SELECT id, name, region FROM fx.emp) AS p(id, b, a)",
+    'SELECT p.id, p.x FROM (SELECT id, name AS "X", region AS x FROM fx.emp) AS p',
+    # a star over a relation whose columns are named beside it
+    "SELECT v.*, p.id, p.name AS x, p.region FROM fx.emp AS p, (VALUES ('e')) AS v(\"Region\")",
+    "SELECT v.*, p.id, p.name AS x, p.region FROM fx.emp AS p, (SELECT 'e') AS v(\"Region\")",
+    "SELECT v.*, p.id, p.name AS x, p.region FROM fx.emp AS p, unnest(ARRAY['e']) AS v(\"Region\")",
+    "SELECT v.*, p.id, p.name AS x, p.region FROM fx.emp AS p, LATERAL (SELECT 'e') AS v(\"Region\")",
+    "WITH v(\"Region\") AS (SELECT 'e') SELECT v.*, p.id, p.name AS x, p.region FROM fx.emp AS p, v",
+    # rows grouped, or chosen, below or above
+    "SELECT q.id, q.n AS x FROM (SELECT name, max(id) AS id, count(*) AS n FROM fx.emp GROUP BY name) q",
+    "SELECT DISTINCT ON (ssn) id, name AS x FROM fx.emp ORDER BY ssn",
+    "SELECT id, name AS x FROM fx.emp ORDER BY ssn LIMIT 1",
+    "SELECT max(id) AS id, max(name) AS x FROM fx.emp",
+]
+
+
+@pytest.mark.parametrize("history", [False, True])
+@pytest.mark.parametrize("by", ["a mask", "a row rule"])
+@pytest.mark.parametrize("definition", _FORMS)
+def test_any_other_form_is_refused_whatever_narrows_the_role(definition, by, history):
+    gov = _gov("emp", ["id", "x"])
+    if by == "a mask":
+        _narrow(gov, 1, "ssn", "masked")
+    else:
+        gov.rls_rules = {1: read_rule("region = 'east'")}
+    with pytest.raises(ViewNotPlain):
+        _read(definition, gov, history=history, **({"key": ("id",)} if history else {}))
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT d.id, u.x FROM fx.dept AS d CROSS JOIN unnest(reveal()) AS u(x)",
+        "SELECT d.id, u.x FROM fx.dept AS d CROSS JOIN unnest(ARRAY[d.label]) AS u(x)",
+        "SELECT d.id, g AS x FROM fx.dept AS d CROSS JOIN generate_series(1, 2) AS g",
+        "SELECT d.id, (d).leak AS x FROM fx.dept AS d",
+        "SELECT d.id, reveal(d.id) AS x FROM fx.dept AS d",
+        "SELECT d.id, fx.upper(d.label) AS x FROM fx.dept AS d",
+        "SELECT d.id, d.label OPERATOR(fx.||) 'a' AS x FROM fx.dept AS d",
+        "SELECT d.id, d.label::fx.t AS x FROM fx.dept AS d",
+        "WITH RECURSIVE a AS (SELECT id, ssn AS x FROM emp), emp AS (SELECT 1 AS id, 'q' AS ssn) "
+        "SELECT id, x FROM a",
+    ],
+)
+def test_what_may_read_a_table_it_does_not_name_is_refused_to_a_role_narrowed_on_another(
+    definition,
+):
+    with pytest.raises(ViewNotPlain, match="tables it may read"):
+        _masked(definition, "id", "x")
+
+
+def test_a_listed_call_is_one_of_one_row_whatever_it_is_given():
+    for call in (
+        "embed(d.label)",
+        "initcap(d.emp_id)",
+        "initcap(d.label, d.label)",
+        "pg_catalog.md5(d.id)",
+    ):
+        definition = f"SELECT d.id, {call} AS x FROM fx.dept AS d"
+        assert _masked(definition, "id", "x") == {"id": '"v"."id"', "x": '"v"."x"'}
+    embedded = "SELECT id, embed(ssn) AS x FROM fx.emp"
+    assert _masked(embedded, "id", "x") == {"id": '"v"."id"', "x": _MASKED}
+
+
+def test_a_table_a_role_is_served_nothing_of_does_not_narrow_it():
+    unknown = "SELECT d.id, reveal(d.id) AS x FROM fx.dept AS d"
+    gov = _gov("emp", ["id", "x"])
+    gov.visible_columns[1] = frozenset()
+    assert _clear(_read(unknown, gov)) == {"id", "x"}
+    # It does on a view that reads the table.
+    with pytest.raises(ViewNotPlain, match="'fx.emp'"):
+        _read("SELECT max(id) AS id, max(name) AS x FROM fx.emp", gov)
+
+
+def test_a_computed_column_is_masked_as_what_it_is_computed_from():
+    gov = _narrow(_gov("emp", ["id", "x"]), 1, "ssn", "masked")
+    gov.computed_columns[1] = [("label", sqlglot.parse_one("name || ssn", read="postgres"))]
+    for given in ("e.label", "upper(e.label)"):
+        read = _items(_read(f"SELECT e.id, {given} AS x FROM fx.emp AS e", gov))
+        assert read == {"id": '"v"."id"', "x": _MASKED}
+
+
+_KEYED = [
+    {"source_table_id": 2, "source_column": "emp_id", "target_table_id": 1, "target_column": "id"}
+]
+
+
+@pytest.mark.parametrize(
+    "definition, emp_id",
+    [
+        ("SELECT a.emp_id, a.score FROM pairup('fx.emp') AS a", '"v"."emp_id"'),
+        ("SELECT * FROM pairup('fx.emp') AS a", '"v"."emp_id"'),
+        # The key of a call, by another's output, by another of its own, or computed from it.
+        (
+            "SELECT b.emp_id, a.score FROM pairup('fx.dept') AS b "
+            "JOIN pairup('fx.emp') AS a ON a.score <> b.score",
+            _MASKED,
+        ),
+        ("SELECT a.score AS emp_id, a.emp_id AS score FROM pairup('fx.emp') AS a", _MASKED),
+        ("SELECT abs(a.emp_id) AS emp_id, a.score FROM pairup('fx.emp') AS a", _MASKED),
+    ],
+)
+def test_only_the_key_of_the_command_given_the_keyed_table_is_read_as_a_key(definition, emp_id):
+    gov = _narrow(_gov("emp", ["emp_id", "score"]), 1, "ssn", "masked")
+    read = _items(_read(definition, gov, relationships=_KEYED))
+    assert read == {"emp_id": emp_id, "score": _MASKED}
 
 
 # --- the definition as it is written -----------------------------------------------------------

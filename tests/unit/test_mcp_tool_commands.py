@@ -142,6 +142,7 @@ def state():
         tracked_functions=functions,
         tracked_webhooks={},
         undefined_commands={},
+        model_db=None,  # no control plane is bound: no command's usage is kept (REQ-2478)
         ruled_columns={},  # REQ-2278: no column rule keyed on a tag or a classification
         meta_roles={},
         role_chains={},
@@ -1062,8 +1063,10 @@ class TestDataChanges:
         standard = yaml.safe_load(
             resources.files("provisa.core").joinpath("standard_roles.yaml").read_text()
         )
-        # refresh_mv is Polly's alone: the admin refresh's right (schema_mutation.refresh_mv)
-        rights = {**RIGHTS_OF, "refresh_mv": frozenset({"table_registration"})}
+        # refresh_mv is Polly's alone: the admin refresh's rights (schema_mutation.refresh_mv), a
+        # view's author among them (REQ-2516)
+        refresh = frozenset({"table_registration", "create_view"})
+        rights = {**RIGHTS_OF, "refresh_mv": refresh}
         shipped = {f["name"]: f for f in declared()}
         for tool in _DATA_CHANGES:
             needs = rights[tool]
@@ -1191,20 +1194,31 @@ class TestDataChanges:
         created, it holds what owning it confers (REQ-1528); in another's, nothing more."""
         from provisa.api import data_change_commands
         from provisa.api.admin.capabilities import has_capability_request
+        from provisa.auth.models import AuthIdentity, RoleAssignment
         from provisa.core import env_authority
         from provisa.core.request_context import reset_current_env, set_current_env
+        from provisa.entitlements.runtime import entitlements_scope
 
         owner = {"dev": "ada", "qa": "bob"}
 
         async def environment_owner(_db, _org, env):
             return owner[env]
 
+        async def read_held(_pool, _identity, _source, _defaults):
+            return [RoleAssignment("no_right", "*")]
+
         monkeypatch.setattr(env_authority, "environment_owner", environment_owner)
+        monkeypatch.setattr("provisa.auth.held_assignments.read_held", read_held)
         changes.state.admin_db = object()
+        changes.state.org_id = "acme"
+        changes.state.auth_config = {"assignments_source": "provisa"}
+        changes.state.surfaces = {"no_right": object()}
+        ada = AuthIdentity(user_id="ada", email=None, display_name=None, roles=[])
         for env, owns in (("dev", True), ("qa", False)):
             token = set_current_env(env)
             try:
-                request = await data_change_commands.caller_request(changes.state, "no_right")
+                with entitlements_scope(ada):  # as every surface binds its caller
+                    request = await data_change_commands.caller_request(changes.state, "no_right")
             finally:
                 reset_current_env(token)
             held = env_authority.ENVIRONMENT_OWNER_CAPABILITIES if owns else frozenset()
@@ -1335,6 +1349,16 @@ _COMMANDS = [
         "void": False,
         "arguments": [{"name": "schema", "type": "text", "default": ""}],
         "description": "Schemas.",
+        "type": "function",
+        "hints": {"deterministic": None, "idempotent": True},
+    }
+]
+# REQ-2478: told by the tool with what is declared of it and known of it, and nothing that is not.
+_COMMANDS_TOLD = [
+    {
+        **{k: v for k, v in _COMMANDS[0].items() if k != "hints"},
+        "idempotent": True,
+        "uses_model": False,
     }
 ]
 _ROLE = {
@@ -1430,7 +1454,7 @@ _CATALOG_READS = [
         "SELECT * FROM provisa.list_commands()",
         {},
         ("list_commands", "analyst"),
-        ("commands_from_rows", _COMMANDS),
+        ("commands_from_rows", _COMMANDS_TOLD),
     ),
     (
         "describe_role",

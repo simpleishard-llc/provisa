@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from sqlalchemy import update
+
 from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint, ApiSource
 from provisa.core.schema_org import api_endpoints, api_sources
 
@@ -109,6 +111,29 @@ async def persist_api_source(conn: "Connection", api_source: ApiSource) -> None:
         index_elements=["id"],
         update_columns=["type", "base_url"],
     )
+
+
+async def move_api_source(
+    conn: "Connection", source_id: str, base_url: str, path: str | None
+) -> None:  # REQ-295, REQ-297
+    """An edited source's API tables are read at its new address: its ``api_sources`` row at
+    ``base_url``, and each of its endpoints at ``path`` where the address has one (None: theirs
+    stay). A source with no table registered has no such row, and is given none. Rows already
+    there are not written: a save that moves nothing makes no read wait for a new model."""
+    from provisa.core.env_classes import BINDING_COLUMN, OWN
+
+    await conn.execute_core(
+        update(api_sources)
+        .where(api_sources.c.id == source_id, api_sources.c.base_url != base_url)
+        # REQ-1942: an address given in an environment is its own, as the source's row is.
+        .values({"base_url": base_url, BINDING_COLUMN: OWN})
+    )
+    if path is not None:
+        await conn.execute_core(
+            update(api_endpoints)
+            .where(api_endpoints.c.source_id == source_id, api_endpoints.c.path != path)
+            .values(path=path)
+        )
 
 
 async def persist_api_endpoint(conn: "Connection", endpoint: ApiEndpoint) -> None:  # REQ-1668

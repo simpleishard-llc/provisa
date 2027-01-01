@@ -182,7 +182,12 @@ export function PersonalAccessTokens() {
         </FormField>
         <FormFooter
           action={
-            <Button disabled={issuing} onClick={handleIssue} data-testid="profile-pat-issue">
+            <Button
+              data-changes="true"
+              disabled={issuing}
+              onClick={handleIssue}
+              data-testid="profile-pat-issue"
+            >
               {issuing ? t("userProfileModal.patIssuing") : t("userProfileModal.patIssue")}
             </Button>
           }
@@ -245,6 +250,7 @@ export function PersonalAccessTokens() {
                     </Badge>
                   ) : (
                     <Button
+                      data-changes="true"
                       size="compact-xs"
                       variant="default"
                       onClick={() => handleRevoke(tok.token_hash)}

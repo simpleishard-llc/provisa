@@ -161,6 +161,7 @@ def table_input(t: Any) -> Any:
         change_signal=t.change_signal or None,
         probe_query=t.probe_query or None,
         probe_type=t.probe_type or None,
+        freshness_command=t.freshness_command,
         view_sql=t.view_sql or None,
         dq_contract=t.dq_contract or None,
         profiler_source_id=t.profiler_source_id or None,
@@ -172,6 +173,7 @@ def table_input(t: Any) -> Any:
         landing_filter=t.landing_filter or None,
         log=t.log,  # REQ-2451
         read_wait=t.read_wait,
+        freshness_gate=t.freshness_gate,
         load_protected=t.load_protected,
         off_peak_window=t.off_peak_window,
         off_peak_tz=t.off_peak_tz,
@@ -201,6 +203,7 @@ def table_input(t: Any) -> Any:
         enable_aggregates=t.enable_aggregates,
         enable_group_by=t.enable_group_by,
         approval_hook=t.approval_hook,  # REQ-204
+        mdm_mapping=t.mdm_mapping,  # REQ-2281
         live=live_input(t.live),
         unique_constraints=[
             UniqueConstraintInput(name=u.name, columns=list(u.columns))
@@ -231,7 +234,12 @@ def editor_input(request: Any, t: Any) -> Any:
             "id": t.id,
             "domain_id": t.domain_id,
             "columns": [
-                {"column_name": c.name, "visible_to": c.visible_to, "scope": c.scope}
+                {
+                    "column_name": c.name,
+                    "visible_to": c.visible_to,
+                    "scope": c.scope,
+                    "native_filter_type": c.native_filter_type,
+                }
                 for c in edited.columns
             ],
         }

@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Обнаружение схемы: {{sourceId}}",
-    "close": "Закрыть",
     "collection": "Коллекция",
     "collectionPlaceholder": "например, users",
-    "indexPattern": "Шаблон индекса",
-    "indexPatternPlaceholder": "например, nginx-access-*",
     "keyspace": "Пространство ключей",
     "keyspacePlaceholder": "например, analytics",
     "table": "Таблица",
     "tablePlaceholder": "например, user_events",
-    "metricName": "Имя метрики",
-    "metricNamePlaceholder": "например, http_request_duration_seconds",
     "kafkaTopic": "Топик",
     "kafkaTopicPlaceholder": "напр. orders",
     "kafkaSchemaRegistryUrl": "URL Schema Registry (необязательно)",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "Bootstrap-серверы (необязательно)",
     "kafkaBootstrapServersPlaceholder": "напр. localhost:9092",
     "kafkaBootstrapServersDescription": "Используется только при выборке (URL Schema Registry пуст); по умолчанию — host:port самого источника",
-    "discover": "Обнаружить схему",
-    "discovering": "Обнаружение...",
     "addColumn": "+ Добавить столбец",
     "noColumnsDiscovered": "Столбцы не обнаружены. Источнику могут понадобиться данные живого подключения, либо вы можете добавить столбцы вручную.",
-    "selectColumnRequired": "Выберите хотя бы один столбец с именем",
-    "domainTableRequired": "Идентификатор домена и имя таблицы обязательны",
     "selectAllColumns": "Выбрать все столбцы",
+    "selectedOfAll": "Выбрано столбцов: {{selected}} из {{total}}, на всех страницах",
     "selectColumn": "Выбрать столбец {{name}}",
     "colName": "Имя",
     "colType": "Тип",
@@ -41,13 +32,7 @@
     "aliasOptional": "необязательно",
     "descriptionOptional": "необязательно",
     "removeColumn": "Удалить столбец {{name}}",
-    "registerTableHeading": "Зарегистрировать таблицу",
-    "domainId": "Идентификатор домена",
-    "domainIdPlaceholder": "например, analytics",
-    "schema": "Схема",
-    "tableName": "Имя таблицы",
-    "tableNamePlaceholder": "например, user_events",
-    "register": "Зарегистрировать таблицу",
-    "registering": "Регистрация..."
+    "rowColumns": "В каждой строке также есть: {{columns}}.",
+    "readColumns": "Прочитать столбцы"
   }
 }

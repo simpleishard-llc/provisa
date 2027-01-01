@@ -162,7 +162,7 @@ async def test_what_the_engine_refuses_is_said_as_the_engines(monkeypatch):
         )
     )
     plan = stand_in_plan(physical_sql="SELECT 1", exec_sql=None)
-    response = await cypher_router._run_plan(plan, state)
+    response = await cypher_router._run_plan(plan, state, sql_shown=True)
     body = json.loads(bytes(response.body))
     assert response.status_code == 400
     assert body["code"] == "cypher.engine_refused"

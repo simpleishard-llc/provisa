@@ -21,6 +21,7 @@ may go, its remote-registration rows and its tag assignments go with it.
 
 from __future__ import annotations
 
+import os
 import types
 from typing import Any
 
@@ -164,13 +165,10 @@ async def test_a_declared_set_is_removed_without_the_guard(plane):
 def served(plane, monkeypatch) -> dict[str, list]:
     seen: dict[str, list] = {"rebuilds": [], "dropped": []}
 
-    async def _pool():
-        return plane
-
     async def _rebuild() -> None:
         seen["rebuilds"].append(1)
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(
         schema_mutation, "_drop_source_on_engine", lambda _state, sid: seen["dropped"].append(sid)
@@ -202,6 +200,44 @@ async def test_the_mutation_deletes_drops_the_catalog_and_rebuilds(plane, served
     assert (result.success, result.code) == (True, "schema.source_deleted")
     # The source's row goes with its credentials in it; nothing is removed from a vault.
     assert served == {"rebuilds": [1], "dropped": ["api"]}
+
+
+@pytest.mark.parametrize("unread", [False, True])
+async def test_the_mutation_removes_the_built_in_code_and_what_runs_it(
+    plane, served, monkeypatch, tmp_path, control_plane, unread
+):
+    """REQ-2267: a deleted built-in source's code directories go with its sidecar and workers.
+    ``unread``: another environment is being made, its schema not there yet: the source is deleted,
+    and its code is left to a later build."""
+    from provisa.codesource import source as code_source
+    from provisa.core import org_files
+    from provisa.core.schema_admin import environments
+    from provisa.core.env_store import ensure_prod
+    from provisa.core.request_context import serving
+    from provisa.core.schema_admin import orgs
+
+    async with control_plane.platform.acquire() as conn:
+        await conn.upsert(
+            orgs, {"id": "default", "name": "default"}, index_elements=["id"], update_columns=[]
+        )
+    await ensure_prod(control_plane.platform, "default")
+    if unread:
+        async with control_plane.platform.acquire() as conn:
+            await conn.execute_core(
+                insert(environments).values(
+                    org_id="default", name="staging", parent="prod", data_mode="unbound"
+                )
+            )
+    monkeypatch.setattr(appmod.state, "admin_db", control_plane.platform, raising=False)
+    monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path)
+    code = tmp_path / "orgs" / "default" / "code" / "builtin" / "api"
+    (code / ("a" * 64)).mkdir(parents=True)
+    os.utime(code / ("a" * 64), (0, 0))  # written long ago: no save is about to record it
+    forgotten: list[str] = []
+    monkeypatch.setattr(code_source, "forget", forgotten.append)
+    with serving("default", "prod"):
+        assert (await _delete_source("api")).success
+    assert (forgotten, code.exists()) == (["api"], unread)
 
 
 async def test_the_mutation_answers_not_found(plane, served):
@@ -243,9 +279,14 @@ async def test_the_deletion_does_not_wait_for_a_catalog_walk_inside_an_adapter_r
 
     reading, answer = threading.Event(), threading.Event()
 
+    def _adapter_read() -> None:
+        # Announced from inside the read: between two to_thread calls there is an await, where a
+        # cancellation ends the walk before its read starts.
+        reading.set()
+        answer.wait(10)
+
     async def _walk() -> None:
-        await asyncio.to_thread(reading.set)
-        await asyncio.to_thread(answer.wait, 10)  # inline on its background loop
+        await asyncio.to_thread(_adapter_read)  # inline on its background loop
 
     walk = spawn_background(_walk(), name=index_task_name("index", "api"))
     try:
@@ -258,3 +299,76 @@ async def test_the_deletion_does_not_wait_for_a_catalog_walk_inside_an_adapter_r
     finally:
         answer.set()
     await asyncio.wait_for(asyncio.wrap_future(walk), 5)
+
+
+async def test_a_build_of_another_table_while_the_source_goes_walks_past_it(
+    plane, served, monkeypatch
+):
+    """From the source's deletion to the end of the rebuild the model in force still lists its
+    table (one moved to another source, as attachLog does, or deleted through another worker).
+    A build of any other table walks that model for its engine: it failed there with
+    ``KeyError: '<the deleted source>'``, as the source's catalog name had already gone."""
+    from contextlib import nullcontext
+
+    from provisa.federation.attach_connection import Attaching, MovedOn
+    from provisa.federation.native_backend import NativeEngineBackend
+    from provisa.federation.replica_address import ReplicaRoutes
+
+    class _Backend(NativeEngineBackend):
+        def _new_runtime(self) -> Any:  # pragma: no cover
+            raise NotImplementedError
+
+    attached: list[str] = []
+    backend = _Backend(
+        types.SimpleNamespace(
+            name="duckdb",
+            connector_for_source=lambda _s: types.SimpleNamespace(reads_in_place=True),
+        )
+    )
+    backend._runtime = types.SimpleNamespace(attach_source=lambda s: attached.append(s.id))  # type: ignore[assignment]
+
+    def _source(sid: str) -> types.SimpleNamespace:
+        none = dict.fromkeys(
+            ("region", "host", "port", "database", "username", "password", "base_url", "path",
+             "max_live_concurrency", "download_from", "replicate", "cache_ttl")
+        )  # fmt: skip
+        return types.SimpleNamespace(
+            id=sid, type=types.SimpleNamespace(value="openapi"), pool_max=1, mapping={},
+            federation_hints={}, load_protected=False, **none,
+        )  # fmt: skip
+
+    def _table(sid: str) -> types.SimpleNamespace:
+        return types.SimpleNamespace(
+            source_id=sid, schema_name="s", table_name="t", region=None, file_glob=None, columns=[]
+        )
+
+    appmod.state.source_catalogs.update(api="api", crm="crm")
+
+    def _refuse(source_id: str) -> None:
+        if source_id == "api":  # count_source_moves counted its deletion as a move
+            raise MovedOn(source_id)
+
+    monkeypatch.setattr(
+        "provisa.api.org_runtime.attaching_of",
+        lambda _state: Attaching(_refuse, lambda _name: nullcontext()),
+    )
+
+    async def _rebuild() -> None:
+        in_force = types.SimpleNamespace(
+            source_catalogs=appmod.state.source_catalogs,
+            runtime_sources={},
+            tables=[],
+            config=types.SimpleNamespace(
+                sources=[_source("api"), _source("crm")], tables=[_table("api"), _table("crm")]
+            ),
+            replica_routes=ReplicaRoutes(floored={}, kept_for_good=frozenset()),
+            foreign_regions={},
+            source_types={"api": "openapi", "crm": "openapi"},
+            model_db=None,
+        )
+        with backend._walk_lock:
+            backend._walk_registry(in_force, in_force.config)
+
+    monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
+    assert (await _delete_source("api")).success
+    assert attached == ["crm"]  # the other table's source, and never the one being deleted

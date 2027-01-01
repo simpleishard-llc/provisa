@@ -23,6 +23,7 @@
     "copyValue": "Copia valore",
     "resizePanel": "Ridimensiona il pannello di ispezione",
     "junctionTable": "proprietà da {{table}}",
+    "virtual": "Virtuale: creato da questa query, non salvato da nessuna parte",
     "openTable": "Apri la sua tabella",
     "openRelationship": "Apri la sua relazione"
   }

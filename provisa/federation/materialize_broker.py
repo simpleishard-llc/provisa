@@ -33,6 +33,7 @@ lose and reconnect, because no connection to the store ever outlives one call.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -44,6 +45,11 @@ import sqlglot.expressions as exp
 
 from provisa.core import engine_memory
 from provisa.core.host_lock import lock_fd, unlock_fd
+from provisa.federation.store_changes import (
+    StoreCanary,
+    StoreChanges,
+    Written,
+)
 
 log = logging.getLogger(__name__)
 
@@ -103,8 +109,7 @@ def _lock_exclusive(fd: int, path: str) -> None:
         log.warning("materialize store lock %s: waited %.1fs", path, time.monotonic() - started)
 
 
-_GEN_SUFFIX = ".gen"
-StoreCanary = int
+_CHANGES_SUFFIX = ".changes"
 
 _MEMORY_PATH = ":memory:"
 
@@ -120,7 +125,7 @@ class _MemoryStore:
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.generation: StoreCanary = 0
+        self.changes = StoreChanges()
         from provisa.core import engine_memory
 
         self.db = engine_memory.connect(_MEMORY_PATH)
@@ -142,9 +147,9 @@ def _memory() -> _MemoryStore:
         return _memory_store
 
 
-def _with_memory_store(fn: Any, *, read_only: bool, canary: bool, unseen: bool = False) -> Any:
+def _with_memory_store(fn: Any, *, canary: bool, written: Written) -> Any:
     """``_with_store`` for the in-memory store: the same one-operation-at-a-time contract and the
-    same generation semantics, held in this process instead of in files."""
+    same record of its changes, held in this process instead of in files."""
     from provisa.core import request_deadline
 
     store = _memory()
@@ -157,32 +162,51 @@ def _with_memory_store(fn: Any, *, read_only: bool, canary: bool, unseen: bool =
                 result = fn(con)
         finally:
             con.close()
-            if not read_only and not unseen:
-                store.generation += 1
-        return (result, store.generation) if canary else result
+            if written:
+                store.changes = store.changes.after(written)
+        return (result, store.changes.generation) if canary else result
+
+
+#: The record last read of each store, by its path.
+_changes_read: dict[str, StoreChanges] = {}
+
+
+def store_changes(db_path: str) -> StoreChanges:
+    """The store's record of its changes, advanced (under the sentinel lock) by every operation
+    that changes a table, from any process. An exact counter, not a file mtime -- mtime ticks
+    coarsely enough that a same-size write inside one tick would look unchanged. Every read of a
+    copied table asks, so the record's count is its first line, and the rest is read only when
+    that count is not the one last read here."""
+    if db_path == _MEMORY_PATH:
+        return _memory().changes
+    try:
+        with open(db_path + _CHANGES_SUFFIX) as f:
+            generation = int(f.readline())
+            known = _changes_read.get(db_path)
+            if known is not None and known.generation == generation:
+                return known
+            every, tables = json.load(f)
+    except FileNotFoundError:
+        return StoreChanges()  # nothing has written this store
+    changes = _changes_read[db_path] = StoreChanges(generation, every, tables)
+    return changes
 
 
 def store_canary(db_path: str) -> StoreCanary:
-    """The store's write generation: incremented (under the sentinel lock) by every non-read-only
-    store operation from any process, so a reader holding a copy taken at generation G knows it is
-    still current while the generation still reads G. An exact counter, not a file mtime — mtime
-    ticks coarsely enough that a same-size write inside one tick would look unchanged."""
-    if db_path == _MEMORY_PATH:
-        return _memory().generation
-    try:
-        with open(db_path + _GEN_SUFFIX) as f:
-            return int(f.read())
-    except FileNotFoundError:
-        return 0
+    """The store's count of its writes: a copy of a table taken at generation G is current while
+    the table has not changed since G (:meth:`StoreChanges.holds`)."""
+    return store_changes(db_path).generation
 
 
-def _bump_generation(db_path: str) -> None:
-    """Advance the write generation. Caller holds the sentinel lock; the replace is atomic, so an
-    unlocked reader sees either the old or the new value, never a torn one."""
-    tmp = db_path + _GEN_SUFFIX + ".tmp"
+def _record_changes(db_path: str, written: Written) -> None:
+    """Record what an operation changed. Caller holds the sentinel lock; the replace is atomic, so
+    an unlocked reader sees either the old or the new record, never a torn one."""
+    changes = store_changes(db_path).after(written)
+    tmp = db_path + _CHANGES_SUFFIX + ".tmp"
     with open(tmp, "w") as f:
-        f.write(str(store_canary(db_path) + 1))
-    os.replace(tmp, db_path + _GEN_SUFFIX)
+        f.write(f"{changes.generation}\n")
+        json.dump([changes.every, changes.tables], f)
+    os.replace(tmp, db_path + _CHANGES_SUFFIX)
 
 
 #: How many empty databases stay open for the next operations: one is taken per operation running
@@ -223,25 +247,28 @@ def _with_store(
     *,
     read_only: bool = False,
     canary: bool = False,
-    unseen: bool = False,
+    written: Written | None = None,
 ) -> Any:
     """Acquire the sentinel lock for `db_path` (waiting at most the request's remaining budget),
     ATTACH it under the `mat_store` alias, run `fn(con)` (cancellable at the request deadline), then
     DETACH (close) and release the lock -- see module docstring. The lock file itself is never read
     or written to; its only role is to be an `flock`-able handle, created if missing.
 
-    ``read_only`` ATTACHes READ_ONLY; every other call may write, so it advances the store's write
-    generation (even on failure — a partial write must not look unchanged). ``canary`` returns
-    ``(result, generation)`` read while the lock is still held, so no writer can land between the
-    read and the generation it is tagged with. ``unseen`` marks a write no reader can see — a
-    replica's build table, which nothing reads until it is swapped in — so it leaves the
-    generation alone and no reader throws away its copy of the store for it."""
+    ``read_only`` ATTACHes READ_ONLY. ``written`` is what the operation changes: its tables' copies
+    are stale from here (even on failure -- a partial write must not look unchanged), and no other
+    table's is. Not given, a call that is not ``read_only`` may change any of them. One that
+    changes nothing a reader sees -- a replica's build table, which nothing reads until it is
+    swapped in -- gives an empty one. ``canary`` returns ``(result, generation)`` read while the
+    lock is still held, so no writer can land between the read and the generation it is tagged
+    with."""
+    if written is None:
+        written = Written(every=not read_only)
     if db_path == _MEMORY_PATH:
-        return _with_memory_store(fn, read_only=read_only, canary=canary, unseen=unseen)
+        return _with_memory_store(fn, canary=canary, written=written)
 
     from provisa.core import request_deadline
 
-    if not read_only and not unseen:
+    if written:
         # REQ-2006: a demo sandbox's store may not grow past its folder's disk cap.
         from provisa.core.sandbox_limits import org_of_store, require_room
 
@@ -254,6 +281,9 @@ def _with_store(
     modes = [attach_option("TYPE", "duckdb")] + ([attach_option("READ_ONLY")] if read_only else [])
     with open(lock_path, "a+") as lockfile:
         _lock_exclusive(lockfile.fileno(), lock_path)
+        # A file that is not there is made by the ATTACH, and holds none of the tables that a
+        # record left beside it tells of.
+        made = not os.path.exists(db_path)
         try:
             cap, host = _take_host()
             try:
@@ -273,8 +303,8 @@ def _with_store(
                 host.close()
                 raise
             finally:
-                if not read_only and not unseen:
-                    _bump_generation(db_path)
+                if written or made:
+                    _record_changes(db_path, Written(every=True) if made else written)
             _give_back_host(cap, host)
             return (result, store_canary(db_path)) if canary else result
         finally:
@@ -291,6 +321,22 @@ def _table_columns(con: Any, schema: str, table: str) -> list[str] | None:
     return [r[0] for r in rows] or None
 
 
+def _kinds(sql: str) -> set[str]:
+    """The kinds of the statements of ``sql``, by DuckDB's own parser."""
+    import duckdb
+
+    return {statement.type.name for statement in duckdb.extract_statements(sql)}
+
+
+def _only_reads(sql: str) -> bool:
+    return _kinds(sql) == {"SELECT"}
+
+
+def _changes_no_row(sql: str) -> bool:
+    """DuckDB files ANALYZE, which gathers statistics, as VACUUM."""
+    return _kinds(sql) <= {"SELECT", "VACUUM"}
+
+
 class _SyncedStore:
     """Per-runtime handle exposing the same method surface `duckdb_runtime.py`/
     `query_residency.py` already call — each method opens the file, does its one operation, and
@@ -300,25 +346,41 @@ class _SyncedStore:
         self._db_path = db_path
 
     def _run(
-        self, fn: Any, *, read_only: bool = False, canary: bool = False, unseen: bool = False
+        self,
+        fn: Any,
+        *,
+        read_only: bool = False,
+        canary: bool = False,
+        written: Written | None = None,
     ) -> Any:
         """Run ``fn(con)`` on a connection with the store attached as ``mat_store``: here, the
         store file opened and closed for this one operation (``_with_store``)."""
-        return _with_store(self._db_path, fn, read_only=read_only, canary=canary, unseen=unseen)
+        return _with_store(self._db_path, fn, read_only=read_only, canary=canary, written=written)
 
     def _written(self) -> bool:
         """Whether the store exists to be read: its file is created by the first write into it,
         and a read-only open of a file that is not there fails."""
         return self._db_path == _MEMORY_PATH or os.path.exists(self._db_path)
 
+    def _read(self, fn: Any) -> Any:
+        """Run ``fn(con)``, which reads the store and changes nothing. A store whose file is not
+        written yet is made by the open, and read empty."""
+        return self._run(fn, read_only=self._written(), written=Written())
+
     def reconcile(self, schema: str, table: str, columns: list[tuple[str, str]]) -> str:
         from provisa.federation.store_connection import reconcile_duckdb_native
 
-        return self._run(
-            lambda con: reconcile_duckdb_native(
+        written = Written((schema, table))
+
+        def _do(con: Any) -> str:
+            status = reconcile_duckdb_native(
                 con, catalog=_MAT_STORE_ALIAS, schema=schema, table=table, columns=columns
-            ),
-        )
+            )
+            if status == "kept":
+                written.clear()
+            return status
+
+        return self._run(_do, written=written)
 
     def land(
         self,
@@ -342,6 +404,7 @@ class _SyncedStore:
                 change_signal=change_signal,
                 watermark_column=watermark_column,
             ),
+            written=Written((schema, table)),
         )
 
     def append_arrow(self, schema: str, table: str, batch: Any) -> None:
@@ -352,30 +415,7 @@ class _SyncedStore:
             lambda con: append_arrow_duckdb_native(
                 con, catalog=_MAT_STORE_ALIAS, schema=schema, table=table, batch=batch
             ),
-        )
-
-    def upsert_arrow(
-        self,
-        schema: str,
-        table: str,
-        columns: list[tuple[str, str]],
-        pk_columns: list[str],
-        data: Any,
-    ) -> int:
-        """Upsert an Arrow table by ``pk_columns`` under one lock hold (REQ-1865 row cache) --
-        handed over columnar like ``write_mv``'s ``fresh``, never as per-row events."""
-        from provisa.federation.store_connection import upsert_arrow_duckdb_native
-
-        return self._run(
-            lambda con: upsert_arrow_duckdb_native(
-                con,
-                catalog=_MAT_STORE_ALIAS,
-                schema=schema,
-                table=table,
-                columns=columns,
-                pk_columns=pk_columns,
-                data=data,
-            ),
+            written=Written((schema, table)),
         )
 
     def apply_change_group(self, group: list[Any]) -> None:
@@ -416,7 +456,7 @@ class _SyncedStore:
                 raise
             con.execute("COMMIT")
 
-        self._run(run)
+        self._run(run, written=Written(*((c.schema, c.table) for c in group)))
 
     def apply_cdc(
         self,
@@ -441,6 +481,7 @@ class _SyncedStore:
                 events=events,
                 report_unchanged=report_unchanged,
             ),
+            written=Written((schema, table)),
         )
 
     def ensure_row_cache_table(
@@ -448,11 +489,15 @@ class _SyncedStore:
     ) -> None:
         from provisa.federation.store_connection import ensure_row_cache_table_duckdb_native
 
-        self._run(
-            lambda con: ensure_row_cache_table_duckdb_native(
+        written = Written((schema, table))
+
+        def _do(con: Any) -> None:
+            if not ensure_row_cache_table_duckdb_native(
                 con, catalog=_MAT_STORE_ALIAS, schema=schema, table=table, columns=columns
-            ),
-        )
+            ):
+                written.clear()
+
+        self._run(_do, written=written)
 
     def ensure_and_read_row_cache(
         self,
@@ -477,10 +522,13 @@ class _SyncedStore:
             read_row_cache_duckdb_native,
         )
 
+        written = Written((schema, table))
+
         def _do(con: Any) -> dict[tuple[Any, ...], Any]:
-            ensure_row_cache_table_duckdb_native(
+            if not ensure_row_cache_table_duckdb_native(
                 con, catalog=_MAT_STORE_ALIAS, schema=schema, table=table, columns=ensure_columns
-            )
+            ):
+                written.clear()
             return read_row_cache_duckdb_native(
                 con,
                 catalog=_MAT_STORE_ALIAS,
@@ -490,7 +538,7 @@ class _SyncedStore:
                 keys=keys,
             )
 
-        return self._run(_do)
+        return self._run(_do, written=written)
 
     def read_row_cache(
         self,
@@ -501,7 +549,7 @@ class _SyncedStore:
     ) -> dict[tuple[Any, ...], Any]:
         from provisa.federation.store_connection import read_row_cache_duckdb_native
 
-        return self._run(
+        return self._read(
             lambda con: read_row_cache_duckdb_native(
                 con,
                 catalog=_MAT_STORE_ALIAS,
@@ -521,17 +569,19 @@ class _SyncedStore:
         *,
         where: Any,
         spool_path: str,
+        refetched: list[Any],
+        asked: list[tuple[Any, ...]],
         filter_hash: str,
         filter_sql: str,
         fetched_at: Any,
-    ) -> int:
+    ) -> list[tuple[Any, ...]]:
         """Replace a filter's rows in a row-level replica, and record the fetch, under one lock
-        hold and in one transaction (REQ-1915). The rows were spooled to ``spool_path`` before
+        hold and in one transaction (REQ-1915), or answer the keys still to be asked for
+        (``store_connection._replace_fetched``). The rows were spooled to ``spool_path`` before
         the lock was taken: the store's single writer is never held while a source is read."""
         from provisa.federation.store_connection import replace_filtered_rows_duckdb_native
 
-        return _with_store(
-            self._db_path,
+        return self._run(
             lambda con: replace_filtered_rows_duckdb_native(
                 con,
                 catalog=_MAT_STORE_ALIAS,
@@ -541,27 +591,86 @@ class _SyncedStore:
                 pk_columns=pk_columns,
                 where=where,
                 spool_path=spool_path,
+                refetched=refetched,
+                asked=asked,
                 filter_hash=filter_hash,
                 filter_sql=filter_sql,
                 fetched_at=fetched_at,
             ),
+            written=Written((schema, table)),
         )
 
-    def filter_fetched_at(self, schema: str, table: str, filter_hash: str) -> Any:
-        """When a filter was last fetched into a row-level replica, or None (REQ-1915)."""
-        from provisa.federation.store_connection import filter_fetched_at_duckdb_native
+    def filters_fetched_at(self, schema: str, table: str, digests: list[str]) -> dict[str, Any]:
+        """When each of ``digests`` was last fetched whole into a row-level replica (REQ-1915);
+        one that never was is absent."""
+        from provisa.federation.store_connection import filters_fetched_at_duckdb_native
 
-        return _with_store(
-            self._db_path,
-            lambda con: filter_fetched_at_duckdb_native(
+        return self._read(
+            lambda con: filters_fetched_at_duckdb_native(
+                con, catalog=_MAT_STORE_ALIAS, schema=schema, table=table, digests=digests
+            )
+        )
+
+    def replace_joined_rows(
+        self,
+        schema: str,
+        table: str,
+        columns: list[tuple[str, str]],
+        pk_columns: list[str],
+        *,
+        by: str,
+        values: list[Any],
+        parts: list[Any],
+        asked: list[tuple[Any, ...]],
+        recorded: list[tuple[str, str]],
+        fetched_at: Any,
+    ) -> list[tuple[Any, ...]]:
+        """Replace the rows a join read by the values of one column in a row-level replica, and
+        record the fetch, under one lock hold and in one transaction (REQ-1865), or answer the
+        keys still to be asked for (``store_connection._replace_fetched``)."""
+        from provisa.federation.store_connection import replace_joined_rows_duckdb_native
+
+        return self._run(
+            lambda con: replace_joined_rows_duckdb_native(
                 con,
                 catalog=_MAT_STORE_ALIAS,
                 schema=schema,
                 table=table,
-                filter_hash=filter_hash,
+                columns=columns,
+                pk_columns=pk_columns,
+                by=by,
+                values=values,
+                parts=parts,
+                asked=asked,
+                recorded=recorded,
+                fetched_at=fetched_at,
             ),
-            read_only=True,
+            written=Written((schema, table)),
         )
+
+    def reap_row_cache(
+        self, schema: str, table: str, *, landed_before: Any, expired_before: Any
+    ) -> int:
+        """Delete a row-level replica's rows past their horizon, with the records of the fetches
+        that brought them, under one lock hold (REQ-1865). Returns the rows deleted."""
+        from provisa.federation.store_connection import reap_row_cache_duckdb_native
+
+        written = Written((schema, table))
+
+        def _do(con: Any) -> int:
+            deleted = reap_row_cache_duckdb_native(
+                con,
+                catalog=_MAT_STORE_ALIAS,
+                schema=schema,
+                table=table,
+                landed_before=landed_before,
+                expired_before=expired_before,
+            )
+            if not deleted:
+                written.clear()
+            return deleted
+
+        return self._run(_do, written=written)
 
     def tombstone_row_cache(
         self,
@@ -569,6 +678,7 @@ class _SyncedStore:
         table: str,
         pk_columns: list[str],
         keys: list[tuple[Any, ...]],
+        fetched_at: Any,
     ) -> None:
         from provisa.federation.store_connection import tombstone_row_cache_duckdb_native
 
@@ -580,7 +690,9 @@ class _SyncedStore:
                 table=table,
                 pk_columns=pk_columns,
                 keys=keys,
+                fetched_at=fetched_at,
             ),
+            written=Written((schema, table)),
         )
 
     def persist(
@@ -605,6 +717,7 @@ class _SyncedStore:
                 persist=persist,
                 pk_columns=pk_columns,
             ),
+            written=Written((schema, table)),
         )
 
     # -- replica builds (REQ-1915): a build table, filled a batch per operation, then swapped --
@@ -630,7 +743,7 @@ class _SyncedStore:
             con.execute(_duck(drop_table(_store_table(schema, build))))
             con.execute(_create_ddl(_MAT_STORE_ALIAS, schema, build, columns))
 
-        self._run(_do, unseen=True)
+        self._run(_do, written=Written())
 
     def replica_write(self, schema: str, build: str, names: list[str], batch: Any) -> None:
         """Append one Arrow record batch to the build table, read in place by the store."""
@@ -649,7 +762,7 @@ class _SyncedStore:
             finally:
                 con.unregister("_replica_batch")
 
-        self._run(_do, unseen=True)
+        self._run(_do, written=Written())
 
     def replica_swap(self, schema: str, table: str, build: str) -> None:
         """Replace the replica with the build table: drop and rename in one transaction."""
@@ -671,7 +784,7 @@ class _SyncedStore:
                 con.execute("ROLLBACK")
                 raise
 
-        self._run(_do)
+        self._run(_do, written=Written((schema, table)))
 
     def replica_index(
         self, schema: str, table: str, name: str, columns: list[str], *, primary: bool
@@ -679,11 +792,12 @@ class _SyncedStore:
         """Build one index of the standing replica (REQ-2015), unless it is there: its primary
         key (DuckDB names a table's key itself), or the index ``name`` on ``columns``. Rows the
         key repeats raise ``replica_indexes.DuplicateKey``. No row changes, so no reader's copy
-        is made stale (``unseen``)."""
+        is made stale."""
         import duckdb
 
         from provisa.federation.replica_indexes import DuplicateKey
         from provisa.federation.sql_nodes import columns as column_nodes
+        from provisa.security.source_errors import told
 
         replica = _store_table(schema, table)
         keys = column_nodes(columns)
@@ -721,7 +835,8 @@ class _SyncedStore:
                     try:
                         con.execute(_duck(add_key))
                     except duckdb.ConstraintException as exc:
-                        raise DuplicateKey(columns, str(exc).splitlines()[0]) from exc
+                        said = told(exc)  # REQ-2087: without the key's values
+                        raise DuplicateKey(columns, str(said).splitlines()[0]) from said
                     finally:
                         if standing:
                             # The catalog's own DDL names the table without its database.
@@ -740,18 +855,18 @@ class _SyncedStore:
             )
             con.execute(_duck(index))
 
-        self._run(_do, unseen=True)
+        self._run(_do, written=Written())
 
     def replica_abort(self, schema: str, build: str) -> None:
         """Discard the build table."""
         from provisa.federation.sql_nodes import drop_table
 
         dropped = _duck(drop_table(_store_table(schema, build)))
-        self._run(lambda con: con.execute(dropped), unseen=True)
+        self._run(lambda con: con.execute(dropped), written=Written())
 
     def table_columns(self, schema: str, table: str) -> list[str] | None:
         """The store table's column names in ordinal order, or ``None`` when it does not exist."""
-        return self._run(lambda con: _table_columns(con, schema, table))
+        return self._read(lambda con: _table_columns(con, schema, table))
 
     def column_lists(self) -> dict[tuple[str, str], list[tuple[str, str]]]:
         """Every store table's (column name, type) in ordinal order, by (schema, table), read in one
@@ -778,7 +893,7 @@ class _SyncedStore:
         (a schema is created by the first write into it)."""
         return [
             row[0]
-            for row in self._run(
+            for row in self._read(
                 lambda con: con.execute(
                     "SELECT table_name FROM duckdb_tables() "
                     "WHERE database_name = ? AND schema_name = ?",
@@ -815,22 +930,34 @@ class _SyncedStore:
                 for name in names
             }
 
-        return self._run(_counts)
+        return self._read(_counts)
 
-    def execute(self, sql: str, params: list | None = None) -> list[tuple]:
+    def execute(
+        self, sql: str, params: list | None = None, *, written: Written | None = None
+    ) -> list[tuple]:
         """Run one statement against the store (``mat_store.*`` names resolve) and return its rows.
         For the MV-maintenance statements that act on the store alone (reclaim/orphan DROP, SHOW
         TABLES) — the engine connection never ATTACHes this file (REQ-1901) — and the API-result
-        cache's statements, whose values bind at ``?`` through ``params``."""
-        if params is None:
-            return self._run(lambda con: con.execute(sql).fetchall())
-        return self._run(lambda con: con.execute(sql, params).fetchall())
+        cache's statements, whose values bind at ``?`` through ``params``. ``written``: what the
+        statement changes; one that does not say may have changed any table."""
+        bound = [] if params is None else [params]
 
-    def execute_all(self, sqls: list[str]) -> None:
+        def _do(con: Any) -> list[tuple]:
+            return con.execute(sql, *bound).fetchall()
+
+        if _only_reads(sql):
+            return self._read(_do)
+        return self._run(_do, written=Written() if _changes_no_row(sql) else written)
+
+    def read_arrow(self, sql: str) -> Any:
+        """The rows of ``sql``, a SELECT of the store alone, as an Arrow table (REQ-990)."""
+        return self._read(lambda con: con.sql(sql).to_arrow_table())
+
+    def execute_all(self, sqls: list[str], *, written: Written | None = None) -> None:
         """Run ``sqls`` against the store in order under ONE lock hold and in one transaction: a
         reader copies the store before the first or after the last, never between two (rows
         deleted, the ones that take their place not yet inserted), and one that fails leaves the
-        store as it was before the first."""
+        store as it was before the first. ``written`` as for :meth:`execute`."""
 
         def _do(con: Any) -> None:
             con.execute("BEGIN TRANSACTION")
@@ -842,7 +969,7 @@ class _SyncedStore:
                 raise
             con.execute("COMMIT")
 
-        self._run(_do)
+        self._run(_do, written=written)
 
     def write_mv(
         self,
@@ -875,13 +1002,13 @@ class _SyncedStore:
             assert row is not None  # COUNT(*) always yields a row
             return int(row[0])
 
-        return self._run(_do)
+        return self._run(_do, written=Written((schema, table)))
 
     def fetch_arrow(self, schema: str, table: str) -> tuple[Any, StoreCanary]:
         """Full current contents of a landed/materialized table, as Arrow, plus the store canary
         it is current as of -- the read half of this module's contract. A worker copies the table
         into its own connection before a query that references it, and re-copies only once
-        ``canary()`` no longer matches (some process wrote the store since)."""
+        ``holds()`` says some process wrote that table since."""
         return self._run(
             lambda con: zoned_times_as_text(con, _store_table(schema, table)),
             read_only=True,
@@ -889,8 +1016,13 @@ class _SyncedStore:
         )
 
     def canary(self) -> StoreCanary:
-        """The store's current canary (no lock: a stat is atomic, and a mismatch only re-copies)."""
+        """The store's count of its writes (:func:`store_canary`), read with no lock."""
         return store_canary(self._db_path)
+
+    def holds(self, schema: str, table: str, canary: StoreCanary) -> bool:
+        """Whether the copy of ``schema.table`` taken at ``canary`` is still what the store holds
+        (REQ-1901). No lock: the record is replaced whole."""
+        return store_changes(self._db_path).holds(schema, table, canary)
 
 
 #: The Arrow field metadata naming a column :func:`zoned_times_as_text` sent as its text: its
@@ -902,15 +1034,19 @@ def zoned_times_as_text(con: Any, relation: exp.Table) -> Any:
     """``SELECT *`` of ``relation`` as Arrow, a time with its offset (TIMETZ, or a list of them)
     sent as its text and its field marked with its type (:data:`ZONED_TIME_TYPE`): Arrow has no
     time with a zone, and DuckDB hands one over as a time64, its wall clock without its offset
-    (REQ-2173, REQ-2176)."""
+    (REQ-2173, REQ-2176). A JSON column (or a list of them) is marked too: DuckDB hands it over as
+    plain text, and a copy that took it so would answer its JSON as a string (REQ-1965)."""
     import pyarrow as pa
 
-    zoned = {
+    described = {
         name: kind
         for name, kind, *_ in con.execute(_duck(exp.Describe(this=relation.copy()))).fetchall()
-        if kind in ("TIME WITH TIME ZONE", "TIME WITH TIME ZONE[]")
     }
-    if not zoned:
+    zoned = {
+        n: k for n, k in described.items() if k in ("TIME WITH TIME ZONE", "TIME WITH TIME ZONE[]")
+    }
+    marked = zoned | {n: k for n, k in described.items() if k in ("JSON", "JSON[]")}
+    if not marked:
         return con.sql(_duck(exp.select(exp.Star()).from_(relation.copy()))).to_arrow_table()
     as_text = [
         exp.alias_(
@@ -926,10 +1062,10 @@ def zoned_times_as_text(con: Any, relation: exp.Table) -> Any:
         for n, k in zoned.items()
     ]
     # SELECT * REPLACE (...) is SQLGlot's star with replacements.
-    query = exp.select(exp.Star(replace=as_text)).from_(relation.copy())
+    query = exp.select(exp.Star(replace=as_text) if as_text else exp.Star()).from_(relation.copy())
     table = con.sql(_duck(query)).to_arrow_table()
     fields = [
-        f.with_metadata({ZONED_TIME_TYPE: zoned[f.name].encode()}) if f.name in zoned else f
+        f.with_metadata({ZONED_TIME_TYPE: marked[f.name].encode()}) if f.name in marked else f
         for f in table.schema
     ]
     return table.cast(pa.schema(fields))
@@ -952,9 +1088,14 @@ class EngineAttachedStore(_SyncedStore):
         return True  # a database the engine holds attached exists
 
     def _run(
-        self, fn: Any, *, read_only: bool = False, canary: bool = False, unseen: bool = False
+        self,
+        fn: Any,
+        *,
+        read_only: bool = False,
+        canary: bool = False,
+        written: Written | None = None,
     ) -> Any:
-        del read_only, unseen  # nothing to lock or count on a server store
+        del read_only, written  # nothing to lock or count on a server store
         if canary:
             raise RuntimeError(_READ_IN_PLACE)
         from provisa.core import request_deadline
@@ -970,6 +1111,9 @@ class EngineAttachedStore(_SyncedStore):
         return self._listing(_once)
 
     def canary(self) -> StoreCanary:
+        raise RuntimeError(_READ_IN_PLACE)
+
+    def holds(self, schema: str, table: str, canary: StoreCanary) -> bool:
         raise RuntimeError(_READ_IN_PLACE)
 
 

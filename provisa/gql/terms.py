@@ -38,11 +38,13 @@ from typing import TYPE_CHECKING, cast
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.sql_types import is_json_type
 from provisa.core import settings_registry
 from provisa.gql.expr_ast import (
     AxiomObject,
     Case,
     CypherExpr,
+    FunctionCall,
     IriConst,
     Property,
     Term,
@@ -55,6 +57,7 @@ from provisa.gql.ir import CypherAST, MatchClause, Predicate, TriplePattern, Tri
 from provisa.gql.label_map import GRAPH_ID, CypherLabelMap, NodeMapping, is_session_node
 from provisa.gql.path_functions import _apply_hop
 from provisa.gql.translator_types import CypherTranslateError, GraphVarKind
+from provisa.transpiler.json_member import JSON_TEXT, member_marker
 
 
 def _col(name: str, table: str | None = None, quoted: bool = False) -> exp.Column:
@@ -123,25 +126,44 @@ def literal_term(
     value: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     datatype: str | None = None,
     lang: str | None = None,
+    held: exp.Expression | None = None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``value`` as a literal, NULL where ``held``, the column it is written from (itself where it
+    is written from none), is."""
     pairs: dict[str, exp.Expression] = {"literal": value}  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if datatype is not None:
         pairs["datatype"] = exp.Literal.string(datatype)
     if lang is not None:
         pairs["lang"] = exp.Literal.string(lang)
     return exp.Case(
-        ifs=[exp.If(this=exp.Is(this=value.copy(), expression=exp.null()), true=exp.null())],
+        ifs=[
+            exp.If(
+                this=exp.Is(this=(value if held is None else held).copy(), expression=exp.null()),
+                true=exp.null(),
+            )
+        ],
         default=_json(**pairs),
     )
 
 
+def _literal_kind(nm: NodeMapping, prop: str) -> str | None:
+    """The form (``transpiler.json_member``) ``nm``'s ``prop`` takes as a literal on every engine: a
+    json column its text and money its number; None for any other, which is as the engine has it."""
+    if is_session_node(nm) or prop in nm.map_properties:
+        return None
+    if prop in nm.money_properties:
+        return "money"
+    data_type = dict(nm.property_types).get(prop)
+    return JSON_TEXT if data_type is not None and is_json_type(data_type) else None
+
+
 def subject_key(nm: NodeMapping) -> list[str]:
-    """The columns a subject of ``nm`` is named by, refused, by the table's name and not the
+    """The columns a subject of ``nm`` is named by, as a read names them; refused, by the table's name and not the
     column's, where the role is not served the whole of its key: no IRI of it can be built without
     reading a column hidden from the role, and any other column would name another thing."""
     if not nm.key_readable:
         raise CypherTranslateError(f"{nm.table_name}'s key is not readable by this role")
-    return nm.pk_columns or [nm.id_column]
+    return [nm.read_as(column) for column in nm.pk_columns] or [nm.id_column]
 
 
 def node_term(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -263,7 +285,28 @@ class TermsMixin:  # REQ-2135
             bound = self._var_table.get(value.name)
             if bound is not None and bound[1] is not None:
                 return node_term(bound[0], bound[1])
-        return literal_term(self._lower_expr(value), node.datatype, node.lang)
+        held = self._lower_expr(value)
+        kind = self._term_kind(value)
+        written = held if kind is None else member_marker(held, kind)
+        return literal_term(written, node.datatype, node.lang, held)
+
+    def _term_kind(self, value: CypherExpr) -> str | None:
+        """The form (:func:`_literal_kind`) of a literal's ``value``: a property's own, and the one
+        form of the properties an OPTIONAL's CASE or a coalesce chooses among."""
+        if isinstance(value, Property) and isinstance(value.obj, Variable):
+            bound = self._var_table.get(value.obj.name)
+            if bound is None or bound[1] is None:
+                return None
+            return _literal_kind(bound[1], value.name)
+        if isinstance(value, Case):
+            chosen = [v for _, v in value.whens]
+            chosen += [] if value.default is None else [value.default]
+        elif isinstance(value, FunctionCall) and value.name == "coalesce":
+            chosen = value.args
+        else:
+            return None
+        kinds = {self._term_kind(v) for v in chosen}
+        return kinds.pop() if len(kinds) == 1 else None
 
     # --- variable predicates -----------------------------------------------------------------
 
@@ -342,15 +385,17 @@ class TermsMixin:  # REQ-2135
             column = nm.properties.get(p.property)
             if column is None:
                 raise CypherTranslateError(f"{nm.label} has no property {p.property}")
-            value = _col(column, "_s", quoted=True)
+            held = _col(column, "_s", quoted=True)
+            kind = _literal_kind(nm, p.property)
+            value = held if kind is None else member_marker(held, kind)
             return [
                 exp.select(
                     *s_id,
                     exp.alias_(iri_term(p.iri), alias="p"),
-                    exp.alias_(literal_term(value, p.datatype), alias="o"),
+                    exp.alias_(literal_term(value, p.datatype, held=held), alias="o"),
                 )
                 .from_(_table(nm, "_s"))
-                .where(exp.Not(this=exp.Is(this=value.copy(), expression=exp.null())))
+                .where(exp.Not(this=exp.Is(this=held.copy(), expression=exp.null())))
             ]
         rels = [
             r

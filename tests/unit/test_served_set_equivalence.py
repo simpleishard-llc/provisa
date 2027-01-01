@@ -222,7 +222,7 @@ _MODELS = {"demo config": _demo_model(), "multi-domain": _multi_domain_model()}
 # the demo config itself declares loses a table. In the multi-domain model, ``*`` names no role
 # (REQ-2153), so the seller and its meta-role lose ``lookup``, whose one data column only ``*``
 # was granted.
-_REMOVED_PAIRS = {"demo config": 27, "multi-domain": 2}
+_REMOVED_PAIRS = {"demo config": 29, "multi-domain": 2}
 _CASES = [
     pytest.param(tables, role, id=f"{model}/{role['id']}")
     for model, (tables, roles) in _MODELS.items()

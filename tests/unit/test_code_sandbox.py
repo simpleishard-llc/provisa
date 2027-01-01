@@ -152,7 +152,9 @@ def test_a_confined_worker_is_not_given_the_whole_nix_store(monkeypatch):
     (:func:`lx.nix_store_grant`). With /nix/store granted, the python, go, rust and node workers
     read /etc/hosts (run 45720472876)."""
     granted: list = []
-    monkeypatch.setattr(lx, "apply_landlock", lambda read, ports: granted.extend(read) or 4)
+    monkeypatch.setattr(
+        lx, "apply_landlock", lambda read, ports, write=(): granted.extend(read) or 4
+    )
     monkeypatch.setattr(lx, "apply_socket_filter", lambda: None)
     lx.confine(["/cache/code/python"], 40123)
     assert "/cache/code/python" in granted
@@ -291,7 +293,7 @@ def test_the_launcher_runs_the_worker_without_ld_library_path(monkeypatch):
     loads the launcher's Python on NixOS, leaves LD_LIBRARY_PATH set (empty when it was unset):
     the preflight probe saw it on the NixOS host only (run 45720472876)."""
     ran: list = []
-    monkeypatch.setattr(lx, "confine", lambda read, proxy_port, connect_ports=(): 4)
+    monkeypatch.setattr(lx, "confine", lambda read, proxy_port, connect_ports=(), write=(): 4)
     monkeypatch.setattr(lx.os, "execve", lambda path, argv, env: ran.append((path, argv, env)))
     monkeypatch.setenv("LD_LIBRARY_PATH", "")
     monkeypatch.setenv("PROVISA_CODE_HASH", "abc")
@@ -303,7 +305,7 @@ def test_the_launcher_runs_the_worker_without_ld_library_path(monkeypatch):
 
 
 def test_the_launcher_refuses_to_run_what_it_could_not_confine(monkeypatch, capsys):
-    def _no_landlock(read, proxy_port, connect_ports=()):
+    def _no_landlock(read, proxy_port, connect_ports=(), write=()):
         raise SandboxUnavailable("the kernel has no Landlock")
 
     ran: list = []

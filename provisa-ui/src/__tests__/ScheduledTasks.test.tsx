@@ -61,6 +61,11 @@ vi.mock("../api/actions", () => ({
   })),
 }));
 
+vi.mock("../api/agents", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api/agents")>()),
+  fetchAgents: vi.fn(async () => [{ name: "stock_desk" }]),
+}));
+
 /** A trigger as the list reads it; each test overrides what it is about. */
 function task(over: Record<string, unknown> = {}) {
   return {
@@ -74,6 +79,8 @@ function task(over: Record<string, unknown> = {}) {
     kind: "sql",
     sql: "INSERT INTO audit.d SELECT 1",
     command: null,
+    agent: null,
+    person: null,
     role: "ops",
     enabled: true,
     lastRunAt: null,
@@ -291,6 +298,43 @@ describe("Triggers — on a table, edited, and how the last run ended", () => {
       command: "reconcile_orders",
       role: "ops",
     });
+  });
+
+  it("creates a trigger that starts an agent, which runs as no role of its own", async () => {
+    render(<ScheduledTasks title="Admin — Triggers" />);
+    fireEvent.click(screen.getByTestId("scheduled-tasks-toggle-form"));
+    for (const [label, value] of [
+      ["idLabel", "stock"],
+      ["nameLabel", "Stock"],
+      ["cronLabel", "0 6 * * *"],
+    ])
+      fireEvent.change(screen.getByLabelText(t(`scheduledTasks.${label}`)), { target: { value } });
+    await pick(t("scheduledTasks.kindLabel"), t("scheduledTasks.kindAgent"));
+    expect(screen.queryByTestId("scheduled-task-role")).toBeNull();
+    fireEvent.click(screen.getByTestId("scheduled-tasks-submit"));
+    expect(await screen.findByText(t("scheduledTasks.validationAgentRequired"))).toBeTruthy();
+    await pick(t("scheduledTasks.agentLabel"), "stock_desk");
+    fireEvent.click(screen.getByTestId("scheduled-tasks-submit"));
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith({
+        id: "stock",
+        name: "Stock",
+        cron: "0 6 * * *",
+        kind: "agent",
+        agent: "stock_desk",
+      }),
+    );
+  });
+
+  it("shows whom a trigger's agent acts for", async () => {
+    mockTasks = [
+      task({ kind: "agent", sql: null, role: null, agent: "stock_desk", person: "ada" }),
+    ];
+    render(<ScheduledTasks title="Admin — Triggers" />);
+    openRow("nightly");
+    const read = await screen.findByTestId("scheduled-task-read");
+    expect(within(read).getByText("stock_desk")).toBeTruthy();
+    expect(within(read).getByText("ada")).toBeTruthy();
   });
 
   it("edits a trigger in its panel, sending its new definition under the same id", async () => {

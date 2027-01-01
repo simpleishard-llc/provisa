@@ -59,7 +59,7 @@ from provisa.discovery.windows import TOKENS_PER_PAIR, bound, per_call, plan
 from provisa.llm.client import Completion
 from provisa.llm.limits import CHARS_PER_TOKEN, DEFAULT_LIMITS, limits_for
 from provisa.profiler.classify import catalogue
-from tests.unit.discovery_answers import from_ids, listed_pairs
+from tests.unit.discovery_answers import UNMEASURED, from_ids, listed_pairs
 
 
 def col(
@@ -489,7 +489,7 @@ async def test_the_request_count_equals_the_requests_the_run_then_makes():
         return _answer(prompt, [])
 
     tally, _ = await execute(
-        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=None, to_thread=_direct
+        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=UNMEASURED, to_thread=_direct
     )
     assert len(asked) == len(planned.calls)
     assert tally.done == tally.total == len(planned.calls)
@@ -518,7 +518,7 @@ async def test_a_cut_off_answer_keeps_its_complete_pairs_and_asks_the_rest_again
         return _answer(prompt, [_item((3, "customer_id"), (2, "id"))])
 
     tally, proposals = await execute(
-        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=None, to_thread=_direct
+        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=UNMEASURED, to_thread=_direct
     )
     assert len(asked) == 2
     assert [(p["source"], p["target"]) for p in listed_pairs(asked[1])] == [
@@ -550,7 +550,7 @@ async def test_a_request_the_vendor_refuses_as_too_long_is_split_and_asked_again
         return _answer(prompt, [])
 
     tally, _ = await execute(
-        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=None, to_thread=_direct
+        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=UNMEASURED, to_thread=_direct
     )
     assert tally.split == 1
     assert tally.failed == []
@@ -570,7 +570,7 @@ async def test_a_cut_off_answer_that_finished_no_pair_asks_it_again():
         return _answer(prompt, [_item((1, "x_id"), (2, "id"))])
 
     tally, proposals = await execute(
-        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=None, to_thread=_direct
+        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=UNMEASURED, to_thread=_direct
     )
     assert tally.split == 0 and tally.cut_short == 1 and tally.asked_again == 1
     assert [p.edge for p in proposals] == [(1, "x_id", 2, "id")]
@@ -590,7 +590,7 @@ async def test_one_failed_request_is_reported_and_the_rest_continue():
         return _answer(prompt, [])
 
     tally, _ = await execute(
-        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=None, to_thread=_direct
+        planned, 4_096, ask, _Watcher(), threshold=0.7, key_values=UNMEASURED, to_thread=_direct
     )
     first = planned.calls[0]
     # The failed call's pairs are asked again, in one more call.
@@ -616,7 +616,7 @@ async def test_an_unreadable_answer_is_a_failed_request_with_its_own_message():
         lambda p, m: Completion("no list here", "v", "m", None, False),
         _Watcher(),
         threshold=0.7,
-        key_values=None,
+        key_values=UNMEASURED,
         to_thread=_direct,
     )
     assert tally.unreadable == 2  # asked, then asked again
@@ -685,7 +685,7 @@ async def test_stop_ends_the_run_after_the_request_in_flight_and_keeps_what_was_
         ask,
         _Watcher(stop_after=1),
         threshold=0.7,
-        key_values=None,
+        key_values=UNMEASURED,
         to_thread=_direct,
     )
     assert asked == 1
@@ -1014,7 +1014,7 @@ async def test_every_element_of_an_answer_is_kept_with_why_it_is_left_out():
         call, [{"pair": 1, "column_pairs": column_pairs}], tally
     )
     assert answered == {1}
-    kept = await judged(found, apart, None, None, tally, zeros)
+    kept = await judged(found, apart, UNMEASURED, None, tally, zeros)
     assert [p.edge for p in kept] == [(1, "customer_id", 2, "id")]
     assert tally.proposed == 7
     # Every compared column pair the answer did not name scores zero, below the threshold.

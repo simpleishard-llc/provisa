@@ -128,10 +128,14 @@ class DuckDBSessionRows:
 
         return _duck(node)
 
-    def _run(self, fn: Any, *, unseen: bool) -> Any:
+    def _run(self, fn: Any, *changed: tuple[str, str]) -> Any:
+        """Run ``fn(con)``, which changes the rows or columns of the tables ``changed`` alone; an
+        index, which no copy of a table holds, changes none."""
         import asyncio
 
-        return asyncio.to_thread(self._broker._run, fn, unseen=unseen)
+        from provisa.federation.store_changes import Written
+
+        return asyncio.to_thread(self._broker._run, fn, written=Written(*changed))
 
     async def insert(
         self, schema: str, table: str, columns: list[tuple[str, str]], batch: Any
@@ -154,7 +158,7 @@ class DuckDBSessionRows:
             finally:
                 con.unregister("_session_rows")
 
-        await self._run(_do, unseen=False)
+        await self._run(_do, (schema, table))
 
     async def delete(
         self, schema: str, table: str, key_columns: tuple[str, ...], keys: list[tuple]
@@ -185,7 +189,7 @@ class DuckDBSessionRows:
             finally:
                 con.unregister("_session_keys")
 
-        await self._run(_do, unseen=False)
+        await self._run(_do, (schema, table))
 
     def _alter(self, schema: str, table: str, alter: exp.Alter) -> Any:
         """Run the ``ALTER TABLE`` ``alter``. DuckDB alters no table an index stands on, so the
@@ -214,7 +218,7 @@ class DuckDBSessionRows:
             finally:
                 con.execute(self._sql(exp.Use(this=exp.table_(_name(was)))))
 
-        return self._run(_do, unseen=False)
+        return self._run(_do, (schema, table))
 
     async def add_column(self, schema: str, table: str, column: str, kind: str) -> None:
         from provisa.federation.store_connection import _duckdb_dialect
@@ -233,18 +237,18 @@ class DuckDBSessionRows:
     async def index(self, schema: str, table: str, key_columns: tuple[str, ...]) -> None:
         target = self._table(schema, table)
         sql = self._sql(_create_index(_index_name(table), target, key_columns, unique=True))
-        await self._run(lambda con: con.execute(sql), unseen=True)
+        await self._run(lambda con: con.execute(sql))
 
     async def lookup_index(self, schema: str, table: str, columns: tuple[str, ...]) -> None:
         name = _lookup_index_name(table, columns)
         target = self._table(schema, table)
         sql = self._sql(_create_index(name, target, columns, unique=False))
-        await self._run(lambda con: con.execute(sql), unseen=True)
+        await self._run(lambda con: con.execute(sql))
 
     async def drop_lookup_index(self, schema: str, table: str, columns: tuple[str, ...]) -> None:
         index = self._table(schema, _lookup_index_name(table, columns))
         sql = self._sql(exp.Drop(tables=[index], kind="INDEX", exists=True))
-        await self._run(lambda con: con.execute(sql), unseen=True)
+        await self._run(lambda con: con.execute(sql))
 
 
 class SqlAlchemySessionRows:

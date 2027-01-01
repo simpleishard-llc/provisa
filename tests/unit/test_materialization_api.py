@@ -74,10 +74,15 @@ def _hot_manager() -> SimpleNamespace:
     one does; nothing is hot yet."""
     held: dict = {}
 
-    def hold(entry) -> None:
+    def hold(entry, _reading) -> None:
         held[entry.table_id] = entry
 
-    return SimpleNamespace(_hot_tables=held, hold=hold, entries_for=lambda table_ids: {})
+    async def reading(_table_id):
+        return "taken"
+
+    return SimpleNamespace(
+        _hot_tables=held, hold=hold, reading=reading, entries_for=lambda table_ids: {}
+    )
 
 
 def _statement_hot(manager=None):
@@ -85,7 +90,7 @@ def _statement_hot(manager=None):
     from provisa.api.data.materialization import _StatementHot
 
     state = SimpleNamespace(tables=[{"id": PETS, "source_id": "src", "table_name": "pets"}])
-    return _StatementHot(manager, state, [PETS])
+    return _StatementHot(manager, state, [PETS], None if manager is None else "taken")
 
 
 class TestStatementEndpoints:
@@ -214,7 +219,11 @@ def _store_state():
 
     engine = SimpleNamespace(cache_catalog=lambda: "memory", isolated_sync=isolated_sync)
     return SimpleNamespace(
-        org_id="o1", federation_engine=engine, source_catalogs={}, api_sources={}
+        org_id="o1",
+        federation_engine=engine,
+        source_catalogs={},
+        source_federation_hints={},
+        api_sources={},
     )
 
 
@@ -585,6 +594,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -619,6 +629,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -651,6 +662,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -690,6 +702,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -728,6 +741,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -766,6 +780,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -804,6 +819,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -843,6 +859,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -885,6 +902,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -925,6 +943,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -968,6 +987,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -1004,6 +1024,7 @@ class TestMatApiEpTable:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -1573,6 +1594,7 @@ class TestMaterializeApiToEngineCache:
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
             graphql_remote_sources=held_remote({}),
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -1693,6 +1715,7 @@ class TestMatApiEpTableCut:
         state = SimpleNamespace(
             api_sources={},
             org_id="default",
+            source_federation_hints={},
             federation_engine=MagicMock(),
             source_cache={},
             response_cache_default_ttl=300,
@@ -1781,6 +1804,7 @@ async def test_a_first_read_of_a_table_with_a_parameter_column_is_stored_once_an
     state = SimpleNamespace(
         api_sources={"src": ApiSource(id="src", type="openapi", base_url="https://pay.test")},
         org_id="default",
+        source_federation_hints={},
         federation_engine=engine,
         source_cache={},
         response_cache_default_ttl=300,

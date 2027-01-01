@@ -538,14 +538,37 @@ async def log_kept(pool: "Database", rows: list[dict]) -> None:  # REQ-2410
         await _write(pool, query_audit_log, _APPEND_ONCE)
 
 
-async def name_erased(pool: "Database", user_id: str, tombstone: str, until: "datetime") -> None:
-    """Give the rows of ``user_id`` up to ``until`` their ``tombstone``: the one update the log
-    takes (REQ-1312)."""
+async def users_named(
+    pool: "Database", tenant_id: str | None, first: "datetime", last: "datetime"
+) -> set[str]:
+    """Whom the log's entries of one org between ``first`` and ``last`` name."""
+    log = query_audit_log.c
+    async with pool.acquire() as conn:
+        result = await conn.execute_core(
+            select(log.user_id)
+            .where(log.tenant_id == tenant_id, log.logged_at.between(first, last))
+            .distinct()
+        )
+        return {user_id for (user_id,) in result.fetchall()}
+
+
+async def name_erased(
+    pool: "Database", tenant_id: str | None, user_id: str, first: "datetime", last: "datetime"
+) -> None:
+    """Give the log's entries of ``user_id`` in one org between ``first`` and ``last`` the
+    tombstone of that id: the one update the log takes (REQ-1312)."""
+    from provisa.core.org_membership import tombstone_id
+
+    log = query_audit_log.c
     async with pool.acquire() as conn:
         await conn.execute_core(
             update(query_audit_log)
-            .where(query_audit_log.c.user_id == user_id, query_audit_log.c.logged_at <= until)
-            .values(user_id=tombstone)
+            .where(
+                log.user_id == user_id,
+                log.tenant_id == tenant_id,
+                log.logged_at.between(first, last),
+            )
+            .values(user_id=tombstone_id(user_id))
         )
 
 

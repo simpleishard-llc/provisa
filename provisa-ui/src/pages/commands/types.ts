@@ -10,11 +10,14 @@
 
 import type {
   ActionArg,
+  CommandHints,
   DatasetColumn,
+  FreshnessContract,
   InlineField,
   LanguageBinding,
   TrackedFunction,
 } from "../../api/actions";
+import { NO_HINTS } from "./hints";
 import type { TableMetadata } from "../../api/admin";
 
 export const GRAPHQL_TYPES = [
@@ -89,6 +92,10 @@ export interface FormState {
   // table while this is on; null for a function with no table form, or one not yet registered
   // (registration sets it).
   exposedAsTable: boolean | null;
+  // REQ-2478: what its author declares of it.
+  hints: CommandHints;
+  // REQ-858: the freshness contract it declares; null for none.
+  freshnessContract: FreshnessContract | null;
   // REQ-1159 (amended 2026-11-27), REQ-1993: a "Code (entered)" command's Python, kept as the
   // entered code of the code source of the command's name, and its dependency lines.
   enteredCode: string;
@@ -183,6 +190,8 @@ export const EMPTY_FORM: FormState = {
   outputColumns: [],
   languageBindings: {},
   exposedAsTable: null,
+  hints: NO_HINTS,
+  freshnessContract: null,
   enteredCode: "",
   enteredDependencies: "",
 };
@@ -229,6 +238,16 @@ export function deriveReturnSchema(outputColumns: DatasetColumn[]): Record<strin
   // REQ-1159 (amended 2026-11-25): each column under the name consumers query it by, its alias.
   for (const c of cols) properties[c.alias || c.name] = { type: irToJsonSchemaType(c.type) };
   return { type: "array", items: { type: "object", properties } };
+}
+
+// REQ-2001: an empty list declares that the command returns nothing, so the save refuses one beside
+// the registered table it returns: that command declares no columns (null).
+export function declaredOutput(
+  form: Pick<FormState, "returnSchemaMode" | "returns" | "outputColumns">,
+): DatasetColumn[] | null {
+  const columns = form.outputColumns.filter((c) => c.name.trim() !== "");
+  const returnsTable = form.returnSchemaMode === "table" && form.returns !== "";
+  return returnsTable && columns.length === 0 ? null : columns;
 }
 
 // Reverse-project a legacy return_schema into IR-typed dataset columns (edit-time only).
@@ -333,6 +352,16 @@ export function returnShapeOf(
   ];
   const columns = own.find((c) => c.length > 0);
   return columns === undefined ? null : { columns };
+}
+
+/** The names a command's columns are read by, where it declares them: an output column's alias, else
+ *  its name (REQ-2466: what its template may need). */
+export function returnedColumns(fn: Parameters<typeof returnShapeOf>[0]): string[] {
+  const shape = returnShapeOf({ ...fn, returns: "" });
+  if (shape === null || "table" in shape) return [];
+  return shape.columns
+    .map((c: { name: string; alias?: string | null }) => c.alias || c.name)
+    .filter((name) => name.trim() !== "");
 }
 
 /** REQ-1159 (amended 2026-11-28): a return shape as text: the table, or the column names, each

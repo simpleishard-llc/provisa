@@ -23,6 +23,7 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
+import { PageLoading } from "../PageLoading";
 import { Select } from "../Select";
 import { missingRequired, secretPlaceholder, seedFields } from "./secretFields";
 import {
@@ -135,7 +136,7 @@ export function MailTab() {
   };
 
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("mailTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("mailTab.loading")} />;
 
   return (
     <Stack gap="lg" data-testid="mail-tab">
@@ -248,6 +249,7 @@ export function MailTab() {
               onClick={test}
               loading={testing}
               disabled={!testTo.trim()}
+              data-changes="true"
               data-testid="mail-test-send"
             >
               {t("mailTab.testSend")}
@@ -274,7 +276,7 @@ export function MailTab() {
 /** What the transport has actually done — counts, the last success, the last failure (REQ-1576). */
 function MailStatsPanel({ stats }: { stats: MailStats | null }) {
   const { t } = useTranslation();
-  if (!stats) return <Text>{t("mailTab.statsLoading")}</Text>;
+  if (!stats) return <PageLoading message={t("mailTab.statsLoading")} />;
   const windows: [string, { attempted: number; delivered: number; failed: number }][] = [
     [t("mailTab.windowDay"), stats.windows.day],
     [t("mailTab.windowWeek"), stats.windows.week],

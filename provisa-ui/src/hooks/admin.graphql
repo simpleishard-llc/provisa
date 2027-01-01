@@ -23,6 +23,8 @@ fragment ColumnFields on TableColumnType {
       precision
     }
   }
+  masksCopiedFrom
+  readersCopiedFrom
   alias
   computedSqlAlias
   computedGqlAlias
@@ -255,6 +257,7 @@ query TagsQuery {
       value
       description
     }
+    sensitive
     requiresCitation
     required
     allowedDomains
@@ -305,6 +308,7 @@ query TagAssignmentsQuery {
     rlsRuleId
     roleId
     metricName
+    agentName
     tableRef
     reason
     expiresOn
@@ -345,6 +349,10 @@ fragment ListedTableFields on RegisteredTableType {
   sourceWithdrawn
   viewSql
   viewSqlWithheld
+  generatedFrom {
+    kind
+    entity
+  }
   materialize
   productIds
   dqContract
@@ -352,6 +360,7 @@ fragment ListedTableFields on RegisteredTableType {
   timeTravel
   apiEndpoint
   modelingRole
+  derivedTags
   registeredAt
   viewMetrics {
     metrics
@@ -392,6 +401,12 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       isForeignKey
       isAlternateKey
       isProjectedKey
+    }
+    computedColumns {
+      name
+      expression
+      dataType
+      piiTerm
     }
   }
 }
@@ -459,10 +474,16 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     changeSignal
     probeQuery
     probeType
+    freshnessCommand
+    freshnessUnknown
     apiEndpoint
     apiEndpointError
     viewSql
     viewSqlWithheld
+    generatedFrom {
+      kind
+      entity
+    }
     dqContract
     profilerSourceId
     queryTemplate
@@ -472,6 +493,7 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     arguments
     landingFilter
     readWait
+    freshnessGate
     viewMetrics {
       metrics
       dimensions
@@ -507,9 +529,11 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     enableAggregates
     enableGroupBy
     approvalHook
+    mdmMapping
     canDeployToDb
     writeOps
     modelingRole
+    derivedTags
     implicitMeasures {
       column
       aggFuncs
@@ -554,6 +578,8 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
     computedColumns {
       name
       expression
+      dataType
+      piiTerm
     }
   }
 }
@@ -786,6 +812,25 @@ query MetricsQuery {
     domains
     owners
     public
+    termId
+    factTableId
+    listedDomains
+    expressionParts {
+      text
+      tableId
+      column
+    }
+    dimensionColumns {
+      name
+      tableId
+      table
+      column
+      path
+    }
+    dependentViews {
+      tableId
+      name
+    }
   }
 }
 
@@ -842,6 +887,7 @@ query RelationshipsQuery {
     }
     codeResolver
     withdrawn
+    generated
   }
 }
 
@@ -910,6 +956,7 @@ query AllRelationshipsQuery($includeWithdrawn: Boolean! = false) {
     shape
     properties
     withdrawn
+    generated
     parameters {
       parameter
       sourceColumn
@@ -1006,6 +1053,34 @@ query TextProposal($sourceId: String!, $schemaName: String!, $tableName: String!
     suggestedKey
     updatesFollowed
     suggestedTimestamp
+  }
+}
+
+query EmbeddingEstimate(
+  $sourceId: String!
+  $schemaName: String!
+  $tableName: String!
+  $columns: [String!]!
+) {
+  embeddingEstimate(
+    sourceId: $sourceId
+    schemaName: $schemaName
+    tableName: $tableName
+    columns: $columns
+  ) {
+    status
+    columns {
+      name
+      texts
+      tokens
+    }
+    bound
+    perSecond
+    rateMeasured
+    pricePerMillionTokens
+    model
+    service
+    serviceHost
   }
 }
 
@@ -1286,6 +1361,8 @@ query ScheduledTasks {
     kind
     sql
     command
+    agent
+    person
     role
     enabled
     lastRunAt
@@ -1634,6 +1711,23 @@ fragment BulkDeleteResult on BulkDeleteResult {
 # REQ-2133: the built-in preflight a view's Hold on failing checks option applies.
 query HoldOnFailingChecksSource {
   holdOnFailingChecksSource
+}
+
+# REQ-2516: whether the caller's save of a materialized view would wait as a request.
+query MaterializeViewBecomesRequest(
+  $domainId: String!
+  $viewSql: String
+  $viewMetrics: ViewMetricsInput
+  $reads: [String!]
+  $tableId: Int
+) {
+  materializeViewBecomesRequest(
+    domainId: $domainId
+    viewSql: $viewSql
+    viewMetrics: $viewMetrics
+    reads: $reads
+    tableId: $tableId
+  )
 }
 
 # REQ-204: whether an approval hook is in force, for the table and source forms' approval flag.
@@ -2086,6 +2180,7 @@ mutation CreateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   createScheduledTask(
     id: $id
@@ -2099,6 +2194,7 @@ mutation CreateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }
@@ -2117,6 +2213,7 @@ mutation UpdateScheduledTask(
   $onTable: String
   $onEvent: String
   $command: String
+  $agent: String
 ) {
   updateScheduledTask(
     id: $id
@@ -2130,6 +2227,7 @@ mutation UpdateScheduledTask(
     onTable: $onTable
     onEvent: $onEvent
     command: $command
+    agent: $agent
   ) {
     ...MutationResult
   }

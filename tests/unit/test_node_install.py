@@ -329,7 +329,8 @@ def test_dependencies_install_frozen_without_scripts_through_the_organisations_r
     runner = _Runner()
     got = _ensure(tmp_path, _bundle(**WITH_DEPS), runner=runner)
     (call,) = runner.calls
-    assert call["argv"][2:] == ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
+    layout = "--install-strategy=hoisted"
+    assert call["argv"][2:] == ["ci", layout, "--ignore-scripts", "--no-audit", "--no-fund"]
     assert "//npm.acme.test/:_authToken=acme-token" in call["npmrc"]
     assert call["project_npmrc"] == call["npmrc"]
     assert "x-access-token:git-token@git.acme.test" in call["gitconfig"]
@@ -351,7 +352,7 @@ def test_dependencies_install_frozen_without_scripts_through_the_organisations_r
     ("runtime", "lockfile", "command"),
     [
         ("bun", "bun.lock", ["install", "--frozen-lockfile", "--ignore-scripts"]),
-        ("deno", "deno.lock", ["install", "--frozen"]),
+        ("deno", "deno.lock", ["install", "--frozen", "--lock=deno.lock"]),
     ],
 )
 def test_each_runtime_installs_frozen_from_its_own_lockfile(tmp_path, runtime, lockfile, command):

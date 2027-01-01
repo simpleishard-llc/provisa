@@ -604,12 +604,10 @@ class PartsStore:
 _UNCACHED_PLACES: dict[str | None, Any] = {}
 
 
-async def answer_parts(state: Any, tenant_id: str | None, **sizes: int) -> PartsStore:
-    """Where a GraphQL answer over HTTP lands its parts: the response cache's own Redis store;
-    with caching off (``NoopCacheStore``) the Redis the app builds (``make_redis`` on the
-    deployment's ``redis_url``, the embedded store without one), where nothing is kept. The
-    embedded store has no maxmemory: its parts are bounded by the process's memory alone (the
-    desktop is single-tenant)."""
+def kept_store(state: Any) -> Any:
+    """The response cache's own Redis store, or with caching off (``NoopCacheStore``) one on the
+    Redis the app builds (``make_redis`` on the deployment's ``redis_url``, the embedded store
+    without one)."""
     from provisa.cache.store import NoopCacheStore, RedisCacheStore
 
     store = state.response_cache_store
@@ -619,11 +617,19 @@ async def answer_parts(state: Any, tenant_id: str | None, **sizes: int) -> Parts
         if place is None:
             place = _UNCACHED_PLACES[url] = RedisCacheStore(url)
         store = place
-    return await PartsStore.open(store, tenant_id, **sizes)
+    return store
+
+
+async def answer_parts(state: Any, tenant_id: str | None, **sizes: int) -> PartsStore:
+    """Where a GraphQL answer over HTTP lands its parts (:func:`kept_store`); with caching off
+    nothing is kept there. The embedded store has no maxmemory: its parts are bounded by the
+    process's memory alone (the desktop is single-tenant)."""
+    return await PartsStore.open(kept_store(state), tenant_id, **sizes)
 
 
 __all__ = [
     "answer_parts",
+    "kept_store",
     "Unanswered",
     "HELD_ANSWER_BYTES",
     "IN_FLIGHT_TTL",

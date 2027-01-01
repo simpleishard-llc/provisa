@@ -39,6 +39,8 @@ this requirement fixes. Callers fail loud.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import socket
 import threading
@@ -46,15 +48,20 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, case, func, insert, literal, or_, select, update
+from sqlalchemy import and_, case, func, insert, literal, null, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from provisa.core.schema_org import materialized_views as _definitions
 from provisa.core.schema_org import mv_build_state as _mvt
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
+
     from provisa.core.database import Connection, Database
     from provisa.mv.models import MVDefinition
+
+
+log = logging.getLogger(__name__)
 
 
 def _definition(mv: "MVDefinition") -> dict[str, Any]:
@@ -73,9 +80,10 @@ def _definition(mv: "MVDefinition") -> dict[str, Any]:
     }
 
 
-async def defined(conn: "Connection") -> set[str]:
-    """The ids of the views whose definition row the model holds."""
-    return {r.id for r in (await conn.execute_core(select(_definitions.c.id))).fetchall()}
+async def defined(conn: "Connection") -> dict[str, dict[str, Any]]:
+    """The definition rows the model holds, by view id."""
+    rows = (await conn.execute_core(select(_definitions))).fetchall()
+    return {r.id: dict(r._mapping) for r in rows}
 
 
 async def register_definitions(conn: "Connection", mvs: list["MVDefinition"]) -> None:
@@ -84,6 +92,15 @@ async def register_definitions(conn: "Connection", mvs: list["MVDefinition"]) ->
     for mv in mvs:
         # No column updated: a row already there, or written by another worker, is kept.
         await conn.upsert(_definitions, _definition(mv), index_elements=["id"], update_columns=[])
+
+
+async def redefine(conn: "Connection", held: dict[str, Any], stated: dict[str, Any]) -> None:
+    """Bring the definition row ``held`` in step with what its view now states, on ``conn``: the
+    integrity checks read the tables a view names from this row (REQ-1918), so one left at an
+    earlier definition refuses deleting a table the view no longer reads. A row that already says
+    it is not written: any write advances the model stamp (REQ-1914)."""
+    if any(held[column] != value for column, value in stated.items()):
+        await conn.upsert(_definitions, {"id": held["id"], **stated}, index_elements=["id"])
 
 
 async def ensure_mv_row(model: "Database", state: "Database", mv: "MVDefinition") -> None:
@@ -130,6 +147,9 @@ INSTANCE_WRITER: str = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[
 # A lease long enough to outlive a single refresh step but short enough that a crashed
 # writer's claim is reclaimed promptly. Renewed by the heartbeat during a long refresh.
 DEFAULT_LEASE_SECONDS: int = 120
+
+# How often one waiting for a claim another refresh holds asks whether it has ended.
+CLAIM_POLL_SECONDS: float = 0.25
 
 #: The claims this process holds, by (state store, view): the store, the writer, and the
 #: definition version its build writes the stored rows as once it has begun to write them (None
@@ -183,6 +203,45 @@ _UNFINISHED = "unfinished:"
 def unfinished_build(definition_version: str) -> str:
     """What a record names the rows a build of ``definition_version`` wrote and did not finish."""
     return f"{_UNFINISHED}{definition_version}"
+
+
+def _of_definition(definition_version: str) -> list[str]:
+    """Every value of the record that says the stored rows are, or are being made, those of
+    ``definition_version``."""
+    return [
+        definition_version,
+        f"{_BUILDING}{definition_version}",
+        f"{_UNFINISHED}{definition_version}",
+    ]
+
+
+def _of_another(definition_version: str) -> "ColumnElement[bool]":
+    """Whether the record names no definition, or another than ``definition_version``."""
+    held = _mvt.c.materialized_definition_version
+    return or_(held.is_(None), held.not_in(_of_definition(definition_version)))
+
+
+def _log_of(definition_version: str) -> "ColumnElement[bool]":
+    """Whether the record names ``definition_version``'s SQL, whatever versions of its sources it
+    names (``Definition.version``: the part before ``:``): what a bitemporal view's log is of
+    (REQ-2131). A source moved to another place or account gives its rows another definition, and
+    leaves the columns of the versions logged before the view's (REQ-1914)."""
+    own = definition_version.split(":", 1)[0]
+    held = _mvt.c.materialized_definition_version
+    return or_(
+        held.in_(_of_definition(own)),
+        *(
+            held.startswith(f"{mark}{own}:", autoescape=True)
+            for mark in ("", _BUILDING, _UNFINISHED)
+        ),
+    )
+
+
+def _log_of_another(definition_version: str) -> "ColumnElement[bool]":
+    """Whether the record names no definition, or another SQL than ``definition_version``'s
+    (:func:`_log_of`)."""
+    held = _mvt.c.materialized_definition_version
+    return or_(held.is_(None), ~_log_of(definition_version))
 
 
 async def claim_refresh(
@@ -259,6 +318,8 @@ async def claim_refresh(
                 ),
                 else_=literal(f"{_BUILDING}{definition_version}"),
             ),
+            # REQ-2131: nor is it known from when its log holds the definition's versions.
+            log_since=case((_log_of_another(definition_version), null()), else_=_mvt.c.log_since),
         )
     )
     async with store.acquire() as conn:
@@ -267,6 +328,33 @@ async def claim_refresh(
         _hold(store, mv_id, writer, None)
         return True
     return False
+
+
+async def claim_holder(store: Database, mv_id: str) -> str | None:
+    """The writer holding a live claim on ``mv_id`` in this region (``store``: its state store):
+    the one that keeps :func:`claim_refresh` from winning it. None when no refresh holds it."""
+    async with store.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(_mvt.c.writer).where(
+                    _mvt.c.mv_id == mv_id,
+                    _mvt.c.status == "refreshing",
+                    _mvt.c.lease_until > datetime.now(UTC),
+                )
+            )
+        ).first()
+    return None if row is None else row.writer
+
+
+async def wait_for_claim(store: Database, mv_id: str) -> None:
+    """Return once no refresh holds a live claim on ``mv_id``: its holder committed or released
+    it, or -- a process that crashed holding it -- its lease ran out."""
+    waited_for: str | None = None
+    while (holder := await claim_holder(store, mv_id)) is not None:
+        if holder != waited_for:
+            log.info("MV %s: waiting for %s's refresh of it", mv_id, holder)
+            waited_for = holder
+        await asyncio.sleep(CLAIM_POLL_SECONDS)
 
 
 async def renew_lease(
@@ -303,12 +391,16 @@ async def commit_refresh(
     definition_version: str | None,
     snapshot_id: str | None,
     unchanged: bool = False,
+    log_since: str | None = None,
 ) -> bool:
     """Fenced commit: finalize the shared row ONLY while this instance still owns a live
     lease. Returns False when the lease was lost — the caller must DISCARD its result rather
     than let a stale writer clobber a newer refresh. ``unchanged``: the refresh found nothing to
-    build, so the rows stay those of the build recorded before it (``built_at``)."""
+    build, so the rows stay those of the build recorded before it (``built_at``). ``log_since``: from
+    when the view's log holds the versions of ``definition_version`` (REQ-2131), None to leave what
+    the claim left."""
     now = datetime.now(UTC)
+    learned = {} if log_since is None else {"log_since": log_since}
     stmt = (
         update(_mvt)
         .where(
@@ -327,6 +419,7 @@ async def commit_refresh(
             snapshot_id=snapshot_id,
             writer=None,
             lease_until=None,
+            **learned,
         )
     )
     async with store.acquire() as conn:
@@ -404,6 +497,13 @@ async def record_build(
         if row_count is not None:
             values["row_count"] = row_count
     async with store.acquire() as conn:
+        if definition_version is not None:
+            # REQ-2131: what is known of the log is known of the definition recorded, no other.
+            await conn.execute_core(
+                update(_mvt)
+                .where(_mvt.c.mv_id == mv_id, _log_of_another(definition_version))
+                .values(log_since=None)
+            )
         await conn.upsert(_mvt, values, index_elements=["mv_id"])
         if unchanged:
             # A view whose first build had nothing to write was built by it.
@@ -440,14 +540,74 @@ async def stored_version(store: Database, mv_id: str) -> str | None:
     return None if row is None else row.materialized_definition_version
 
 
+async def log_since(store: Database, mv_id: str, definition_version: str) -> str | None:
+    """From when the log of ``mv_id`` holds the versions of ``definition_version`` (REQ-2131), by
+    this region's record: the append stamp of its first build (ISO 8601), or ``LOG_WHOLE``; None
+    when the record does not say, or says it of another definition's SQL (:func:`_log_of`)."""
+    async with store.acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(_mvt.c.log_since).where(
+                    _mvt.c.mv_id == mv_id,
+                    _log_of(definition_version),
+                )
+            )
+        ).first()
+    return None if row is None else row.log_since
+
+
+async def begin_log(store: Database, mv_id: str, definition_version: str) -> None:
+    """Record that a build the event loop runs of ``definition_version`` begins to append to the
+    log of ``mv_id`` (REQ-2131), as :func:`claim_refresh` does for a claimed one. A log recorded as
+    another definition's is from here no definition's until the build has ended, whatever ends
+    it."""
+    stmt = (
+        update(_mvt)
+        .where(_mvt.c.mv_id == mv_id, _of_another(definition_version))
+        .values(
+            materialized_definition_version=unfinished_build(definition_version),
+            log_since=case((_log_of_another(definition_version), null()), else_=_mvt.c.log_since),
+        )
+    )
+    async with store.acquire() as conn:
+        await conn.execute_core(stmt)
+
+
+async def record_log_since(
+    store: Database, mv_id: str, definition_version: str, since: str
+) -> None:
+    """Record from when the log of ``mv_id`` holds the versions of ``definition_version``, once a
+    build of it has appended (:func:`begin_log`)."""
+    stmt = (
+        update(_mvt)
+        .where(
+            _mvt.c.mv_id == mv_id,
+            _mvt.c.materialized_definition_version.in_(_of_definition(definition_version)),
+        )
+        .values(log_since=since)
+    )
+    async with store.acquire() as conn:
+        await conn.execute_core(stmt)
+
+
+async def forget_log(store: Database, mv_id: str) -> None:
+    """Record that nothing is known of the log of ``mv_id`` (REQ-2131): a build appends to it that
+    this region's record does not hold."""
+    async with store.acquire() as conn:
+        await conn.execute_core(update(_mvt).where(_mvt.c.mv_id == mv_id).values(log_since=None))
+
+
 def finished_build_of_another(version: str | None, definition_version: str) -> bool:
     """Whether a record naming ``version`` holds the finished build of another definition than
     ``definition_version``."""
-    return (
-        version is not None
-        and version != definition_version
-        and not version.startswith((_BUILDING, _UNFINISHED))
-    )
+    return version != definition_version and names_finished_build(version)
+
+
+def names_finished_build(version: str | None) -> bool:
+    """Whether a record naming ``version`` says its stored rows are a finished build's, whatever
+    its last refresh said: one that failed having written nothing leaves it (:func:`release_refresh`).
+    Not so while a build replaces them, nor once one has written them and failed."""
+    return version is not None and not version.startswith((_BUILDING, _UNFINISHED))
 
 
 async def model_current(model: Database) -> bool:

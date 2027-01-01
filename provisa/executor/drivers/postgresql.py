@@ -44,11 +44,11 @@ import struct
 import threading
 import time
 import weakref
-from collections.abc import Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from decimal import Decimal
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 import psycopg
 from psycopg import sql as pg_sql
@@ -88,6 +88,7 @@ if TYPE_CHECKING:
 
     from provisa._encoders import pgexec
     from provisa.pgwire.pg_passthrough import BorrowedPgConnection
+    from provisa.transpiler.procedure_call import ProcedureCall
 
 log = logging.getLogger(__name__)
 
@@ -103,7 +104,16 @@ def _exec_args(statement: BoundStatement) -> tuple[str, dict[str, Any] | None]:
         return text, None
     (named,) = values
     assert isinstance(named, dict)  # PYFORMAT binds by name (BoundStatement.parameters)
-    return text, named
+    return text, {name: _of_one_number(value) for name, value in named.items()}
+
+
+def _of_one_number(value: object) -> object:  # object-ok: any bound value
+    """``value``, a list of whole numbers and fractions (JSON's ``[1, 2.5]``) with each as the
+    numeric it is written as: psycopg sends a list of one type, and a double holds no whole number
+    past 2**53."""
+    if not isinstance(value, (list, tuple)) or not {int, float} <= {type(v) for v in value}:
+        return value
+    return [Decimal(repr(v)) if type(v) in (int, float) else v for v in value]
 
 
 class _PgIntervalLoader(IntervalLoader):
@@ -561,6 +571,15 @@ def _pgexec() -> Any:  # noqa: ANN401 -- the compiled module
 _FETCH_CHUNK_ROWS = 50_000
 
 
+def condition_name(sqlstate: str) -> str | None:
+    """PostgreSQL's name for ``sqlstate`` (``InvalidTextRepresentation``), None for a code it does
+    not define."""
+    try:
+        return psycopg.errors.lookup(sqlstate).__name__
+    except KeyError:  # what lookup() answers a code PostgreSQL does not define with
+        return None
+
+
 def failed_statement(
     sqlstate: str | None, message: str, fields: list[tuple[int, bytes]]
 ) -> psycopg.Error:
@@ -569,11 +588,21 @@ def failed_statement(
     ``message`` is libpq's, which psycopg gives without its severity."""
     from psycopg.pq.misc import strip_severity
 
+    from provisa.security.source_errors import told
+
     if sqlstate is None:
         step, failed, said = message.partition(" failed: ")
-        return psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
-    kind = psycopg.errors._class_for_state(sqlstate)
-    return kind(strip_severity(message), info=dict(fields), encoding="utf-8")
+        error = psycopg.OperationalError(f"{step}{failed}{strip_severity(said)}")
+    else:
+        info: dict[int, bytes | None] = {
+            ord("C"): sqlstate.encode(),
+            **dict(fields),
+        }  # the adapter gives it on its own
+        kind = psycopg.errors._class_for_state(sqlstate)
+        error = kind(strip_severity(message), info=info, encoding="utf-8")
+    raised = told(error, of_a_role=True)  # REQ-2087: told as the driver's own error is
+    assert isinstance(raised, psycopg.Error)  # an error is told as one of its own class
+    return raised
 
 
 def trailing_limit(text: str) -> int | str | None:
@@ -1005,6 +1034,24 @@ class _RowFetcher:
         return [dict(zip(names, row, strict=True)) for row in self._held.rows(res)]
 
 
+#: REQ-2404: what a statement may call by its name alone that the database defines itself: each
+#: function's name, and NULL for an operator. PostgreSQL's own have an oid under 16384
+#: (FirstNormalObjectId). Left out: the functions of the extensions Provisa creates, and every
+#: extension's operators, which are the extension's code and not the database's.
+_OWN_NAMES = """
+SELECT p.proname::text AS name FROM pg_proc p
+WHERE p.oid >= 16384 AND pg_function_is_visible(p.oid) AND NOT EXISTS (
+    SELECT FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+    WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+      AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+      AND e.extname = ANY(%(p1)s))
+UNION ALL
+SELECT NULL FROM pg_operator o
+WHERE o.oid >= 16384 AND pg_operator_is_visible(o.oid) AND NOT EXISTS (
+    SELECT FROM pg_depend d
+    WHERE d.classid = 'pg_operator'::regclass AND d.objid = o.oid AND d.deptype = 'e')
+"""
+
 #: REQ-2167: a table's columns filled from a sequence -- an identity column, a serial one, or one
 #: whose default calls nextval -- with their places among its live columns. The table is named as
 #: an INSERT names it, resolved on the same search path.
@@ -1051,14 +1098,25 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     #: What :meth:`borrow_session` raises when no session can be had, or the one it lent is lost or
     #: its statement cancelled: for a caller that has another way to its answer.
     session_failed = psycopg.OperationalError
+    unanswered = (PoolTimeout, psycopg.errors.QueryCanceled)  # REQ-2404: psycopg_pool's own
     # Rows pulled when a stream opens (so its column metadata is known up front); later batches use
     # the caller's fetch size.
     _FIRST_BATCH_ROWS = 1000
+    #: The driver each lender lends the connections of, by the lender's identity (:meth:`open_for`).
+    _lending: ClassVar[weakref.WeakValueDictionary[int, PostgreSQLDriver]] = (
+        weakref.WeakValueDictionary()
+    )
 
-    def __init__(self, use_pgbouncer: bool = False) -> None:
+    def __init__(self, use_pgbouncer: bool = False, *, wipe: str | None = None) -> None:
+        """``wipe``: SQL sent as each connection is given back, by whichever path read on it, to
+        undo what a statement may have left there; the next reader's statement follows it."""
+        self._wipe = wipe
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
         # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
         self._lender: pgexec.Lender[_Held] | None = None
+        # How many answers may keep a connection while their clients take the rows at their own
+        # pace: at most half of them, so the next read finds one (REQ-2404).
+        self.half_read = threading.BoundedSemaphore(0)
         # A shrink is scheduled (_shrink_later): at most one waits at a time.
         self._shrink_due = False
         # Reentrant: a stream collected while it is held gives its connection back (_release).
@@ -1124,7 +1182,21 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
         """Lend ``pool``'s connections."""
         self._lender = _pgexec().Lender(pool.min_size, pool.max_size)
+        self._lending[id(self._lender)] = self
+        self.half_read = threading.BoundedSemaphore(pool.max_size // 2)
         self._pool = pool
+
+    @classmethod
+    def open_for(cls, lender: pgexec.Lender[_Held]) -> None:
+        """Have psycopg's pool open the connection a read of the compiled adapter waits for in
+        ``lender``'s line, and lend it there (REQ-2404). The place ``lender`` granted for it is
+        still held where this raises. Called on a thread of the adapter's own."""
+        driver = cls._lending.get(id(lender))
+        if driver is None or driver._lender is not lender:
+            raise RuntimeError("PostgreSQLDriver is not connected")
+        pool = driver._require_pool()
+        held = driver._hold(pool, lender, pool.getconn(timeout=cls._ACQUIRE_TIMEOUT))
+        driver._release(held, None)
 
     @property
     def lender(self) -> pgexec.Lender[_Held]:
@@ -1178,7 +1250,7 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                     zone=_zone_read_in(conn),
                     prepares=not self._use_pgbouncer,
                 )
-                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX), {})
+                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX, self._wipe), {})
                 self._known[conn] = known
         return _Held(lender, conn, *known)
 
@@ -1211,6 +1283,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     def put_back(cls, held: _Held) -> None:
         """Give ``held`` back to psycopg's pool, which closes it or keeps it."""
         try:
+            if not held.conn.closed:  # a closed one's address is no connection's
+                held.session.settle()
+                if held.session.discarded:
+                    held.conn.close()  # psycopg's pool may lend it again: only wiped ones are
             cls._pool_of(held).putconn(held.conn)
         finally:
             held.lender.returned()
@@ -1278,6 +1354,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         from provisa.pgwire.pg_passthrough import BorrowedPgConnection
 
+        # The passthrough reads the socket itself, and would read a wipe's answer as its own. The
+        # pool that wipes is the engine's for lent reads; its passthrough has another.
+        assert self._wipe is None
         shield = request_deadline.shielded()
         with shield.lock:  # until the caller holds the release (the returned object)
             shield.settle()
@@ -1327,6 +1406,22 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         exec_sql, args = _exec_args(statement)
         with self._borrow() as held, held.in_session_zone(exec_sql):
             return self._result(held, held.run(exec_sql, args), _shapes_of(statement))
+
+    @contextmanager
+    def _one_transaction(self) -> Generator[Callable[[BoundStatement], QueryResult]]:
+        with self._borrow() as held, held.transaction():
+
+            def run(statement: BoundStatement) -> QueryResult:
+                exec_sql, args = _exec_args(statement)
+                held.tell_zone(exec_sql)
+                return self._result(held, held.run(exec_sql, args), _shapes_of(statement))
+
+            yield run
+
+    def one_transaction(
+        self,
+    ) -> AbstractContextManager[Callable[[BoundStatement], QueryResult]] | None:  # REQ-039
+        return self._one_transaction()
 
     # Async only for the DirectDriver awaitable contract; executes synchronously in-thread.
     async def execute_in_one_transaction(
@@ -1402,10 +1497,15 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             column_types=self._column_types(held, oids, shapes),
             rowcount=affected,
         )
-        raw = None if shapes else _raw_rows(held.conn, res)
+        raw = _raw_rows(held.conn, res, shapes)
         if raw is not None:
             result.libpq_columns = list(zip(oids, raw.kinds, strict=True))
         return result
+
+    async def call_procedure(self, call: ProcedureCall) -> QueryResult:  # REQ-205
+        """CALL answers the OUT parameters as its one row, and runs in no transaction block, so a
+        procedure may COMMIT."""
+        return await self.execute(call.statement(self.bind_style))
 
     async def generated_columns(self, schema: str | None, table: str):  # REQ-2167
         from provisa.executor.drivers.base import GeneratedColumn
@@ -1453,6 +1553,14 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         with self._borrow() as held:
             return await read_catalog(_RowFetcher(held))
+
+    def own_names(self) -> frozenset[str | None]:  # REQ-2404
+        """What the database defines that a statement may call by name (:data:`_OWN_NAMES`)."""
+        from provisa.transpiler.server_functions import OWN_EXTENSIONS
+
+        with self._borrow() as held:
+            res = held.run(_OWN_NAMES, {"p1": list(OWN_EXTENSIONS)})
+            return frozenset(name for (name,) in held.rows(res))
 
     # Async only as fetch_enums is; queries synchronously in-thread.
     async def fetch_values(self) -> dict:  # REQ-2404

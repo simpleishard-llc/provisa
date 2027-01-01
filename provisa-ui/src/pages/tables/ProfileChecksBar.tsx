@@ -83,7 +83,13 @@ export function ProfileChecksBar({ tableId }: { tableId: number }) {
             data-testid="profile-checks-checker"
           />
         )}
-        <Button size="xs" variant="light" onClick={drift} data-testid="create-drift-check">
+        <Button
+          data-changes="true"
+          size="xs"
+          variant="light"
+          onClick={drift}
+          data-testid="create-drift-check"
+        >
           {t("profileChecksBar.driftCheck")}
         </Button>
         <Select
@@ -101,6 +107,7 @@ export function ProfileChecksBar({ tableId }: { tableId: number }) {
           data-testid="profile-checks-expectations"
         />
         <Button
+          data-changes="true"
           size="xs"
           variant="light"
           disabled={expectations == null}

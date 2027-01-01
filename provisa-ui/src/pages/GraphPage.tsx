@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { noteQueryRun } from "../lib/demoVisit";
 import { hasNoStatement } from "../lib/noStatement";
 import { NoQueryMessage } from "../components/NoQueryMessage";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
@@ -15,6 +16,7 @@ import { useNavPayload } from "../hooks/useNavPayload";
 import { useBringDomains, useSelectionNarrows } from "../hooks/useQueryDomains";
 import { cypherNames } from "../lib/queryNames/cypher";
 import { sparqlNames } from "../lib/queryNames/sparql";
+import { Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { useViewDomains } from "../lib/viewDomains";
@@ -71,13 +73,21 @@ import { QueryBar } from "../components/graph/QueryBar";
 import { GraphStreamEmpty } from "../components/graph/GraphStreamEmpty";
 import { NativeFilterModal } from "../components/graph/graph-context-menus";
 import { GraphExportModal } from "../components/graph/GraphExportModal";
-import { buildDropExpansion, nativeFilterClauses } from "./graph-drop";
+import {
+  buildDropExpansion,
+  buildRelationshipDrop,
+  nativeFilterClauses,
+  virtualResult,
+  type DropExpansion,
+  type DropRefused,
+} from "./graph-drop";
 import { compoundLabelOf, inSelectedDomains } from "../components/graph/dropPath";
 import {
   allNodesQuery,
   allRelsQuery,
   propertyKeyQuery,
   relTypeQuery,
+  sessionRelTypeQuery,
 } from "../components/graph/sidebarQueries";
 import { useFramePaths, usePathScope } from "./use-frame-paths";
 import { getStored, getStoredJson, removeStored, setStored } from "../lib/browserStorage";
@@ -99,6 +109,8 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   const sparql = language === "sparql";
   // The last run had no statement in the editor: the stream says so.
   const [noQuery, setNoQuery] = useState(false);
+  // The pill last clicked, when no statement could be made for it: the stream says so.
+  const [noStatementFor, setNoStatementFor] = useState<string | null>(null);
   const { role, selectedRoles, loading: authLoading } = useAuth();
   // REQ-1620: under "Role: All" the acting set is every active role, sent as one
   // comma-separated X-Provisa-Role so the server unions their domain_access — sending only
@@ -213,7 +225,9 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     settingKey(language, "relLineOverrides"),
     {},
   );
-  const { relationships: adminRels, refetch: refetchRelationships } = useRelationships();
+  const { relationships: listedRels, refetch: refetchRelationships } = useRelationships();
+  // REQ-2281: a generated relationship is stored nowhere, so its edge's alias is not edited here.
+  const adminRels = useMemo(() => listedRels.filter((r) => !r.generated), [listedRels]);
   // Graph traversal (drag-drop discovery, expand/collapse, exclude-node rewriting) needs the full
   // relationship set including meta:%-prefixed system relationships (e.g. HAS_TABLE_COLUMNS) — the
   // same set Auto Impute Relationships already queries server-side. `adminRels` stays scoped to the
@@ -347,6 +361,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
   // Run ``query`` and put what it answered in frame ``id``: one result per statement it holds.
   const answer = useCallback(
     async (id: string, query: string, start: number) => {
+      void noteQueryRun();
       requests.current.get(id)?.controller.abort();
       const token = ++lastToken.current;
       const controller = new AbortController();
@@ -470,6 +485,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
 
   const runQuery = useCallback(
     async (typed: string, view?: FrameView, frameId?: string) => {
+      setNoStatementFor(null);
       // No statement in the editor (blank, or comments alone): said in the stream, nothing sent.
       if (hasNoStatement(typed, language)) {
         setNoQuery(true);
@@ -613,18 +629,12 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
 
   // A label dropped on a frame joins it along a path of named labels and types; a domain dropped
   // joins the nearest of its tables the same way (REQ-2376: never a hop of no type to its label).
-  const dropOn = useCallback(
-    (frameId: string, name: string, targets: string[]) => {
+  // Every drop is read against the frame's own query, as it is when the pill is let go.
+  const applyDrop = useCallback(
+    (frameId: string, build: (query: string) => DropExpansion | DropRefused) => {
       const frame = framesRef.current.find((fr) => fr.id === frameId);
       if (!frame) return;
-      const done = buildDropExpansion(
-        frame.query,
-        name,
-        schemaRels,
-        parameterized,
-        pathScope,
-        targets,
-      );
+      const done = virtualResult(frame.nodes.values()) ?? build(frame.query);
       if ("refused" in done) {
         const { refused } = done;
         changeFrame(frameId, () => ({ dropNotices: [refused], dropLimit: undefined }));
@@ -632,7 +642,21 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
       }
       rerunFrame(frameId, done.query, { notices: done.notices });
     },
-    [changeFrame, rerunFrame, schemaRels, parameterized, pathScope],
+    [changeFrame, rerunFrame],
+  );
+  const dropOn = useCallback(
+    (frameId: string, name: string, targets: string[]) =>
+      applyDrop(frameId, (query) =>
+        buildDropExpansion(query, name, schemaRels, parameterized, pathScope, targets),
+      ),
+    [applyDrop, schemaRels, parameterized, pathScope],
+  );
+  const onRelationshipDrop = useCallback(
+    (frameId: string, type: string) =>
+      applyDrop(frameId, (query) =>
+        buildRelationshipDrop(query, type, schemaRels, parameterized, pathScope),
+      ),
+    [applyDrop, schemaRels, parameterized, pathScope],
   );
   const onTableDrop = useCallback(
     (frameId: string, compoundLabel: string) => dropOn(frameId, compoundLabel, [compoundLabel]),
@@ -792,13 +816,19 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
     },
     [runQuery],
   );
+  /** Run what a pill's click made; null, no statement, is said in the stream. */
+  const runPill = useCallback(
+    (name: string, query: string | null) => {
+      if (query === null) setNoStatementFor(name);
+      else runQuery(query);
+    },
+    [runQuery],
+  );
   const handleLabelClick = useCallback(
     (compoundLabel: string) => {
       if (compoundLabel === "*") {
         // REQ-2376: every label the view draws, named; the chip is disabled when there is none.
-        const all = allNodesQuery(visibleNodeLabels);
-        if (all === null) throw new Error("the view draws no label for the * chip to match");
-        runQuery(all);
+        runPill("*", allNodesQuery(visibleNodeLabels));
         return;
       }
       const node = schemaNodeLabels.find((n) => {
@@ -820,32 +850,36 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         runQuery(`MATCH (n:${compoundLabel}) RETURN n LIMIT 25`);
       }
     },
-    [runQuery, schemaNodeLabels, visibleNodeLabels],
+    [runQuery, runPill, schemaNodeLabels, visibleNodeLabels],
   );
 
   const handleRelClick = useCallback(
     (type: string) => {
       // REQ-2376: each relationship by its type and its ends' labels, from what the view draws;
       // a chip with none is disabled.
-      const q =
+      runPill(
+        type,
         type === "*"
           ? allRelsQuery(visibleNodeLabels, visibleSchemaRels)
-          : relTypeQuery(type, visibleNodeLabels, visibleSchemaRels);
-      if (q === null) throw new Error(`the view draws no relationship for the ${type} chip`);
-      runQuery(q);
+          : relTypeQuery(type, visibleNodeLabels, visibleSchemaRels),
+      );
     },
-    [runQuery, visibleNodeLabels, visibleSchemaRels],
+    [runPill, visibleNodeLabels, visibleSchemaRels],
+  );
+
+  // REQ-2176: a session type's relationships, which the model's schema does not list.
+  const handleSessionRelClick = useCallback(
+    (type: string) => runPill(type, sessionRelTypeQuery(type, schemaRels)),
+    [runPill, schemaRels],
   );
 
   const handlePropertyKeyClick = useCallback(
     (key: string) => {
       // REQ-2376: each label and relationship the view draws that holds the key, named; a key
       // none holds has no chip to click.
-      const q = propertyKeyQuery(key, visibleNodeLabels, visibleSchemaRels);
-      if (q === null) throw new Error(`the view draws nothing holding the property ${key}`);
-      runQuery(q);
+      runPill(key, propertyKeyQuery(key, visibleNodeLabels, visibleSchemaRels));
     },
-    [runQuery, visibleNodeLabels, visibleSchemaRels],
+    [runPill, visibleNodeLabels, visibleSchemaRels],
   );
 
   const handleNfConfirm = useCallback(
@@ -925,7 +959,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
               roleHeader={roleHeaderValue}
               changed={sessionChanges}
               onLabelClick={handleLabelClick}
-              onRelClick={handleRelClick}
+              onRelClick={handleSessionRelClick}
             />
           )
         }
@@ -984,7 +1018,14 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
             data-handoff-status={frames.find((f) => f.id === handoffFrameId)?.status}
           >
             {noQuery && <NoQueryMessage testId="graph-no-query" />}
-            {frames.length === 0 && !noQuery && <GraphStreamEmpty sparql={sparql} />}
+            {noStatementFor !== null && (
+              <Text role="alert" size="sm" p="sm" data-testid="graph-no-statement">
+                {t("graphSidebar.noStatement", { name: noStatementFor })}
+              </Text>
+            )}
+            {frames.length === 0 && !noQuery && noStatementFor === null && (
+              <GraphStreamEmpty sparql={sparql} />
+            )}
             {[...frames]
               .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0))
               .map((frame) => (
@@ -999,6 +1040,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
                   // relationships; a SPARQL drop edits its query, its expansion merges a DESCRIBE.
                   onTableDrop={sparql ? undefined : onTableDrop}
                   onDomainDrop={sparql ? undefined : onDomainDrop}
+                  onRelationshipDrop={sparql ? undefined : onRelationshipDrop}
                   onSparqlDrop={sparql ? onSparqlDrop : undefined}
                   onNodePath={sparql ? undefined : (a, b) => onNodePath(frame.id, a, b)}
                   colorOverrides={colorOverrides}

@@ -15,8 +15,9 @@ The same call as ``SELECT * FROM provisa.search_text(...)`` sent to ``/data/sql`
 admission, approval, record, column rules and request timeout, and the same hits. Its answer is a
 ``text/event-stream`` of the messages :func:`provisa.vector.text_runtime.search_text_stream` gives,
 one ``data:`` line of JSON each, a source's as soon as it has finished. A call refused before the
-first message is an ordinary HTTP error; a search that fails later ends in a message of type
-``error`` with that error's ``detail``, ``code`` and ``params``.
+first message is an ordinary HTTP error; a search that fails later, or whose request time ends
+(REQ-1905, amended 2026-12-24), ends in a message of type ``error`` with that error's ``detail``,
+``code`` and ``params``. What was sent before it stands.
 
 To cancel, the client closes the request: the transport ends the request's deadline, which stops
 every statement still running (``provisa.vector.by_source``).
@@ -26,14 +27,17 @@ every statement still running (``provisa.vector.by_source``).
 
 from __future__ import annotations
 
+import functools
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
 from fastapi import APIRouter, Header, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from starlette.types import Receive, Scope, Send
 
 from provisa.api.errors import ApiError
+from provisa.api.request_timeout import stream_document
 
 router = APIRouter(prefix="/data/sql", tags=["data"])
 
@@ -73,6 +77,14 @@ def _failed(exc: Exception) -> dict:
     )
 
 
+class _SearchStream(StreamingResponse):
+    """The messages of a search. A request time that ends while they are sent ends the search, whose
+    last message says so; the connection is not cut (REQ-1905)."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await stream_document(functools.partial(super().__call__, scope, receive, send))
+
+
 @router.post("/search_text")
 async def search_text_stream(  # REQ-2282
     raw_request: Request, request: TextSearchRequest, x_provisa_role: str | None = Header(None)
@@ -105,7 +117,7 @@ async def search_text_stream(  # REQ-2282
             except Exception as exc:  # allow-ble: request boundary -- the stream's last message
                 yield _message(_failed(exc))
 
-    return StreamingResponse(
+    return _SearchStream(
         body(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

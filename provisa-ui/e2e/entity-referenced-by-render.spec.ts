@@ -9,12 +9,13 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-10, ONLY COLUMNS THAT TAKE A ROLE): a foreign-key column is not a
-// grounding of its entity: the entity's page shows it under Referenced by, with the relationship it
+// grounding of its entity: the entity's page shows it under Refers to this entity, with the relationship it
 // references the entity through (playgroup_members.pet_id references pets through
 // pets-in-playgroups), laid out at 1280 and 1900 wide with nothing pushing the page wider than the
 // window.
 
 import { test, expect } from "./coverage";
+import { serveRecordsTab } from "./entityRecords";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -38,9 +39,12 @@ const PET = {
   disclosure: "count",
   survivorship: "most_complete",
   fuzzy_threshold: null,
+  text_type: null,
+  definition_generated: false,
   name_frequency_threshold: null,
   blocking_keys: null,
   block_size_limit: 1000,
+  hub_size_limit: 1000,
   owner: "steward@acme",
   created_at: "2026-12-10T10:00:00Z",
   // Its class term's domains, as GET /admin/entities lists them (entities_router.py): a whole-org
@@ -103,12 +107,11 @@ const DETAIL = {
   kinds: [],
   aliases: [],
   alias_lists: [],
-  crosswalks: [],
   exclusions: [],
 };
 
 for (const width of [1280, 1900]) {
-  test(`the entity's page lists a foreign key under Referenced by at ${width}px`, async ({
+  test(`the entity's page lists a foreign key under Refers to this entity at ${width}px`, async ({
     page,
   }, testInfo) => {
     await page.route(
@@ -122,12 +125,16 @@ for (const width of [1280, 1900]) {
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/pet/golden",
-      (route) => route.fulfill({ json: { views: [], hidden_count: 0, domains: [] } }),
+      (route) =>
+        route.fulfill({
+          json: { views: [], hidden_count: 0, domains: [], request_domains: [], built: true },
+        }),
     );
     await page.route(
       (url) => url.pathname === "/admin/entities/pet/references",
       (route) => route.fulfill({ json: { references: {}, hidden_count: 0 } }),
     );
+    await serveRecordsTab(page, "pet");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/context/entities?entity=pet");
     const panel = page.getByTestId("entity-detail-pet");
@@ -136,7 +143,7 @@ for (const width of [1280, 1900]) {
     const referencedBy = panel.getByTestId("entity-referenced-by");
     await expect(referencedBy).toBeVisible();
     await expect(referencedBy.getByTestId("entity-referenced-by-3.pet_id")).toContainText(
-      "pets.playgroup_members.pet_id via pets-in-playgroups (pets.id)",
+      "refers to pets.id, by pets-in-playgroups",
     );
     await expect(panel.getByTestId("entity-grounding-3.pet_id")).toHaveCount(0);
     await expect(panel.getByTestId("entity-grounding-1.name")).toBeVisible();

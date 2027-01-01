@@ -21,7 +21,12 @@ services:
     ports:
       - "${PROVISA_DEMO_GREENPLUM_PORT:-25432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "su - gpadmin -c '. /opt/greenplum-db-6.8.1/greenplum_path.sh && psql -p 5432 -d postgres -Atc \"select 1\"' 2>/dev/null | grep -qx 1 || exit 1"]
+      # Healthy only once the image's start chain has passed its restart: install_and_start_gpdb.sh
+      # runs gpinitsystem (whose first master already answers), opens pg_hba.conf to every host and
+      # restarts the cluster (gpstop, gpstart); a client connecting then is dropped. Only after that
+      # does /entrypoint.sh create the database testdb (its GP_DB default; it never exits), so a
+      # connection to testdb over TCP, the path a host client takes, means the restart is over.
+      test: ["CMD-SHELL", "su - gpadmin -c '. /opt/greenplum-db-6.8.1/greenplum_path.sh && psql -h 127.0.0.1 -p 5432 -d testdb -Atc \"select 1\"' 2>/dev/null | grep -qx 1 || exit 1"]
       interval: 10s
       timeout: 10s
       retries: 40

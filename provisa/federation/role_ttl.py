@@ -109,12 +109,14 @@ def require_landing_ttl(table: Any, source: Any) -> None:
     """Raise when the table's change signal is ttl / ttl_probe / probe and neither it nor its source
     declares a cache_ttl -- such a table has no refresh clock, so a read cannot judge it. Called
     only for a table the read actually lands (after the direct-attach decision)."""
+    from provisa.core.replicate import resolved_freshness_gate
+
     err = missing_landing_ttl(
         table.change_signal,
         source.change_signal,
         table.cache_ttl,
         source.cache_ttl,
-        gated=source.freshness_gate,
+        gated=resolved_freshness_gate(source, table),
     )
     if err is not None:
         raise ValueError(f"table {table.table_name!r} (source {source.id!r}): {err}")

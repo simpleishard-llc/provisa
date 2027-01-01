@@ -46,7 +46,12 @@ GRAPHQL = REPO / "tests" / "fixtures" / "graphql_golden"
 
 
 def _digest(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+    """``value``'s digest, alike in every process: each label runs in its own, and the mark
+    Provisa's errors are raised with holds a secret of the process (REQ-2087)."""
+    from provisa.core.pg_error import as_any_process_writes
+
+    written = as_any_process_writes(json.dumps(value, sort_keys=True, default=str))
+    return hashlib.sha256(written.encode()).hexdigest()
 
 
 def _attempt(work: Callable[[], Any]) -> tuple[int, str]:

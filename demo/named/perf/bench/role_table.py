@@ -131,7 +131,7 @@ def measure(
             why = ct.rows_failure(form, product, status, answer, want[form.id][product])
             if why is not None:
                 raise RuntimeError(f"{product} {form.id} restricted={restricted}: {why}")
-            ww.warm(stack, product, body, headers, len(answer), ww.times_for(cell.rows))
+            ww.warm(stack, product, body, headers, ct.data_size(answer), ww.times_for(cell.rows))
             steps = []
             for clients in clients_at(cell.rows, args.concurrency):
                 step = loadgen.step(
@@ -140,7 +140,7 @@ def measure(
                     body,
                     headers,
                     clients,
-                    len(answer),
+                    ct.data_size(answer),
                     args.warmup_s,
                     args.window_s or WINDOW_S[cell.rows],
                     read,
@@ -156,7 +156,7 @@ def measure(
                     "role": fcost.RESTRICTED if restricted else fcost.UNRESTRICTED,
                     "shape": cell.shape,
                     "rows": cell.rows,
-                    "answer_bytes": len(answer),
+                    "answer_bytes": ct.data_size(answer),
                     "recorded": recorded,
                     "summary": summary(steps),
                     "steps": steps,

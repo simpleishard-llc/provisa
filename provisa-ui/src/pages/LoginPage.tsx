@@ -634,6 +634,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
         )}
         <Stack gap="sm" style={{ maxWidth: 320 }}>
           <Button
+            data-changes="true"
             data-testid="firebase-signin-button"
             onClick={() => handleFirebaseLogin("google")}
             disabled={loading}
@@ -642,6 +643,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
             {loading ? t("loginPage.signingIn") : t("loginPage.signInWithGoogle")}
           </Button>
           <Button
+            data-changes="true"
             variant="default"
             data-testid="firebase-signin-github-button"
             onClick={() => handleFirebaseLogin("github")}
@@ -651,6 +653,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
             {loading ? t("loginPage.signingIn") : t("loginPage.signInWithGithub")}
           </Button>
           <Button
+            data-changes="true"
             variant="default"
             data-testid="firebase-signin-microsoft-button"
             onClick={() => handleFirebaseLogin("microsoft")}

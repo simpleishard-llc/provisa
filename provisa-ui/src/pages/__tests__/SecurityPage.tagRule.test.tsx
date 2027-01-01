@@ -77,6 +77,7 @@ const tag = (id: string, over: Record<string, unknown> = {}) => ({
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  sensitive: false,
   paramValues: [],
   ...over,
 });

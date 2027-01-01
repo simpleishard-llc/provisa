@@ -203,6 +203,7 @@ class SqlAlchemyIndexer:
         from sqlalchemy.sql.elements import quoted_name
 
         from provisa.federation.replica_indexes import DuplicateKey
+        from provisa.security.source_errors import told
 
         schema = quoted_name(self._schema, quote=True)
         name = quoted_name(self._table, quote=True)
@@ -222,7 +223,8 @@ class SqlAlchemyIndexer:
                 try:
                     conn.execute(AddConstraint(key))
                 except IntegrityError as exc:
-                    raise DuplicateKey(spec.columns, str(exc.orig).splitlines()[0]) from exc
+                    said = told(exc)  # REQ-2087: without the key's values
+                    raise DuplicateKey(spec.columns, str(said).splitlines()[0]) from said
             else:
                 if any(ix["name"] == spec.name for ix in seen.get_indexes(name, schema=schema)):
                     return
@@ -310,7 +312,7 @@ class ClickHouseStoreTarget:
 
     def _swap(self) -> None:
         from provisa.federation.clickhouse_quoting import ch_ident
-        from provisa.federation.clickhouse_store import drop_table_ddl
+        from provisa.federation.clickhouse_store import drop_table_ddl, exchange_tables_ddl
 
         build = ch_ident(self._database, self._build)
         replica = ch_ident(self._database, self._table)
@@ -318,9 +320,10 @@ class ClickHouseStoreTarget:
             # REQ-913: writer, SQLGlot reads RENAME TABLE only as a command; names are ch_ident.
             self._backend.command("RENAME TABLE " + build + " TO " + replica)
             return
-        # REQ-913: writer, SQLGlot reads EXCHANGE TABLES only as a command; names are ch_ident.
-        exchange = "EXCHANGE TABLES " + build + " AND " + replica
-        self._backend.command(exchange)
+        exchanged = exchange_tables_ddl(
+            (self._database, self._build), (self._database, self._table)
+        )
+        self._backend.command(exchanged)
         self._backend.command(drop_table_ddl((self._database, self._build)))  # the previous rows
 
     async def swap(self) -> None:
@@ -788,7 +791,7 @@ class SqlAlchemyStoreTarget:
         await asyncio.to_thread(self._abort)
 
 
-def _vector_text(value: Any) -> Any:
+def vector_text(value: Any) -> Any:
     """An embedding held as text: its JSON text. A value that is already text is the source's
     own JSON text of it."""
     import json
@@ -977,6 +980,7 @@ class PostgresIndexer:
         import psycopg
 
         from provisa.federation.replica_indexes import DuplicateKey, IndexBuildAbandoned
+        from provisa.security.source_errors import told
 
         replica = pg_table(self._schema, self._table)
         drop_index = exp.Drop(
@@ -1018,7 +1022,8 @@ class PostgresIndexer:
                 cur.execute(build.sql("postgres"))
             except psycopg.errors.UniqueViolation as exc:
                 cur.execute(drop_index)
-                raise DuplicateKey(spec.columns, str(exc).splitlines()[0]) from exc
+                said = told(exc)  # REQ-2087: without the key's values
+                raise DuplicateKey(spec.columns, str(said).splitlines()[0]) from said
             except psycopg.errors.QueryCanceled as exc:
                 # A landing's swap of this replica cancelled it (_pg_swap); what it left is on a
                 # table that is gone.
@@ -1052,6 +1057,7 @@ def pg_statement_copy(
     prior_hash: str | None,
     projection: "Sequence[exp.Expr]" = (exp.Star(),),
     where: exp.Expr | None = None,
+    keep_if_empty: bool = False,
 ) -> tuple[int, str, bool]:
     """Build the replica ``schema.table`` from ``source_relation`` as PostgreSQL's own statements,
     in one transaction on ``cur``'s connection: fill a build table with ``INSERT ... SELECT``,
@@ -1070,7 +1076,10 @@ def pg_statement_copy(
     ``where`` is the table's landing filter (REQ-2062) as a predicate tree, or None.
     ``projection`` is the select list over ``source_relation`` (nodes) when it is not ``*``: a
     natively array, struct or map column read as the JSON PostgreSQL produces (REQ-1965). The
-    INSERT ... SELECT is built as one tree and written once for PostgreSQL (REQ-913)."""
+    INSERT ... SELECT is built as one tree and written once for PostgreSQL (REQ-913).
+
+    ``keep_if_empty`` (REQ-926): a source that answers no rows is not believed this time, so a
+    copy of none is rolled back too, and the replica left as it was."""
     from provisa.federation.replica_guard import require_pg_replica_table, require_replicas_schema
 
     require_replicas_schema(schema, table, action="build the replica at")
@@ -1108,7 +1117,7 @@ def pg_statement_copy(
         cur.execute(hashed.sql("postgres"))
         count, low, high = cur.fetchone()
         content_hash = f"pg:{count:x}:{low}:{high}"
-        if content_hash == prior_hash:
+        if content_hash == prior_hash or (copied == 0 and keep_if_empty):
             cur.execute("ROLLBACK")
             return copied, content_hash, False
         _pg_swap(cur, schema, table, build, vectors)
@@ -1233,7 +1242,7 @@ class PostgresStoreTarget:
                 [
                     _vector_list(row.get(n))
                     if n in vectors
-                    else _vector_text(row.get(n))
+                    else vector_text(row.get(n))
                     if n in text_vectors_
                     else Json(row.get(n))
                     if n in json_columns and isinstance(row.get(n), (dict, list))

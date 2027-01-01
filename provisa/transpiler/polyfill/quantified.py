@@ -13,7 +13,8 @@
 The translator writes both, last (``transpile._lowered``), after every step that writes such a
 comparison: for BigQuery, which has neither (provisa.transpiler.bigquery_lists), for ClickHouse,
 whose own forms answer otherwise (provisa.transpiler.clickhouse_quantified), and for DuckDB where
-the list may be null or is text (provisa.transpiler.duckdb_quantified).
+the list may be null or is text (provisa.transpiler.duckdb_quantified). A bound list, on a dialect
+that compares with none, is written of its elements when it is bound (provisa.transpiler.bound_lists).
 
 What the limitations rest on: BigQuery, DuckDB 2.0, ClickHouse 26 and SQLite were measured with the
 statement sent. The others were not measured and rest on their engine's documentation, but for two of which
@@ -24,7 +25,7 @@ jOOQ's list of the databases that have each form."""
 
 from __future__ import annotations
 
-from provisa.transpiler import bigquery_lists, clickhouse_quantified, duckdb_quantified
+from provisa.transpiler import bigquery_lists, bound_lists, clickhouse_quantified, duckdb_quantified
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Form, Refusal, Rewrite
 
@@ -45,6 +46,13 @@ _OF_ROWS: dict[str, Form] = {
 _OF_LISTS: dict[str, Form] = {
     **_OF_ROWS,
     "duckdb": Rewrite(duckdb_quantified.quantified, keeps_old=True),
+}
+#: Of a bound list alone: its text, or a list written or computed, is none.
+_OF_BOUND_LISTS: dict[str, Form] = {
+    **_OF_LISTS,
+    **dict.fromkeys(
+        sorted(bound_lists.WITHOUT_LISTS), Rewrite(bound_lists.quantified, keeps_old=True)
+    ),
 }
 
 
@@ -69,12 +77,12 @@ _NONE_OF_ROWS = (
     "engine's own error. IN and NOT IN of the query are its forms of = ANY and <> ALL."
 )
 _NONE_OF_A_LIST = (
-    "{engine} compares with ANY and ALL of a query's rows only: of a list, bound or written, the "
-    "statement fails with the engine's own error."
+    "{engine} compares with ANY and ALL of a query's rows only: of a list the statement writes or "
+    "computes it fails with the engine's own error. A bound list is compared element by element."
 )
 _NO_LISTS = (
-    "{engine} has no comparison with ANY or ALL of a list: the statement fails with the engine's "
-    "own error."
+    "{engine} has no comparison with ANY or ALL of a list: of one the statement writes or computes "
+    "it fails with the engine's own error. A bound list is compared element by element."
 )
 #: Of the comparisons made in a subquery over the list: every one but = ANY, <> ALL and one with
 #: elements the statement writes.
@@ -169,7 +177,7 @@ OF_A_LIST = Feature(
     "x = ANY (list), x > ALL (list) and the other comparisons, of an array that is bound, "
     "written or computed: as of a query's rows, and NULL of a NULL array.",
     read=Side(
-        rules=(Rule(None, _OF_LISTS),),
+        rules=(Rule(None, _OF_BOUND_LISTS),),
         limitations={
             "bigquery": (
                 _AGGREGATED,
@@ -186,9 +194,8 @@ OF_A_LIST = Feature(
             "clickhouse": (_CLICKHOUSE_NO_NULL_LIST, _CLICKHOUSE_AGAIN, _CLICKHOUSE_NAN),
             **{
                 dialect: _not_had(
-                    f"{engine} compares with ANY and ALL of a query's rows only: of a list, bound "
-                    "or written, the statement fails with the engine's own error. Of a natively "
-                    "array column the comparison is written with any_match and all_match."
+                    _NONE_OF_A_LIST.format(engine=engine) + " Of a natively array column the "
+                    "comparison is written with any_match and all_match."
                 )
                 for dialect, engine in (
                     ("trino", "Trino"),
@@ -202,7 +209,8 @@ OF_A_LIST = Feature(
             ),
             "oracle": _not_had(
                 "Oracle compares with ANY and ALL of a query's rows or of expressions written "
-                "out, and has no array: of a list the statement fails with the engine's own error."
+                "out, and has no array: of a list the statement writes as one or computes it fails "
+                "with the engine's own error. A bound list is compared element by element."
             ),
             **{
                 dialect: _not_had(_NONE_OF_A_LIST.format(engine=engine))
@@ -223,7 +231,10 @@ OF_A_LIST = Feature(
                     ("druid", "Druid"),
                 )
             },
-            **_REFUSED,
+            **{
+                dialect: (*refused, Limitation("A bound list is compared element by element."))
+                for dialect, refused in _REFUSED.items()
+            },
         },
     ),
 )

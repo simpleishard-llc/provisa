@@ -24,7 +24,7 @@ ref="$1"
 if answer="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' 2>&1)"; then
   digest="${answer//\"/}"
   echo "present $digest"
-  echo "::notice::$ref is already published ($digest); a release version is never pushed over"
+  echo "::notice::$ref is already published ($digest); a published tag is never pushed over"
   present=true
 elif grep -qiE ': not found|manifest unknown' <<<"$answer"; then
   echo "absent"

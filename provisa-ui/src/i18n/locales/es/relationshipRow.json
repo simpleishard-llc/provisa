@@ -2,6 +2,8 @@
   "relationshipRow": {
     "fkBadge": "Desde FK",
     "fkBadgeTitle": "Creada a partir de una clave externa de la fuente",
+    "generatedBadge": "Generada",
+    "generatedBadgeTitle": "Creada por Provisa a partir del modelo. No se edita ni se elimina aquí.",
     "yes": "Sí",
     "no": "No",
     "none": "—",
@@ -18,6 +20,7 @@
     "graphqlAliasLabel": "Alias GQL (camelCase)",
     "domainLabel": "Dominio",
     "domainAll": "Todos",
+    "junctionColumns": "Columnas de la tabla de unión",
     "tableLabel": "Tabla",
     "columnLabel": "Columna",
     "selectPlaceholder": "Seleccionar...",

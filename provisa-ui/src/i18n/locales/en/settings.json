@@ -863,8 +863,8 @@
         "help": "The most hops a Cypher variable-length path or a SPARQL property path walks when the query sets no bound of its own. A Cypher path keeps no relationship twice and, if it would go further, fails by name; a SPARQL result cut at this depth says it was cut. Very large by default (1000)."
       },
       "union_limit": {
-        "label": "Most predicates a variable predicate covers",
-        "help": "A SPARQL pattern whose predicate is a variable reads every mapped predicate it could match, one branch each. A query needing more branches than this is refused, naming the limit."
+        "label": "Most branches a graph pattern reads",
+        "help": "A SPARQL pattern whose predicate is a variable reads every mapped predicate it could match, and a GRAPH_TABLE pattern reads every set of tables and relationships its labels allow, one branch each. A query needing more branches than this is refused, naming the limit."
       }
     },
     "codesource": {
@@ -898,7 +898,7 @@
     "hot_tables": {
       "auto_threshold": {
         "label": "Hot table size limit",
-        "help": "A table with no more rows than this is kept whole in the hot cache (Redis) and read from there. Restart required."
+        "help": "A table with no more rows than this is kept whole in memory once the engine reads it, for example joined to a table of another source, and the engine's later reads are answered from there. A change made at its source outside Provisa shows after the hot table refresh interval. To turn this off for one table, set hot: false on the table in the config file. Restart required."
       },
       "max_rows": {
         "label": "Hot table row ceiling",
@@ -910,7 +910,7 @@
       },
       "refresh_interval": {
         "label": "Hot table refresh interval",
-        "help": "How often tables in the hot cache are reloaded from their source. Unset uses the default materialized view lifetime. Restart required."
+        "help": "How often tables held in memory are reloaded from their source. A write through Provisa shows at once; a change made at the source outside Provisa shows after this interval. Unset uses the default materialized view lifetime. Restart required."
       }
     },
     "materialized_views": {

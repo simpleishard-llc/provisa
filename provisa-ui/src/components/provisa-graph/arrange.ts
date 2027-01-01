@@ -218,7 +218,7 @@ export function placeIsolatedGrid(
     const totalW = colX[cols - 1] + colWidths[cols - 1];
 
     // Use the pre-captured connected-only bbox. If the domain had no connected
-    // nodes, fall back to the domain node's own position.
+    // nodes, the grid is centred where the domain stands: placed again, it stays there.
     const dbb = domainBboxes.get(domainId);
     let gridOriginX: number, gridOriginY: number;
     if (dbb) {
@@ -227,7 +227,7 @@ export function placeIsolatedGrid(
     } else {
       const dpos = (domain as unknown as { position(): Pt }).position();
       gridOriginX = dpos.x - totalW / 2;
-      gridOriginY = dpos.y;
+      gridOriginY = dpos.y - (rowY[rows - 1] + rowHeights[rows - 1]) / 2;
     }
 
     cy.batch(() => {
@@ -351,11 +351,261 @@ export function separateTables(cy: CyInstance, skip: Set<string>, gridSnap: numb
   });
 }
 
+type Box = { x1: number; x2: number; y1: number; y2: number };
+
+const shifted = (b: Box, by: Pt): Box => ({
+  x1: b.x1 + by.x,
+  x2: b.x2 + by.x,
+  y1: b.y1 + by.y,
+  y2: b.y2 + by.y,
+});
+
+/** The clear space kept round every top-level box. */
+const BOX_GAP = 60;
+
+/**
+ * How far each of `boxes` moves so that no two stand nearer than `gap`, each kept on the side of the
+ * other that it is on. First across: two boxes level with each other stand side by side, but for a
+ * pair that takes less moving to stand one over the other. Then down: any two still over each other.
+ */
+export function separateBoxes(boxes: Box[], gap: number): Pt[] {
+  type Axis = { lo: "x1" | "y1"; hi: "x2" | "y2" };
+  const X: Axis = { lo: "x1", hi: "x2" };
+  const Y: Axis = { lo: "y1", hi: "y2" };
+  const at = boxes.map((b) => ({ ...b }));
+  // How much nearer than the gap two boxes are along an axis; boxes at the gap itself are not
+  // nearer for a rounding error.
+  const short = (a: Box, b: Box, { lo, hi }: Axis) => {
+    const by = Math.min(a[hi], b[hi]) - Math.max(a[lo], b[lo]) + gap;
+    return by > 1e-6 ? by : 0;
+  };
+  const spread = ({ lo, hi }: Axis, together: (a: Box, b: Box) => boolean) => {
+    const order = at
+      .map((_, i) => i)
+      .sort((i, j) => at[i][lo] + at[i][hi] - (at[j][lo] + at[j][hi]) || i - j);
+    // Where each box starts when only what comes after gives way, and when only what comes before
+    // does. Halfway between the two keeps every gap that both keep.
+    const after = at.map((b) => b[lo]);
+    const before = at.map((b) => b[lo]);
+    const size = at.map((b) => b[hi] - b[lo]);
+    order.forEach((j, n) => {
+      for (const i of order.slice(0, n))
+        if (together(at[i], at[j])) after[j] = Math.max(after[j], after[i] + size[i] + gap);
+    });
+    [...order].reverse().forEach((i, n) => {
+      for (const j of order.slice(order.length - n))
+        if (together(at[i], at[j])) before[i] = Math.min(before[i], before[j] - gap - size[i]);
+    });
+    at.forEach((b, i) => {
+      b[lo] = (after[i] + before[i]) / 2;
+      b[hi] = b[lo] + size[i];
+    });
+  };
+  spread(X, (a, b) => short(a, b, Y) > 0 && short(a, b, X) <= short(a, b, Y));
+  spread(Y, (a, b) => short(a, b, X) > 0);
+  return at.map((b, i) => ({ x: b.x1 - boxes[i].x1, y: b.y1 - boxes[i].y1 }));
+}
+
+/** A line between two top-level boxes: the box each end is in, and where the end stands. */
+export type BoxLine = { from: number; to: number; a: Pt; b: Pt };
+
+/** The clear space a line moved out from behind a box is given from it. */
+const LINE_GAP = 12;
+
+/** The most lines behind a box that are taken up, one by one: it bounds the time a diagram too dense
+ * to draw clear takes (about 2 s for 80 boxes and 1000 lines), and what is left stays behind. */
+const LINES_TRIED = 100;
+
+/** Whether the straight line from `a` to `b` passes through `box`. */
+function passesThrough(a: Pt, b: Pt, box: Box): boolean {
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  if (dx === 0 && (a.x <= box.x1 || a.x >= box.x2)) return false;
+  if (dy === 0 && (a.y <= box.y1 || a.y >= box.y2)) return false;
+  let from = 0;
+  let to = 1;
+  if (dx !== 0) {
+    const [t1, t2] = [(box.x1 - a.x) / dx, (box.x2 - a.x) / dx];
+    from = Math.max(from, Math.min(t1, t2));
+    to = Math.min(to, Math.max(t1, t2));
+  }
+  if (dy !== 0) {
+    const [t1, t2] = [(box.y1 - a.y) / dy, (box.y2 - a.y) / dy];
+    from = Math.max(from, Math.min(t1, t2));
+    to = Math.min(to, Math.max(t1, t2));
+  }
+  return from < to;
+}
+
+/**
+ * How far each of `boxes` moves so that they stand `gap` apart (separateBoxes) and no line of
+ * `lines` runs behind a box neither of its ends is in. ELK bends a line round a box in its way; the
+ * diagram draws it straight. For a line behind a box, the box or one of the line's two ends is moved
+ * to put the line past a corner of the box, and what then stands too near is moved apart again: of
+ * these moves, none farther than past the box, the one that leaves fewest lines behind boxes, then
+ * the least. Each move made leaves fewer than before, so this ends (at LINES_TRIED at the latest);
+ * where none does, as among boxes joined too densely to draw apart, a line stays behind its box.
+ */
+export function clearLines(boxes: Box[], lines: BoxLine[], gap: number): Pt[] {
+  const apart = (moves: Pt[]): Pt[] =>
+    separateBoxes(
+      boxes.map((b, i) => shifted(b, moves[i])),
+      gap,
+    ).map((m, i) => ({
+      x: moves[i].x + m.x,
+      y: moves[i].y + m.y,
+    }));
+  const end = (p: Pt, move: Pt): Pt => ({ x: p.x + move.x, y: p.y + move.y });
+  /** Each line behind a box, of the pairs in which something is in `among` (none given: all). */
+  const behind = (moves: Pt[], among?: Set<number>): [BoxLine, number][] => {
+    const at = boxes.map((b, i) => shifted(b, moves[i]));
+    const found: [BoxLine, number][] = [];
+    for (const line of lines) {
+      const all = !among || among.has(line.from) || among.has(line.to);
+      const [a, b] = [end(line.a, moves[line.from]), end(line.b, moves[line.to])];
+      for (const i of all ? at.keys() : among)
+        if (i !== line.from && i !== line.to && passesThrough(a, b, at[i])) found.push([line, i]);
+    }
+    return found;
+  };
+  /** The moves, each of one box along one axis, that put `line` past a corner of box `i`. */
+  const ways = (line: BoxLine, i: number, moves: Pt[]): [number, Pt][] => {
+    const box = shifted(boxes[i], moves[i]);
+    const [a, b] = [end(line.a, moves[line.from]), end(line.b, moves[line.to])];
+    const xs = [box.x1 - LINE_GAP, box.x2 + LINE_GAP];
+    const ys = [box.y1 - LINE_GAP, box.y2 + LINE_GAP];
+    const found: [number, Pt][] = [];
+    for (const x of xs)
+      for (const y of ys) {
+        // The box, until this corner is on the line.
+        if (a.y !== b.y)
+          found.push([i, { x: a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y) - x, y: 0 }]);
+        if (a.x !== b.x)
+          found.push([i, { x: 0, y: a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x) - y }]);
+        // An end, until the line from the other end passes this corner.
+        for (const [held, p, q] of [
+          [line.from, a, b],
+          [line.to, b, a],
+        ] as [number, Pt, Pt][]) {
+          if (y !== q.y)
+            found.push([held, { x: q.x + ((x - q.x) * (p.y - q.y)) / (y - q.y) - p.x, y: 0 }]);
+          if (x !== q.x)
+            found.push([held, { x: 0, y: q.y + ((y - q.y) * (p.x - q.x)) / (x - q.x) - p.y }]);
+        }
+      }
+    return found;
+  };
+  /** Whether a move takes `held` no farther than from one side of `box` to the other, clear of it. A
+   * line nearly level with the side it is to pass meets it only far off: a move there would stretch
+   * every line of the box moved. */
+  const within = (by: Pt, box: Box, held: Box): boolean =>
+    Math.abs(by.x) <= box.x2 - box.x1 + held.x2 - held.x1 + gap &&
+    Math.abs(by.y) <= box.y2 - box.y1 + held.y2 - held.y1 + gap;
+  const far = (moves: Pt[]) => moves.reduce((sum, m) => sum + Math.abs(m.x) + Math.abs(m.y), 0);
+
+  let moves = apart(boxes.map(() => ({ x: 0, y: 0 })));
+  let tried = 0;
+  for (let better = true; better;) {
+    better = false;
+    for (const [line, i] of behind(moves)) {
+      const a = end(line.a, moves[line.from]);
+      const b = end(line.b, moves[line.to]);
+      // An earlier move of this round may have cleared it.
+      if (!passesThrough(a, b, shifted(boxes[i], moves[i]))) continue;
+      if (tried++ === LINES_TRIED) return moves;
+      let best: { moves: Pt[]; behind: number; far: number } | null = null;
+      for (const [held, by] of ways(line, i, moves)) {
+        if (!within(by, boxes[i], boxes[held])) continue;
+        const next = apart(moves.map((m, j) => (j === held ? end(m, by) : m)));
+        const moved = new Set(
+          next.flatMap((m, j) => (m.x === moves[j].x && m.y === moves[j].y ? [] : [j])),
+        );
+        const change = behind(next, moved).length - behind(moves, moved).length;
+        const way = { moves: next, behind: change, far: far(next) };
+        if (change < (best?.behind ?? 0) || (change === best?.behind && way.far < best.far))
+          best = way;
+      }
+      if (best) {
+        moves = best.moves;
+        better = true;
+      }
+    }
+  }
+  return moves;
+}
+
+/**
+ * REQ-2459: the Entities view's top level -- the domains and the entities, peers, each collapsed or
+ * expanded. Every box keeps the place ELK gave it from its connections, but for those nearer each
+ * other than `BOX_GAP`, which are moved apart, and those a line of others runs behind, which are
+ * moved out of its way (clearLines). The nodes in no group and with no line, which ELK has no place
+ * for, are set in rows under it all.
+ */
+export function clearTopLevel(cy: CyInstance, isolated: Set<string>): void {
+  type Placed = { position(): Pt; position(p: Pt): void; boundingBox(o: object): Box };
+  const boxOf = (id: string) =>
+    (cy.getElementById(id) as unknown as Placed).boundingBox({ includeLabels: true });
+  const move = (id: string, dx: number, dy: number) => {
+    const el = cy.getElementById(id);
+    const held = el.children();
+    const shift = (n: unknown) => {
+      const p = (n as Placed).position();
+      (n as Placed).position({ x: p.x + dx, y: p.y + dy });
+    };
+    if (held.empty()) shift(el);
+    else held.forEach(shift);
+  };
+  const placed: { id: string; bb: Box }[] = [];
+  const unplaced: string[] = [];
+  cy.nodes(":orphan").forEach((n) => {
+    if (isolated.has(n.id())) unplaced.push(n.id());
+    else placed.push({ id: n.id(), bb: boxOf(n.id()) });
+  });
+  const place = new Map(placed.map(({ id }, i) => [id, i]));
+  const lines: BoxLine[] = [];
+  cy.edges(".pg-edge").forEach((e) => {
+    const [a, b] = [e.data("source") as string, e.data("target") as string];
+    const boxAt = (id: string) =>
+      place.get((cy.getElementById(id).data("parent") as string | undefined) ?? id) as number;
+    const [from, to] = [boxAt(a), boxAt(b)];
+    const stands = (id: string) => (cy.getElementById(id) as unknown as Placed).position();
+    if (from !== to) lines.push({ from, to, a: stands(a), b: stands(b) });
+  });
+  const moves = clearLines(
+    placed.map((p) => p.bb),
+    lines,
+    BOX_GAP,
+  );
+  const taken = placed.map(({ id }, i) => {
+    move(id, moves[i].x, moves[i].y);
+    // Read where it now stands, not reckoned: reading a group's box is what sets the group's own
+    // position, which its orphans are placed against once shown, and hidden ones no longer set it.
+    return boxOf(id);
+  });
+  const x1 = Math.min(0, ...taken.map((t) => t.x1));
+  const x2 = Math.max(x1 + 800, ...taken.map((t) => t.x2));
+  let x = x1;
+  let y = Math.max(0, ...taken.map((t) => t.y2 + BOX_GAP));
+  let row = 0;
+  for (const id of unplaced) {
+    const bb = boxOf(id);
+    const w = bb.x2 - bb.x1;
+    if (x > x1 && x + w > x2) {
+      x = x1;
+      y += row + BOX_GAP;
+      row = 0;
+    }
+    move(id, x - bb.x1, y - bb.y1);
+    x += w + BOX_GAP;
+    row = Math.max(row, bb.y2 - bb.y1);
+  }
+}
+
 /**
  * The automatic layout after ELK: snaps to the grid, places each domain's orphans in a grid below
  * its connected tables, keeps related tables apart, separates the tables of a domain, shows or
  * hides the orphans, and packs the domains to a pane of `aspectRatio` (width / height; none
- * leaves them where they are). Returns the orphans and each domain's connected extent, which the
+ * leaves them where they are); with entities drawn, the boxes keep ELK's places (clearTopLevel).
+ * Returns the orphans and each domain's connected extent, which the
  * orphan toggle places against later.
  */
 export function arrangeLayered(
@@ -495,6 +745,14 @@ export function arrangeLayered(
     if (hasConnected) freshBboxes.set((domain as { id(): string }).id(), { x1, x2, y2 });
   });
   placeIsolatedGrid(cy, isolatedIds, freshBboxes);
+  // REQ-2459: the Entities view, told by a box in no group or a group that is an entity.
+  const entities = !cy.nodes(".pg-node:orphan, .pg-group[entity]").empty();
+  // Placed while shown, so that the orphans shown later stand over nothing: a node not displayed
+  // measures as nothing.
+  if (entities) {
+    cy.nodes(".pg-node").style("display", "element");
+    clearTopLevel(cy, isolatedIds);
+  }
 
   // Apply final orphan visibility without triggering re-layout.
   if (showOrphans) {
@@ -512,11 +770,13 @@ export function arrangeLayered(
   // now that each domain's full extent — connected nodes + orphan grid — is
   // known. resolveCompoundOverlaps below is a safety net; packing already
   // separates boxes.
-  if (aspectRatio !== null) packDomains(cy, aspectRatio);
+  if (!entities) {
+    if (aspectRatio !== null) packDomains(cy, aspectRatio);
 
-  // Resolve compound overlaps AFTER orphans are shown so compound bboxes
-  // include the full orphan grid area (hidden nodes are excluded from bbox).
-  resolveCompoundOverlaps(cy);
+    // Resolve compound overlaps AFTER orphans are shown so compound bboxes
+    // include the full orphan grid area (hidden nodes are excluded from bbox).
+    resolveCompoundOverlaps(cy);
+  }
 
   return { isolatedIds, connectedBboxes: freshBboxes };
 }

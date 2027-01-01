@@ -12,7 +12,7 @@ Write the breed exactly as the shelter's breed catalog spells it. "Golden Retrie
 
 ## Customer Records
 
-A customer is a person who has asked about a pet. We keep their name, email address, phone number and the date we first heard from them. Two customers may share a name but never an email address.
+A customer is a person who has asked about a pet or adopted one. We keep their name, email address, phone number and the date we first heard from them. Two customers may share a name but never an email address.
 
 The email address and the phone number are personal data. Read them when you need to answer the customer. Leave them out of anything that counts or summarizes inquiries.
 
@@ -34,12 +34,12 @@ An inquiry still marked new after two working days is late. The front desk revie
 
 ## Referral Records
 
-When a pet needs care we cannot give, we refer it to an outside vet. The referral list names each vet, the clinic they work from and their specialty. Choose by specialty first. Northgate Veterinary has our large carnivore vet and a dentist, while Riverside Animal Hospital sees small animals and exotics.
+When a pet needs care we cannot give, we refer it to an outside vet. The referral list names each vet, their email address, the clinic they work from and their specialty. Choose by specialty first. Northgate Veterinary has our large carnivore vet and a dentist, while Riverside Animal Hospital sees small animals and exotics.
 
 Enter the visit on the day it happens, with the reason in a short phrase such as "Weight check". A follow-up is a new visit with its own date.
 
 ## Staff Records
 
-Personnel records live with the shelter. An employee record needs a legal name, a hire date, a department and contact details. The hire date sets seniority, and the department limits which breeds the person can be given.
+Personnel records live with the shelter. An employee record needs a legal name, a Social Security number, a hire date, a department and contact details. The hire date sets seniority, and the department limits which breeds the person can be given.
 
-Contact details include a Social Security number, which makes the whole field restricted. If a report needs to say who was on duty, the employee's name and department are enough.
+The Social Security number identifies the employee on payroll and is restricted. If a report needs to say who was on duty, the employee's name and department are enough.

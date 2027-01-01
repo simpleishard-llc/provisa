@@ -78,6 +78,11 @@ _LEG_INPUTS = "leg-inputs"
 #: REQ-1989 (amended 2026-12-17): a release publishing earlier runs' builds creates the draft and
 #: attaches their assets here, before any publication; every publication needs it.
 _ATTACH_FROM_RUN = "attach-from-run"
+#: What the packages leg attaches and signs only on a release, for a release of a dry run's packages.
+_ATTACH_RECORDS = "attach-records"
+#: REQ-1989: the extension packages' files the dry runs built, attached before attach-from-run
+#: checks the draft (test_release_extensions_from_dry_run.py).
+_ATTACH_EXTENSIONS = "attach-extensions"
 #: The workflow it calls, which is also dispatched by hand for a release whose tag holds a
 #: build-dmg.yml that attaches nothing (518, REQ-1989 amended 2026-12-17).
 _ATTACH_WORKFLOW = {_ATTACH_FROM_RUN: "release-attach-from-run.yml"}
@@ -135,7 +140,8 @@ def test_build_dmg_publish_job_exists():
         for job, leg in {**_LEGS, **_INSTALL_TEST, **_ATTACH_WORKFLOW}.items()
     }
     assert set(orchestrator) == (
-        {_VERSION_CHECK, _SOURCE, _LEG_INPUTS, _ATTACH_FROM_RUN}
+        {_VERSION_CHECK, _SOURCE, _LEG_INPUTS, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
+        | {_ATTACH_EXTENSIONS}
         | set(_LEGS)
         | _PUBLISH_GATES
         | set(_PYPI)
@@ -196,7 +202,7 @@ def test_build_dmg_publish_job_depends_on_all_builds():
         | _PUBLISH_GATES
         | set(_PYPI)
         | set(_IMAGE_PUSHES)
-        | {_SOURCE, _ATTACH_FROM_RUN}
+        | {_SOURCE, _ATTACH_EXTENSIONS, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
     )
     for push in _IMAGE_PUSHES:
         assert set(orchestrator[push]["needs"]) == (
@@ -212,9 +218,7 @@ def test_build_dmg_publish_job_depends_on_all_builds():
     built = {job for leg in set(_LEGS) - {"publish"} for job in _load(_LEGS[leg])["jobs"]}
     required = {
         "build-macos-core",
-        "build-macos-container",
-        "build-macos-obs",
-        "build-macos-demo",
+        "package-compose-tree",
         "build-linux",
         "build-windows-core",
         "build-windows-container",
@@ -276,8 +280,9 @@ _ASSETS: dict[tuple[str, str], tuple[str, ...]] = {
     # The core images: one asset per image (parts for a large one) and the manifest listing them.
     ("release-prebuilt.yml", "package-core-images"): ("core-assets-arm64/*",),
     ("release-prebuilt.yml", "package-core-images-amd64"): ("core-assets-amd64/*",),
-    # The DMGs are notarized after the builds: the notarize workflow's job attaches them
+    # The DMG is notarized after its build: the notarize workflow's job attaches it
     # (tests/unit/test_notarize_workflow.py).
+    ("release-macos.yml", "package-compose-tree"): ("outputs.compose_name",),
     ("release-windows.yml", "build-windows-core"): ("outputs.windows_name",),
     ("release-windows.yml", "build-windows-container"): ("outputs.windows_container_name",),
     ("release-linux.yml", "build-linux"): ("outputs.linux_name",),
@@ -305,6 +310,9 @@ _ASSETS: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     ("release-packages.yml", "build-sdk-typescript"): (
         "provisa-sdk/typescript/dist/provisa-sdk-*.tgz",
+    ),
+    ("release-packages.yml", "build-agent-react"): (
+        "provisa-ui/packages/agent-react/pack/provisa-agent-react-*.tgz",
     ),
     ("release-packages.yml", "build-vscode-extension"): ("provisa-vscode/provisa-*.vsix",),
     ("release-packages.yml", "provisa-sbom"): ("provisa-sbom.cdx.json", "provisa-cve-report.json"),
@@ -371,13 +379,60 @@ def test_a_dry_run_attaches_nothing_and_keeps_each_built_asset_in_the_run():
         steps = _load(name)["jobs"][job]["steps"]
         uploads = [s for s in steps if s.get("uses") == "actions/upload-artifact@v4"]
         kept = [s for s in uploads if s["with"]["name"] in _READ_IN_THE_RUN]
-        dry = [s for s in uploads if s.get("if") == "${{ !inputs.publish }}"]
+        # The reports' own artifacts: test_a_release_of_a_dry_run_attaches_what_its_legs_would_have.
+        dry = [
+            s
+            for s in uploads
+            if s.get("if") == "${{ !inputs.publish }}" and not s["with"]["name"].endswith("-sbom")
+        ]
         where = f"{name}:{job}"
         assert len(kept) + len(dry) == 1, (where, [s["with"]["name"] for s in uploads])
         for step in kept:
             assert "if" not in step, where
         for step in dry:
             assert step["with"]["if-no-files-found"] == "error", where
+
+
+def test_a_release_of_a_dry_run_attaches_what_its_legs_would_have():
+    """A release publishes its dry run's packages, and a dry run attaches and signs nothing: the
+    SBOMs, the CVE reports and the source distributions go on the draft, and the JDBC driver is
+    signed, from the files that run kept, before the undraft."""
+    jobs = _load("build-dmg.yml")["jobs"]
+    job = jobs[_ATTACH_RECORDS]
+    assert set(job["needs"]) == {"full-set", _SOURCE, _ATTACH_FROM_RUN}
+    for need in job["needs"]:
+        assert f"needs.{need}.result == 'success'" in job["if"], need
+    # A run on the tag attached them itself, and keeps no report artifact.
+    assert f"needs.{_SOURCE}.outputs.packages_dry_run == 'true'" in job["if"]
+    assert _ATTACH_RECORDS in jobs["publish"]["needs"]
+    [download] = [s for s in job["steps"] if s.get("uses") == "actions/download-artifact@v4"]
+    assert download["with"]["run-id"] == f"${{{{ needs.{_SOURCE}.outputs.packages }}}}"
+    downloaded = set(download["with"]["pattern"].strip("{}").split(","))
+    [attest] = [s for s in job["steps"] if "attest-build-provenance" in s.get("uses", "")]
+    assert attest["with"]["subject-path"] == "records/jdbc-jar/*.jar"
+    [attach] = [s for s in job["steps"] if s.get("uses") == _ATTACH]
+    files = attach["with"]["files"].split()
+    assert {f.split("/")[1] for f in files} | {"jdbc-jar"} == downloaded
+    attached = {f.split("/")[2] for f in files}
+    packages = _load("release-packages.yml")["jobs"]
+    # Everything a leg attaches on a release that release-attach-from-run.yml does not.
+    for name in ("build-python-client", "provisa-sbom", "build-jdbc", "build-sdk-python"):
+        [step] = _attach_steps("release-packages.yml", name)
+        for path in step["with"]["files"].split():
+            if path.endswith((".json", ".tar.gz")):
+                assert path.rsplit("/", 1)[1] in attached, path
+    kept = {
+        s["with"]["name"]: s
+        for body in packages.values()
+        for s in body.get("steps") or []
+        if s.get("uses") == "actions/upload-artifact@v4"
+    }
+    assert downloaded <= set(kept)
+    for name in downloaded:
+        if name.endswith("-sbom"):
+            assert kept[name]["if"] == "${{ !inputs.publish }}"
+            assert kept[name]["with"]["path"] == "sbom/"
+            assert kept[name]["with"]["if-no-files-found"] == "error"
 
 
 def test_the_attach_action_drafts_and_uploads_and_never_undrafts():
@@ -526,7 +581,11 @@ def test_no_publication_is_reachable_without_every_build():
             _ATTACH_FROM_RUN,
         }, job
     assert set(orchestrator["publish"]["needs"]) == (
-        legs_built | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES) | {_SOURCE, _ATTACH_FROM_RUN}
+        legs_built
+        | _PUBLISH_GATES
+        | set(_PYPI)
+        | set(_IMAGE_PUSHES)
+        | {_SOURCE, _ATTACH_EXTENSIONS, _ATTACH_FROM_RUN, _ATTACH_RECORDS}
     )
     # The image push is gated as the PyPI uploads are: never on a dry run.
     for push in _IMAGE_PUSHES:
@@ -705,7 +764,9 @@ def test_pypi_is_published_from_the_orchestrator_never_a_reusable_workflow():
                 # The OIDC token, and the checkout of the digest check (REQ-1989); the release's
                 # also a read of the earlier run whose builds it publishes (publish_from_run).
                 held = {"contents": "read", "id-token": "write"}
-                if path.name == "build-dmg.yml":
+                # Each downloads the files of the run it publishes, another run's on a release
+                # publishing its dry run (REQ-1989).
+                if path.name in ("build-dmg.yml", "build-pg-extensions.yml"):
                     held["actions"] = "read"
                 assert body["permissions"] == held, f"{path.name}:{job}"
                 uploads = [s for s in steps if "pypi-publish" in str(s.get("uses", ""))]
@@ -806,10 +867,15 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
             assert "pypi-publish" not in line, line
     assert "workflow_call" in _load("build-duckdb-extensions.yml")[True]
     assert "provisa-duckdb-ext-wheels" in str(_load("build-dmg.yml")["jobs"]["publish-pypi"])
+    # REQ-1989: built once, in the dry run. The cut starts no DuckDB extension build on the tag,
+    # and build-pg-extensions.yml there publishes its dry run's wheels, building nothing
+    # (test_release_extensions_from_dry_run.py).
     cut = (_WORKFLOWS / "release-cut.yml").read_text()
-    for name in ("build-duckdb-extensions.yml", "build-pg-extensions.yml"):
-        assert name in cut
-    assert 'gh workflow run "$workflow" --ref "$VERSION" -f publish=true' in cut
+    assert "build-duckdb-extensions.yml" not in cut
+    assert (
+        'gh workflow run build-pg-extensions.yml --ref "$VERSION" -f publish=true'
+        ' -f publish_from_run="$PG_EXT_RUN"'
+    ) in cut
     step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
     required = step["env"]["REQUIRED"]
     assert required.count("provisa_duckdb_ext-") == 4
@@ -1106,11 +1172,15 @@ def test_the_install_tests_check_the_files_the_publish_jobs_upload():
     [sums] = [s for s in downloads if "if" not in s]
     assert sums["with"]["name"] == "provisa-pg-ext-wheels-sha256"
     # A dry run attaches nothing: it proves the run's own wheel artifact, checked against the
-    # same recorded SHA-256 (run 48704291557 found the verify failure only on publish).
+    # same recorded SHA-256 (run 48704291557 found the verify failure only on publish). A release
+    # publishing its dry run proves that run's (REQ-1989: built once).
     [dry] = [s for s in downloads if "if" in s]
-    assert dry["if"] == "${{ !inputs.publish }}"
+    assert dry["if"] == "${{ !inputs.publish || inputs.publish_from_run != '' }}"
     assert dry["with"]["name"] == "provisa-pg-ext-wheels"
-    assert "if" not in verify
+    assert verify["if"] == (
+        "${{ !cancelled() && (needs.wheel.result == 'success'"
+        " || needs.from-run.result == 'success') }}"
+    )
     [install_step] = [s for s in steps if "gh release download" in str(s.get("run", ""))]
     lines = str(install_step["run"]).splitlines()
     fetched = next(i for i, line in enumerate(lines) if "gh release download" in line)

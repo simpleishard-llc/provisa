@@ -9,7 +9,30 @@
       "profile": "Profile the orders table",
       "fakes": "Give the customers table fake names for test data"
     },
-    "toggleTooltip": "Polly, your data assistant",
+    "screenSuggestion": {
+      "filterSort": "Filter or sort these results",
+      "explainQuery": "Explain this query"
+    },
+    "listSuggestion": {
+      "sources": "Which sources need attention?",
+      "tables": "Which tables have no description?",
+      "relationships": "Which tables have no relationships?",
+      "views": "What does each view show?",
+      "glossary": "Which glossary terms have no definition?",
+      "metrics": "What does each metric measure?",
+      "dataProducts": "Which data products have findings?",
+      "roles": "What can each role see?",
+      "commands": "What does each command do?",
+      "team": "Which members hold which roles?",
+      "rls": "Which tables have RLS rules?",
+      "entities": "Which entities have no description?",
+      "tags": "Which tags are used the most?",
+      "classification": "Which classification kinds are disabled?",
+      "documents": "What is each document about?",
+      "sync": "When did each catalog last sync?",
+      "requests": "Which requests are waiting for review?"
+    },
+    "toggleTooltip": "Polly, your data assistant. Drag to move.",
     "notSetUpTitle": "Polly isn't set up yet",
     "needsVendor": "Polly needs an LLM vendor and credential configured before it can chat.",
     "needsVendorReason": "Polly needs an LLM vendor and credential configured before it can chat ({{reason}}).",
@@ -31,6 +54,8 @@
     "confirm": "Confirm",
     "confirmed": "Confirmed. Go ahead.",
     "cancelled": "Cancelled.",
+    "refused": "Refused: {{reason}}",
+    "refusedBefore": "Refused last time: {{reason}}",
     "chooseFile": "File to send",
     "graphCaption": "Nodes: {{nodes}} · Relationships: {{relationships}}",
     "downloadPng": "Download PNG",
@@ -54,6 +79,36 @@
       "done": "Done",
       "failed": "Failed",
       "unfinished": "Not finished"
+    },
+    "commandResult": "Command result: {{name}}",
+    "hint": {
+      "reshape": {
+        "tip": "Polly can filter and sort these results for you.",
+        "request": "Filter and sort these results for me."
+      },
+      "filterSample": {
+        "tip": "Polly can apply this filter to all the data, not only the rows loaded.",
+        "request": "Apply my filter to all the data, not only the rows loaded."
+      },
+      "askAgain": {
+        "tip": "Polly can work out this question with you, step by step.",
+        "request": "Help me get an answer to: {{question}}"
+      }
+    },
+    "retry": "Retry",
+    "editResend": "Edit and resend",
+    "openInEditor": "Open in {{language}} editor",
+    "openQuery": "Open a query in its editor",
+    "insertAtCursor": "Insert at cursor",
+    "followUp": {
+      "label": "Next steps",
+      "chart": "Chart this",
+      "applyAll": "Apply to all the data",
+      "saveView": "Save as view",
+      "run": "Run it",
+      "explain": "Explain it",
+      "fix": "Fix it",
+      "dismiss": "Hide suggestions"
     }
   }
 }

@@ -154,6 +154,52 @@ async def test_the_plan_reads_the_using_query_first_and_carries_the_statements_o
     assert "MERGE" in (plan.route_reason or "")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_comment", [False, True])
+@pytest.mark.parametrize(
+    ("where", "read_by", "values"),
+    [("", "", []), (" WHERE m.id < $3", " WHERE m.id < $1", [9])],
+)
+async def test_the_using_query_is_read_with_the_values_it_names(
+    monkeypatch, by_comment, where, read_by, values
+):
+    using = "SELECT m.id, m.org FROM code.matches AS m"
+    sql = (
+        f"MERGE INTO er.bridge AS t USING ({using}{where}) AS m ON t.id = m.id "
+        "WHEN MATCHED AND t.id > $1 THEN UPDATE SET org = $2"
+    )
+    sent = [1, "new", 9]
+    governed = _governed(sql)
+    if by_comment:
+        governed.comment_params = sent
+    two = _pipeline._two_step_write(governed, 1, None)
+    assert two is not None
+    routed: list = []
+
+    async def route(gov, *, params=None, **_kw):
+        routed.append((gov, params))
+        return stand_in_plan(sources=frozenset({"er-code"}))
+
+    monkeypatch.setattr(_pipeline, "route_governed", route)
+    monkeypatch.setattr("provisa.compiler.write_admission.written_table_id", lambda *_a, **_k: 1)
+    await _pipeline._two_step_plan(
+        governed,
+        two,
+        params=None if by_comment else sent,
+        as_of=None,
+        audit=None,
+        state=SimpleNamespace(source_dialects={"er-pg": "postgres"}),
+        approval_asked=False,
+    )
+    ((read, given),) = routed
+    assert read.governed_semantic == read.parsed.sql(dialect="postgres") == using + read_by
+    # The values go one way: beside the read, never by its comment too.
+    assert (given, read.comment_params) == (values, None)
+    # The governed statement is kept for its next execution: it is as it was.
+    assert governed.tree.sql(dialect="postgres") == sql
+    assert two.params == sent
+
+
 def _run_with(monkeypatch, rows, shape):
     two = _pipeline._two_step_write(_governed(), 1, None)
     assert two is not None
@@ -235,6 +281,26 @@ def test_a_merge_without_a_by_source_clause_merges_the_rows_read_alone():
         'AS "m"("id", "org") ON "t"."id" = "m"."id"'
     )
     assert params == [1, "acme"]
+
+
+@pytest.mark.parametrize("rows", [[], [(1, "acme")]])
+@pytest.mark.parametrize("by_source", ["", " WHEN NOT MATCHED BY SOURCE AND t.id < $3 THEN DELETE"])
+def test_a_merge_binds_the_callers_values_then_the_rows_read(rows, by_source):
+    """The caller's ``$n`` in the ON and the WHENs were bound to the rows read: it set the wrong
+    value. ``$1`` is the USING query's alone, and goes with it."""
+    sql = (
+        "MERGE INTO er.bridge AS t USING (SELECT m.id, m.org FROM code.matches AS m "
+        "WHERE m.id < $1) AS m ON t.id = m.id WHEN MATCHED AND t.id > $3 THEN UPDATE SET org = $2"
+    )
+    two = _pipeline._two_step_write(_governed(sql + by_source), 1, None)
+    assert two is not None
+    two.params = [9, "new", 1]
+    statement, values = _pipeline._merged_rows(two, ["id", "org"], _TYPES, rows)
+    text = statement.sql(dialect="postgres")
+    assert values == ["new", 1, *(v for r in rows for v in r)]
+    assert "t.id > $2 THEN UPDATE SET org = $1" in text
+    assert ("CAST($3 AS BIGINT), CAST($4 AS TEXT)" in text) == bool(rows)
+    assert ("t.id < $2 THEN DELETE" in text) == bool(by_source)
 
 
 @pytest.mark.parametrize(

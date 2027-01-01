@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "Terms",
-    "termsAgentVisible": "Visible to agents",
+    "termsAgentVisible": "Visible to AI",
     "termsFromData": "Approved, reaching data",
     "termsNoData": "Approved, reaching no data",
     "termsDrafts": "Drafts in review",
@@ -33,6 +33,19 @@
     "vetoesTitle": "Identifier conflicts",
     "vetoesCount": "Row pairs kept apart",
     "vetoesPair": "{{entity}} in {{domain}}: different {{kind}}",
+    "heldTitle": "Merges held for review",
+    "heldCount": "Merges waiting for a decision",
+    "heldHint": "These rows were kept separate because merging them looks wrong. Release merges them at the entity's next refresh; Keep apart leaves them separate. Your choice holds at every refresh, and you can change it here.",
+    "heldRow": "{{entity}} in {{domains}}",
+    "heldSize": "{{size}} rows if merged, limit {{limit}}",
+    "heldIdentifiers": "Different {{kind}} in {{domain}}: {{values}}",
+    "heldRelease": "Release",
+    "heldApart": "Keep apart",
+    "heldDecision": {
+      "waiting": "Waiting for a decision",
+      "release": "Released",
+      "apart": "Kept apart"
+    },
     "blocksTitle": "Oversized blocks",
     "blocksCount": "Blocks never compared",
     "blocksBlock": "{{entity}} in {{domain}}: {{key}} = {{value}}",
@@ -53,10 +66,10 @@
     "relationshipsCheck_one_to_one_repeats": "One-to-one values held more than once: {{count}}",
     "relationshipsCheck_identity_across_terms": "Identity relationship between tables of two different terms",
     "relationshipsCheck_identity_names_disagree": "Identity relationship whose two ends' names disagree: {{count}}",
-    "relationshipsUncovered": "Table relationships no term edge covers",
+    "relationshipsUncovered": "Hierarchical table relationships no term edge covers",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}, with narrower terms",
-    "relationshipsUnstated": "Term edges no table relationship states",
+    "relationshipsUnstated": "Part of term edges no table relationship states",
     "relationshipsNoEntityEdges": "Term edges between entities with no entity edges",
     "relationshipsWaiting": "Table relationships whose tables' terms are still drafts",
     "relationshipsProposed": "Proposed term edges to confirm",
@@ -90,14 +103,19 @@
     "bulkAcceptTitle": "Accept suggested term edges",
     "bulkAcceptEdge": "Term edge",
     "bulkAcceptCovers": "Relationships",
-    "crosswalkTitle": "Refused cross-reference rows",
-    "crosswalkCount": "Rows not linked",
-    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, system {{system}}, key {{key}}",
+    "crosswalkTitle": "MDM crosswalk rows not applied",
+    "crosswalkCount": "Rows not applied",
+    "crosswalkRow": "{{entity}} in {{domain}}: {{table}}, {{record}}",
+    "crosswalkRowNoEntity": "No entity in {{domain}}: {{table}}, {{record}}",
     "crosswalkReason": {
-      "no_golden_id": "No golden id",
-      "unmapped_system": "No mapping names its source system (golden id {{golden}})",
-      "undecodable_key": "Its key text does not decode into the table's key (golden id {{golden}})",
-      "no_source_row": "No row of the mapped table has this key (golden id {{golden}})"
+      "unknown_entity": "Names no entity in service (master id {{master}})",
+      "no_master_id": "No master id",
+      "unknown_table": "No such table feeds the entity (master id {{master}})",
+      "unknown_columns": "No such columns in the table (master id {{master}})",
+      "bad_keys": "Its keys cannot be read (master id {{master}})",
+      "unknown_key": "No row has these keys (master id {{master}})",
+      "several_rows": "Several rows have these keys (master id {{master}})",
+      "mdms_disagree": "MDMs disagree about this record (master id {{master}})"
     }
   }
 }

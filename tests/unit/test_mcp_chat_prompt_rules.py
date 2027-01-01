@@ -57,6 +57,19 @@ class TestTheAdminApi:  # REQ-2114
         assert "Make every change with admin_mutation" in s
         assert "exactly as on the admin page" in s
 
+    def test_a_refused_change_is_put_right_and_never_proposed_as_it_was(self):
+        """REQ-2114 (amended 2026-12-31), issue 468."""
+        s = _flat(chat_mod._SYSTEM)
+        assert "Select success, message and code in every mutation" in s
+        assert "propose the corrected change with admin_mutation, without asking whether to" in s
+        assert "Never propose the same change again as it was refused" in s
+        assert "say once what was refused and why, and stop" in s
+        assert "report its answer as it came" not in s
+
+    def test_a_relationships_tables_are_given_by_name_or_id(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "sourceTableId, targetTableId and viaTable (each a registered table's name or" in s
+
     def test_rest_actions_and_relationship_discovery_are_reached(self):
         s = _flat(chat_mod._SYSTEM)
         assert "found with admin_rest_routes and reached with admin_request" in s
@@ -210,7 +223,7 @@ class TestClaimsAndFailures:
 
     def test_a_provisa_error_is_said_quoted_and_worked_around(self):
         s = _flat(chat_mod._SYSTEM)
-        assert "'Binder Error', an internal column such as _nf_query) -- is a Provisa error" in s
+        assert "'Binder Error') -- is a Provisa error" in s
         assert "say so, quote it, and offer a working way to the same answer" in s
         assert "never a step for the user to fix it" in s
 
@@ -269,7 +282,7 @@ class TestExploreSurfaces:
 
     def test_sparql_is_a_surface_with_its_state_key(self):
         system = _flat(chat_mod._SYSTEM)
-        assert "TEN query surfaces" in system
+        assert "NINE query surfaces" in system
         assert "SPARQL /sparql (state.query)" in system
         tool = _flat(_navigate_tool()["description"])
         assert "/sparql (SPARQL)" in tool
@@ -324,7 +337,7 @@ class TestReadBack:
 
 class TestGraphExplorersRunUnlessHeld:  # REQ-1159 (amended 2026-11-28)
     """Cypher and SPARQL run a handed query on open with no autoRun; a write or a query with
-    placeholders to fill is held unrun. The other surfaces keep autoRun."""
+    placeholders to fill is held unrun. /sql and /query keep autoRun."""
 
     def test_the_navigate_description_tells_the_graph_explorers_rule(self):
         d = _flat(_navigate_tool()["description"])
@@ -333,11 +346,11 @@ class TestGraphExplorersRunUnlessHeld:  # REQ-1159 (amended 2026-11-28)
         )
         assert '"write" for a statement that writes' in d
         assert '"parameters" for one that still carries placeholders the user must fill' in d
-        assert "The other surfaces run it immediately when state.autoRun is true" in d
+        assert "/sql and /query run it immediately when state.autoRun is true" in d
 
     def test_the_state_description_keeps_autorun_off_the_graph_explorers(self):
         d = _flat(_navigate_tool()["input_schema"]["properties"]["state"]["description"])
-        assert 'On every route but /graph and /sparql, also set "autoRun": true' in d
+        assert 'On /sql and /query, also set "autoRun": true' in d
         assert "/graph and /sparql take no autoRun" in d
         assert "Always also set" not in d
 
@@ -346,7 +359,7 @@ class TestGraphExplorersRunUnlessHeld:  # REQ-1159 (amended 2026-11-28)
         assert "Cypher /graph and SPARQL /sparql run a handed query as soon as they open" in s
         assert 'state.hold="write"' in s
         assert 'state.hold="parameters"' in s
-        assert "On every other surface pass state.autoRun=true" in s
+        assert "On /sql and /query pass state.autoRun=true" in s
         assert "Always pass state.autoRun=true" not in s
 
 
@@ -418,3 +431,36 @@ class TestAnEmojiIsAnAnswer:
         s = _flat(chat_mod._SYSTEM)
         assert "Never treat it as a new search request" in s
         assert "never redo the work or run a new search because of it" in s
+
+
+class TestQueriesShownTagged:  # REQ-2433
+    def test_every_query_shown_is_a_code_block_tagged_with_its_language(self):
+        """REQ-2433: the panel offers a query's editor only for a block tagged with its language."""
+        s = _flat(chat_mod._SYSTEM)
+        assert "Show every query you write in a code block tagged with its language" in s
+        for tag in ("```sql", "```graphql", "```cypher", "```sparql"):
+            assert tag in s
+
+    def test_a_reader_given_no_tool_is_still_told_to_tag_queries(self):
+        """REQ-2246: the rule names no tool, so no reader's guidance leaves it out."""
+        s = _flat(chat_mod._guide().within(frozenset()))
+        assert "Show every query you write in a code block tagged with its language" in s
+
+
+class TestComputedColumnsAndViews:  # REQ-2114, REQ-2378
+    """Asked for a full name on a table, Polly said it needed a view, and that she had no tool to
+    create one."""
+
+    def test_a_value_of_one_row_is_a_computed_column_and_never_a_view(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "is a computed column of that table, never a reason for a view" in s
+        assert "On a registered table, add one with updateTable" in s
+
+    def test_a_view_is_created_with_register_table(self):
+        s = _flat(chat_mod._SYSTEM)
+        assert "are a view, created with registerTable: sourceId '__derived__'" in s
+
+    def test_a_search_that_finds_nothing_is_no_missing_tool(self):
+        assert "never say you have no tool for a change because one search found nothing" in _flat(
+            chat_mod._SYSTEM
+        )

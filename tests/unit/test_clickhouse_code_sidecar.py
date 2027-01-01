@@ -375,6 +375,7 @@ def test_the_catalog_answers_current_setting_and_format_type_as_postgresql_does(
                 {"name": "tags", "type": "list"},
             ],
             "parameters": [],
+            "relation": None,
         }
     }
     pgcatalog.build(db, names, ("public",))

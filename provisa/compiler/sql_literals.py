@@ -22,11 +22,25 @@ name, never written approximately.
 from __future__ import annotations
 
 import datetime as _dt
+import ipaddress
 import json
 import math
 import uuid
 from decimal import Decimal
 from typing import Any
+
+from dateutil.relativedelta import relativedelta
+
+from provisa.core.ir_types import (
+    CalendarText,
+    bytea_hex,
+    infinity_of,
+    interval_parts,
+    iso8601_duration,
+    json_instant,
+    temporal_text,
+)
+from provisa.core.numeric_type import decimal_text
 
 #: Dialects whose SQL strings follow the standard rule but which sqlglot does not name.
 _STANDARD_STRING_DIALECTS = {"pinot": "trino"}
@@ -84,6 +98,80 @@ def _float(value: float, dialect: str) -> str:
     return spelled
 
 
+#: The dialects a date or timestamp's infinity and an interval are written for as PostgreSQL's text
+#: of them.
+_PG_TEXT_READERS = frozenset({"postgres", "duckdb"})
+
+_ADDRESSES = (
+    ipaddress.IPv4Address,
+    ipaddress.IPv6Address,
+    ipaddress.IPv4Interface,
+    ipaddress.IPv6Interface,
+    ipaddress.IPv4Network,
+    ipaddress.IPv6Network,
+)
+
+
+def _temporal(value: Any) -> tuple[str, str] | None:
+    """The text and the PostgreSQL type of a date, time, timestamp or interval, an infinity
+    included; None for any other value."""
+    from provisa.transpiler.pg_type_literals import interval_text
+
+    if isinstance(value, (_dt.timedelta, relativedelta)):
+        return interval_text(*interval_parts(value)), "INTERVAL"
+    sign = infinity_of(value)
+    text = ("infinity" if sign > 0 else "-infinity") if sign else None
+    if isinstance(value, _dt.datetime):  # before date: a datetime is a date
+        zoned = value.tzinfo is not None and value.utcoffset() is not None
+        return text or value.isoformat(), "TIMESTAMPTZ" if zoned else "TIMESTAMP"
+    if isinstance(value, _dt.date):
+        return text or value.isoformat(), "DATE"
+    if isinstance(value, _dt.time):
+        return value.isoformat(), "TIME" if value.tzinfo is None else "TIMETZ"
+    return None
+
+
+def _json_scalar(value: Any) -> Any:  # noqa: ANN401, PLR0911 -- one return per value kind
+    """A value inside a JSON document as ``json.dumps`` takes it: the text every JSON surface
+    writes of it (``executor.serialize``), a float that is no number its name."""
+    if isinstance(value, CalendarText):
+        return value.iso_text
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytea_hex(value)
+    if isinstance(value, (_dt.timedelta, relativedelta)):
+        return iso8601_duration(value)
+    if isinstance(value, _dt.datetime) and value.tzinfo is not None and not infinity_of(value):
+        return json_instant(value)
+    if isinstance(value, (_dt.date, _dt.time)):
+        return temporal_text(value)
+    if isinstance(value, (uuid.UUID, *_ADDRESSES)):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return _NON_FINITE_TEXT["nan" if math.isnan(value) else "inf" if value > 0 else "-inf"]
+    return value
+
+
+def _json_text(value: Any) -> str:
+    """``value``, a document a driver read into Python values, as its JSON text. A decimal is the
+    number of its exact digits; a key that is a list or a document itself, its JSON text."""
+    if isinstance(value, dict):
+        members = (
+            f"{json.dumps(k if isinstance(k, str) else _json_key(k))}: {_json_text(v)}"
+            for k, v in value.items()
+        )
+        return "{" + ", ".join(members) + "}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(map(_json_text, value)) + "]"
+    if isinstance(value, Decimal):
+        return decimal_text(value) if value.is_finite() else json.dumps(decimal_text(value))
+    return json.dumps(_json_scalar(value))
+
+
+def _json_key(key: Any) -> str:
+    said = _json_scalar(key)
+    return said if isinstance(said, str) else _json_text(key)
+
+
 def _bytes(value: bytes, dialect: str) -> str:
     if dialect in ("trino", "duckdb"):
         return f"X'{value.hex()}'"
@@ -115,19 +203,18 @@ def sql_literal(value: Any, dialect: str) -> str:  # noqa: PLR0911 -- one return
         return str(value)
     if isinstance(value, str):
         return _string(value, dialect)
-    if isinstance(value, _dt.datetime):  # before date: a datetime is a date
-        zoned = value.tzinfo is not None and value.utcoffset() is not None
-        return _typed(value.isoformat(), "TIMESTAMPTZ" if zoned else "TIMESTAMP", dialect)
-    if isinstance(value, _dt.date):
-        return _typed(value.isoformat(), "DATE", dialect)
-    if isinstance(value, _dt.time):
-        return _typed(value.isoformat(), "TIME", dialect)
-    if isinstance(value, uuid.UUID):
+    temporal = _temporal(value)
+    if temporal is not None:
+        text, sql_type = temporal
+        if dialect not in _PG_TEXT_READERS and (sql_type == "INTERVAL" or infinity_of(value)):
+            raise UnencodableLiteral(value, dialect, f"{text} has no literal here")
+        return _typed(text, sql_type, dialect)
+    if isinstance(value, (uuid.UUID, *_ADDRESSES)):
         return _string(str(value), dialect)
     if isinstance(value, (bytes, bytearray, memoryview)):
         return _bytes(bytes(value), dialect)
-    if isinstance(value, (dict, list)):
-        return _string(json.dumps(value), dialect)
+    if isinstance(value, (dict, list, tuple)):
+        return _string(_json_text(value), dialect)
     raise UnencodableLiteral(value, dialect, "the type has no literal form")
 
 
@@ -169,17 +256,14 @@ def literal_expr(value: Any) -> Any:  # noqa: PLR0911 -- one return per value ki
         return exp.Literal.number(str(value))
     if isinstance(value, str):
         return string(value)
-    if isinstance(value, _dt.datetime):  # before date: a datetime is a date
-        zoned = value.tzinfo is not None and value.utcoffset() is not None
-        return typed(value.isoformat(), exp.DType.TIMESTAMPTZ if zoned else exp.DType.TIMESTAMP)
-    if isinstance(value, _dt.date):
-        return typed(value.isoformat(), exp.DType.DATE)
-    if isinstance(value, _dt.time):
-        return typed(value.isoformat(), exp.DType.TIME)
-    if isinstance(value, uuid.UUID):
+    temporal = _temporal(value)
+    if temporal is not None:
+        text, sql_type = temporal
+        return typed(text, exp.DType[sql_type])
+    if isinstance(value, (uuid.UUID, *_ADDRESSES)):
         return string(str(value))
     if isinstance(value, (bytes, bytearray, memoryview)):
         return exp.Literal.string(f"\\x{bytes(value).hex()}")  # bytea's hex input format
-    if isinstance(value, (dict, list)):
-        return string(json.dumps(value))
+    if isinstance(value, (dict, list, tuple)):
+        return string(_json_text(value))
     raise UnencodableLiteral(value, "postgres", "the type has no literal form")

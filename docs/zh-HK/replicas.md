@@ -2,6 +2,8 @@
 
 複本是資料來源表的一份拷貝，Provisa 將它保存在引擎的具體化儲存區中，並讀取它來代替資料來源。一張表是否被複製，由 [`replicate`](configuration.md#the-replicate-setting) 以及引擎能夠存取到的內容決定；請參閱 [What an engine changes](engines.md#what-an-engine-changes)。
 
+本頁討論整張資料表的複本。對於非常大的資料表，[行級複製](configuration.md#row-level-replication)只複製查詢所要求的行。
+
 ## 複本帶有索引 {: #replicas-are-indexed }
 
 Provisa 按模型使用其表的方式為複本建立索引。
@@ -53,6 +55,7 @@ relationships:
 
 索引只對在索引所在之處執行的聯結有幫助。有兩種引擎讀取其儲存區時不會使用儲存區的索引來做聯結：
 
+- **使用內嵌檔案的 DuckDB。** 引擎從不掛載該檔案。每條陳述式讀取它所指明的每張儲存區資料表的本機複製本，儲存區一有變更就重新製作。聯結在該複製本上以雜湊聯結執行，因此聯結索引不會加快它們；檔案的索引用於強制執行鍵，並服務於直接讀取該檔案的任何程式。
 - **使用 PostgreSQL 儲存區的 DuckDB。** DuckDB 透過其 `postgres` 擴充功能讀取儲存區，該擴充功能會將讀取的篩選條件下推至 PostgreSQL，因此儲存區的索引可以服務這些讀取；聯結則在 DuckDB 中執行。
 
 MotherDuck 儲存區是附加並就地讀取的。
@@ -71,7 +74,7 @@ MotherDuck 儲存區是附加並就地讀取的。
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
 ```
 
-這是一般性建議，而不是規則。是否划算取決於引擎、資料來源、儲存區和表的大小。請權衡以下幾點：
+這是一般性建議。它是否划算取決於你的引擎、數據來源和資料表的大小，因此請先衡量以下幾點：
 
 - **每次查詢的存取路徑。** 引擎透過網絡存取的儲存區，會為每次讀取增加一次往返和一次傳輸。內嵌 DuckDB 檔案是本機的、欄式的，掃描很快。
 - **落地成本。** 把複本寫入關聯式資料庫再建構其索引，比寫入本機檔案的成本更高。
@@ -80,11 +83,12 @@ PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/repl
 
 ## 選擇複本存放的位置 {: #choosing-where-replicas-live }
 
-儲存區只是若干手段之一，而且它們相互重疊。先確定其他手段；儲存區只決定它們留下的部分。
+儲存區只是若干選項之一，而且它們相互重疊。先確定其他選項，因為儲存區只對它們留下的部分有意義。
 
-| 手段 | 作用 | 適用場景 |
+| 選項 | 作用 | 適用場景 |
 | --- | --- | --- |
 | Hot tables | 小型查找表保存在 Redis 中，並作為內嵌的 `VALUES` CTE（通用資料表運算式）放入每個讀取它的查詢。 | 在任何儲存區上與小型查找表的聯結，因為資料列隨查詢一起傳遞。多對一關係的目標表，或列數不超過 `hot_tables.auto_threshold`（預設 1,000）的表，會在首次讀取時變為 hot。`hot: true` 強制放入，`hot: false` 將其排除。 |
+| 行級複製 | 帶有 `row_materialize: true` 的資料表只儲存查詢所要求的行，每行保留到其 TTL 到期。引擎在它上面執行的每個查詢都需要篩選。 | 位於引擎無法掛載的數據來源上、每次只讀取幾行的非常大的資料表。參見[行級複製](configuration.md#row-level-replication)。 |
 | 你定義的具體化檢視 | 帶有 `materialize: true` 的檢視會被儲存並刷新。讀取該檢視的查詢，在檢視新鮮且讀取方看到的是完整內容（即沒有任何輸入帶有比「全部」更窄的列規則）時，由儲存的資料列應答。 | 大表上的彙總。哪些檢視存在由你決定；不會替你建立任何檢視。請參閱 [Views](configuration.md#views-governed-computed-datasets)。 |
 | 關係 `materialize: true` | 跨資料來源關係會得到一個儲存的、預先聯結的父子檢視。聯結完全或部分符合該模式的請求，無論以 SQL 形式到達還是由編譯器建構，都會被改寫為讀取它。 | 在不建構聯結索引的儲存區上的聯結。請參閱 [Auto-Materialization](configuration.md#auto-materialization)。 |
 | 放置 | 引擎能夠即時讀取的資料來源即時讀取；其餘的則被複製。最終儲存區中有甚麼，取決於你選擇的引擎。 | 選擇引擎決定了儲存區需要容納的大部分內容。 |
@@ -104,14 +108,14 @@ PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/repl
 | 策略 | 設定方式 | 保證甚麼 | 對資料來源的成本 |
 | --- | --- | --- | --- |
 | 即時讀取 | `replicate: -1` | 截至查詢時是最新的 | 每個查詢都讀取資料來源 |
-| TTL | `change_signal: ttl`, `cache_ttl` | 複本不比 `cache_ttl` 更舊 | 每個 `cache_ttl` 重建一次；有 `watermark_column` 時，只重建超過水位線的列 |
+| TTL | `change_signal: ttl`, `cache_ttl` | 複本的陳舊程度不超過 `cache_ttl` | 每個 `cache_ttl` 重建一次，複製整張資料表。單有 `watermark_column` 不會改變這一點：只有同時宣告了 `delta` 的資料表（其編輯表單中的 **Incremental reload**）才只讀取標記之後的行 |
 | 變更探測 | `change_signal: probe` 或 `ttl_probe`，`cache_ttl` | 僅在探測報告有變更後才重建；探測每個 `cache_ttl` 執行一次 | 每個間隔一次探測，僅在有變更時重建 |
 | 推送變更串流 | Kafka 或 WebSocket 資料來源；帶 `cdc` 區塊的資料來源上的 `change_signal: debezium`；PostgreSQL、MongoDB 或 Cosmos DB 上的 `change_signal: native` | 新鮮度在變更串流延遲與防彈跳範圍之內 | Kafka、WebSocket 和 Debezium：首次建置後無，因為變更串流自帶資料列。PostgreSQL、MongoDB 和 Cosmos DB：每一批變更重建一次 |
 | 外部訊號 | `change_signal: signal` | 每當 `POST /data/sources/{source_id}/signal` 表示資料來源已變更時重建；從不按時鐘重建 | 每個訊號重建一次 |
 | 按角色 TTL | 表上的 `role_ttl` | 列出的角色接受不超過其自身 TTL 的複本；表的 `cache_ttl` 仍是下限 | 重建更少，因為寬容角色的讀取從不請求重建 |
 | 負載保護 | `load_protected: true`，配合 `cache_ttl`、探測或 `off_peak_window` | 查詢從不讀取資料來源；僅由執行器刷新複本，有非尖峰視窗時僅在視窗開啟期間刷新 | 僅計劃內的刷新 |
-| 新鮮度閘門 | 資料來源上的 `freshness_gate: true` | 每次讀取都先對照資料來源的 `change_signal` 和 `cache_ttl` 檢查；判定為過期則在讀取前先刷新 | 過期時在讀取路徑中進行一次刷新 |
-| 永不過期 | 資料來源或表上的 `cache_ttl: -1` | 只載入一次；每次讀取都由副本回應，讀取尚未載入的表會被按名拒絕 | 僅此一次載入。所有表都已載入的資料來源不再被連接、探測或讀取，也不需要憑證 |
+| 新鮮度閘門 | 資料來源或單張資料表上的 `freshness_gate: true`：資料表自己的 `true` 或 `false` 優先於其資料來源的值 | 每次讀取都先對照資料來源的 `change_signal` 和 `cache_ttl` 檢查；判定為過期則在讀取前先刷新 | 過期時在讀取路徑中進行一次刷新 |
+| 永不過期 | 資料來源或表上的 `cache_ttl: -1` | 只載入一次；每次讀取都由副本回應，讀取尚未載入的表會被拒絕 | 僅此一次載入。所有表都已載入的資料來源不再被連接、探測或讀取，也不需要憑證 |
 
 沒有可比較內容的探測（沒有水位線、哨兵值或探測查詢）會退化為 TTL。
 
@@ -134,9 +138,9 @@ PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/repl
 
 - **WebSocket 資料來源。** 其串流以同樣方式套用。
 - **帶 `change_signal: debezium` 的表**（在表或其資料來源上），其資料來源的 `cdc` 區塊指明 Kafka 傳輸和連接器的 topic 前綴。首次讀取建置複本；之後 topic `{topic_prefix}.{schema}.{table}` 上的每個變更事件都按主鍵套用，包括刪除，且僅在變更落地後才提交 offset。
-- **此類資料來源上帶 `change_signal: kafka` 的表**。其變更從其 `live.kafka.topic` 指定的增量 topic 讀取，使用同一傳輸，並以同樣方式套用；使用此訊號卻未指定 topic 的表，在儲存該表或其資料來源以及載入設定時都會被點名拒絕。
+- **此類資料來源上帶 `change_signal: kafka` 的表**。其變更從其 `live.kafka.topic` 指定的增量 topic 讀取，使用同一傳輸，並以同樣方式套用；使用此訊號卻未指定 topic 的表，在儲存該表或其資料來源以及載入設定時都會被拒絕。
 - **帶 `change_signal: native` 的 MongoDB 或 Cosmos DB 表**（在表或其資料來源上）。變更串流上的每一批變更都會請求重建複本。
-- **帶 `change_signal: native` 的 PostgreSQL 表**（在表或其資料來源上）。Provisa 從自己的 slot `provisa_<source id>` 讀取資料庫的邏輯複寫，所用的同名發佈列出該資料來源的原生表。不涉及 Kafka。表上的每一批變更都會請求重建其複本。資料庫需要的條件與 Debezium 相同：`wal_level` 設為 `logical`、具有複寫權限且可建立該發佈的角色，以及主要伺服器而非唯讀複本；缺少其中任何一項的資料來源在儲存及載入設定時都會被點名拒絕。第一張表跟隨時建立 slot 和發佈，最後一張停止跟隨或資料來源被刪除時將其刪除。 伺服器啟動時會檢查每個已註冊的 PostgreSQL 資料來源，並刪除沒有任何原生表跟隨的 Provisa slot，因此在沒有伺服器執行時修改設定所遺留的 slot 不會繼續佔用資料來源的 WAL。
+- **帶 `change_signal: native` 的 PostgreSQL 表**（在表或其資料來源上）。Provisa 從自己的 slot `provisa_<source id>` 讀取資料庫的邏輯複寫，所用的同名發佈列出該資料來源的原生表。不涉及 Kafka。表上的每一批變更都會請求重建其複本。資料庫需要的條件與 Debezium 相同：`wal_level` 設為 `logical`、具有複寫權限且可建立該發佈的角色，以及主要伺服器而非唯讀複本；缺少其中任何一項的資料來源在儲存及載入設定時都會被拒絕。第一張表跟隨時建立 slot 和發佈，最後一張停止跟隨或資料來源被刪除時將其刪除。 伺服器啟動時會檢查每個已註冊的 PostgreSQL 資料來源，並刪除沒有任何原生表跟隨的 Provisa slot，因此在沒有伺服器執行時修改設定所遺留的 slot 不會繼續佔用資料來源的 WAL。
 
 被推送的表需要宣告主索引鍵；沒有主索引鍵的表會被跳過並寫入記錄。
 

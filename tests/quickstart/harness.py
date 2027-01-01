@@ -48,6 +48,7 @@ import httpx
 
 from provisa.core.port_lease import lease_ports
 from provisa.runtime_deps.stage_pgwire_bundles import SEED_ENV
+from tests.launched_server import launch_server
 from tests.quickstart import commands
 
 _INSTALL_SECONDS = 1800
@@ -62,13 +63,6 @@ STARTING = {
 }
 #: The requirements without the vector extra: a catalog search is refused naming it.
 WITHOUT_VECTOR = {commands.REQUIREMENT}
-#: The bare package as the current PyPI release has it: v0.1.0-alpha.519 predates REQ-2443 and
-#: refuses the default config's embedding model at startup (run 51149019128), so the PyPI file
-#: checks that refusal and starts the demo with the extras only. The wheel built from this
-#: checkout starts the demo bare (STARTING). The PyPI file moves to STARTING with the first
-#: release that carries REQ-2443.
-BARE = commands.REQUIREMENT
-STARTING_RELEASED = {name: req for name, req in STARTING.items() if req != BARE}
 
 
 def _tail(path: Path, chars: int = 6000) -> str:
@@ -144,7 +138,7 @@ def _start(case: Path, bin_dir: Path, env: dict[str, str]) -> tuple[subprocess.P
         "PROVISA_AIRPORT_PORT": "0",
     }
     log = (case / "provisa.log").open("wb")
-    process = subprocess.Popen(
+    process = launch_server(
         [
             str(bin_dir / "provisa"),
             "run",
@@ -159,7 +153,6 @@ def _start(case: Path, bin_dir: Path, env: dict[str, str]) -> tuple[subprocess.P
         env=run_env,
         stdout=log,
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
     return process, api, ui
 
@@ -235,22 +228,6 @@ def check_starts_the_demo(requirement: str, tmp_path: Path) -> None:
                 _check_search_refused_naming_the_extra(api, log)
         finally:
             _stop(process)
-
-
-def check_bare_install_refuses(requirement: str, tmp_path: Path) -> None:
-    """The current PyPI release: ``pip install provisa`` carries no embedding library, and startup
-    stops naming what to install."""
-    with case_env(tmp_path) as env:
-        bin_dir = _install(tmp_path, requirement, env)
-        process, _, _ = _start(tmp_path, bin_dir, env)
-        log = tmp_path / "provisa.log"
-        try:
-            code = process.wait(timeout=_BOOT_SECONDS)
-        finally:
-            _stop(process)
-        text = _tail(log, 20000)
-        assert code != 0, f"provisa run --demo exited 0:\n{text}"
-        assert "EmbeddingLibraryMissing" in text and "sentence_transformers" in text, text
 
 
 def _check_search_refused_naming_the_extra(api: int, log: Path) -> None:

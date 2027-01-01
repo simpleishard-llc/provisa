@@ -9,15 +9,15 @@
 // permission from the copyright holder.
 
 import { useMemo } from "react";
+import { componentNumbers } from "../graph-components";
 import type { GNode, GEdge, FrameData } from "../graph-model";
-
-type OverlayMap = Map<string, { nodes: Map<string, GNode>; edges: Map<string, GEdge> }>;
+import type { OverlayMap } from "./use-overlay-navigation";
 
 /** Everything GraphFrame derives from `frame` + the navigation overlays.
  *
  * Split out of GraphFrame purely as derived state: each value here is a pure function of the
  * frame result and the overlay map, so the component keeps the interaction logic and this keeps
- * the arithmetic (overlay dedup, degree centrality, per-label counts, expansion-state sets).
+ * the arithmetic (overlay dedup, degree centrality, connected components, per-label counts, expansion-state sets).
  */
 export function useFrameDerivedData(frame: FrameData, overlayData: OverlayMap) {
   const overlayNodes = useMemo(() => {
@@ -66,6 +66,7 @@ export function useFrameDerivedData(frame: FrameData, overlayData: OverlayMap) {
       degOut.set(srcKey, (degOut.get(srcKey) ?? 0) + 1);
       degIn.set(tgtKey, (degIn.get(tgtKey) ?? 0) + 1);
     });
+    const components = componentNumbers(frame.nodes, allEdges);
     const totalNodes = frame.nodes.size;
     const result = new Map<string, GNode>();
     frame.nodes.forEach((n, k) => {
@@ -75,7 +76,14 @@ export function useFrameDerivedData(frame: FrameData, overlayData: OverlayMap) {
       const degreeCentrality = totalNodes > 1 ? parseFloat((deg / (totalNodes - 1)).toFixed(4)) : 0;
       result.set(k, {
         ...n,
-        properties: { ...n.properties, degIn: i, degOut: o, degTotal: deg, degreeCentrality },
+        properties: {
+          ...n.properties,
+          degIn: i,
+          degOut: o,
+          degTotal: deg,
+          degreeCentrality,
+          componentNo: components.get(k),
+        },
       });
     });
     return result;

@@ -127,6 +127,7 @@
     },
     "reachHeading": "Reichweite",
     "restrictedColumns": "Beschränkte Spalten",
+    "restrictedColumnsCount": "Beschränkte Spalten ({{count}})",
     "reachError": "Die Spaltenbeschränkungen der Rolle konnten nicht gelesen werden: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, beschränkt auf <role>{{role}}</role>"
   }

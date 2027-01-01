@@ -305,6 +305,10 @@ _LINKED = (
 _SEARCH_PARAMETERS = {"_nf_query": "array(double)", "_nf_sonnet": "integer", "_nf_k": "integer"}
 
 
+async def _no_read(_tree):
+    raise AssertionError("a join key's read ran past the recorded join keys")
+
+
 async def _bound(sql: str):
     """``sql`` governed for the reader and bound (REQ-1986), the join keys it asks for recorded."""
     import sqlglot
@@ -315,7 +319,7 @@ async def _bound(sql: str):
     ctx.native_filter_columns = {NEAR: dict(_SEARCH_PARAMETERS)}
     asked: list = []
 
-    async def join_keys(join, _ctx, _role_id):
+    async def join_keys(join, _ctx, _read):
         asked.append(join)
         return ["From fairest creatures we desire increase,"]
 
@@ -326,7 +330,7 @@ async def _bound(sql: str):
             _state(),
             ctx,
             [LINES, NEAR],
-            "reader",
+            _no_read,
             set(_SEARCH_PARAMETERS),
         )
     return bound, asked

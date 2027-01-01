@@ -314,6 +314,17 @@ def test_a_junction_root_not_kept_to_declared_types_has_no_cypher_form(terms, wh
     assert semantic_sql_to_cypher(sql, lm, ctx) is None
 
 
+@pytest.mark.parametrize(
+    "select, group",
+    [("count(*)", ""), ('"from_term_id", count(*)', ' GROUP BY "from_term_id"')],
+)
+def test_a_junction_root_counted_across_its_types_has_no_cypher_form(terms, select, group):
+    lm, ctx, _con = terms
+    read = f'SELECT {select} FROM "meta"."glossary_term_edges" WHERE "rel_type" IN '
+    assert semantic_sql_to_cypher(f"{read}('kind_of', 'part_of'){group}", lm, ctx) is None
+    assert semantic_sql_to_cypher(f"{read}('kind_of'){group}", lm, ctx) is not None
+
+
 def test_a_junction_root_with_an_order_across_its_types_has_no_cypher_form(terms):
     lm, ctx, _con = terms
     sql = (

@@ -33,12 +33,14 @@ export function useFrameDrop({
   frameId,
   onTableDrop,
   onDomainDrop,
+  onRelationshipDrop,
   onSparqlDrop,
   nodeAt,
 }: {
   frameId: string;
   onTableDrop?: (frameId: string, compoundLabel: string) => void;
   onDomainDrop?: (frameId: string, domainLabel: string) => void;
+  onRelationshipDrop?: (frameId: string, type: string) => void;
   onSparqlDrop?: (frameId: string, drop: SparqlDrop, on: DropNode | null) => void;
   /** The drawn node at a point of the page, if any. */
   nodeAt: (x: number, y: number) => DropNode | null;
@@ -72,6 +74,12 @@ export function useFrameDrop({
         if (domain && onDomainDrop) {
           e.preventDefault();
           onDomainDrop(frameId, domain);
+          return;
+        }
+        const type = e.dataTransfer.getData(EDGE_DRAG);
+        if (type && onRelationshipDrop) {
+          e.preventDefault();
+          onRelationshipDrop(frameId, type);
         }
       },
     },

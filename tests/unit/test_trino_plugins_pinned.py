@@ -20,7 +20,10 @@ from __future__ import annotations
 import email.message
 import hashlib
 import os
+import threading
+import time
 import urllib.error
+from types import SimpleNamespace
 
 import pytest
 
@@ -150,8 +153,17 @@ def _too_many(retry_after: str | None = None) -> urllib.error.HTTPError:
 
 def _sleeps(monkeypatch) -> list[float]:
     slept: list[float] = []
-    monkeypatch.setattr(pins.time, "sleep", slept.append)
+    # trino_plugins's own name for the module, not time.sleep itself: that one is every thread's.
+    monkeypatch.setattr(pins, "time", SimpleNamespace(sleep=slept.append))
     return slept
+
+
+def test_another_threads_sleep_is_not_the_fetchs(monkeypatch):
+    slept = _sleeps(monkeypatch)
+    other = threading.Thread(target=time.sleep, args=(0,))
+    other.start()
+    other.join()
+    assert slept == []
 
 
 def _serve_in_turn(monkeypatch, answers: list[bytes | Exception]) -> list[str]:

@@ -27,8 +27,9 @@ The values, in every environment of the template:
   it (``api_sources``);
 - a region store's URL (``stores``);
 - the broker a table's live output is sent to (``registered_tables.live``);
-- the code written for a built-in API source, which names the API's address: removed, and written
-  again by the runtime that next serves the source (codesource.attach);
+- the code written for a built-in source, which names where the source is: removed, whether the
+  model records it (written at a save) or not (written from the source's row at each schema build,
+  REQ-2491), and written again by the runtime that next serves the source (codesource.attach);
 - the definition a replica was recorded built from, which includes where its source is: moved to the
   source's new address, the replica's rows being the same data's; and the store it is recorded in,
   the template's own file, whose path is the machine's.
@@ -188,6 +189,9 @@ async def _move_api_sources(conn: Connection, schema: str, declared: dict[str, S
                 port=source.port,
                 database=source.database,
                 base_url=source.base_url,
+                hints=source.federation_hints,
+                username=source.username,
+                password=source.password,
             )[1].base_url
         if want is not None and want != base_url:
             await conn.execute_core(update(api).where(api.c.id == source_id).values(base_url=want))
@@ -246,8 +250,9 @@ async def _move_replicas(
     ``was`` to as it is ``now`` (each ``registry_view.placed_sources``). Its rows are the demo's,
     the same at either address: only where they were read from has moved. The definition is the one
     a build records (``replica_converge.replica_definition``), over the registered table as a build
-    lands it. A replica whose record is not of the template's model is refused by name: no sandbox
-    could be given it (demo_replicas). ``records`` is the settling transaction, guarded as the
+    lands it. A replica the template's own convergence would build again for its model
+    (``replica_converge.needs_build``) is refused by name: no sandbox could be given it
+    (demo_replicas). ``records`` is the settling transaction, guarded as the
     org's state store (REQ-1922); ``model`` the environment's model store."""
     from sqlalchemy import select, update
 
@@ -262,6 +267,8 @@ async def _move_replicas(
     )
     from provisa.federation.replica_converge import (
         built_at_place,
+        carried_definition,
+        needs_build,
         replica_definition,
         same_place,
     )
@@ -279,6 +286,7 @@ async def _move_replicas(
                 state.c.schema_name,
                 state.c.table_name,
                 state.c.definition_hash,
+                state.c.built_columns,
             ).where(state.c.source_id.in_(sorted(moved)), state.c.completed_at.is_not(None))
         )
     ).fetchall()
@@ -300,9 +308,9 @@ async def _move_replicas(
             replica_table_name(row.source_id, row.schema_name, row.table_name),
         )
         built = replica_definition(before, address, args)
-        if built != row.definition_hash:
+        if needs_build(row.definition_hash, row.built_columns, built, args.columns):
             differs = (
-                "its table's columns, key or landing filter have changed"
+                "its table's columns or landing filter have changed"
                 if built_at_place(built) == built_at_place(row.definition_hash)
                 else "it was read from another address"
             )
@@ -318,7 +326,11 @@ async def _move_replicas(
                 state.c.schema_name == row.schema_name,
                 state.c.table_name == row.table_name,
             )
-            .values(definition_hash=replica_definition(at, address, args))
+            .values(
+                definition_hash=carried_definition(
+                    row.definition_hash, built, replica_definition(at, address, args)
+                )
+            )
         )
 
 
@@ -388,10 +400,12 @@ async def settle(
                 await _move_replicas(records, model, org_id, env, was, now)
             if store is not None:
                 changed = await _move_store(records, schema, store) or changed
+            # Its row says so whichever built-in it is: one whose code a save wrote has lost its
+            # record with its move (_moved), one whose code a schema build writes never had any.
             recoded |= {
                 source_id
-                for source_id, (was, now) in moved.items()
-                if "code" in (was["mapping"] or {}) and "code" not in (now["mapping"] or {})
+                for source_id, (_was, now) in moved.items()
+                if "code" not in (now["mapping"] or {})
             }
     # After the commit: a row naming no code is served whether or not the old code is still here.
     for source_id in recoded:

@@ -36,7 +36,7 @@ from provisa.discovery import threshold
 from provisa.discovery.runner import NOT_NAMED, Tally, execute, read_answers
 from provisa.discovery.runner import judged
 from provisa.discovery.windows import Call, Plan, plan
-from tests.unit.discovery_answers import from_ids, listed_tables
+from tests.unit.discovery_answers import UNMEASURED, from_ids, listed_tables
 from provisa.llm.client import Completion
 from provisa.llm.limits import DEFAULT_LIMITS
 
@@ -124,7 +124,7 @@ async def _read(
     placed = json.loads(from_ids(call.prompt(threshold.DEFAULT), json.dumps(items), names))
     tally = Tally(total=1, threshold=threshold.DEFAULT)
     _, found, apart, zeros = read_answers(call, placed, tally)
-    return await judged(found, apart, None, None, tally, zeros), tally
+    return await judged(found, apart, UNMEASURED, None, tally, zeros), tally
 
 
 def _named_left(tally: Tally) -> list[str | None]:
@@ -156,7 +156,7 @@ async def _run(ask) -> tuple[Tally, list[Proposal]]:
         ask,
         _Watcher(),
         threshold=threshold.DEFAULT,
-        key_values=None,
+        key_values=UNMEASURED,
         to_thread=_direct,
     )
 

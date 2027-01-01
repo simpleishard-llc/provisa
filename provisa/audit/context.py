@@ -35,7 +35,7 @@ and it is the name the approval hook is asked as.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
@@ -211,6 +211,10 @@ class RequestAudit:
     reads: list["StatementRead"] = field(default_factory=list)
     # Rows already written for statements this request ran (an action field's governed statement).
     statements_audited: int = 0
+    # A statement of the request was refused, and its denial left to the request's own row
+    # (REQ-1386), which names the tables it was refused (``refused_tables``) besides the document's.
+    refusal_left: bool = False
+    refused_tables: list[int] = field(default_factory=list)
     # REQ-203: a statement of the request was approved by a remembered answer of the approval
     # service, not by asking it.
     approval_remembered: bool = False
@@ -267,6 +271,43 @@ def note_statement_read(read: StatementRead) -> None:
     outcome = _current_request_audit.get()
     if outcome is not None:
         outcome.reads.append(read)
+
+
+# A statement carried out in steps of its own (a Reversible environment's kept write, which reads
+# its rows as governed reads; a write that reads first), while its terminal runs. A step refused
+# is the statement refused: the statement's own row records it (REQ-1386).
+_statement_running: ContextVar[bool] = ContextVar("provisa_statement_running", default=False)
+
+
+@contextmanager
+def statement_running() -> Iterator[None]:
+    """The block a statement's terminal runs it in: a refusal of a step it governs and runs
+    there is left to the statement's own row."""
+    token = _statement_running.set(True)
+    try:
+        yield
+    finally:
+        _statement_running.reset(token)
+
+
+def refusal_left_to_the_request(table_ids: Iterable[int] = ()) -> bool:
+    """Whether the work running now is part of a request whose own row records how it ended
+    (:class:`RequestAudit`): the refusal, of a statement reading ``table_ids``, is then noted
+    there, for that row to be the denial and to name them."""
+    outcome = _current_request_audit.get()
+    if outcome is None:
+        return False
+    outcome.refusal_left = True
+    outcome.refused_tables.extend(t for t in table_ids if t not in outcome.refused_tables)
+    return True
+
+
+def refusal_recorded_above(table_ids: Iterable[int] = ()) -> bool:
+    """Whether a refusal found now, of a statement reading ``table_ids``, is recorded by a record
+    above the statement refused (REQ-1386): the running statement it is a step of, or else the
+    request it is part of. One refusal is one row, and that record says how what was asked for
+    ended."""
+    return _statement_running.get() or refusal_left_to_the_request(table_ids)
 
 
 def note_statement_audited() -> None:

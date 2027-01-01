@@ -42,6 +42,12 @@ it rounds; ``TableIndexes.exact``), the read is grouped by the parents' values i
 each row of every value it equals, and joined back by them: each parent is answered once. Which columns are indexed is told beforehand (:func:`mark_indexes`, from
 ``core.source_indexes``); a table nothing is told of has none.
 
+A list walked in its order whose key an index also begins with is walked only for a parent with
+more rows than its limit, counted by the key's index as each parent is read
+(:func:`_walked_or_all`). PostgreSQL keeps one plan for every parent, made for the average key,
+and a parent with fewer rows would walk the whole index; its rows are read by the key's index and
+sorted instead.
+
 A PostgreSQL source writes no JSON of such a read: it answers the text of the rows themselves, one
 after another, and the compiled encoder writes their JSON, the same bytes
 (``rust/encoders/json/src/rows.rs``)::
@@ -66,7 +72,11 @@ equal one double, and the parent would be answered twice.
 A name PostgreSQL's columns cannot carry (longer than 63 bytes, given twice, ``_r`` itself) keeps the
 JSON object the compiler wrote, and so do the federation engine (``rows_as_objects``), whose
 statements pg_duckdb may run, and a database that speaks PostgreSQL's protocol without being
-PostgreSQL (``typed_transpile.direct_engine_kind``). A join of any other shape is left as it is."""
+PostgreSQL (``typed_transpile.direct_engine_kind``). A join of any other shape is left as it is.
+
+DuckDB and SQLite read every nested field grouped, over the keys of the parents alone where those are
+filtered or limited (:func:`of_kept_parents`): the parents are paged first, and JSON is built for
+their children only."""
 
 # Requirements: REQ-2404, REQ-2399, REQ-913
 
@@ -122,6 +132,12 @@ _NO_ROW = "-"
 #: (verified live, tests/integration/test_nested_values_on_pg_wire_databases.py): there each read
 #: stays the grouped one.
 GROUPED_ONLY = frozenset({"greenplum"})
+#: The dialects, PostgreSQL's aside, whose engine computes a ``MATERIALIZED`` CTE once however often
+#: it is read. Parents chosen by a limit are read twice, for the answer and for the keys of the
+#: children: an engine that computed them each time (Trino, ClickHouse, BigQuery, MariaDB, which
+#: ``mysql`` names too) could choose others where the order ties or a row was written between, and
+#: answer a parent without its children. There the read stays grouped over the whole target.
+COMPUTES_ONCE = frozenset({"duckdb", "sqlite"})
 #: The engines of PostgreSQL's dialect whose nested reads are written with json_build_object, its
 #: JSON verified live: none parses PostgreSQL 16's JSON_OBJECT('k': v).
 BUILDS_WITH_CALLS = frozenset({"cockroachdb", "greenplum", "opengauss", "yugabytedb"})
@@ -526,6 +542,11 @@ def _is_plain(join: exp.Join) -> bool:
     return bool(join.meta.get(_PLAIN))
 
 
+def _is_nested(join: exp.Join) -> bool:
+    """Whether ``join`` brings a read nested in a read's rows, not a table beside them."""
+    return isinstance(join.this, exp.Lateral) or _joined_keys(join) is not None or _is_plain(join)
+
+
 def _conditions(read: _Read) -> list[exp.Expr]:
     """What a row of ``read`` is of a parent by: the keys equal, and the read's own filter."""
     where: list[exp.Expr] = [
@@ -555,18 +576,20 @@ def _order_carried(order: list[exp.Expr], target: str) -> tuple[list[exp.Expr], 
 
 
 def _lateral(
-    read: _Read, alias: str, *, as_objects: bool, packed: _Packed | None = None
+    read: _Read,
+    alias: str,
+    *,
+    as_objects: bool,
+    packed: _Packed | None = None,
+    counted: bool = False,
 ) -> exp.Join:
     """``read`` stated per row of its parent; ``packed`` what its rows hold, where it answers
-    rows."""
+    rows; ``counted``: its rows are walked in its order only where the parent has more than it
+    keeps (:func:`_walked_unless_few`)."""
     rows = read.rows
     source = _source(rows)
     joins = [j.copy() for j in rows.args.get("joins") or []]
-    nested = [
-        j
-        for j in joins
-        if isinstance(j.this, exp.Lateral) or _joined_keys(j) is not None or _is_plain(j)
-    ]
+    nested = [j for j in joins if _is_nested(j)]
     beside = [j for j in joins if not any(j is n for n in nested)]
     where = _conditions(read)
 
@@ -608,7 +631,9 @@ def _lateral(
         target = source.alias_or_name
         star = exp.Column(this=exp.Star(), table=ident(target))
         carried, over = _order_carried(read.order, target)
-        kept = chosen(exp.Select(expressions=[star, *carried]))
+        kept: exp.Query = chosen(exp.Select(expressions=[star, *carried]))
+        if counted:
+            kept = _walked_or_all(kept, read)
         held = exp.Select(
             expressions=values, from_=exp.From(this=subquery(kept, target)), joins=nested or None
         )
@@ -806,6 +831,137 @@ def _short(read: _Read) -> bool:
             and int(limit.this) <= STATED_LIMIT
         )
         for limit in read.limits
+    )
+
+
+#: The table a parent's rows are counted in, and the read that says whether it has many, by name.
+_COUNTED = "_provisa_counted"
+_MANY = "_many"
+_HAS_MANY = "_provisa_has_many"
+#: How many more rows than its limit a parent may have and still have them all read and sorted: a
+#: parent with a few more than the limit would still walk most of the table.
+_MORE_SORTED = 100
+
+
+def _walked_unless_few(read: _Read, select: exp.Select) -> bool:
+    """Whether a list walked in its order (:func:`_walked_in_order`) whose key a B-tree also
+    begins with is walked only for a parent with more rows than the list keeps (REQ-2404).
+
+    PostgreSQL plans a list by the average key, and keeps one plan for every parent of a prepared
+    statement: walking the order's index, it expects to stop at the limit soon, and for a parent
+    with fewer rows than the limit it reads the whole table. Its rows are all the list keeps, read
+    by the key's index and sorted. That is done for the one parent ``select`` picks by its key
+    (:func:`_one_parent`), where a list is ordered by a key of its table, so the sort and the walk
+    put its rows in one order. An index that begins with the key and then the order's columns
+    already walks a parent's own rows; a list with an offset, or beside another table, is left as
+    it is."""
+    if (
+        read.to_one
+        or read.offset is not None
+        or read.distinct
+        or not read.limits
+        or len(read.keys) != 1
+        or any(not _is_nested(j) for j in read.rows.args.get("joins") or [])
+    ):
+        return False
+    key, outer = read.keys[0]
+    if not (
+        isinstance(key, exp.Column)
+        and isinstance(outer, exp.Column)
+        and key.table == _source(read.rows).alias_or_name
+    ):
+        return False
+    if not (_by_key(read, select) and _walked_in_order(read)):
+        return False
+    found = _key_table(read)
+    ordered = _columns_table(read, [term.this for term in read.order])
+    if found is None or ordered is None:
+        return False
+    table, (name,) = found
+    told = table.meta.get(_VALUES)
+    if told is None or not any(set(unique) <= set(ordered[1]) for unique in told.unique):
+        return False
+    kept = _kept_orders(table.meta.get(_INDEXES, ()))
+    if not any(index and index[0][0] == name and index[0][1] is not None for index in kept):
+        return False  # The count reads the key's index in its order: a B-tree's.
+    walked = (name, *ordered[1])
+    return not any(index[: len(walked)] == walked for index in _index_columns(table))
+
+
+def _walked_or_all(kept: exp.Select, read: _Read) -> exp.Query:
+    """``kept``, a parent's rows of ``read`` walked in its order to its limit, read so only where
+    the parent has more rows than the limit and ``_MORE_SORTED``; otherwise every row the parent
+    has, by the key's index, sorted and cut to the limit (:func:`_walked_unless_few`). Which it
+    is, PostgreSQL finds as the parent is read, by counting the key's index entries past that
+    many: the plan it keeps holds both reads and runs one. Each keeps the first rows in the read's
+    order.
+
+    The count reads the table's own index entries, under no rule of the rows: either read answers
+    the same rows, so it chooses only how they are found. It reads them in the key's order from
+    the parent's value on, and asks whether the entry past that many is still the parent's: of
+    the keys from a value on, PostgreSQL expects many, so it walks the index and stops there,
+    whether or not the table's pages are known to be visible. Asked for the parent's key alone, it
+    may take the key for a rare one and gather all its entries first. The parent's rows are read whole
+    before they are sorted (``OFFSET 0``): read under the order and its limit, PostgreSQL could
+    walk the order's index again. The count is made once, beside both reads (``OFFSET 0`` again:
+    merged into each, it would be made twice)."""
+    (_, outer), *_ = read.keys
+    found = _key_table(read)
+    assert found is not None, "a read counted by its key reads its key's table"
+    table, (name,) = found
+    target = _source(read.rows).alias_or_name
+    limit = kept.args["limit"].expression
+    probe = table.copy()
+    probe.set("alias", table_alias(_COUNTED))
+    key = col(name, _COUNTED)
+    past = exp.Add(this=limit.copy(), expression=exp.Literal.number(_MORE_SORTED))
+    # The key past that many entries of the index, from the parent's value on.
+    further = exp.Select(
+        expressions=[key.copy()],
+        from_=exp.From(this=probe),
+        where=exp.Where(this=exp.GTE(this=key.copy(), expression=outer.copy())),
+        order=exp.Order(expressions=[exp.Ordered(this=key.copy(), nulls_first=False)]),
+        offset=exp.Offset(expression=past),
+        limit=exp.Limit(expression=exp.Literal.number(1)),
+    )
+    many = exp.Exists(
+        this=exp.Select(
+            expressions=[exp.Literal.number(1)],
+            from_=exp.From(this=subquery(further, _COUNTED)),
+            where=exp.Where(this=exp.EQ(this=key.copy(), expression=outer.copy())),
+        )
+    )
+
+    def when(select: exp.Select, condition: exp.Expr) -> exp.Select:
+        held = select.args["where"].this
+        select.set("where", exp.Where(this=all_of([held, condition])))
+        return select
+
+    counted = exp.Select(
+        expressions=[as_(many, _MANY)], offset=exp.Offset(expression=exp.Literal.number(0))
+    )
+    is_many = col(_MANY, _HAS_MANY)
+    walked = when(kept.copy(), is_many)
+    whole = when(kept.copy(), exp.Not(this=is_many.copy()))
+    whole.set("order", None)
+    whole.set("limit", None)
+    whole.set("offset", exp.Offset(expression=exp.Literal.number(0)))
+    every = exp.Select(
+        expressions=[exp.Column(this=exp.Star(), table=ident(target))],
+        from_=exp.From(this=subquery(whole, target)),
+        order=kept.args["order"].copy(),
+        limit=kept.args["limit"].copy(),
+    )
+    either = exp.Union(
+        this=exp.Subquery(this=walked), expression=exp.Subquery(this=every), distinct=False
+    )
+    lateral = exp.Lateral(
+        this=exp.Subquery(this=either), view=False, outer=False, alias=table_alias(target)
+    )
+    return exp.Select(
+        expressions=[exp.Column(this=exp.Star(), table=ident(target))],
+        from_=exp.From(this=subquery(counted, _HAS_MANY)),
+        joins=[exp.Join(this=lateral)],
     )
 
 
@@ -1166,6 +1322,14 @@ def _restate(
         for join, read in found
         if _by_index(read, select) or (one and _below_by_index(read))
     }
+    counted = {
+        join.this.alias
+        for join, read in found
+        if not rows_as_objects
+        and one
+        and join.this.alias in per_row
+        and _walked_unless_few(read, select)
+    }
     keyed = {
         join.this.alias
         for join, read in found
@@ -1223,7 +1387,13 @@ def _restate(
                 stated += plain
                 _read_where_joined(select, alias, read, packed[alias])
                 continue
-            join = _lateral(read, alias, as_objects=rows_as_objects, packed=packed.get(alias))
+            join = _lateral(
+                read,
+                alias,
+                as_objects=rows_as_objects,
+                packed=packed.get(alias),
+                counted=alias in counted,
+            )
         elif alias in shapes:
             _grouped_rows(join.this.this, reads[alias], packed[alias])
         stated.append(join)
@@ -1248,3 +1418,25 @@ def _told_of(read: _Read) -> bool:
     """Whether the indexes of the table ``read`` is keyed by were told, none being told too."""
     found = _key_table(read)
     return found is not None and _INDEXES in found[0].meta
+
+
+def of_kept_parents(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each grouped read joined in it narrowed to the keys of the parents it has, in
+    place, where a filter or a limit narrows those: for a dialect of ``COMPUTES_ONCE``. The parents
+    are the statement's own rows under their rules, chosen once; a read of any other key's rows
+    joined none of them."""
+    for select in list(tree.find_all(exp.Select)):  # a parent before the reads nested in it
+        joins = select.args.get("joins") or []
+        reads = {j.this.alias: read for j in joins if (read := _read_of(j)) is not None}
+        if not reads:
+            continue
+        alias = _source(select).alias
+        parents = _parents_first(select, {*reads}, keyed=True)
+        if parents is None:
+            continue
+        for cte in select.args["with_"].expressions:
+            if cte.alias == parents:
+                cte.set("materialized", True)
+        for read in reads.values():
+            _of_parents(read, parents, alias)
+    return tree

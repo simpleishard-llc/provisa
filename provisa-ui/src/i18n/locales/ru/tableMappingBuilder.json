@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "Сопоставление таблиц: {{sourceType}}",
-    "close": "Закрыть",
-    "tableName": "Имя таблицы",
-    "tableNamePlaceholder": "например, user_sessions",
     "keyPattern": "Шаблон ключа",
     "keyPatternPlaceholder": "например, user:*",
     "keyColumn": "Имя ключевого столбца",
@@ -13,31 +9,12 @@
     "valueTypeString": "Строка",
     "valueTypeZset": "Упорядоченное множество",
     "valueTypeList": "Список",
-    "collection": "Коллекция",
-    "collectionPlaceholder": "например, users",
-    "autoDiscoverSchema": "Автоматическое обнаружение схемы",
     "indexPattern": "Шаблон индекса",
     "indexPatternPlaceholder": "например, nginx-access-*",
     "metricName": "Имя метрики",
     "metricNamePlaceholder": "например, http_request_duration_seconds",
     "valueColumnName": "Имя столбца значений",
     "defaultTimeRange": "Диапазон времени по умолчанию",
-    "defaultTimeRangePlaceholder": "например, 1h, 24h, 7d",
-    "labelsAsColumns": "Метки как столбцы",
-    "labelPlaceholder": "например, method",
-    "removeLabel": "Удалить метку {{label}}",
-    "addLabel": "Добавить метку",
-    "columns": "Столбцы",
-    "addColumn": "Столбец",
-    "columnName": "Имя",
-    "columnType": "Тип",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "Удалить столбец {{index}}",
-    "fieldRedis": "Поле Redis",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "Путь через точку",
-    "fieldDefault": "Поле"
+    "defaultTimeRangePlaceholder": "например, 1h, 24h, 7d"
   }
 }

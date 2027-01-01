@@ -56,7 +56,15 @@ from provisa.core import request_deadline
 from provisa.vector import text_embedding as companions
 from provisa.vector import text_runs
 from provisa.vector.similarity import lower
-from provisa.vector.text_embedding import Companion, Progress, declare, drop, progress, reconcile
+from provisa.vector.text_embedding import (
+    Companion,
+    Progress,
+    declare,
+    drop,
+    drop_outdated,
+    progress,
+    reconcile,
+)
 from provisa.vector.text_refresh import Asking, RefreshHalted, clean_up, new_batch, refresh
 from provisa.vector.text_rows import REASON, TableRead, column_texts, table_reads, value_of
 
@@ -84,6 +92,8 @@ _ASKED: dict[tuple[str, str], dict[int | None, bool]] = {}
 #: Held by the job doing what is asked, by (org, env). It orders this process's asks and guards no
 #: column: that is ``text_runs.held``'s, across processes.
 _DOING: dict[tuple[str, str], threading.Lock] = {}
+#: The orgs and environments whose companions this process found to have the columns it writes.
+_LAID_OUT: set[tuple[str, str]] = set()
 #: How long a full check waits before it asks again for a column another job holds.
 FULL_CHECK_AGAIN_S = 60.0
 
@@ -117,6 +127,12 @@ class MaterializationStore:
         from provisa.entities.runner import StoreTable
 
         return await self._inner.exists(StoreTable(schema_name, table_name))
+
+    async def columns(self, schema_name: str, table_name: str) -> list[str] | None:
+        """The table's column names; None where it does not stand."""
+        from provisa.entities.runner import StoreTable
+
+        return await self._inner.columns(StoreTable(schema_name, table_name))
 
     @property
     def takes_arrow(self) -> bool:
@@ -295,7 +311,13 @@ async def _reads(
 
 
 async def _reconcile(state: Any, store: Any, tagged: "Sequence[ScanTarget]") -> int:
-    """Declare and drop companions as the tags say; how many were dropped, their rows with them."""
+    """Declare and drop companions as the tags say; how many were dropped, their rows with them.
+    The first in a process also replaces those an earlier version of Provisa made with other
+    columns (:func:`drop_outdated`)."""
+    key = _bound()
+    if key not in _LAID_OUT:
+        await drop_outdated(store)
+        _LAID_OUT.add(key)
     dropped = await reconcile(store, [companion_of(t) for t in tagged])
     await text_runs.forget(state, [(c.table_id, c.column_name) for c in dropped])
     return len(dropped)
@@ -514,6 +536,48 @@ async def embedding_progress(  # REQ-2282
     return await progress(companion_store(state), only=only)
 
 
+#: REQ-2282 (ESTIMATE): a refresh that embedded fewer texts than this measures its reads of the
+#: source, not the service: it is left out of the measured rate.
+MEASURED_FROM = 100
+#: REQ-2282 (ESTIMATE): the rate a first run is estimated at before any refresh by the org's model
+#: has measured one. The requirement asks for a stated assumption there, shown as one
+#: (``EmbeddingRate.measured`` False); it is about what a hosted service and the store wrote at in
+#: the measurements of text-embed-batches.
+ASSUMED_TEXTS_PER_SECOND = 100.0
+
+
+@dataclass(frozen=True)
+class EmbeddingRate:  # REQ-2282
+    """The texts ``model`` embeds a second: as its refreshes measured it (``measured``), or the
+    stated assumption before any has."""
+
+    model: str
+    per_second: float
+    measured: bool
+
+
+async def embedding_rate(state: Any, model_id: str) -> EmbeddingRate:  # REQ-2282
+    """The rate the refreshes of the bound org's columns by ``model_id`` embedded at, taken
+    together: each refresh's texts made over the time it ran, to now for one under way. Refreshes
+    by another model, those that made fewer than :data:`MEASURED_FROM`, and those that stopped
+    short (paused or failed: no end is recorded) are left out; with none left the rate is
+    :data:`ASSUMED_TEXTS_PER_SECOND`, said to be assumed."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    made, seconds = 0, 0.0
+    for status in await text_runs.status(state):
+        p = status.progress
+        if p is None or p.model != model_id or p.made < MEASURED_FROM:
+            continue
+        if p.finished_at is None and status.state != text_runs.RUNNING:
+            continue
+        ran = ((p.finished_at or now) - p.started_at).total_seconds()
+        if ran > 0:
+            made, seconds = made + p.made, seconds + ran
+    if made == 0:
+        return EmbeddingRate(model_id, ASSUMED_TEXTS_PER_SECOND, measured=False)
+    return EmbeddingRate(model_id, made / seconds, measured=True)
+
+
 async def scheduled_refresh(org_id: str) -> None:
     """``org_id``'s refresh, run by the scheduler."""
     from provisa.api.app import state
@@ -619,8 +683,8 @@ def _semantic_table(meta: Any) -> exp.Table:
 
 def _link_ref(ctx: Any, metas: dict[int, Any], link_id: int | None) -> Any:
     """The domain's link table (``link_id``: its registered view's id, REQ-2281 amended
-    2026-12-01; None while it is not registered) as the caller reads it, or None when the caller
-    reads none of it."""
+    2026-12-01; None while it is not registered or not built, :func:`_built_links`) as the caller
+    reads it, or None when the caller reads none of it."""
     from provisa.vector.text_search import LinkRef
 
     meta = None if link_id is None else metas.get(link_id)
@@ -641,6 +705,25 @@ def _link_ref(ctx: Any, metas: dict[int, Any], link_id: int | None) -> Any:
             return None
         names[col] = _quoted(sql)
     return LinkRef(ref=_semantic_table(meta), **names)
+
+
+async def _built_links(state: Any) -> dict[str, int]:
+    """The id of each domain's registered link view whose build is recorded as completed, by
+    domain.
+
+    REQ-2281, REQ-2282: a link view is registered with a text column's tag and first built on a
+    background worker after it (``entities.views.start_first_builds``). Until that build is
+    recorded no link of the domain is served and a read of the view is refused
+    (``query_residency.ViewAgeUnknown``), so a hit has no mentions to show; the search itself reads
+    nothing of the view and answers. Its stored table standing is not that: the text scanner writes
+    mentions into it before the build is recorded."""
+    from provisa.entities.served import LINKS, entity_view, served_ids
+    from provisa.federation.query_residency import builds_completed
+
+    ids = {key: id_ for (kind, key), id_ in served_ids(state.tables).items() if kind == LINKS}
+    builds = {domain: state.mv_registry.get(entity_view(LINKS, domain).mv_id) for domain in ids}
+    completed = await builds_completed(state, [mv for mv in builds.values() if mv is not None])
+    return {d: ids[d] for d, mv in builds.items() if mv is not None and mv.id in completed}
 
 
 @dataclass(frozen=True)
@@ -729,7 +812,6 @@ async def _searchable(
     from provisa.api.catalog_commands import _role_governance
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_table_name
-    from provisa.entities.served import LINKS, served_ids
     from provisa.entities.text.scope import load_targets
     from provisa.security.selected_domains import admits, wildcard_admits
     from provisa.vector.text_search import NotSearched, SearchColumn
@@ -745,8 +827,8 @@ async def _searchable(
     ctx = state.contexts[role]
     gov = _role_governance(state, role)
     metas = {m.table_id: m for m in ctx.tables.values() if admits(m.domain_id)}
-    # REQ-2281 (amended 2026-12-01): each domain's link view, by its registration's id.
-    link_ids = served_ids(state.tables)
+    # REQ-2281 (amended 2026-12-01): each domain's built link view, by its registration's id.
+    link_ids = await _built_links(state)
     columns: list[Searched] = []
     skipped: list[tuple[ScanTarget, NotSearched]] = []
     for target in targets:
@@ -797,7 +879,7 @@ async def _searchable(
                     # no vector model set (REQ-2282, amended 2026-12-17).
                     state="faked" if state_of == "faked" or target in untagged else "plain",
                     source=None if target.sections else target.source_id,
-                    link=_link_ref(ctx, metas, link_ids.get((LINKS, target.domain_id))),
+                    link=_link_ref(ctx, metas, link_ids.get(target.domain_id)),
                 ),
             )
         )

@@ -365,10 +365,10 @@ def postgres_literals_tree(tree: exp.Expr) -> exp.Expr:
 TextEdit = tuple[int, int, str]
 
 
-def literal_span(literal: exp.Literal) -> tuple[int, int]:
-    """Where a parsed string literal is in the statement's text: its first character and the one
-    after its last."""
-    return literal.meta["start"], literal.meta["end"] + 1
+def text_span(node: exp.Literal | exp.Identifier) -> tuple[int, int]:
+    """Where a parsed literal or name is in the text it was parsed from: its first character and
+    the one after its last, as sqlglot's parser records them."""
+    return node.meta["start"], node.meta["end"] + 1
 
 
 def pg_string(text: str) -> str:

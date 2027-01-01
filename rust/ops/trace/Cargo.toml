@@ -1,6 +1,8 @@
 # REQ-2442, REQ-2445: the span recorder, a crate of the one extension module. A request's span is
 # handed in with one call and queued without a lock; the batches are taken off the request path and
-# turned into the trace store's rows (Arrow) here. It starts no thread of its own.
+# turned here into the trace store's rows (Arrow) and into OTLP requests, which each collector's
+# exporter sends on a serving thread of the runtime's (ops_runtime::serve). It starts no thread of
+# its own.
 # The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
 # on) adds the module provisa._encoders.trace serves. Member of rust/encoders' workspace: one lock.
 [package]
@@ -19,4 +21,18 @@ python = ["dep:pyo3", "arrow/pyarrow"]
 
 [dependencies]
 arrow = { version = "56", default-features = false }
+ops_runtime = { path = "../runtime" }
+# OTLP over gRPC (HTTP/2) and over HTTP/1.1: the client connections alone, on tokio, with the TLS
+# the other operations have (rustls, aws-lc).
+hyper = { version = "1", default-features = false, features = ["client", "http1", "http2"] }
+http-body-util = { version = "0.1", default-features = false }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+# The error a certificate is refused with, as rustls hands it on.
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false }
+# OTEL_EXPORTER_OTLP_COMPRESSION: gzip, deflate.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# The waits a collector asks for: gRPC's RetryInfo (base64), HTTP's Retry-After (a date).
+base64 = "0.22"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 pyo3 = { version = "0.25", optional = true }

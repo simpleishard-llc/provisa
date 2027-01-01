@@ -58,8 +58,9 @@ No record is lost quietly:
   has room for (:meth:`StoreWriter._take_queued`).
 
 The writer's lifetime is the application's: ``start_audit_writer`` at startup (the lifespan),
-``shutdown_audit_writer`` at shutdown. A request only enqueues; it never starts the writer, and an
-enqueue with no writer running raises.
+``shutdown_audit_writer`` at shutdown. The thread of an org's store starts when the org's runtime is
+built. A request only enqueues; it never starts the writer, and an enqueue with no writer running
+raises.
 
 Durability: a record is in memory from the enqueue until its batch commits, so a hard crash
 (SIGKILL, power loss) loses the records enqueued within the last batch window — at most
@@ -87,7 +88,7 @@ import time
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import partial, wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -100,14 +101,15 @@ from provisa._encoders.audit import (  # pyright: ignore[reportMissingModuleSour
     Limits,
     Queue,
 )
-from provisa.audit import gap_files as kept_files
+from provisa.audit import control_clock, gap_files as kept_files
+from provisa.audit.control_clock import ControlClock
 from provisa.audit.gaps import Drops, Gap
 from provisa.audit.query_log import committing
 from provisa.audit.store_call import CALL_S as _CALL_S, store_call
 from provisa.core import request_deadline
 
 if TYPE_CHECKING:
-    from provisa.audit.gap_files import GapFiles, Left, OwnFile
+    from provisa.audit.gap_files import Denial, GapFiles, Left, OwnFile
     from provisa.audit.query_log import Written
     from provisa.core.connection_loop import LongLived
     from provisa.encryption import EncryptionService
@@ -151,6 +153,16 @@ _IDLE_POLL_S = 0.5
 _STAY_S = 60.0
 # How often the data folder is looked at for what other processes left there.
 _LOOK_S = 5.0
+# How often the control database's clock is read, and a file that waits is looked through for the
+# accounts removed since; and how long such a call may take, for the folder is looked at after it.
+_REMOVED_S = 60.0
+_PLANE_S = 5.0
+# A record older than this as its batch is written was held, and may be of an account removed
+# meanwhile: that is asked before it is written. A read of the control plane for every batch would
+# cost each batch about as much as its own (REQ-2403), so for the others it is asked after, for those
+# of this many seconds together.
+_FRESH_S = 1.0
+_LANDED_S = 5.0
 # Statements metered in one pass of the writer: each is a round trip, and a store that was away for
 # long leaves many. The log's rows are not held up behind them.
 _METERED_A_PASS = 2_000
@@ -167,6 +179,10 @@ _KEY_S = 1.0
 
 class RecordRefused(Exception):
     """A record no row can be made of, whenever it is tried: what it says of itself is wrong."""
+
+
+class OrgNotKnown(Exception):
+    """Whether a kept file's org still exists could not be asked."""
 
 
 class EnvironmentGone(RecordRefused):
@@ -273,6 +289,9 @@ class AuditRecord:
     kind: str = field(default="query", kw_only=True)
     # REQ-2410: the id its statement's start was committed under, at Guaranteed; else None.
     start_id: int | None = field(default=None, kw_only=True)
+    # REQ-1312: when a record that waits was made, by the control database's clock (ControlClock);
+    # None: that is worked out from ``logged_at`` once it is needed.
+    made_at: datetime | None = field(default=None, kw_only=True)
 
     @property
     def waits(self) -> bool:
@@ -313,45 +332,25 @@ class AuditRecord:
             )
         )
 
-    def with_event(
+    def answered_age(
         self,
-        user_id: str,
-        status_code: int,
-        duration_ms: int,
-        logged_at: datetime,
-        trace_id: str | None,
-        row_count: int | None,
-        region: str | None,
         cache_age: int | None,
         cache_reads: str | None,
         replicas: "Sequence[tuple[Sequence[str], int, bool]]",
-    ) -> "AuditRecord":
-        """This record, made before its request's outcome was known, with that outcome. Called by
-        the queue on the writer's thread. ``region`` None: the region this record names.
-        ``cache_age``: how old the rows are, in seconds, when the response cache answered it
-        (``provenance.data_age``); None: what this record says. ``cache_reads``: what each
-        statement the record is of was read from for that answer, a list, as the JSON its entry
-        keeps (``cache.store.CachedResult.reads``). ``replicas``: those the request was answered
-        from (``provenance.answered_from``), in place of this record's; none: it reads none."""
+    ) -> dict[str, Any] | None:
+        """The ``data_age`` of a later request of this record's, answered from the response cache or
+        from replicas. Called by the queue on the writer's thread, which makes that request's record
+        of this one and its event. ``cache_age``: how old the rows are, in seconds, when the
+        response cache answered it (``provenance.data_age``). ``cache_reads``: what each statement
+        the record is of was read from for that answer, a list, as the JSON its entry keeps
+        (``cache.store.CachedResult.reads``). ``replicas``: those the request was answered from
+        (``provenance.answered_from``), in place of this record's."""
         from provisa.audit.provenance import answered_from, cached_age
 
-        data_age = self.data_age
         if cache_age is not None:
             assert cache_reads is not None  # the adapter gives both, or neither (hit.rs)
-            data_age = cached_age(cache_age, json.loads(cache_reads))
-        elif replicas:
-            data_age = answered_from(data_age, replicas)
-        return replace(
-            self,
-            user_id=user_id,
-            status_code=status_code,
-            duration_ms=duration_ms,
-            logged_at=logged_at,
-            trace_id=trace_id,
-            row_count=row_count,
-            region=self.region if region is None else region,
-            data_age=data_age,
-        )
+            return cached_age(cache_age, json.loads(cache_reads))
+        return answered_from(self.data_age, replicas)
 
     @property
     def name(self) -> str:
@@ -427,14 +426,21 @@ def _enforced_at(
     return {k: v for k, v in enforced.items() if k != "visible_columns"}
 
 
-def _unnamed(row: dict[str, Any], erased: dict[str, datetime]) -> dict[str, Any]:
-    """``row`` with the tombstone of its user when the account was removed after it was made."""
+def _user_now(user_id: str, made_at: datetime | None, erased: dict[str, datetime]) -> str:
+    """The user an entry made at ``made_at`` is to name: its own, or the tombstone when the account
+    was removed (``erased``) after that. Both times are the control database's."""
     from provisa.core.org_membership import tombstone_id
 
-    at = erased.get(row["user_id"])
-    if at is None or row["logged_at"] > at:
-        return row
-    return {**row, "user_id": tombstone_id(row["user_id"])}
+    at = erased.get(user_id)
+    # REQ-1312: one whose time by that clock is not known takes the tombstone. An id that was
+    # removed is never written again on a guess.
+    if at is not None and (made_at is None or made_at <= at):
+        return tombstone_id(user_id)
+    return user_id
+
+
+def _users_now(denials: "Sequence[Denial]", erased: dict[str, datetime]) -> list[str]:
+    return [_user_now(denied.row["user_id"], denied.made_at, erased) for denied in denials]
 
 
 def _nothing() -> None:
@@ -505,16 +511,18 @@ async def _erased(control_plane: Any, user_ids: "set[str]") -> dict[str, datetim
 
 
 def _control_plane() -> Any | None:
-    from provisa.api.app import state
-
-    return state.admin_db
+    """The application's. A process that never loaded it (a tool with a writer of its own) has none,
+    and the thread that looks at the folder, which asks from its start, loads none."""
+    state = kept_files.application_state()
+    return None if state is None else state.admin_db
 
 
 def _is_served(record_db: Any) -> bool:
     """Whether an org runtime of this process writes its log to ``record_db``."""
-    from provisa.api.app import state
-
-    return any(rt.record_db is record_db for rt in state.org_registry.every_runtime())
+    state = kept_files.application_state()
+    return state is not None and any(
+        rt.record_db is record_db for rt in state.org_registry.every_runtime()
+    )
 
 
 async def _mark_used(db: Any, user_id: str, role_ids: list[str]) -> None:
@@ -568,6 +576,10 @@ class _Meter:
     pending: int = 0
 
 
+#: Whom the log names, by org, and when the first and the last of those entries were made.
+type _Names = dict[tuple[str | None, str], tuple[datetime, datetime]]
+
+
 class StoreWriter:
     """A bounded queue of the finished audit records of one record store, and the one thread that
     inserts them."""
@@ -593,6 +605,8 @@ class StoreWriter:
         erased: "Callable[[Any, set[str]], Awaitable[dict[str, datetime]]]" = _erased,
         # The control plane the kept denials of an earlier process name their stage and commit from.
         control_plane: "Callable[[], Any | None]" = _control_plane,
+        # A time of this server's clock by the control database's (ControlClock.of).
+        control_time: "Callable[[datetime], datetime | None]" = lambda _at: None,
         exists: "Callable[[Any], Awaitable[bool]]" = schema_exists,
         # When a gap entry is written: this long after the last record was dropped, or this long
         # after the first (gaps.Drops).
@@ -642,6 +656,9 @@ class StoreWriter:
         self._erased = erased
         # Statements not yet metered, by (control plane, org).
         self._held_meters: dict[tuple[int, str], _Meter] = {}
+        # Whom the landed rows name that were not yet asked about, and when they are.
+        self._landed_names: _Names = {}
+        self._names_at = 0.0
         # When metering and grant use are tried again after a failure, and a gap entry is.
         self._meters_at = 0.0
         self._usage_at = 0.0
@@ -649,10 +666,14 @@ class StoreWriter:
         self._insert_gaps = insert_gaps
         self._insert_kept = insert_kept
         self._control_plane = control_plane
+        self._control_time = control_time
         self._exists = exists
         # Records dealt with whose settling waits for the grants they used to be recorded.
         self._landed = 0
         self._drops = Drops(quiet_s=gap_quiet_s, most_s=gap_most_s)
+        # Held while what an adapter dropped passes from the queue's count to ``_drops``, so the
+        # records the log lacks are counted in one of the two, never in neither or both.
+        self._handoff = threading.Lock()
         self._gap_files = gap_files
         # Its own file there, once it has something to keep.
         self._own_file: "OwnFile | None" = None
@@ -701,6 +722,10 @@ class StoreWriter:
     def put(self, record: AuditRecord, event: Event | None) -> bool:
         """Take ``record``, as :meth:`AuditWriter.enqueue` says. False: this writer was let go."""
         wake = record.appends_row
+        # Few wait; the server's clock may be put right before it is written. An event has a time of
+        # its own.
+        if record.waits and event is None:
+            record = replace(record, made_at=self._control_time(record.logged_at))
         shield = request_deadline.shielded()
         settled = False
         try:
@@ -789,17 +814,20 @@ class StoreWriter:
     @property
     def records_missing(self) -> int:
         """The records dropped that no gap entry holds yet, by this process, and what others left
-        that could not be entered."""
-        return self._drops.records_missing + self._left_missing
+        that could not be entered. What an adapter's requests dropped is counted as they drop it,
+        before the writer's next pass takes it (REQ-2410)."""
+        with self._handoff:
+            return self._drops.records_missing + self._queue.dropped + self._left_missing
 
     @contextlib.contextmanager
     def _store_call(self, *further: Any) -> "Iterator[None]":
         """The block calls the store, and those of ``further``. Once the writer is told to stop, what
-        is left of its budget bounds the call; one under way then is ended by :meth:`end_call`."""
+        is left of its budget bounds the call; one under way then is ended by :meth:`end_call`, and
+        not by the stop signal, which ends the requests: what it writes is wanted."""
         seconds = _CALL_S
         if self._stopping.is_set():
             seconds = max(self._drain_until - time.monotonic(), 0.0)
-        with store_call(seconds, self.record_db, *further) as call:
+        with store_call(seconds, self.record_db, *further, ends_at_stop=False) as call:
             self._call = call
             try:
                 yield
@@ -867,8 +895,14 @@ class StoreWriter:
             await self._meter_held(None if draining else _METERED_A_PASS)
         self._absorb_drops()
         await self._write_gaps(draining)
+        if self._landed_names and (draining or time.monotonic() >= self._names_at):
+            await self._name_landed()
         return not (
-            self._held_rows or self._held_meters or self._held_usage or self._drops.records_missing
+            self._held_rows
+            or self._held_meters
+            or self._held_usage
+            or self._drops.records_missing
+            or (draining and self._landed_names)
         )
 
     async def _meter_held(self, most: int | None) -> None:
@@ -939,7 +973,8 @@ class StoreWriter:
 
     def _count_dropped(self) -> None:
         """Count what a compiled adapter dropped since the last pass, which its queue holds."""
-        with self._rows:  # what is taken from the one is in the other when another thread looks
+        # What is taken from the one is in the other when another thread looks.
+        with self._rows, self._handoff:
             for record, user_id, served, count, first, last in self._queue.take_dropped():
                 self._drops.add(
                     replace(record, user_id=user_id, status_code=200 if served else 500),
@@ -1046,6 +1081,7 @@ class StoreWriter:
     async def _enter(self, left: "Left") -> None:
         try:
             await self._enter_rows(left.gaps, left.denials)
+            await self._name_left(left)
         except Exception as exc:
             if await self._drop_gone(exc, left.missing):
                 left.done = True
@@ -1053,6 +1089,7 @@ class StoreWriter:
             if not store_refuses(exc):
                 raise
             refused = await self._enter_each(left)
+            await self._name_left(left)
             if refused:
                 left.set_aside(f"{len(refused)} of its entries refused: {refused[0]}")
                 return
@@ -1066,40 +1103,107 @@ class StoreWriter:
                 left.org_id,
             )
 
-    async def _enter_rows(
-        self, gaps: list[dict[str, Any]], denials: "list[tuple[dict[str, Any], str | None]]"
-    ) -> None:
+    async def _enter_rows(self, gaps: list[dict[str, Any]], denials: "list[Denial]") -> None:
         if gaps:
             await self._insert_gap(self.record_db, gaps)
         if denials:
             plane = self._control_plane()
             with self._store_call(plane):
-                rows = [await self._named(row, env) for row, env in denials]
-                erased = await self._erased_of(plane, rows)
-                await self._insert_kept(self.record_db, [_unnamed(row, erased) for row in rows])
-            # An account removed meanwhile looked for its rows before these were there.
-            with self._store_call(plane):
-                await self._name_erased(await self._erased_of(plane, rows))
+                rows = [await self._named(denied.row, denied.env) for denied in denials]
+                await self._insert_kept(self.record_db, await self._unnamed(plane, denials, rows))
 
-    async def _erased_of(self, plane: Any, rows: list[dict[str, Any]]) -> dict[str, datetime]:
-        """The users of ``rows`` whose account was removed, and when (REQ-1312). A deployment
-        without a control plane keeps no accounts."""
+    async def _name_left(self, left: "Left") -> None:
+        """Take out of the log whom it names of the time ``left`` covers and was removed since: an
+        account removed as these were entered looked for its rows before they were there, and one
+        removed before for rows the process that kept ``left`` had not yet committed, of which it
+        may hold no more than the count."""
+        plane = self._control_plane()
+        if plane is None or not left.missing:
+            return
+        from provisa.audit.query_log import users_named
+
+        first, last = left.period
+        with self._store_call(plane):
+            users = await users_named(self.record_db, left.org_id, first, last)
+            erased = await self._erased(plane, users)
+            names = {(left.org_id, user_id): (first, last) for user_id in erased}
+            ahead = left.ahead_as_made
+            # Not known: a file of a version that did not say, or of a process that had not read the
+            # control database's clock. The two clocks are taken for one, as that version took them:
+            # to give the token whatever the time would take it from who registered again, for good.
+            await self._name_removed(erased, names, timedelta(0) if ahead is None else ahead)
+
+    async def _name_landed(self) -> None:
+        """Take out of the log who was removed as rows of theirs were being written: the removal
+        looked for them before they were there. A failed call is made again."""
+        plane = self._control_plane()
+        names, self._landed_names = self._landed_names, {}
+        self._names_at = time.monotonic() + _LANDED_S
         if plane is None:
-            return {}
-        return await self._erased(plane, {row["user_id"] for row in rows})
+            return
+        try:
+            with self._store_call(plane):
+                erased = await self._erased(plane, {user_id for _tenant, user_id in names})
+                if erased:
+                    await self._name_removed(erased, names, await self._ahead_by(plane))
+        except Exception as exc:
+            if await self._drop_gone(exc):
+                return
+            for (tenant_id, user_id), period in names.items():
+                self._note_name(tenant_id, user_id, *period)
+            self.last_error = f"removed accounts not looked for: {refusal(exc)}"
+            log.error("audit rows not looked through for removed accounts: %s", refusal(exc))
 
-    async def _name_erased(self, erased: dict[str, datetime]) -> None:
+    def _note_name(
+        self, tenant_id: str | None, user_id: str, first: datetime, last: datetime
+    ) -> None:
+        noted = self._landed_names.get((tenant_id, user_id), (first, last))
+        self._landed_names[tenant_id, user_id] = min(first, noted[0]), max(last, noted[1])
+
+    def _ahead(self) -> timedelta | None:
+        """How far the control database's clock is ahead of this server's; None: not known."""
+        now = control_clock.server_now()
+        there = self._control_time(now)
+        return None if there is None else there - now
+
+    async def _ahead_by(self, plane: Any) -> timedelta:
+        """:meth:`_ahead`, asked of ``plane`` now when its clock has not been read yet."""
+        ahead = self._ahead()
+        if ahead is None:
+            ahead = await control_clock.control_now(plane) - control_clock.server_now()
+        return ahead
+
+    async def _name_removed(
+        self, erased: dict[str, datetime], names: _Names, ahead: timedelta
+    ) -> None:
+        """Give the log's entries of ``names`` the tombstones of the accounts removed (``erased``)
+        after they were made. ``ahead``: how far the control database's clock is ahead of the one
+        they were timed by."""
         from provisa.audit.query_log import name_erased
-        from provisa.core.org_membership import tombstone_id
 
-        for user_id, at in erased.items():
-            await name_erased(self.record_db, user_id, tombstone_id(user_id), at)
+        for (tenant_id, user_id), (first, last) in names.items():
+            at = erased.get(user_id)
+            if at is None:
+                continue
+            until = min(last, at - ahead)
+            if first <= until:
+                await name_erased(self.record_db, tenant_id, user_id, first, until)
+
+    async def _unnamed(
+        self, plane: Any, denials: "list[Denial]", rows: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """``rows``, the log's of ``denials``, each with the user it is to name now (REQ-1312). A
+        deployment without a control plane keeps no accounts."""
+        if plane is None:
+            return rows
+        users = _users_now(denials, await self._erased(plane, {row["user_id"] for row in rows}))
+        return [{**row, "user_id": user_id} for row, user_id in zip(rows, users, strict=True)]
 
     async def _enter_each(self, left: "Left") -> list[str]:
         """Enter each on its own, so one the store refuses keeps no other out: why each refused one
         was. One the log holds already is not entered again."""
         refused: list[str] = []
-        alone = [([gap], []) for gap in left.gaps] + [([], [denial]) for denial in left.denials]
+        alone = [([gap], []) for gap in left.gaps] + [([], [denied]) for denied in left.denials]
         for gaps, denials in alone:
             try:
                 await self._enter_rows(gaps, denials)
@@ -1141,6 +1245,7 @@ class StoreWriter:
         dropped = len(rows) + self._drops.forget_gaps() + further
         self._release(self._held_rows)
         self._held_usage.clear()
+        self._landed_names.clear()
         if not self._gone_said:
             self._gone_said = True
             log.error(
@@ -1161,17 +1266,22 @@ class StoreWriter:
         logged = [rec for rec in records if rec.appends_row]
         try:
             if logged:
-                planes = {id(p): p for rec in logged if (p := rec.meter_pool)}.values()
+                own = self._control_plane()
+                named_there = [own, *(rec.meter_pool for rec in logged)]
+                planes = {id(p): p for p in named_there if p is not None}.values()
                 landed = partial(self._land, records)
                 with self._write_known(landed, _nothing), self._store_call(*planes):
                     stages = await self._stages(logged)
                     commits = await self._commits(logged)
+                    users = await self._users_of(own, logged)
                     rows = [
                         rec.row(
                             commits.get(self._commit_key(rec)), stages.get(self._stage_key(rec))
                         )
                         for rec in logged
                     ]
+                    for row, user_id in zip(rows, users, strict=True):
+                        row["user_id"] = user_id
                     await self._insert(self.record_db, rows)
         except Exception as exc:
             if self._doubt:
@@ -1194,8 +1304,32 @@ class StoreWriter:
             return
         self._land(records)
 
+    async def _users_of(self, plane: Any, records: list[AuditRecord]) -> list[str]:
+        """The user each of ``records`` is to name now (REQ-1312): one may have been held for long
+        while its store was away, and its account removed meanwhile."""
+        users = [rec.user_id for rec in records]
+        now = control_clock.server_now()
+        # Either way: a clock that was put back makes a record that was held look new.
+        age = max(abs((now - rec.logged_at).total_seconds()) for rec in records)
+        if plane is None or age <= _FRESH_S:
+            return users
+        erased = await self._erased(plane, set(users))
+        if not erased:
+            return users
+        ahead = await self._ahead_by(plane)
+        return [
+            _user_now(rec.user_id, rec.made_at or rec.logged_at + ahead, erased) for rec in records
+        ]
+
+    def _when_made(self, rec: AuditRecord) -> datetime | None:
+        """When ``rec`` was made, by the control database's clock."""
+        return self._control_time(rec.logged_at) if rec.made_at is None else rec.made_at
+
     def _land(self, records: list[AuditRecord]) -> None:
         """The log holds ``records``."""
+        for rec in records:
+            if rec.appends_row:
+                self._note_name(rec.tenant_id, rec.user_id, rec.logged_at, rec.logged_at)
         self._release(records)
         self._count_landed(records)
         self._hold_usage(records)
@@ -1390,6 +1524,7 @@ class StoreWriter:
                     or self._held_meters
                     or self._held_usage
                     or self._drops.records_missing
+                    or (self._landed_names and time.monotonic() >= self._names_at)
                 ):
                     await self._write()
                     used = time.monotonic()
@@ -1522,12 +1657,12 @@ class StoreWriter:
                 if not self._finished:
                     self._save()
 
-    @staticmethod
-    def _denial(rec: AuditRecord) -> dict[str, Any] | None:
+    def _denial(self, rec: AuditRecord) -> dict[str, Any] | None:
         """``rec`` as a file holds it; None when it can only be counted."""
         try:
             row = rec.row(None, None)
-            return kept_files.denial(row, None if rec.meter_pool is None else rec.model_env)
+            env = None if rec.meter_pool is None else rec.model_env
+            return kept_files.denial(row, env, self._when_made(rec))
         except Exception as exc:
             log.error("audit record not kept (%s): %s", rec.name, refusal(exc))
             return None
@@ -1571,7 +1706,7 @@ class StoreWriter:
         if said == self._said:
             return
         try:
-            self._own_file.save(*said)
+            self._own_file.save(*said, self._ahead())
         except OSError as exc:
             if self.file_error is None:
                 log.error("what the audit log lacks could not be kept for a later start: %s", exc)
@@ -1629,13 +1764,24 @@ class AuditWriter:
         served: "Callable[[Any], bool]" = _is_served,
         look_s: float = _LOOK_S,
         retry_s: float = RETRY_INTERVAL_S,
+        erased: "Callable[[Any, set[str]], Awaitable[dict[str, datetime]]]" = _erased,
+        control_plane: "Callable[[], Any | None]" = _control_plane,
+        clock: ControlClock | None = None,
         **options: Any,  # Any: each store writer's own (StoreWriter)
     ) -> None:
         self._gap_files = gap_files
         self._served = served
         self._look_s = look_s
         self._retry_s = retry_s
-        self._options = options
+        self._erased = erased
+        self._control_plane = control_plane
+        self._clock = ControlClock() if clock is None else clock
+        self._options = {
+            "erased": erased,
+            "control_plane": control_plane,
+            "control_time": self._clock.of,
+            **options,
+        }
         # By the id of its record store, which the writer holds, so no id is reused meanwhile.
         self._stores: dict[int, StoreWriter] = {}
         # Those let go, until each has written what it still had.
@@ -1647,8 +1793,16 @@ class AuditWriter:
         # When a file whose org is not served here is next asked about; and those known to wait.
         self._ask_at: dict[Path, float] = {}
         self._waiting: set[Path] = set()
-        # What is wrong with the folder itself.
+        # When the control database's clock is next read, and each file next looked through for
+        # the accounts removed since (_name_removed).
+        self._clock_at = 0.0
+        self._removed_at: dict[Path, float] = {}
+        # The locks found alone there at the last look (gap_files.clear_locks).
+        self._alone: set[str] = set()
+        # What is wrong with the folder itself, or with a lock left alone there; and with a file of
+        # an org not served here.
         self._folder_error: str | None = None
+        self._file_errors: dict[Path, str] = {}
         # Ends the thread that keeps what the logs lack while the application stops.
         self._closed = threading.Event()
         self._keeper: threading.Thread | None = None
@@ -1677,8 +1831,9 @@ class AuditWriter:
         thread."""
         # REQ-1882 sanctioned hop: the INSERT of an audit row is the one piece of a request's
         # work nothing in the request reads back, so it is handed here to the writer's own thread
-        # (maintainer decision 2026-10-01). The request does the queue put; the first record of a
-        # store starts its thread.
+        # (maintainer decision 2026-10-01). The request does the queue put and nothing else: the
+        # thread of an org served here was started when its runtime was built (provisa/api/app.py).
+        # Only a store let go since (:meth:`_let_go`) has its thread started again by a record.
         # REQ-596: the writer's thread is not woken for a record that appends no row. What else
         # comes of it (a meter, a grant marked used, a Hot count) is the same a poll later.
         # REQ-2403: a record nothing comes of (no row, no meter, no grant to mark, no Hot count)
@@ -1692,7 +1847,8 @@ class AuditWriter:
             enqueued.append(record)
 
     def store(self, record_db: Any) -> StoreWriter:
-        """The writer of ``record_db``, running."""
+        """The writer of ``record_db``, running. The build of an org's runtime calls this, so no
+        request for that org starts a thread (REQ-1882)."""
         found = self._stores.get(id(record_db))
         if found is not None:
             return found
@@ -1770,21 +1926,27 @@ class AuditWriter:
         """Hand what other processes left to the writer of the log it is of, for as long as this one
         runs: a process that is being replaced may leave its file after its successor has started."""
         while not self._stopping.is_set():
+            await self._read_clock()
             found: dict[str, list[Path]] = {}
-            error = None
             try:
-                kept_files.clear_locks(files.at)
+                wrong = kept_files.clear_locks(files.at, self._alone)
                 found, aside = kept_files.left_in(files.at)
                 kept_files.try_folder(files.at)
                 if aside:
-                    error = f"{aside} file(s) kept at a stop could not be entered and are set aside"
+                    wrong.append(
+                        f"{aside} file(s) kept at a stop could not be entered and are set aside"
+                    )
+                error = "; ".join(wrong) or None
             except OSError as exc:
                 # What cannot be removed once it is entered is not entered.
                 error, found = f"the folder {files.at} cannot be used: {exc}", {}
             self._say_folder(error)
             here = {path for paths in found.values() for path in paths}
             self._ask_at = {path: at for path, at in self._ask_at.items() if path in here}
+            self._removed_at = {p: at for p, at in self._removed_at.items() if p in here}
+            self._file_errors = {p: why for p, why in self._file_errors.items() if p in here}
             self._waiting &= here
+            await self._name_removed(here)
             for store in self._all():
                 if store.records_missing and store.record_db.search_path not in found:
                     store.nothing_left()
@@ -1800,6 +1962,47 @@ class AuditWriter:
             ):
                 await asyncio.sleep(0)  # a cancel of this thread's task is delivered here
 
+    async def _read_clock(self) -> None:
+        plane = self._control_plane()
+        if plane is None or time.monotonic() < self._clock_at:
+            return
+        self._clock_at = time.monotonic() + _REMOVED_S
+        try:
+            with store_call(_PLANE_S, plane):
+                await self._clock.read(plane)
+        except Exception as exc:  # carried on from when it was last read
+            log.warning("the control database's clock could not be read: %s", refusal(exc))
+
+    async def _name_removed(self, paths: "set[Path]") -> None:
+        """Give the denials in ``paths`` the tombstones of the accounts removed since they were kept
+        (REQ-1312): a file may wait long for its org's store, or for its org to be served."""
+        plane = self._control_plane()
+        if plane is None:
+            return
+        for path in sorted(paths):
+            if self._stopping.is_set():
+                return
+            if time.monotonic() < self._removed_at.get(path, 0.0):
+                continue
+            self._removed_at[path] = time.monotonic() + _REMOVED_S
+            answered = True
+            try:
+                with kept_files.taken(path) as left:
+                    if left is None or not left.denials:
+                        continue
+                    users = {denied.row["user_id"] for denied in left.denials}
+                    answered = False
+                    with store_call(_PLANE_S, plane):
+                        erased = await self._erased(plane, users)
+                    answered = True
+                    left.name(_users_now(left.denials, erased))
+            except Exception as exc:
+                log.error("%s not looked through for removed accounts: %s", path, refusal(exc))
+                if not answered:
+                    # The files after it are looked through with the next look: a control database
+                    # that does not answer holds this one up once.
+                    return
+
     def _say_folder(self, error: str | None) -> None:
         if error is not None and error != self._folder_error:
             log.error("ALERT: audit records a stop could not write are at risk: %s", error)
@@ -1811,6 +2014,8 @@ class AuditWriter:
         that does not come by itself."""
         if self._folder_error is not None:
             return self._folder_error
+        if self._file_errors:
+            return next(iter(self._file_errors.values()))
         if self._waiting:
             return f"{len(self._waiting)} file(s) are of an organization this server does not serve"
         errors = (s.file_error or s.left_error for s in self._all())
@@ -1820,34 +2025,57 @@ class AuditWriter:
         record_db = files.record_db_of(schema)
         if record_db is not None:
             self._waiting.difference_update(paths)
+            for path in paths:
+                self._file_errors.pop(path, None)  # its writer says (left_error)
             self.store(record_db).left = paths
             return
         # Its org is not served here, now or any more. One not yet served is asked about seldom.
         for path in paths:
             if time.monotonic() < self._ask_at.get(path, 0.0):
                 continue
-            with kept_files.taken(path) as left:
-                if left is None:
+            try:
+                await self._ask_gone(files, schema, path)
+            except OrgNotKnown:
+                raise  # as little known of the schema's other files: asked again with the next look
+            except Exception as exc:  # this file's own: the others are asked about all the same
+                if self._stopping.is_set():
+                    return
+                why = f"{path}: {refusal(exc)}"
+                if self._file_errors.get(path) == why:
                     continue
+                if isinstance(exc, (OSError, kept_files.NewerFile)):
+                    self._file_errors[path] = why
+                log.error("audit records kept in %s not entered: %s", schema, why)
+            else:
+                self._file_errors.pop(path, None)
+
+    async def _ask_gone(self, files: "GapFiles", schema: str, path: Path) -> None:
+        """Drop what ``path`` holds when its org was deleted, and say that it waits when not."""
+        with kept_files.taken(path) as left:
+            if left is None:
+                return
+            try:
                 gone = await files.gone(schema, left)
-                if gone is not None:
-                    self._ask_at[path] = time.monotonic() + _STAY_S
-                if gone is False and path not in self._waiting:
-                    self._waiting.add(path)
-                    log.error(
-                        "%d audit record(s) kept at a stop wait for the organization of %s to be "
-                        "served here",
-                        left.missing,
-                        schema,
-                    )
-                if gone:
-                    left.done = True
-                    log.error(
-                        "the audit log in %s is gone: its organization or environment has been "
-                        "deleted. %d record(s) kept for it at a stop dropped",
-                        schema,
-                        left.missing,
-                    )
+            except Exception as exc:
+                raise OrgNotKnown(refusal(exc)) from exc
+            if gone is not None:
+                self._ask_at[path] = time.monotonic() + _STAY_S
+            if gone is False and path not in self._waiting:
+                self._waiting.add(path)
+                log.error(
+                    "%d audit record(s) kept at a stop wait for the organization of %s to be "
+                    "served here",
+                    left.missing,
+                    schema,
+                )
+            if gone:
+                left.done = True
+                log.error(
+                    "the audit log in %s is gone: its organization or environment has been "
+                    "deleted. %d record(s) kept for it at a stop dropped",
+                    schema,
+                    left.missing,
+                )
 
     def keep_from_now(self) -> None:
         """The application is stopping: keep what each log lacks now, and again as that changes,

@@ -12,6 +12,7 @@
 // every kind has one -- the map below is over every NodeType, and a kind added without a page
 // does not compile.
 
+import { detailHref } from "../list/useDetailParam";
 import { entityHref, erdViewHref } from "../../lib/entityHref";
 import type { GraphNode, NodeType } from "./graphModel";
 
@@ -55,15 +56,15 @@ export function erdHref(n: GraphNode): string {
 export const lineageHref = (relation: string): string =>
   `/lineage?sql=${encodeURIComponent(`SELECT * FROM ${relation}`)}`;
 
-/** REQ-2281 (amended 2026-12-03): the Entities page's map opened on entity ``name`` (its term's
- * name). */
-export const entityMapHref = (name: string): string =>
-  `/context/entities?tab=map&focus=${encodeURIComponent(name)}`;
+/** REQ-2459: the ERD in its Entities view, on the Entities page, narrowed to entity ``name`` (its
+ * term's name). */
+export const entityErdHref = (name: string): string =>
+  erdViewHref("entities", { view: "entities", entities: [name] });
 
-/** REQ-2282: the map opened on one row of entity ``name``, by its hub key: the record, and
- * everything that refers to it. */
+/** REQ-2282: one record of entity ``name``, by its hub key, on the entity's Records tab: the record,
+ * and everything that refers to it. */
 export const entityRowHref = (name: string, key: string): string =>
-  `/context/entities?tab=map&of=${encodeURIComponent(name)}&row=${encodeURIComponent(key)}`;
+  detailHref("entities", name, "records", { record: key });
 
 /** A node's page; a table's folded columns are its table's (REQ-2174, amended 2026-11-07). */
 export const nodeHref = (n: GraphNode): string =>

@@ -10,8 +10,10 @@
 
 """Every pair a discovery run proposes, measured on its data (REQ-413).
 
-For each pair a run measures (the semantic pairs in the band between the measure cutoff and the
-run's threshold, with Key value overlap chosen: :func:`provisa.discovery.runner.judged`), one query
+A run measures every pair that would start selected, whether or not Key value overlap is chosen
+(amended 2026-12-23: a declared foreign key, a key name match and a pair the model rated at or above
+the threshold), and with it chosen also the pairs from the measure cutoff up
+(:func:`provisa.discovery.runner.judged`, :func:`provisa.discovery.run.checked`). For each, one query
 counts the overlap in the engine (:func:`join_count_sql`), through the one governed pipeline as the
 person who started the run (:func:`governed_reader`). Each column's non-null values are read up to
 the run's sample size (set in the discover dialog; :data:`DISTINCT_BOUND` prefills it), as a
@@ -28,9 +30,16 @@ source alone is distinct is turned round, so it starts at the referring column; 
 declared and keeps its direction. Its score is given by the measure
 (:func:`provisa.discovery.context.measured_score`); the model's own confidence is kept beside it.
 
+A foreign key of several columns is one pair, measured by its columns together: a value of a side
+is one row's values of all its columns, in order, and a row where any is null holds none (REQ-413).
+
 A table that requires a parameter is never read (REQ-1986): the pair is measured on what its other
 column gives, and says which side was not read. A column the person cannot read is not measured
 either, and the pair says so. Such a pair's score is the model's: no values were compared.
+
+A pair starts selected only when its measure passes (:attr:`Measure.passed`): the target is a key
+and holds the run's share of the source's values. One that fails, or whose values were not
+compared, does not, however strong its other scores.
 
 A whole-number column's sample is also read as a serial key (REQ-413, amended 2026-11-30): its
 values read are unique and the column's non-null values fill at least :data:`SERIAL_DENSITY` of the
@@ -73,7 +82,9 @@ NOT_READABLE = "not_readable"
 #: The pair's query could not be read (a table of it refused or failed the read): the reason is
 #: on the measure (:attr:`Measure.unreadable`).
 UNREADABLE = "unreadable"
-Unmeasured = Literal["not_read", "not_readable", "unreadable"]
+#: The run was stopped before the pair was measured (REQ-413, amended 2026-12-23).
+STOPPED = "stopped"
+Unmeasured = Literal["not_read", "not_readable", "unreadable", "stopped"]
 
 #: The least share of the range from a whole-number column's least value to its greatest that its
 #: non-null values fill for it to be read as a serial key (REQ-413, amended 2026-11-30): dense
@@ -131,19 +142,43 @@ class Reader(Protocol):
         ...
 
 
-def _projected(column: Column) -> str:
-    """The column's values as the run's role reads them, as ``v``. The column is only projected,
-    never named in a WHERE: a masked column is read under its mask, and the mask is what is
-    compared (REQ-413); a filter on the column itself is refused (V005)."""
-    return f"SELECT {column.name} AS v FROM {column.relation}"
+#: One side of a pair as it is read: its column, or a key's columns in order, all of one relation.
+Key = tuple[Column, ...]
 
 
-def _sample(column: Column, bound: int) -> str:
-    """Up to ``bound`` of the column's non-null values, as rows read: a limit the engine stops at."""
-    return f"SELECT v FROM ({_projected(column)}) AS r WHERE v IS NOT NULL LIMIT {bound}"
+def _values(key: Key) -> tuple[str, ...]:
+    """What a side's values are read as: ``v``, or ``v1``, ``v2`` ... for a key of several columns."""
+    return ("v",) if len(key) == 1 else tuple(f"v{i}" for i in range(1, len(key) + 1))
 
 
-def _counted(alias: str, column: Column, bound: int, whole: bool) -> list[str]:
+def _projected(key: Key) -> str:
+    """The side's values as the run's role reads them (:func:`_values`). A column is only
+    projected, never named in a WHERE: a masked column is read under its mask, and the mask is
+    what is compared (REQ-413); a filter on the column itself is refused (V005)."""
+    named = ", ".join(f"{c.name} AS {v}" for c, v in zip(key, _values(key), strict=True))
+    return f"SELECT {named} FROM {key[0].relation}"
+
+
+def _sample(key: Key, bound: int) -> str:
+    """Up to ``bound`` of the side's non-null values, as rows read: a limit the engine stops at."""
+    values = _values(key)
+    held = " AND ".join(f"{v} IS NOT NULL" for v in values)
+    return f"SELECT {', '.join(values)} FROM ({_projected(key)}) AS r WHERE {held} LIMIT {bound}"
+
+
+def _distinct(alias: str, key: Key, joined: str, named: str) -> str:
+    """How many distinct values of ``alias`` (a side's sample) the rows of ``alias`` and what
+    ``joined`` joins to it hold; ``named``: what a key's distinct values are counted under."""
+    values = [f"{alias}.{v}" if joined else v for v in _values(key)]
+    if len(values) == 1:
+        return f"(SELECT COUNT(DISTINCT {values[0]}) FROM {alias}{joined})"
+    return (
+        f"(SELECT COUNT(*) FROM (SELECT DISTINCT {', '.join(values)} FROM {alias}{joined}) "
+        f"AS {named})"
+    )
+
+
+def _counted(alias: str, column: Key, bound: int, whole: bool) -> list[str]:
     """The rows read of ``alias`` (a column's sample), its distinct values among them, and the
     rows found up to one past ``bound`` (more than ``bound``: the column holds more). A
     whole-number column (``whole``) also gives its non-null values and the width of the range
@@ -151,7 +186,7 @@ def _counted(alias: str, column: Column, bound: int, whole: bool) -> list[str]:
     neither bound leaves the engine."""
     out = [
         f"(SELECT COUNT(*) FROM {alias})",
-        f"(SELECT COUNT(DISTINCT v) FROM {alias})",
+        _distinct(alias, column, "", f"{alias}_distinct"),
         f"(SELECT COUNT(*) FROM ({_sample(column, bound + 1)}) AS {alias}_more)",
     ]
     if whole:
@@ -162,15 +197,15 @@ def _counted(alias: str, column: Column, bound: int, whole: bool) -> list[str]:
     return out
 
 
-def _matched(alias: str, other: Column) -> str:
-    """How many distinct values of ``alias`` (a column's sample) find a match in ``other``."""
-    return (
-        f"(SELECT COUNT(DISTINCT {alias}.v) FROM {alias} "
-        f"JOIN ({_projected(other)}) AS {alias}_in ON {alias}.v = {alias}_in.v)"
-    )
+def _matched(alias: str, other: Key) -> str:
+    """How many distinct values of ``alias`` (a side's sample) find a match in ``other``: a key's
+    row matches one row of the other on every column."""
+    on = " AND ".join(f"{alias}.{v} = {alias}_in.{v}" for v in _values(other))
+    joined = f" JOIN ({_projected(other)}) AS {alias}_in ON {on}"
+    return _distinct(alias, other, joined, f"{alias}_matched")
 
 
-def _beyond(alias: str, other: Column) -> str:
+def _beyond(alias: str, other: Key) -> str:
     """How many distinct values of ``alias`` (a whole-number column's sample) are greater than
     ``other``'s greatest value (REQ-413, amended 2026-11-30)."""
     return (
@@ -180,14 +215,15 @@ def _beyond(alias: str, other: Column) -> str:
 
 
 def join_count_sql(
-    source: Column | None, target: Column | None, bound: int, *, whole: tuple[bool, bool]
+    source: Key | None, target: Key | None, bound: int, *, whole: tuple[bool, bool]
 ) -> str:
     """The one query that measures a pair in the engine. Per side read (None: not measured), in
     order source then target: its rows read, its distinct values read, its rows up to
     ``bound + 1``, and for a whole-number side (``whole``: source's, target's) its non-null
     values and its range's width; then, both read, the source's distinct values read found in
     the target and the target's found in the source, and, both whole numbers, the source's
-    distinct values read beyond the target's greatest and the target's beyond the source's."""
+    distinct values read beyond the target's greatest and the target's beyond the source's. A
+    side of several columns (never ``whole``) is counted by its columns together."""
     sides = [(a, c, w) for a, c, w in (("s", source, whole[0]), ("t", target, whole[1])) if c]
     assert sides, "a pair with neither column read is not queried"
     ctes = ", ".join(f"{a} AS ({_sample(c, bound)})" for a, c, _ in sides)
@@ -320,11 +356,23 @@ class Measure:
             return None
         return self.target_in_source / self.target.values
 
+    @property
+    def passed(self) -> bool | None:
+        """Whether the data bears the pair out, so it may start selected (REQ-413, amended
+        2026-12-23): the target's values are distinct and hold at least the run's share
+        (``contained_at``) of the source's. None: no values were compared, so it is not checked."""
+        contained = self.contained
+        if contained is None:
+            return None
+        return bool(self.target.distinct) and contained >= self.scoring.contained_at
+
     def cardinality(self) -> Cardinality | None:
         """Many-to-one when the target is distinct, one-to-one when both are, many-to-many when
         neither is, one-to-many when the source alone is. None: the target was not measured, or
-        it repeats and the source was not measured, so the data does not say."""
-        target, source = self.target.distinct, self.source.distinct
+        it repeats and the source was not measured, so the data does not say. A side that holds
+        no value says nothing either: an empty column is no key."""
+        target = self.target.distinct if self.target.values else None
+        source = self.source.distinct if self.source.values else None
         if target is None:
             return None
         if target:
@@ -395,12 +443,14 @@ class Measure:
             "surrogate_keys": self.surrogate_keys,
             "source_beyond_target": self.source_beyond_target,
             "target_beyond_source": self.target_beyond_source,
+            "score": self.score(),
+            "passed": self.passed,
         }
 
 
 def _whole(table: TableFacts, column: str) -> bool:
     """Whether ``column`` of ``table`` is a whole number (REQ-413, amended 2026-11-30): only such a
-    column is read as a serial key."""
+    column is read as a serial key. A key of several columns is none."""
     return any(c.name == column and WHOLE in c.groups for c in table.columns)
 
 
@@ -428,11 +478,25 @@ class Measurer:
         self._tables = tables
         self._pairs: dict[tuple[ColumnRef, ColumnRef], Measure] = {}
 
-    async def _count(self, source: ColumnRef, target: ColumnRef) -> Measure:
-        """The pair measured by one query in the engine (:func:`join_count_sql`)."""
+    def _side(self, table: TableFacts, columns: Sequence[str]) -> Key | Unmeasured:
+        """An end's column, or a key's columns, as the run's role reads them; or why the end is
+        not measured, which any column of it not read is."""
+        key: list[Column] = []
+        for name in columns:
+            read = self._reader.column(table, name)
+            if isinstance(read, str):
+                return read
+            key.append(read)
+        return tuple(key)
+
+    async def _count(
+        self, source: ColumnRef, target: ColumnRef, key: Sequence[tuple[str, str]]
+    ) -> Measure:
+        """The pair measured by one query in the engine (:func:`join_count_sql`); ``key``: the
+        column pairs of a key of several columns, measured together."""
         tables = (self._tables[source[0]], self._tables[target[0]])
-        s = self._reader.column(tables[0], source[1])
-        t = self._reader.column(tables[1], target[1])
+        s = self._side(tables[0], [a for a, _ in key] or [source[1]])
+        t = self._side(tables[1], [b for _, b in key] or [target[1]])
         if isinstance(s, str) and isinstance(t, str):
             return Measure(_unmeasured(s), _unmeasured(t), None, None, self._bound, self._scoring)
         whole = (_whole(tables[0], source[1]), _whole(tables[1], target[1]))
@@ -470,12 +534,21 @@ class Measurer:
             target_beyond_source=None if beyond[1] is None else int(beyond[1]),
         )
 
-    async def pair(self, source: ColumnRef, target: ColumnRef) -> Measure:
-        """The measure of ``source`` -> ``target``."""
+    def stopped(self, proposal: Proposal) -> Proposal:
+        """``proposal`` not measured, the run having been stopped before it was."""
+        side = _unmeasured(STOPPED)
+        return replace(
+            proposal, measure=Measure(side, side, None, None, self._bound, self._scoring)
+        )
+
+    async def pair(
+        self, source: ColumnRef, target: ColumnRef, key: Sequence[tuple[str, str]] = ()
+    ) -> Measure:
+        """The measure of ``source`` -> ``target``; ``key``: a key of several columns' pairs."""
         if (target, source) in self._pairs:
             return self._pairs[(target, source)].turned()
         if (source, target) not in self._pairs:
-            counted = await self._count(source, target)
+            counted = await self._count(source, target, key)
             surrogate = own_surrogate_key(self._tables[source[0]], source[1]) and (
                 own_surrogate_key(self._tables[target[0]], target[1])
             )
@@ -491,7 +564,7 @@ class Measurer:
         start, end = proposal.start, proposal.end
         if proposal.edge in self._decided or (*end, *start) in self._decided:
             return proposal
-        measure = await self.pair(proposal.start, proposal.end)
+        measure = await self.pair(proposal.start, proposal.end, proposal.key)
         measured = replace(proposal, measure=measure, score=measure.score())
         if proposal.kind == "semantics" and measure.cardinality() == "one-to-many":
             return turned(measured)

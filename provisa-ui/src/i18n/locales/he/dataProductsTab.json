@@ -316,8 +316,6 @@
       }
     },
     "detailPanel": "פרטי מוצר הנתונים",
-    "tagFacetLabel": "תגיות",
-    "tagFacetPlaceholder": "סינון לפי תגית",
     "noMatch": "אין מוצרי נתונים התואמים למסננים",
     "colSync": "סנכרון",
     "syncNone": "לא מסונכרן",

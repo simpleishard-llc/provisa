@@ -204,6 +204,7 @@ def test_table_input_maps_consistency():
         arguments=None,  # REQ-2061
         landing_filter=None,  # REQ-2062
         read_wait=None,  # REQ-2224
+        freshness_gate=None,
         view_sql="SELECT 1",
         dq_contract=None,  # REQ-1443
         profiler_source_id=None,  # REQ-1934

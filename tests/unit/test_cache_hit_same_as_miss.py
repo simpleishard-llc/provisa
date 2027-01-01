@@ -44,6 +44,7 @@ from provisa.cache.raw_sql import (
     decode_entry,
     encode_arrow_entry,
     entry_as_arrow,
+    streamed_form,
 )
 from provisa.core.ir_types import (
     calendar_text,
@@ -664,11 +665,19 @@ def test_every_drivers_and_engines_reader_has_a_name():
     from clickhouse_connect.datatypes.registry import get_from_name
 
     from provisa.cache.raw_sql import _READERS, _reader, _reader_named
+    from provisa.codesource.direct import code_rows
     from provisa.executor.drivers.clickhouse import rows_reader
     from provisa.executor.drivers.oracle_arrow import oracle_rows
     from provisa.federation.pg_runtime import postgres_rows
 
-    plain = [arrow_table_rows, arrow_rows, engine_rows, trino_flight.trino_rows, oracle_rows]
+    plain = [
+        arrow_table_rows,
+        arrow_rows,
+        engine_rows,
+        trino_flight.trino_rows,
+        oracle_rows,
+        code_rows,
+    ]
     for reader in plain:
         assert _reader(_reader_named(reader)) is reader
     bound_readers = [
@@ -693,3 +702,22 @@ def test_flight_sqls_own_batches_are_streamed_as_they_were_kept():
     table, _types = _duck("SELECT '01:02:03+02'::TIMETZ AS v", lossless=False)
     entry = decode_entry(encode_arrow_entry(table.schema, table.to_batches(), None))
     assert entry.rows_reader is None and entry_as_arrow(entry, None).equals(table)
+
+
+@pytest.mark.parametrize("column", ["true", "1"], ids=["converted", "as it is"])
+def test_a_streamed_form_closed_early_closes_the_batches_under_it(column):
+    """A Flight client that stops early: the source's cursor is closed with the stream."""
+    table, _types = _duck(f"SELECT {column} AS v FROM range(3)")
+    closed: list[bool] = []
+
+    def batches():
+        try:
+            yield from table.to_batches(max_chunksize=1)
+        finally:
+            closed.append(True)
+
+    _schema, streamed = streamed_form(table.schema, batches(), "duckdb")
+    next(streamed)
+    assert closed == []
+    streamed.close()  # type: ignore[attr-defined]
+    assert closed == [True]

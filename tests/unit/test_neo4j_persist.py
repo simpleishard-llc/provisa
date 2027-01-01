@@ -232,7 +232,17 @@ async def test_loader_restores_query_api_columns():
     from provisa.api_source.loader import load_api_sources
 
     conn = _Conn(
-        [{"id": "g", "type": "neo4j", "base_url": "http://h:7474", "spec_url": None, "auth": None}],
+        [
+            {
+                "id": "g",
+                "type": "neo4j",
+                "base_url": "http://h:7474",
+                "spec_url": None,
+                "auth": None,
+                "source_username": "",
+                "source_password": "",
+            }
+        ],
         [
             {
                 "id": 1,

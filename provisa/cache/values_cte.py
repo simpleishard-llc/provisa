@@ -22,6 +22,8 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import time
+from decimal import Decimal
 from typing import Any, Protocol
 
 from provisa.compiler.sql_literals import literal_expr
@@ -39,6 +41,9 @@ class HotRows(Protocol):
 
     @property
     def column_types(self) -> Mapping[str, str]: ...
+
+    @property
+    def engine_types(self) -> Mapping[str, str]: ...
 
 
 class HotEntry(HotRows, Protocol):
@@ -60,6 +65,8 @@ class InlineRows:
     #: built over the rows -- a view's store table, created from its probe -- takes that type
     #: (text on DuckDB 2.0, INTEGER on 1.4).
     column_types: Mapping[str, str] = field(default_factory=dict)
+    #: The type the engine that read the rows gave each column: none for rows no engine read.
+    engine_types: Mapping[str, str] = field(default_factory=dict)
 
 
 #: REQ-2171 (amended 2026-12-11): the engine dialects whose types hold every column type a
@@ -79,13 +86,18 @@ def inexact_columns(
     rows) whose values an engine of ``engine_dialect`` cannot hold exactly, so a hot table with any
     is not inlined there and is read direct instead: a numeric that declares no size
     (:func:`unsized_numeric_columns`) or one wider than the engine's decimal, money, interval, an
-    array (its lower bounds), and a float column whose ``rows`` hold NaN or an infinity. A
+    array (its lower bounds), a float column whose ``rows`` hold NaN or an infinity, and any whose
+    ``rows`` hold a value with no literal there (:func:`_no_literal`). A
     parameter is an argument of the read, not a value a copy holds: it is never one of them."""
     from provisa.core.parameters import is_parameter
 
     if engine_dialect in _EXACT_ENGINE_DIALECTS:
         return []
-    return [c["column_name"] for c in columns if not is_parameter(c) and not _held_exactly(c, rows)]
+    return [
+        c["column_name"]
+        for c in columns
+        if not is_parameter(c) and not _held_exactly(c, rows, engine_dialect)
+    ]
 
 
 def value_judged_columns(columns: Iterable[Mapping[str, Any]], engine_dialect: str) -> list[str]:
@@ -144,7 +156,7 @@ def _unsized(column: Mapping[str, Any]) -> bool:
     )
 
 
-def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
+def _held_exactly(column: Mapping[str, Any], rows: list[dict], engine_dialect: str) -> bool:
     """Whether a non-PostgreSQL engine holds every value of the registered ``column`` exactly."""
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.ir_arrays import array_of
@@ -158,16 +170,39 @@ def _held_exactly(column: Mapping[str, Any], rows: list[dict]) -> bool:
     name = type_name(data_type)
     if name == "interval" or _unsized(column):
         return False
+    keys = {column["column_name"], apply_sql_name(column["column_name"])}
+    values = [v for row in rows for k in keys if (v := row.get(k)) is not None]
+    if any(_no_literal(v, engine_dialect) for v in values):
+        return False
     if name in _FLOAT_TYPES:
-        keys = {column["column_name"], apply_sql_name(column["column_name"])}
-        return not any(
-            isinstance(v, float) and not math.isfinite(v)
-            for row in rows
-            for k in keys
-            if (v := row.get(k)) is not None
-        )
+        return not any(isinstance(v, float) and not math.isfinite(v) for v in values)
     sized = _NUMERIC_PRECISION.search(data_type) if name in ("numeric", "decimal") else None
     return sized is None or int(sized.group(1)) <= _ENGINE_DECIMAL_DIGITS
+
+
+def _no_literal(value: Any, engine_dialect: str) -> bool:  # noqa: ANN401 — any value a hot row holds
+    """Whether a value has no literal on a non-PostgreSQL engine: a text with a NUL character, which
+    PostgreSQL's SQL cannot write, a decimal that is no number, and, on any engine but DuckDB, a
+    date or timestamp that is infinite or outside Python's calendar."""
+    from provisa.core.ir_types import CalendarText, infinity_of
+
+    if isinstance(value, Decimal):
+        return not value.is_finite()
+    if isinstance(value, str) and "\0" in value:
+        return True
+    return engine_dialect != "duckdb" and bool(
+        isinstance(value, CalendarText) or infinity_of(value)
+    )
+
+
+#: The alias of the VALUES a table's rows are written in.
+_ROWS = "_values"
+
+
+def holds_rows(sql: str) -> bool:
+    """Whether a table's rows may be written in ``sql`` as constants (:func:`_values_cte`). A
+    statement that has a name like the rows' own is taken for one."""
+    return _ROWS in sql
 
 
 def _inlined_type(ir_type: str) -> str:
@@ -178,13 +213,51 @@ def _inlined_type(ir_type: str) -> str:
     return "double" if unsized_numeric(ir_type) else ir_type
 
 
-def _typed_null(ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression
-    """A NULL of the IR type ``ir_type``, as a PostgreSQL expression."""
+#: PostgreSQL's types a column's rows are inlined as where its registered type, their base, does not
+#: hold what was read: a money is described as money and has two decimals, a json's text is not what
+#: jsonb writes of it, and a time with its offset is no text. Written in capitals, which no IR type
+#: is.
+_MONEY, _JSON, _TIMETZ = "MONEY", "JSON", "TIMETZ"
+
+
+def _column_types(entry: HotRows) -> dict[str, str]:
+    """The type each column of ``entry`` with a declared one is inlined as: an IR type, or one of
+    PostgreSQL's above."""
+    return {
+        c: _type_read(entry, c) or entry.column_types[c]
+        for c in entry.column_names
+        if c in entry.column_types
+    }
+
+
+def _type_read(entry: HotRows, column: str) -> str | None:
+    given = entry.engine_types.get(column)
+    if given == "json":
+        return _JSON
+    if given == "money":
+        return _MONEY
+    values = [v for row in entry.rows if (v := row.get(column)) is not None]
+    if any(isinstance(v, time) and v.tzinfo is not None for v in values):
+        return _TIMETZ
+    return None
+
+
+def _physical(ir_type: str) -> Any:  # noqa: ANN401 — a type's name, or a sqlglot type
+    """The PostgreSQL type a value of the type ``ir_type`` (:func:`_column_types`) is cast to."""
     import sqlglot.expressions as exp
 
     from provisa.core.ir_types import to_physical
 
-    return exp.cast(exp.Null(), to_physical(ir_type, "postgresql"))
+    if ir_type in (_MONEY, _JSON, _TIMETZ):
+        return exp.DataType.build(ir_type, dialect="postgres")
+    return to_physical(ir_type, "postgresql")
+
+
+def _typed_null(ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression
+    """A NULL of the IR type ``ir_type``, as a PostgreSQL expression."""
+    import sqlglot.expressions as exp
+
+    return exp.cast(exp.Null(), _physical(ir_type))
 
 
 def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401 — any value a hot row holds
@@ -203,7 +276,7 @@ def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401
     if ir_type is not None:
         served = _inlined_type(ir_type)
         if served != ir_type and value is not None:
-            value = float(value)
+            value = _as_double(value, ir_type)
         return _typed_literal(value, served)
     literal = literal_expr(value)
     if isinstance(value, float):
@@ -211,18 +284,29 @@ def _cte_literal(value: Any, ir_type: str | None = None) -> Any:  # noqa: ANN401
     return literal
 
 
+def _as_double(value: Any, ir_type: str) -> float:  # noqa: ANN401 — any value a hot row holds
+    """``value`` as a double; refused naming the type it was read for and not the value, which can
+    be of a row the reader's rules hide (REQ-2087)."""
+    try:
+        return float(value)
+    except (ValueError, TypeError, OverflowError):
+        pass  # refused below, where Python's own error is no longer the context of the refusal
+    raise ValueError(f"a value read for a column of type {ir_type} is not a number")
+
+
 def _typed_literal(value: Any, ir_type: str) -> Any:  # noqa: ANN401 — a sqlglot expression
     """``value`` cast to the IR type ``ir_type``, as a PostgreSQL expression."""
     import sqlglot.expressions as exp
 
     from provisa.core.ir_arrays import array_of
-    from provisa.core.ir_types import to_physical
 
     if value is None:
         return _typed_null(ir_type)
-    physical = to_physical(ir_type, "postgresql")
+    physical = _physical(ir_type)
+    if isinstance(value, Decimal) and not value.is_finite():
+        return exp.cast(exp.Literal.string(str(value)), physical)  # NaN: PostgreSQL's input of it
     typed_array = array_of(ir_type)
-    if typed_array is not None and isinstance(value, list):
+    if typed_array is not None and isinstance(value, (list, tuple)):
         inner = typed_array.inner
         inner_type = inner if isinstance(inner, str) else inner.name
         elements = [_typed_literal(v, inner_type) for v in value]
@@ -236,7 +320,7 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
     import sqlglot.expressions as exp
 
     columns = [exp.to_identifier(c, quoted=True) for c in entry.column_names]
-    types = entry.column_types
+    types = _column_types(entry)
     if entry.rows:
         values = exp.Values(
             expressions=[
@@ -245,7 +329,11 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
                 )
                 for row in entry.rows
             ],
-            alias=exp.TableAlias(this=exp.to_identifier("_values")),
+            # Named here too: a dialect with no VALUES relation (MySQL, MariaDB) writes the rows as
+            # SELECTs, whose columns are otherwise named by their first values, and two may be alike.
+            alias=exp.TableAlias(
+                this=exp.to_identifier(_ROWS), columns=[c.copy() for c in columns]
+            ),
         )
         # The form the engines have been given: rows read from a derived VALUES table.
         body: exp.Expression = exp.select("*").from_(values)

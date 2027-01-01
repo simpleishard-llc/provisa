@@ -151,7 +151,7 @@ schema, `<catalog>.<product id>`, in the catalog the engine works in, holding a 
 member. Nothing is copied: a view reads its member where the engine keeps it, the member's Delta
 replica, or the external table of a lake table read in place. Each view is named for the member's
 business name and carries its descriptions; each governance fact is a
-`provisa_governance:<signal>` tag naming the rule that governs it, never the rule. Unity Catalog
+`provisa_governance:<signal>` tag naming the rule that governs it. The rule's text stays in Provisa. Unity Catalog
 has no glossary, so each view column's [grounded term](#grounded-terms) is a `provisa_term` tag
 naming it, and the term's definition follows the column's description in the column's comment. The schema's
 comment holds the product's purpose, limitations, usage, service level and support; its owner,
@@ -402,8 +402,8 @@ a domain named `triggers`, or `sales/bases`, is refused, and the error names the
 
 The reserved words are `tables`, `sources`, `api-sources`, `kafka-sources`, `connectors`, `tags`,
 `roles`, `commands`, `terms`, `metrics`, `views`, `calendars`, `naming`, `domain`, `data-products`,
-`stores`, `regions`, `erd-layouts`, `column-rules`, `triggers` and `bases`. The wildcard `*` is
-reserved as well, because it means every domain in a role's access.
+`stores`, `regions`, `erd-layouts`, `column-rules`, `triggers`, `bases` and `agents`. The wildcard
+`*` is reserved as well, because it means every domain in a role's access.
 
 ## Data products as ODPS and ODCS
 
@@ -445,19 +445,19 @@ Each output port of the ODPS document carries the same term links for its member
 
 ### Grounded terms
 
-The exports name only a term an agent may see (see [What an agent sees](ontology.md#what-an-agent-sees)):
+The exports name only a term AI may see (see [What AI sees](ontology.md#what-an-agent-sees)):
 an approved term, or a defined draft on a path that holds an approved term, which is marked
-`(draft)`. A column whose term an agent would not see, or that is excluded from export, names none.
+`(draft)`. A column whose term AI would not see, or that is excluded from export, names none.
 A key column's term is its table's class term.
 
 `ontology.ossie.yaml` is the terms the product reaches, as an
 [Apache Ossie](https://github.com/apache/ossie) ontology document, version `0.2.0.dev0`: every
-term on an agent's path down to one of its members' columns or tables. A class term and a concept
+term on AI's path down to one of its members' columns or tables. A class term and a concept
 are each an entity type, and a property term is a value type extending the Ossie built-in its
 columns' type maps to. A property term whose columns have no built-in type, such as a time, is left
 out and listed under `ai_context.withheld_terms`. Each concept carries its definition and its
 Provisa URI as its `iri`. Drafts are listed under `ai_context.draft_terms`, since Ossie has no
-status. A term a path runs through but an agent cannot see by name appears as `(hop N)`, with no
+status. A term a path runs through but AI cannot see by name appears as `(hop N)`, with no
 description. `KIND_OF` between two concepts of the same type is `extends`. Every other relationship
 is an Ossie relationship with a verbalization, such as `{order} has {order amount}`. A product that
 reaches no term answers 404.

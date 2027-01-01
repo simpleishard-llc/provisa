@@ -107,7 +107,7 @@ def test_the_platform_admin_deletes_an_org_and_nothing_of_it_remains(server, dat
     operator = tenancy.operator_token(server)
     tenancy.register(server, operator, "founder", "founder@hq.test")
     tenancy.register(server, operator, "carol", "carol@doomed.test")
-    dave_id = tenancy.register(server, operator, "dave", "dave@doomed.test")
+    tenancy.register(server, operator, "dave", "dave@doomed.test")
     founder = tenancy.sign_in(server, "founder")
     tenancy.claim_platform_admin(server, founder)
 
@@ -123,16 +123,21 @@ def test_the_platform_admin_deletes_an_org_and_nothing_of_it_remains(server, dat
     assert status == 200, tenancy.said(server, "create the org", status, created)
     _ready(server, carol, _ORG)
 
-    # A member, and an outstanding invitation.
-    status, added = tenancy.call(
+    # A member, who joined by invitation, and an outstanding invitation.
+    status, invited = tenancy.call(
         server,
         "POST",
-        f"/admin/orgs/{_ORG}/members",
+        "/admin/invites/",
         token=carol,
         org=_ORG,
-        body={"user_id": dave_id},
+        body={"org_id": _ORG, "role_id": tenancy.MEMBER_ROLE},
     )
-    assert status == 200, tenancy.said(server, "add a member", status, added)
+    assert status == 200, tenancy.said(server, "invite a member", status, invited)
+    dave = tenancy.sign_in(server, "dave")
+    status, joined = tenancy.call(
+        server, "POST", "/auth/redeem-invite", token=dave, body={"token": invited["token"]}
+    )
+    assert status == 200, tenancy.said(server, "redeem the invitation", status, joined)
     status, invited = tenancy.call(
         server,
         "POST",
@@ -143,7 +148,6 @@ def test_the_platform_admin_deletes_an_org_and_nothing_of_it_remains(server, dat
     )
     assert status == 200, tenancy.said(server, "invite", status, invited)
 
-    dave = tenancy.sign_in(server, "dave")
     status, before = tenancy.call(server, "GET", "/auth/me", token=dave, org=_ORG)
     assert status == 200, tenancy.said(server, "dave acts in the org", status, before)
 
@@ -151,7 +155,7 @@ def test_the_platform_admin_deletes_an_org_and_nothing_of_it_remains(server, dat
     assert f"org_{_ORG}" in _org_schemas(database)
     assert _count(database, admin, "orgs") == 1
     assert _count(database, admin, "user_org_memberships") == 2  # carol and dave
-    assert _count(database, admin, "org_invites") == 1
+    assert _count(database, admin, "org_invites") == 2  # dave's, redeemed, and erin's
 
     # The platform admin deletes it, repeating its id; the org-administration path acts on the
     # platform plane and names no org. It names the platform role: a held control-plane role

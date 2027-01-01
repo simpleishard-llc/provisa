@@ -63,7 +63,7 @@ def written(monkeypatch):
     async def context_for(state):
         return ctx
 
-    async def seed(source_id, source_type, mapping, path, given_ctx, limits, *, base_url):
+    async def seed(source_id, source_type, mapping, path, given_ctx, limits, *, base_url, reached):
         calls.append((source_id, source_type, dict(mapping), path, given_ctx, limits, base_url))
         mapping.update(RECORDED)
 

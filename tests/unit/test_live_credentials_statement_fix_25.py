@@ -18,14 +18,13 @@ either word marks the value."""
 
 from __future__ import annotations
 
-import gc
-import math
 import time
 
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.security import redaction
+from tests.redaction_costs import assert_cost_in_proportion
 
 DIGITS = "73914826"
 
@@ -109,26 +108,8 @@ def test_an_equals_sign_against_a_word_marks_the_value(line):
     assert DIGITS not in redaction.redact(line, "acme")
 
 
-def _timed(texts: list[str]) -> list[float]:
-    """The least CPU time of three reads of each text by this thread: the work done, not the wall
-    clock, which counts the time other test workers on a shared runner take from it (the
-    bracketed_names proportion failed in Unit run 50730464837 at 3.1 times on wall clock, with
-    redaction unchanged). A first, short text compiles the patterns, so no read pays setup."""
-    took = []
-    redaction.redact(texts[0][:1_000], "acme")
-    gc.collect()
-    gc.freeze()
-    try:
-        for text in texts:
-            least = math.inf
-            for _ in range(3):
-                start = time.thread_time()
-                redaction.redact(text, "acme")
-                least = min(least, time.thread_time() - start)
-            took.append(least)
-    finally:
-        gc.unfreeze()
-    return took
+def _prose_equals(n: int) -> str:
+    return "password for bob " + "x=7 " * n
 
 
 @pytest.mark.parametrize(
@@ -136,10 +117,46 @@ def _timed(texts: list[str]) -> list[float]:
     [
         lambda n: "k=1 " + "sp_password\n\n /* c */ ?, 7 " * n,
         lambda n: "k=1 " + "[sp_password] " * n + "\n" * n + "N'x'",
-        lambda n: "password for bob " + "x=7 " * n,
+        _prose_equals,
     ],
     ids=["calls_past_space_and_comments", "bracketed_names", "prose_equals"],
 )
-def test_calls_and_prose_equals_cost_time_in_proportion(build):
-    took = _timed([build(10_000), build(20_000)])
-    assert not (took[1] > 3 * took[0] and took[1] > 0.3), took
+def test_calls_and_prose_equals_cost_time_in_proportion(monkeypatch, build):
+    _assert_in_proportion(monkeypatch, build)
+
+
+def _assert_in_proportion(monkeypatch, build) -> None:
+    """The text costs CPU time in proportion to its length, the lengths read in turn
+    (:func:`tests.frozen_heap.cpu_costs`): read back to back, all three reads of the longer text
+    fell in one stretch of a slowed core (unit run 52096906771)."""
+    assert_cost_in_proportion(monkeypatch, lambda n: redaction.redact(build(n), "acme"), 10_000)
+
+
+def test_a_stretch_of_slowed_reads_is_no_cost_of_the_text(monkeypatch):
+    """Unit run 52096906771: the prose_equals texts of 10 000 and 20 000 pairs took 0.09 and
+    0.33 s of this thread's CPU, where redaction costs twice as much for twice the text (0.07,
+    0.13 and 0.25 s for 10 000, 20 000 and 40 000 pairs). A core slowed for a stretch of
+    consecutive reads counts in each of them; three reads slowed from the first read of the longer
+    text stand in. Each burns fifty times what the shorter text cost this machine, twice what the
+    bound allows: half a second was within it on a slow runner (unit run 52690791613)."""
+    longer = len(_prose_equals(20_000))
+    redact = redaction.redact
+    slowed: list[int] = []
+    shorter: list[float] = []  # the last is the length compared; one before it warms up
+
+    def contended(text: str, org: str) -> str:
+        if len(slowed) < 3 and (slowed or len(text) == longer):
+            slowed.append(len(text))
+            until = time.thread_time() + 50 * shorter[-1]
+            while time.thread_time() < until:
+                pass
+            return redact(text, org)
+        start = time.thread_time()
+        redacted = redact(text, org)
+        if len(text) != longer:
+            shorter.append(time.thread_time() - start)
+        return redacted
+
+    monkeypatch.setattr(redaction, "redact", contended)
+    _assert_in_proportion(monkeypatch, _prose_equals)
+    assert len(slowed) == 3, slowed

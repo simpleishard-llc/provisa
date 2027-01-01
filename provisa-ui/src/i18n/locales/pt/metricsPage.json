@@ -68,6 +68,57 @@
   "sqlJoinCanvas": {
     "removeMetric": "Remover métrica {{metricName}}",
     "dimensionsHeading": "Dimensões",
-    "noDimensions": "Nenhuma coluna de dimensão relacionada encontrada"
+    "noDimensions": "Nenhuma coluna de dimensão relacionada encontrada",
+    "count": "Tabelas: {{tables}} · Joins: {{joins}}",
+    "dropHint": "Arraste tabelas da barra lateral para esta tela",
+    "sqlError": "O SQL tem um erro na linha {{line}}, coluna {{col}}: {{message}}. A tela mostra a consulta como foi lida pela última vez.",
+    "sqlErrorNoPosition": "O SQL tem um erro: {{message}}. A tela mostra a consulta como foi lida pela última vez.",
+    "readFailed": "A tela não conseguiu ler o SQL: {{reason}}",
+    "editRefused": "Não alterado: {{reason}}",
+    "readOnly": "A tela mostra esta consulta somente leitura; edite-a no SQL.",
+    "metricNeedsEmpty": "Uma métrica inicia a sua própria consulta: limpe o SQL primeiro.",
+    "notApproved": "Não é um relacionamento aprovado",
+    "removeJoin": "Remover este join",
+    "changeJoinType": "Tipo de join: {{type}}. Alterar",
+    "joinKeeps": {
+      "inner": "Somente as linhas correspondentes",
+      "left": "Também as linhas sem correspondência em {{table}}",
+      "right": "Todas as linhas de {{table}}, com ou sem correspondência",
+      "full": "Todas as linhas dos dois lados, com ou sem correspondência"
+    },
+    "alsoInSql": "Também no SQL (somente leitura)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Subconsulta ou outra origem",
+      "select": "Expressão",
+      "on": "Condição de join",
+      "using": "Join USING",
+      "union": "Ramo UNION",
+      "statement": "Instrução",
+      "statements": "Mais instruções"
+    },
+    "onlyMatches": "Manter somente correspondências",
+    "onlyMatchesHelp": "Desligado: as linhas sem correspondência permanecem no resultado. Ligado: cada junção mantém somente as linhas correspondentes.",
+    "connect": {
+      "ask": "Como estas se conectam?",
+      "pickHint": "Clique com Shift em duas ou mais tabelas para ver como se conectam",
+      "heading": "Como {{tables}} se conectam?",
+      "headingRest": "Como {{table}} se conecta ao restante?",
+      "close": "Fechar",
+      "looking": "Procurando conexões…",
+      "failed": "Não foi possível ler as conexões: {{reason}}",
+      "none": "Nenhum relacionamento aprovado conecta estas tabelas.",
+      "noneInDomains": "Nenhum relacionamento aprovado conecta estas tabelas nos domínios selecionados.",
+      "noneWithin": "Nenhuma conexão encontrada com até {{max}} tabelas intermediárias.",
+      "cut": "Pode haver mais caminhos: somente os mais curtos estão listados.",
+      "one": "Cada linha de {{from}} corresponde a uma linha de {{to}}.",
+      "many": "Cada linha de {{from}} pode corresponder a muitas linhas de {{to}}.",
+      "oneThrough": "Cada linha de {{from}} corresponde a uma linha de {{to}}, por meio de {{through}}.",
+      "manyThrough": "Cada linha de {{from}} pode corresponder a muitas linhas de {{to}}, por meio de {{through}}.",
+      "allDirect": "Estas tabelas se unem diretamente entre si.",
+      "allThrough": "Todas estas tabelas se conectam por meio de {{tables}}.",
+      "onCanvas": "Já está na tela",
+      "add": "Adicionar estas tabelas"
+    }
   }
 }

@@ -227,8 +227,11 @@
       "status": {
         "created": "作成済み",
         "failed": "拒否",
-        "notReached": "未作成"
-      }
+        "notReached": "未作成",
+        "requested": "リクエスト済み"
+      },
+      "requested_one": "{{count}} 件のリクエストを送信しました。承認待ちです。",
+      "requested_other": "{{count}} 件のリクエストを送信しました。承認待ちです。"
     },
     "desc": {
       "none": "なし",

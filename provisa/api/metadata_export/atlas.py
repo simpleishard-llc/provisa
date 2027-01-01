@@ -461,6 +461,7 @@ def _governance_document(
             "description": domain.description,
             "steward": domain.steward.id if domain.steward is not None else None,
             "pending": domain.pending,
+            **({"tags": list(domain.tags)} if domain.tags else {}),  # REQ-1377
         }
     edges = [edge for edge in snapshot.relationships if edge.source.fqn() == table.ref.fqn()]
     if edges:
@@ -518,6 +519,10 @@ def _governance_document(
             }
             for assertion in assertions
         ]
+    # REQ-2375: why the source rows of the entity's records a table holds belong to them.
+    rules = snapshot.rules_of(table)
+    if rules is not None:
+        body["recordRules"] = rules.as_document()
     if not body:
         return None
     return json.dumps(body)

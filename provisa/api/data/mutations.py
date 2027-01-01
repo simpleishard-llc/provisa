@@ -394,26 +394,40 @@ async def _execute_action_field(  # REQ-205, REQ-208, REQ-209, REQ-360, REQ-869
 
     filter_args = {k: raw_args.pop(k) for k in list(raw_args) if k in _ACTION_FILTER_ARGS}
     args = raw_args
+    # REQ-005: the role's row cap bounds the field's answer, after its where, order_by and limit
+    # choose from the command's rows, as it bounds a table read. A field that skips rows
+    # (offset) is answered from the command's capped rows, as before. A command that declares no
+    # column contract is not governed, so no cap applies to its rows (action_governance).
+    capped = bool(filter_args.get("offset"))
 
+    def answered(rows: list[dict], command: dict) -> list[dict]:
+        from provisa.api.data.action_governance import answer_cap, contract_columns
+
+        rows = _apply_action_filters(rows, filter_args, field_name)
+        if capped or contract_columns(command) is None:
+            return rows
+        assert role_id is not None  # the command admitted it (action_exec.admit_command)
+        cap = answer_cap(state, role_id)
+        return rows if cap is None else rows[:cap]
+
+    # The related rows are read for the rows the field answers, once they are chosen and capped.
     fn = state.tracked_functions.get(field_name)
     if fn:
         bound = bind_named_args(field_name, args, state, role_id)
         with _qs_mod.phase("query"):  # REQ-2441
-            rows = await invoke_tracked_function(field_name, bound, state, role_id)
-        rows = await _maybe_resolve_relationships(
-            rows, field_node, fn.get("returns", ""), ctx, state, role_id, variables
+            rows = await invoke_tracked_function(field_name, bound, state, role_id, capped=capped)
+        return await _maybe_resolve_relationships(
+            answered(rows, fn), field_node, fn.get("returns", ""), ctx, state, role_id, variables
         )
-        return _apply_action_filters(rows, filter_args, field_name)
 
     wh = state.tracked_webhooks.get(field_name)
     if wh:
         bound = bind_named_args(field_name, args, state, role_id)
         with _qs_mod.phase("query"):  # REQ-2441
-            rows = await invoke_tracked_webhook(field_name, bound, state, role_id)
-        rows = await _maybe_resolve_relationships(
-            rows, field_node, wh.get("returns", ""), ctx, state, role_id, variables
+            rows = await invoke_tracked_webhook(field_name, bound, state, role_id, capped=capped)
+        return await _maybe_resolve_relationships(
+            answered(rows, wh), field_node, wh.get("returns", ""), ctx, state, role_id, variables
         )
-        return _apply_action_filters(rows, filter_args, field_name)
 
     raise ApiError(
         400,
@@ -538,6 +552,10 @@ async def _handle_mutation(
         try:
             with _qs_mod.phase("query"):  # REQ-2441
                 result = await _execute_plan(plan, state)
+        except PermissionError as e:
+            # REQ-1386: refused while it ran (a write a Reversible environment cannot keep): the
+            # caller's 403, as a refusal before it ran is (_planned_write).
+            raise ApiError(403, "data.write_not_admitted", str(e), role=role_id) from e
         except Exception as e:  # allow-ble: request boundary — a source or driver error of any type is this mutation's outcome, answered as a 500
             log.exception("Mutation execution failed")
             raise HTTPException(status_code=500, detail=str(e))

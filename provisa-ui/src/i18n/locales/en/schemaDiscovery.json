@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Schema Discovery: {{sourceId}}",
-    "close": "Close",
     "collection": "Collection",
     "collectionPlaceholder": "e.g. users",
-    "indexPattern": "Index Pattern",
-    "indexPatternPlaceholder": "e.g. nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "e.g. analytics",
     "table": "Table",
     "tablePlaceholder": "e.g. user_events",
-    "metricName": "Metric Name",
-    "metricNamePlaceholder": "e.g. http_request_duration_seconds",
     "kafkaTopic": "Topic",
     "kafkaTopicPlaceholder": "e.g. orders",
     "kafkaSchemaRegistryUrl": "Schema Registry URL (optional)",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "Bootstrap Servers (optional)",
     "kafkaBootstrapServersPlaceholder": "e.g. localhost:9092",
     "kafkaBootstrapServersDescription": "Used only when sampling (Schema Registry URL left blank); defaults to the source's own host:port",
-    "discover": "Discover Schema",
-    "discovering": "Discovering...",
     "addColumn": "+ Add Column",
     "noColumnsDiscovered": "No columns discovered. The source may need live connection data, or you can add columns manually.",
-    "selectColumnRequired": "Select at least one column with a name",
-    "domainTableRequired": "Domain ID and Table Name are required",
     "selectAllColumns": "Select all columns",
+    "selectedOfAll": "{{selected}} of {{total}} columns selected, across every page",
     "selectColumn": "Select column {{name}}",
     "colName": "Name",
     "colType": "Type",
@@ -41,13 +32,7 @@
     "aliasOptional": "optional",
     "descriptionOptional": "optional",
     "removeColumn": "Remove column {{name}}",
-    "registerTableHeading": "Register Table",
-    "domainId": "Domain ID",
-    "domainIdPlaceholder": "e.g. analytics",
-    "schema": "Schema",
-    "tableName": "Table Name",
-    "tableNamePlaceholder": "e.g. user_events",
-    "register": "Register Table",
-    "registering": "Registering..."
+    "rowColumns": "Every row also has: {{columns}}.",
+    "readColumns": "Read columns"
   }
 }

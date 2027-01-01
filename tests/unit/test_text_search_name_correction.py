@@ -251,6 +251,8 @@ def governed(monkeypatch):
         all_columns={i: [] for i in ids},
         visible_columns={i: None for i in ids},  # none hidden by the governance itself
         masking_rules={},
+        computed_columns={},
+        computed_withheld=frozenset(),
         member_reads={},
     )
     states = {(62, "display_name"): "masked", (75, "value"): "masked"}

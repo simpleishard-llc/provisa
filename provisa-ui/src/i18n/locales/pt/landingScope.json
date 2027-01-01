@@ -15,6 +15,11 @@
     "readWaitTimed": "Aguardar até um tempo definido",
     "readWaitNoRows": "Retornar zero linhas e iniciar o carregamento",
     "readWaitSeconds": "Espera (segundos)",
-    "readWaitUpTo": "Aguarda até {{seconds}} s"
+    "readWaitUpTo": "Aguarda até {{seconds}} s",
+    "guaranteeHelp": "O que uma leitura faz quando a cópia desta tabela já não está atualizada. Garantida: aguarda a atualização. Não garantida: é respondida pela cópia existente e a atualização é executada em segundo plano. Por padrão, a tabela segue a sua fonte.",
+    "guaranteeOn": "Garantida",
+    "guaranteeOff": "Não garantida",
+    "guaranteeSourceOn": "Como a fonte: garantida",
+    "guaranteeSourceOff": "Como a fonte: não garantida"
   }
 }

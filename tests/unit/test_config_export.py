@@ -51,12 +51,8 @@ async def _run(
     with contextlib.ExitStack() as stack:
         if base is not None:  # else the deployment's file, as config_path names it
             stack.enter_context(patch.object(config_export, "deployment_file", lambda: base))
-        stack.enter_context(
-            patch(
-                "provisa.api.admin.schema_helpers._get_pool",
-                AsyncMock(return_value=_FakePool(conn)),
-            )
-        )
+        held = stack.enter_context(pytest.MonkeyPatch.context())
+        held.setattr("provisa.api.app.state.model_db", _FakePool(conn))
         stack.enter_context(
             patch("provisa.core.repositories.table.list_all", AsyncMock(return_value=tables))
         )
@@ -166,6 +162,10 @@ async def _run(
         # REQ-2278
         stack.enter_context(
             patch("provisa.core.repositories.column_rule.list_all", AsyncMock(return_value=[]))
+        )
+        # REQ-2465
+        stack.enter_context(
+            patch("provisa.core.repositories.agent.list_all", AsyncMock(return_value=[]))
         )
         # REQ-1327: the org states no naming of its own.
         stack.enter_context(

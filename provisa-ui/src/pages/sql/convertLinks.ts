@@ -11,7 +11,7 @@
 // REQ-2377: a SQL statement's equivalents, as the server converts them (POST /data/sql/convert),
 // each as the text it shows and the Explore hand-off that opens it in its explorer, run at once:
 // GraphQL, REST, JSON:API, gRPC and MCP, served from GraphQL, then Cypher and SPARQL. A surface
-// with no equivalent carries the clause with none there and why.
+// with no equivalent carries why, and the clause with none there when one is to blame.
 
 import type { GrpcCall, McpCall, SqlConversion, SqlEquivalent } from "../../api/admin";
 import type { McpAsk } from "../../components/commands/commandQueries";
@@ -33,8 +33,11 @@ export type ConvertSurface = (typeof CONVERT_SURFACES)[number];
 
 /** One surface's equivalent: its text and its hand-off, or what has none there. */
 export type Converted =
-  | { surface: ConvertSurface; text: string; link: QueryLink }
-  | { surface: ConvertSurface; clause: string; reason: string };
+  | { surface: ConvertSurface; text: string; link: QueryLink; firstPage?: FirstPage }
+  | { surface: ConvertSurface; clause: string | null; reason: string };
+
+/** The first page a JSON:API request is, where the statement reads more rows than one holds. */
+export type FirstPage = NonNullable<SqlConversion["jsonapi"]["first_page"]>;
 
 /** The explorer each text surface opens in, and the key its hand-off carries the text under. */
 const EXPLORER: Record<Exclude<ConvertSurface, "grpc" | "mcp">, [string, string]> = {
@@ -69,7 +72,7 @@ function mcpLink(call: McpCall, mcpAsk: McpAsk): QueryLink {
 }
 
 function refused(surface: ConvertSurface, e: SqlEquivalent<unknown>): Converted {
-  if (e.clause === null || e.reason === null) {
+  if (e.reason === null) {
     throw new Error(`the server answered ${surface} with neither a query nor a reason`);
   }
   return { surface, clause: e.clause, reason: e.reason };
@@ -102,6 +105,10 @@ export function convertedLinks(conversion: SqlConversion, mcpAsk: McpAsk): Conve
     const text = e.query;
     if (text === null) return refused(surface, e);
     const [to, key] = EXPLORER[surface];
-    return { surface, text, link: run(to, key, text) };
+    const link = run(to, key, text);
+    if (surface === "jsonapi" && conversion.jsonapi.first_page !== null) {
+      return { surface, text, link, firstPage: conversion.jsonapi.first_page };
+    }
+    return { surface, text, link };
   });
 }

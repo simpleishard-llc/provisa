@@ -166,7 +166,7 @@ impl<'py> Cells<'py> {
         Ok(Pv::Dec(match text.parse::<i128>() {
             Ok(u) => Dec::D128(u, -exp),
             Err(_) => Dec::D256(
-                i256::from_string(&text).ok_or_else(|| pyo3::exceptions::PyValueError::new_err(format!("Decimal {text}E{exp} is past 76 digits")))?,
+                i256::from_string(&text).ok_or_else(|| pyo3::exceptions::PyValueError::new_err("a Decimal past 76 digits"))?,
                 -exp,
             ),
         }))

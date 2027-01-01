@@ -11,11 +11,16 @@
 // REQ-2426 (amended 2026-12-20): a view's SQL the caller is not shown reads, on the Query section,
 // as why it is withheld -- never as the SQL, and never as no definition at all.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "../../../test-utils/render";
 import "../../../i18n";
 import type { RegisteredTable } from "../../../types/admin";
 import { QueryRead } from "../TableSectionsRead";
+
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
 
 const REASON = "This view reads data outside your access, so its definition is not shown to you.";
 

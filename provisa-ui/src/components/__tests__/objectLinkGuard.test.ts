@@ -30,6 +30,8 @@ const SHOWN: readonly RegExp[] = [
   /<Table\.Td\b[^>]*>\s*\{\s*([\w.?!]+)\s*(?:\|\||\?\?)[^{}]*\}\s*<\/Table\.Td>/g,
   /<Badge\b[^>]*>\s*\{\s*([\w.?!]+)\s*\}\s*<\/Badge>/g,
   /<Text\b[^>]*>\s*\{\s*([\w.?!]+)\s*\}\s*<\/Text>/g,
+  // One of two values by a condition: either may be the name shown.
+  /<(?:Table\.Td|Badge|Text)\b[^>]*>\s*\{[^{}?]*\?\s*([\w.!]+)\s*:\s*([\w.!]+)\s*\}\s*<\/(?:Table\.Td|Badge|Text)>/g,
   // A detail field ({ label, value }): a select's options put the value first, and are not names.
   /\blabel:\s*[^,{}\n]+,\s*value:\s*([\w.?!]+)\s*[,}]/g,
 ];
@@ -47,11 +49,9 @@ const OWN_NAME: ReadonlySet<string> = new Set([
 const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   // Admin pages (admin-pages-standard is rewriting them).
   "components/admin/OrgsTab.tsx: inv.role_id",
-  "components/admin/CacheManager.tsx: tbl.domainId",
   "components/admin/CacheManager.tsx: h.tableName",
   "components/admin/DebugTracePanel.tsx: r.role_id",
   "components/admin/LocalUsersTab.tsx: a.role_id",
-  "components/admin/LocalUsersTab.tsx: a.domain_id",
   "components/admin/SyntheticDatasetsPanel.tsx: r.table",
   "components/admin/ScheduledTasks.tsx: task.role",
   "components/entitlements/EntitlementGrants.tsx: g.role_id",
@@ -59,15 +59,10 @@ const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   // Context pages (context-pages-standard is rewriting them).
   "pages/library/LibraryDetail.tsx: c.term",
   "pages/library/LibraryPage.tsx: d.source",
-  // A metric names its term by name; the term's panel is opened by its id.
-  "pages/metrics/MetricDetailPanel.tsx: m.term",
   "pages/LineagePage.tsx: c.classification",
   // Data products (product-consumer-view is rewriting them).
   "pages/data-products/offers/OfferCard.tsx: offer.role_id",
-  "pages/data-products/ProductHeader.tsx: product.domainId",
   "pages/data-products/tabs/ProfileTab.tsx: p.table",
-  "pages/DataProductsPage.tsx: p.domainId",
-  "pages/data-products/DataProductDetailPanel.tsx: product.domainId",
   // Work surfaces.
   "components/canvas/CanvasTableCard.tsx: ct.tableName",
   "components/graph/GraphStatsModal.tsx: s.source",
@@ -94,7 +89,7 @@ function plainNames(text: string): string[] {
   const body = code(text);
   return SHOWN.flatMap((pattern) =>
     [...body.matchAll(pattern)]
-      .map((m) => m[1])
+      .flatMap((m) => m.slice(1).filter((group): group is string => group !== undefined))
       .filter((expr) =>
         OBJECT_FIELD.test(
           expr
@@ -113,6 +108,9 @@ describe("every object name is a link (REQ-2277 rule 6)", () => {
     expect(plainNames('<Table.Td>{wh.domainId || t("dash")}</Table.Td>')).toEqual(["wh.domainId"]);
     expect(plainNames("{ label: t('x.domain'), value: table.domainId },")).toEqual([
       "table.domainId",
+    ]);
+    expect(plainNames("<Text span>{label === undefined ? ct.tableName : label}</Text>")).toEqual([
+      "ct.tableName",
     ]);
     // Linked, the name is not plain text; a select's option is not a name shown.
     expect(

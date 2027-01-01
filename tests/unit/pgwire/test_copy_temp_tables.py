@@ -89,15 +89,22 @@ def test_a_binary_field_reads_as_its_columns_type(landed, raw, value):
 
 def test_copy_out_sends_one_copydata_per_row():
     """As PostgreSQL does: in binary the header goes with the first row, the trailer alone."""
-    from provisa.pgwire.copy_binary import _rows_to_copy_binary
+    from provisa._encoders import pgwire as encoder
     from provisa.pgwire.copy_handler import _copy_out_messages
+    from tests.unit.pgwire_encoder.copy_corpus import payloads
+
+    def binary(batches: list[list]) -> list[bytes]:
+        writes: list[bytes] = []
+        encoder.copy_rows_stream(batches, ["INTEGER", "TEXT"], writes.append, row_messages=True)
+        return payloads(b"".join(writes))
 
     rows = [[1, "Alice"], [2, "line\nbreak"]]
-    assert _copy_out_messages(rows, 2, "text", []) == [b"1\tAlice\n", b"2\tline\\nbreak\n"]
-    assert _copy_out_messages(rows, 2, "csv", []) == [b"1,Alice\n", b'2,"line\nbreak"\n']
-    tags = ["int4", "text"]
-    binary = _copy_out_messages(rows, 2, "binary", tags)
-    assert len(binary) == 3
-    assert binary[2] == b"\xff\xff"
-    assert b"".join(binary) == _rows_to_copy_binary(rows, tags)
-    assert _copy_out_messages([], 2, "binary", tags) == [_rows_to_copy_binary([], tags)]
+    assert _copy_out_messages(rows, 2, "text") == [b"1\tAlice\n", b"2\tline\\nbreak\n"]
+    assert _copy_out_messages(rows, 2, "csv") == [b"1,Alice\n", b'2,"line\nbreak"\n']
+    sent = binary([rows])
+    assert len(sent) == 3
+    assert sent[2] == b"\xff\xff"
+    fields = [[struct.pack("!i", n), text.encode()] for n, text in rows]
+    assert _parse_copy_binary(b"".join(sent)) == fields
+    empty = binary([])
+    assert len(empty) == 1 and _parse_copy_binary(empty[0]) == []

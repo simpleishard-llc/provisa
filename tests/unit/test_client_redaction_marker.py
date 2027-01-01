@@ -584,9 +584,13 @@ def test_a_subscription_refused_before_it_starts_is_told_bare():
 def test_a_graph_import_tells_each_failed_statement_bare():
     from provisa.api.rest.graph_tools_router import _import_answer
 
-    answered = _import_answer(3, [EVENT])
+    answered = _import_answer(3, [EVENT], [])
     assert answered.status_code == 200
-    assert json.loads(bytes(answered.body)) == {"imported": 2, "errors": [BARE]}
+    assert json.loads(bytes(answered.body)) == {
+        "imported": 2,
+        "errors": [BARE],
+        "kept_as_text": [],
+    }
 
 
 def test_the_assistants_admin_query_tells_each_error_bare():
@@ -599,9 +603,9 @@ def test_the_assistants_admin_query_tells_each_error_bare():
 
 
 def test_a_failed_tool_is_told_to_the_model_bare():
-    from provisa.api.mcp.chat import _tool_error
+    from provisa.api.mcp.chat import tool_error
 
-    assert _tool_error(RuntimeError(EVENT)) == f"Error: {BARE}"
+    assert tool_error(RuntimeError(EVENT)) == f"Error: {BARE}"
 
 
 def test_a_catalog_publish_tells_each_refused_asset_bare():

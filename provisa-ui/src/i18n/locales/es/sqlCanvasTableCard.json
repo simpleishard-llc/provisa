@@ -4,7 +4,10 @@
     "toggleColumn": "Alternar selección de la columna {{columnName}}",
     "connectColumn": "Iniciar relación desde {{columnName}}",
     "allColumns": "Todas las columnas ({{selected}} de {{total}})",
+    "aliasTitle": "Alias en el SQL: {{alias}}",
     "unjoined": "{{tables}} no está unida a las demás tablas",
-    "joinsUnavailable": "No se pudieron leer las uniones que este rol puede escribir: {{reason}}"
+    "joinsUnavailable": "No se pudieron leer las uniones que este rol puede escribir: {{reason}}",
+    "notConnected": "Sin conexión",
+    "notConnectedMeans": "Cada fila de esta tabla se combina con cada fila de las demás hasta que se una."
   }
 }

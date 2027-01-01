@@ -531,6 +531,7 @@ export function DataQualityPanel({
           <Button
             variant="default"
             leftSection={<Play size={14} />}
+            data-changes="false"
             data-testid="dq-dry-run"
             loading={running}
             disabled={contractText.trim() === ""}
@@ -549,6 +550,7 @@ export function DataQualityPanel({
             <Button
               variant="default"
               leftSection={<Play size={14} />}
+              data-changes="true"
               data-testid="dq-run-now"
               loading={runningNow}
               disabled={contractText.trim() === ""}

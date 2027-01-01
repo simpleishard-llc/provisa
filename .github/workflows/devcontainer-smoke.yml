@@ -14,6 +14,7 @@ on:
     paths:
       - '.devcontainer/**'
       - 'start-ui-install.sh'
+      - 'scripts/own-processes.sh'
       - 'rust/build-local.sh'
       - 'rust/ensure-local-build.sh'
       - 'scripts/stage_duckdb_extensions.py'
@@ -26,6 +27,7 @@ on:
     paths:
       - '.devcontainer/**'
       - 'start-ui-install.sh'
+      - 'scripts/own-processes.sh'
       - 'rust/build-local.sh'
       - 'rust/ensure-local-build.sh'
       - 'scripts/stage_duckdb_extensions.py'

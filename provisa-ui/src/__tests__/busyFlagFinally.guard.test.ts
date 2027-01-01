@@ -26,8 +26,6 @@ const SRC = resolve(__dirname, "..");
 
 /** `<file> <setter>` -> why its flag is not cleared in a finally. */
 const EXEMPT: Readonly<Record<string, string>> = {
-  "pages/NlPage.tsx setSubmitting":
-    "the submit is followed by a result stream, whose end and error callbacks clear it; a failed submit clears it in its catch",
   "components/admin/SettingField.tsx setPending":
     "the values awaiting a guarded setting's confirmation, not a busy flag",
   "pages/OnboardOrgPage.tsx setBreadthWarning": "a warning's text, not a busy flag",

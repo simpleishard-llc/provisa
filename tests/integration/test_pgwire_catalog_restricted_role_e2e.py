@@ -518,11 +518,14 @@ def test_a_function_on_no_list_fails_at_the_database_over_pgwire(
 
 
 @pytest.mark.parametrize("table", _META_TABLES)
-def test_a_function_on_no_list_fails_at_the_database_over_http(server, function_on_no_list, table):
+def test_a_function_on_no_list_is_refused_over_http(server, function_on_no_list, table):
+    """By its name, before it is sent (V009); the database would not run it either."""
     sql = f"SELECT {function_on_no_list}() FROM {table} LIMIT 1"
     ok, body = _http_sql(server, _EVERYTHING, sql)
     assert not ok, body
-    assert f"permission denied for function {function_on_no_list}" in body
+    assert f"[V009] Function '{function_on_no_list}' is not served" in body
+    held = f"SELECT has_function_privilege('{CLIENT_ROLE}', '{function_on_no_list}()', 'EXECUTE')"
+    assert _on_the_plane(server, held) == [(False,)]
 
 
 def _terminal_relations(srv: IsolatedServer) -> set[tuple[str, str]]:

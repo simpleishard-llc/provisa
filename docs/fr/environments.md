@@ -193,6 +193,12 @@ Quatre droits régissent les environnements eux-mêmes.
 | `environment_management` | Org admin | Créer, supprimer et protéger tout environnement |
 | `environment_data` | Org admin | Les choix de données d'un environnement, comme son mode de données et ses liaisons de sources |
 
+Une modification d'un environnement interroge les rôles qui vous sont affectés dans l'environnement modifié, quel que soit l'environnement qui sert votre requête. Déployer dans `prod`, y annuler une modification ou approuver une fusion vers lui demande `environment_management` dans `prod`, même lorsque vous travaillez depuis `dev`. Une fusion appliquée immédiatement demande ce droit dans sa cible, ou la propriété de la cible. Une fusion qui attend une approbation ne demande aucun droit dans sa cible. La création d'un environnement, et l'intégration du dépôt, interrogent vos rôles dans `prod`.
+
+Un jeton d'accès personnel n'agit que dans l'environnement où il a été émis, quoi que vous déteniez ailleurs. Déployer dans `prod` demande un jeton émis dans `prod`, tout comme créer un environnement, récupérer depuis le dépôt distant et le reste de l'intégration du dépôt. Un jeton propose une fusion depuis son propre environnement ou vers lui, et n'applique une fusion que vers le sien. Seul un jeton de la source peut demander le retrait de cette source. Le jeton d'une sandbox de démonstration agit dans chaque environnement de sa sandbox.
+
+Un déploiement dont le `ref` nomme la branche d'un autre environnement demande aussi le droit de parcourir cette branche : `environment_management` dans cet environnement, ou sa propriété.
+
 `prod` ne demande aucun droit. Il sert chaque requête qui ne nomme aucun environnement, et le refuser reviendrait à refuser toutes les requêtes.
 
 La vérification a lieu là où l'environnement est choisi, avant d'atteindre la moindre route. Comme l'environnement est lié dans le middleware, une seule vérification couvre HTTP, GraphQL, SQL et les protocoles filaires à la fois. Une connexion qui ne détient aucun rôle dans l'environnement qu'elle nomme y est refusée ; les environnements dans lesquels vous pouvez basculer sont donc ceux où vous avez une affectation.

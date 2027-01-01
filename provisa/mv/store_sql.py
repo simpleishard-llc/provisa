@@ -60,6 +60,11 @@ def max_of(table: exp.Table, column: str) -> exp.Select:
     return exp.select(exp.Max(this=exp.column(column, quoted=True))).from_(table.copy())
 
 
+def min_of(table: exp.Table, column: str) -> exp.Select:
+    """The smallest value of ``table``'s column ``column``."""
+    return exp.select(exp.Min(this=exp.column(column, quoted=True))).from_(table.copy())
+
+
 def create_as(table: exp.Table, query: exp.Expr) -> exp.Create:
     return exp.Create(this=table.copy(), kind="TABLE", expression=query.copy())
 

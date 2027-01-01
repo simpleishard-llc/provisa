@@ -64,6 +64,8 @@
     "limitsIncomplete": "請將 {{model}} 的兩個上限都輸入為大於零的整數。",
     "role_library_pdf_structure": "讀取無結構的 PDF 和純文字",
     "libraryPdfStructureLabel": "用此模型讀取無結構 PDF 和純文字的結構",
-    "libraryPdfStructureHint": "對於沒有書籤、沒有標題編號、也沒有明顯標題的 PDF 或純文字文件，由模型判斷其目錄、索引和標題所在的位置，再由規則據此讀取。關閉時或未設定模型時，僅由規則讀取。每個檔案只傳送一次。"
+    "libraryPdfStructureHint": "對於沒有書籤、沒有標題編號、也沒有明顯標題的 PDF 或純文字文件，由模型判斷其目錄、索引和標題所在的位置，再由規則據此讀取。關閉時或未設定模型時，僅由規則讀取。每個檔案只傳送一次。",
+    "vectorPrice": "價格（每百萬 token 的美元）",
+    "vectorPriceNone": "無"
   }
 }

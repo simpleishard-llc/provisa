@@ -218,28 +218,8 @@
   font-size: 0.8rem;
   color: var(--text);
   word-break: break-all;
-  flex: 1;
   min-width: 0;
 }
-
-.jsonapi-copy-btn {
-  flex-shrink: 0;
-  padding: 0.15rem 0.5rem;
-  font-size: 0.7rem;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--surface);
-  color: var(--text-muted, #666);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.jsonapi-copy-btn:hover {
-  background: var(--surface-alt, #f0f0f0);
-}
-
-
-
 
 .jsonapi-result-count {
   font-size: 0.68rem;
@@ -251,9 +231,6 @@
   padding: 0.1rem 0.4rem;
   border-radius: 10px;
 }
-
-
-
 
 .jsonapi-pagination-bar {
   display: flex;

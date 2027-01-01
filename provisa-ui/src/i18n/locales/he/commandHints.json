@@ -1,0 +1,17 @@
+{
+  "commandHints": {
+    "notDeclared": "לא הוצהר",
+    "notKnown": "עדיין לא ידוע",
+    "deterministic": "דטרמיניסטי",
+    "deterministicHelp": "אותו קלט נותן אותה תשובה.",
+    "idempotent": "אידמפוטנטי",
+    "idempotentHelp": "קריאה פעמיים אינה עושה יותר מקריאה אחת.",
+    "reversible": "הפיך",
+    "reversibleHelp": "ניתן לבטל את מה שהיא משנה.",
+    "reachesOutside": "פונה החוצה",
+    "reachesOutsideHelp": "היא קוראת לשירות ש-Provisa אינה מפעילה.",
+    "usesModel": "משתמש במודל",
+    "usualTime": "זמן רגיל",
+    "usualCost": "עלות רגילה"
+  }
+}

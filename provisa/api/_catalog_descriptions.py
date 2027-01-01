@@ -61,7 +61,8 @@ _META: dict[str, str] = {
     "on every surface (SQL, GraphQL, Cypher, proto, pg constraint) with the naming problems "
     "found in it",
     "derived_tags": "Tags computed from a table's own registration rather than assigned — its "
-    "star-schema role and whether it holds data-quality scan results",
+    "star-schema role, whether it holds data-quality scan results, whether Provisa generated it "
+    "for a domain, as its entity links or its library, and whether a read must give it a parameter",
     # REQ-1443
     "sources": "Every registered source -- its identifier and its type",
     "dq_rules": "Each data-quality table's rules -- one row per check its contract declares, "
@@ -234,8 +235,8 @@ _OPS_OWN = (
 # REQ-2208 (THE TAGS REPORT): the meta table tag_instances and the report over it.
 _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "id": "Identity of the row: how the tag got there, the tag, the object and the assignment",
-    "object_kind": "Kind of object: source, table, column, relationship, command, product, term, "
-    "rls_rule, role, metric, document or section",
+    "object_kind": "Kind of object: source, domain, table, column, relationship, command, product, "
+    "term, rls_rule, role, metric, agent, document or section",
     "object_key": "The object's identity across kinds (kind:id)",
     "object_id": "The object's identity within its kind",
     "object_name": "How the names table of the last model build names the object; empty for a kind "
@@ -273,7 +274,17 @@ _TAG_INSTANCE_COLUMNS: dict[str, str] = {
     "source's allowed domains)",
     "read_term_domains": "The domains the row is read in as a glossary term is (a term's, or a "
     "library document's)",
-    "read_roles": "The roles a metric is granted to, whose tags they read",
+    "read_roles": "The roles a metric or an agent is granted to, whose tags they read",
+}
+
+#: What a view of tag assignments says of each one's object, as tag_instances does.
+_TAGGED_OBJECT_COLUMNS: dict[str, str] = {
+    "object_id": _TAG_INSTANCE_COLUMNS["object_id"],
+    "object_domain_id": _TAG_INSTANCE_COLUMNS["domain_id"],
+    "read_all_domains": _TAG_INSTANCE_COLUMNS["read_all_domains"],
+    "read_any_domains": _TAG_INSTANCE_COLUMNS["read_any_domains"],
+    "read_term_domains": _TAG_INSTANCE_COLUMNS["read_term_domains"],
+    "read_roles": _TAG_INSTANCE_COLUMNS["read_roles"],
 }
 
 # REQ-2208 (decision 2026-11-13): the library views. What each says of the object it names is
@@ -435,7 +446,10 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "is put back",
         # REQ-2174
         "passes_through": "For a view, whether every column of it passes a base column through "
-        "unchanged, by the model's column lineage; empty for a table that is not a view",
+        "unchanged, by the model's column lineage; false for a table that is not a view",
+        # REQ-2174
+        "parameterized": "Whether the table has a parameter, required or not. Its parameters are "
+        "in table_columns",
     },
     # REQ-2190
     "table_details": {
@@ -606,7 +620,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "column value); empty for a column that is not a parameter",
         # REQ-2174
         "passes_through": "For a view's column, whether it passes a base column through "
-        "unchanged rather than computing its own value, by the model's column lineage; empty for "
+        "unchanged rather than computing its own value, by the model's column lineage; false for "
         "a column of a table that is not a view",
     },
     "domains": {
@@ -706,6 +720,10 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "description": "What the webhook does, shown to consumers",
         "created_at": "When the webhook was registered",
         "updated_at": "When the registration was last changed",
+        "deterministic": "Declared by its author: the same input gives the same answer; null when not declared",
+        "idempotent": "Declared by its author: calling it twice does no more than once; null when not declared",
+        "reversible": "Declared by its author: what it changes can be undone; null when not declared",
+        "reaches_outside": "Declared by its author: it calls a service Provisa does not run; null when not declared",
     },
     "tracked_functions": {
         "id": "Function identifier",
@@ -722,6 +740,10 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "description": "What the function does, shown to consumers",
         "created_at": "When the function was registered",
         "updated_at": "When the registration was last changed",
+        "deterministic": "Declared by its author: the same input gives the same answer; null when not declared",
+        "idempotent": "Declared by its author: calling it twice does no more than once; null when not declared",
+        "reversible": "Declared by its author: what it changes can be undone; null when not declared",
+        "reaches_outside": "Declared by its author: it calls a service Provisa does not run; null when not declared",
     },
     "tags": {
         "id": "Tag name, e.g. pii or deprecated",
@@ -746,7 +768,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "id": "Assignment identifier",
         "tag_id": "Tag attached, with its parameter when it has one (e.g. entity:customer)",
         "base_tag_id": "Tag attached, parameter stripped — the registry id",
-        "object_type": "Kind of object tagged (table, column, relationship, command)",
+        "object_type": "Kind of object tagged (source, domain, table, column, relationship, "
+        "command, command_column, product, term, rls_rule, role, metric)",
         "source_id": "Source of the tagged object",
         "table_id": "Tagged table, or the table owning the tagged column",
         "column_name": "Tagged column, when the object is a column",
@@ -761,6 +784,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "tenant_id": _TENANT,
         "product_id": "Tagged data product, when the object is a data product",  # REQ-2125
         "term_id": "Tagged glossary term, when the object is a term",  # REQ-2145
+        "domain_id": "Tagged domain, when the object is a domain",  # REQ-1375
+        **_TAGGED_OBJECT_COLUMNS,
     },
     # REQ-2208
     "tag_instances": _TAG_INSTANCE_COLUMNS,
@@ -810,7 +835,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "tag_expiry": {
         "id": "Assignment identifier",
         "tag_id": "Tag attached",
-        "object_type": "Kind of object tagged (table, column, relationship, command)",
+        "object_type": "Kind of object tagged (source, domain, table, column, relationship, "
+        "command, command_column, product, term, rls_rule, role, metric)",
         "source_id": "Source of the tagged object",
         "table_id": "Tagged table, or the table owning the tagged column",
         "column_name": "Tagged column, when the object is a column",
@@ -823,6 +849,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "column_key": "Synthesized column identity (table_id:column_name) of the tagged "
         "column",  # REQ-1585
         "tenant_id": _TENANT,
+        **_TAGGED_OBJECT_COLUMNS,
     },
     # REQ-2091
     "sensitive_coverage": {
@@ -853,7 +880,8 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "tenant_id": _TENANT,
     },
     "derived_tags": {
-        "tag_id": "Computed tag (fact, dimension, data_quality)",
+        "tag_id": "Computed tag (fact, dimension, data_quality, entity_links, library, "
+        "parameterized)",
         "object_type": "Kind of object tagged; always table — derivation is a table-level fact",
         "source_id": "Source the table belongs to",
         "table_id": "Table the tag was derived for",
@@ -931,7 +959,6 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "from_term_id": "Term the edge starts at",
         "to_term_id": "Term the edge ends at",
         "rel_type": "How the two relate (KIND_OF, RELATED_TO, PART_OF, SYNONYM_OF, …)",
-        "alias": "A PART_OF or RELATED_TO edge's optional name for its entity edges (upper snake case)",
         "from_term": "Name of the starting term",
         "to_term": "Name of the ending term",
         "tenant_id": _TENANT,
@@ -1417,7 +1444,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "grounded_pending_pct": "Pending-approval terms as a percent of the in-service terms",
         "approved_terms": "Approved terms in scope",
         "approved_grounded_terms": "Approved terms that reach data, grounded or pending: the "
-        "terms an agent may use",
+        "terms AI may use",
         "approved_grounded_pct": "Approved-and-grounded terms as a percent of the in-service terms",
         "related_to_edges": "RELATED_TO edges with a term in scope, each counted once",
         "only_related_to_terms": "Terms not grounded whose only links are RELATED_TO",
@@ -1427,7 +1454,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "its data",
         "only_through_hub_terms": "Grounded terms every path of which passes through a hub",
         "pending_finalisable_terms": "Pending-approval terms one approval would make grounded",
-        "undefined_on_path_terms": "Terms with no definition on a path to data, which an agent "
+        "undefined_on_path_terms": "Terms with no definition on a path to data, which AI "
         "traverses as anonymous hops",
     },
     "ontology_term_quality": {

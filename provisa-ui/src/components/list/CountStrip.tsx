@@ -16,6 +16,9 @@
 // An optional trend line is a small SVG the strip draws itself: no chart library.
 // A status no row has shows no chip, unless it is the one selected (REQ-2277, amended 2026-12-20:
 // a selection is never hidden from under the reader); it comes back when its count rises.
+// A flag pill (To review), after the statuses and set apart from them, is switched on and off by
+// itself and combines with the status chosen; like a status it is not drawn at zero unless it is on
+// (REQ-2277, amended 2026-12-24, ONE FILTER, THEN PILLS).
 // The strip sits on its filter box's line (FilterLine, amended 2026-12-22).
 // countStripGuard holds every management list to it, filterLineGuard every strip to its line.
 
@@ -31,12 +34,23 @@ export interface CountStripStatus {
 }
 
 /** The status of a kind that has one: how a row's status is read, its statuses in order, and the
- *  one selected ("" for all). */
+ *  one selected ("" for all), or several where a link or a kept choice names them. */
 export interface CountStripStatusFilter<T> {
   of: (item: T) => string;
   values: readonly CountStripStatus[];
-  active: string;
+  active: string | readonly string[];
   onSelect: (status: string) => void;
+}
+
+/** A pill switched on and off by itself, beside whichever status is chosen. */
+export interface CountStripFlag {
+  /** Names the pill in its test id. */
+  name: string;
+  label: string;
+  /** The rows the list shows with it on, under every other narrowing. */
+  count: number;
+  on: boolean;
+  onChange: (on: boolean) => void;
 }
 
 export interface CountStripProps<T> {
@@ -44,6 +58,7 @@ export interface CountStripProps<T> {
   items: readonly T[];
   /** Only for a kind with a status. */
   status?: CountStripStatusFilter<T>;
+  flag?: CountStripFlag;
   /** Earlier totals, oldest first; drawn as a line from two points up. */
   trend?: readonly number[];
   testId: string;
@@ -73,7 +88,7 @@ function Count({ n }: { n: number }) {
   );
 }
 
-export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<T>) {
+export function CountStrip<T>({ items, status, flag, trend, testId }: CountStripProps<T>) {
   const { t } = useTranslation();
   const counts = new Map<string, number>();
   if (status)
@@ -81,6 +96,9 @@ export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<
       const s = status.of(item);
       counts.set(s, (counts.get(s) ?? 0) + 1);
     }
+  const active = status === undefined ? [] : [status.active].flat().filter((s) => s !== "");
+  /** Whether `s` is the one status chosen: a click on it then clears it. */
+  const only = (s: string) => active.length === 1 && active[0] === s;
   return (
     <Group
       gap="xs"
@@ -94,7 +112,7 @@ export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<
         <>
           <Chip
             size="xs"
-            checked={status.active === ""}
+            checked={active.length === 0}
             onChange={() => status.onSelect("")}
             data-status=""
             wrapperProps={{ "data-testid": `${testId}-total` }}
@@ -103,14 +121,14 @@ export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<
             <Count n={items.length} />
           </Chip>
           {status.values
-            .filter((s) => (counts.get(s.value) ?? 0) > 0 || status.active === s.value)
+            .filter((s) => (counts.get(s.value) ?? 0) > 0 || active.includes(s.value))
             .map((s) => (
               <Chip
                 key={s.value}
                 size="xs"
                 color={s.color}
-                checked={status.active === s.value}
-                onChange={() => status.onSelect(status.active === s.value ? "" : s.value)}
+                checked={active.includes(s.value)}
+                onChange={() => status.onSelect(only(s.value) ? "" : s.value)}
                 data-status={s.value}
                 wrapperProps={{ "data-testid": `${testId}-${s.value}` }}
               >
@@ -124,6 +142,18 @@ export function CountStrip<T>({ items, status, trend, testId }: CountStripProps<
           {t("countStrip.all")}
           <Count n={items.length} />
         </Text>
+      )}
+      {flag && (flag.count > 0 || flag.on) && (
+        <Chip
+          size="xs"
+          checked={flag.on}
+          onChange={flag.onChange}
+          ms="0.5rem"
+          wrapperProps={{ "data-testid": `${testId}-${flag.name}` }}
+        >
+          {flag.label}
+          <Count n={flag.count} />
+        </Chip>
       )}
       {trend && trend.length >= 2 && (
         <svg

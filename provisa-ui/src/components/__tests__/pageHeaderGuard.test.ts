@@ -242,7 +242,7 @@ const ADMIN_SETTINGS_PAGES: ReadonlySet<string> = new Set([
   "/admin/maintenance",
   "/admin/deployment-settings",
   "/admin/spark-cluster",
-  "/admin/import",
+  "/admin/migrations",
   "/admin/observability",
   "/admin/platform-observability",
 ]);

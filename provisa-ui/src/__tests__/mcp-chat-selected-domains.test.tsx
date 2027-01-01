@@ -13,6 +13,7 @@
 // chat panel's hook and the Explore page) send useViewDomains() as a list; no narrowing sends
 // none, so the server keeps the role's whole surface.
 
+import { RefusedChanges } from "../mcp/refusedChanges";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook, screen, waitFor } from "@testing-library/react";
 import { useNavigate } from "react-router-dom";
@@ -26,7 +27,7 @@ vi.mock("../lib/viewDomains", async (importOriginal) => ({
 }));
 
 vi.mock("../context/AuthContext", () => ({
-  useAuth: () => ({ actingRoles: "analyst" }),
+  useAuth: () => ({ capabilities: ["chat", "query_development"], actingRoles: "analyst" }),
 }));
 
 import { useMcpChat } from "../hooks/useMcpChat";
@@ -68,12 +69,13 @@ function chatBody(): Record<string, unknown> {
 
 const ctx = {
   navigate: vi.fn(),
-  confirm: vi.fn(),
   runMutation: vi.fn(),
-  presentChoice: vi.fn(),
   runAdminMutation: vi.fn(),
   chooseFile: vi.fn(),
+  refusals: new RefusedChanges(),
+  refusedBefore: String,
   changed: vi.fn(),
+  refuse: () => null,
 };
 
 async function sendFromHook(): Promise<void> {

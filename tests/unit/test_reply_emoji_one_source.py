@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
 from provisa.api.mcp import chat as chat_mod
@@ -106,8 +107,9 @@ class TestPollyCarriesTheTable:
 
 class TestTheFileShips:
     def test_the_wheel_carries_it(self):
-        pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        assert '"provisa.api.mcp" = ["reply_emoji.json"]' in pyproject
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        carried = pyproject["tool"]["setuptools"]["package-data"]["provisa.api.mcp"]
+        assert "reply_emoji.json" in carried
 
     def test_each_ui_build_stage_copies_it_where_the_picker_imports_it(self):
         line = "COPY provisa/api/mcp/reply_emoji.json /build/provisa/api/mcp/reply_emoji.json"

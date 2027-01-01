@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -504,10 +505,17 @@ def test_a_push_to_an_ingest_table_is_asked_for(server, policy):
 
 
 def test_a_materialized_view_of_a_covered_table_is_asked_for(server, policy):
-    """Its stored rows are the covered table's, whichever of the two the view is answered from."""
+    """Its stored rows are the covered table's."""
     read = {"sql": "SELECT region, n FROM sales.view_region_counts"}
-    status, body = _http(server, _ROLE, "POST", "/data/sql", read)
-    assert status == 200, body
+    deadline, answered = time.monotonic() + 120, 0
+    while answered < 2 * _WORKERS:  # built, as either worker has it: until then it is refused
+        status, body = _http(server, _ROLE, "POST", "/data/sql", read)
+        if status == 503 and "data.view_not_built" in body and time.monotonic() < deadline:
+            answered = 0
+            time.sleep(0.5)
+            continue
+        assert status == 200, body
+        answered += 1
     policy.deny()
     status, body = _http(server, _ROLE, "POST", "/data/sql", read)
     assert status == 403 and _REASON in body, body

@@ -12,7 +12,7 @@
 // animated, the dots pulsing in turn, and stops when her answer starts; it honours reduced motion
 // with a still mark.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, screen, within } from "../test-utils/render";
@@ -20,11 +20,18 @@ import { ChatMessageList } from "../components/ChatMessageList";
 import type { ChatMsg } from "../hooks/useMcpChat";
 import type { ChatAuthor } from "../components/chatAuthor";
 
+// REQ-2469: a person whose rights open every page the links lead to.
+vi.mock("../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["chat", "query_development"] }),
+}));
+
 const CSS = readFileSync(resolve(__dirname, "../components/ChatWorkingMark.css"), "utf8");
 const ME: ChatAuthor = { kind: "person", name: "Ada Lovelace", picture: null };
 
 function list(messages: ChatMsg[], busy: boolean) {
-  return render(<ChatMessageList messages={messages} busy={busy} me={ME} />);
+  return render(
+    <ChatMessageList answeredBy={{ kind: "polly" }} messages={messages} busy={busy} me={ME} />,
+  );
 }
 
 /** The declarations of the first rule whose selector is exactly `selector`, inside `css`. */
@@ -37,7 +44,13 @@ function rule(css: string, selector: string): string {
 
 describe("Polly's working mark", () => {
   it("is three dots, announced as working, in place of text while she answers", () => {
-    list([{ role: "user", text: "hi" }, { role: "assistant", text: "" }], true);
+    list(
+      [
+        { role: "user", text: "hi" },
+        { role: "assistant", text: "" },
+      ],
+      true,
+    );
     const mark = screen.getByTestId("chat-working-mark");
     expect(mark).toHaveAttribute("role", "status");
     expect(mark).toHaveAccessibleName("Polly is working");
@@ -47,7 +60,13 @@ describe("Polly's working mark", () => {
   });
 
   it("goes away as soon as her answer starts", () => {
-    list([{ role: "user", text: "hi" }, { role: "assistant", text: "Hel" }], true);
+    list(
+      [
+        { role: "user", text: "hi" },
+        { role: "assistant", text: "Hel" },
+      ],
+      true,
+    );
     expect(screen.queryByTestId("chat-working-mark")).toBeNull();
     expect(screen.getAllByTestId("chat-message")[1]).toHaveTextContent("Hel");
   });
@@ -60,18 +79,36 @@ describe("Polly's working mark", () => {
       size: 3,
       data: "YSxi",
     };
-    list([{ role: "user", text: "hi" }, { role: "assistant", text: "", artifacts: [download] }], true);
+    list(
+      [
+        { role: "user", text: "hi" },
+        { role: "assistant", text: "", artifacts: [download] },
+      ],
+      true,
+    );
     expect(screen.queryByTestId("chat-working-mark")).toBeNull();
   });
 
   it("is not shown once she is done", () => {
-    list([{ role: "user", text: "hi" }, { role: "assistant", text: "" }], false);
+    list(
+      [
+        { role: "user", text: "hi" },
+        { role: "assistant", text: "" },
+      ],
+      false,
+    );
     expect(screen.queryByTestId("chat-working-mark")).toBeNull();
     expect(screen.getAllByTestId("chat-message")).toHaveLength(1);
   });
 
   it("sits in Polly's row", () => {
-    list([{ role: "user", text: "hi" }, { role: "assistant", text: "" }], true);
+    list(
+      [
+        { role: "user", text: "hi" },
+        { role: "assistant", text: "" },
+      ],
+      true,
+    );
     const row = screen.getAllByTestId("chat-message")[1];
     expect(within(row).getByTestId("chat-working-mark")).toBeInTheDocument();
     expect(within(row).getByTestId("chat-avatar")).toHaveAttribute("data-author-kind", "polly");

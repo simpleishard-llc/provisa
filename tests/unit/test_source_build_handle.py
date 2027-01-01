@@ -224,7 +224,7 @@ async def test_an_unchanged_probe_stamps_the_replica_verified(db):
         name="source:src/public.orders",
         land=land,
     )
-    assert processor._on_unchanged() is land.verified
+    assert processor._on_unchanged(None) is land.verified
     plain = SourceTableProcessor(
         node="src/public.orders",
         db=db,
@@ -234,4 +234,4 @@ async def test_an_unchanged_probe_stamps_the_replica_verified(db):
         name="source:src/public.orders",
         land=lambda *a, **k: None,
     )
-    assert plain._on_unchanged() is None
+    assert plain._on_unchanged(None) is None

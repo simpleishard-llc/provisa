@@ -13,7 +13,8 @@
 Every process holds copies of what the control plane stores — the compiled model of each org it
 serves, the operator settings, each org's own settings. Each copy was loaded at a stamp
 (``provisa/core/config_stamp.py``). On a short interval the process reads the stored stamps — one
-statement per control plane it holds something from — and reloads each copy whose stamp differs.
+statement per control plane it holds something from — and reloads each copy whose stored stamp is
+ahead of the one it was loaded at.
 A request reads nothing from the control plane for this; it runs on what its process has loaded.
 
 A :class:`Target` is one such copy: where its stamp is stored, the stamp the copy was loaded at,
@@ -83,7 +84,7 @@ async def _reload(target: Target, current: int, reloaded: list[str]) -> None:
 
 
 async def check(targets: list[Target]) -> list[str]:
-    """Reload every target whose stored stamp differs from the one it was loaded at; the names of
+    """Reload every target whose stored stamp is ahead of the one it was loaded at; the names of
     those reloaded. One read per distinct control plane. A target no longer watched when its turn
     comes is passed over: its plane is not read. A target with a save of this process in flight
     is reloaded last, once that save has committed, so nothing else this check does waits for it.
@@ -103,7 +104,10 @@ async def check(targets: list[Target]) -> list[str]:
             loaded = target.loaded()
             # No copy held (still being built, or dropped by this process's own write): whoever
             # loads it records the stamp it loaded at. There is nothing here to reload.
-            if loaded is None or loaded == current:
+            # A stamp only rises (the control plane's trigger adds one). A copy loaded at a stamp
+            # ahead of the one read here was loaded after this read, at this process's own write:
+            # nothing changed from outside, so nothing is reloaded.
+            if loaded is None or loaded >= current:
                 continue
             saves = target.saves()
         except Exception:  # allow-ble: a background check's boundary — logged, next check retries

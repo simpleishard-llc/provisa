@@ -25,6 +25,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Sequence
+from typing import Any
+
+from provisa.core.derived_tags import generated_tag, parameterized_tag
 
 #: What a user tag id and a tag parameter value may be made of (REQ-1415).
 TAG_SLUG_CHARSET = "a-z, 0-9, _ and -"
@@ -104,6 +107,16 @@ def tags_by_object(
     return by_table, by_column
 
 
+def with_derived_tags(
+    tags: Sequence[str], generated_kind: str | None, columns: Iterable[Any]
+) -> list[str]:
+    """A table's tag ids and the derived ones its modeling role does not state (REQ-1443): where
+    Provisa generated it, the tag that says as what, and where one of its registered ``columns`` is
+    a required parameter, the tag that says so; in the one order every surface lists them in."""
+    derived = [generated_tag(generated_kind), parameterized_tag(columns)]
+    return sorted([*tags, *(tag for tag in derived if tag is not None)])
+
+
 def attach_tags(
     tables: Iterable[dict], assignments: Iterable[tuple[str, str, int | None, str | None]]
 ) -> None:
@@ -111,6 +124,9 @@ def attach_tags(
     which is what the GraphQL and pgwire catalog builders read."""
     by_table, by_column = tags_by_object(assignments)
     for table in tables:
-        table["tags"] = by_table.get(table["id"], [])
-        for column in table.get("columns") or []:
+        columns = table["columns"]
+        table["tags"] = with_derived_tags(
+            by_table.get(table["id"], []), table.get("generated_kind"), columns
+        )
+        for column in columns:
             column["tags"] = by_column.get((table["id"], column.get("column_name")), [])

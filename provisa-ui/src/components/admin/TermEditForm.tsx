@@ -36,11 +36,11 @@ import {
   TextInput,
   Title,
 } from "@mantine/core";
+import { domainNames } from "../entityName";
 import { DataMultiSelect as MultiSelect, Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
 import { Trash2 } from "lucide-react";
 import {
-  ALIASED_EDGE_TYPES,
   generateGlossaryDefinition,
   listClassTables,
   listTermTables,
@@ -149,6 +149,8 @@ export function TermEditForm({
   // REQ-1387: the bound tables the last draft read no samples from.
   const [unsampled, setUnsampled] = useState<string[]>([]);
   const [refused, setRefused] = useState<{ field: Change["field"]; message: string } | null>(null);
+  // REQ-2367: the relationship the last Save was refused over; its page of them opens.
+  const [refusedEdge, setRefusedEdge] = useState<{ edge: string } | null>(null);
   // A column's move refused over the tags it takes off (REQ-2145): which change, and what it does.
   const [loss, setLoss] = useState<{
     at: number;
@@ -216,12 +218,17 @@ export function TermEditForm({
     const out: (Option & { from: ColumnTerm | null })[] = [];
     for (const tb of tables) {
       if (tb.withdrawn) continue;
-      for (const c of tb.columns ?? []) {
-        const key = columnKey(tb.id, c.columnName);
+      const columns = [
+        ...(tb.columns ?? []).map((c) => ({ column: c.columnName, shown: modelColumnName(c) })),
+        // REQ-2378: a computed column is claimed as any column is.
+        ...tb.computedColumns.map((c) => ({ column: c.name, shown: c.name })),
+      ];
+      for (const { column, shown } of columns) {
+        const key = columnKey(tb.id, column);
         if (own.has(key)) continue;
         out.push({
           value: key,
-          label: `${tableNameOf(tb)}.${modelColumnName(c)}`,
+          label: `${tableNameOf(tb)}.${shown}`,
           from: owners?.get(key) ?? null,
         });
       }
@@ -265,9 +272,11 @@ export function TermEditForm({
   // column of a declared many-to-one relationship, whatever it is named, follow from their table's
   // class: no term claims them, and none moves them. Each is shown by its kind.
   const keys: Map<string, IdentifierKind> = tableIdentifiers(allTables, tagAssignments);
-  for (const r of relationships)
-    if (r.cardinality === "many-to-one" && r.viaTableId === null)
+  for (const r of relationships) {
+    // A generated one (REQ-2281) is declared by nobody, and the server reads no key from it.
+    if (!r.generated && r.cardinality === "many-to-one" && r.viaTableId === null)
       keys.set(columnKey(r.sourceTableId, r.sourceColumn), "key");
+  }
   // What the term would be after Save: a class (tables), a property (columns) or a concept.
   const keepsColumns =
     term.refs.some(
@@ -406,6 +415,7 @@ export function TermEditForm({
             return;
           }
           setRefused({ field: change.field, message: e instanceof Error ? e.message : String(e) });
+          if (change.edge !== undefined) setRefusedEdge({ edge: change.edge });
           done = false;
           break;
         }
@@ -483,23 +493,10 @@ export function TermEditForm({
     setDraft((d) => {
       if (d === null) return d;
       const swap = (other: number) => (e: GlossaryEdge) =>
-        e.term_id === other && e.rel_type === rel
-          ? // REQ-2281 rule 3: the alias stays only while the new type takes one.
-            { ...e, rel_type: next, alias: ALIASED_EDGE_TYPES.includes(next) ? e.alias : null }
-          : e;
+        e.term_id === other && e.rel_type === rel ? { ...e, rel_type: next } : e;
       return from === term.id
         ? { ...d, edgesOut: d.edgesOut.map(swap(to)) }
         : { ...d, edgesIn: d.edgesIn.map(swap(from)) };
-    });
-  // REQ-2281 rule 3: a PART_OF or RELATED_TO edge's alias, drafted like its type.
-  const aliasEdge = async (from: number, to: number, rel: GlossaryRelType, alias: string | null) =>
-    setDraft((d) => {
-      if (d === null) return d;
-      const named = (other: number) => (e: GlossaryEdge) =>
-        e.term_id === other && e.rel_type === rel ? { ...e, alias } : e;
-      return from === term.id
-        ? { ...d, edgesOut: d.edgesOut.map(named(to)) }
-        : { ...d, edgesIn: d.edgesIn.map(named(from)) };
     });
 
   return (
@@ -572,9 +569,7 @@ export function TermEditForm({
                   value: (
                     <Stack gap={0}>
                       <span>
-                        {term.domains.length
-                          ? term.domains.join(", ")
-                          : t("glossaryTab.enterpriseDomainLabel")}
+                        {domainNames(term.domains) ?? t("glossaryTab.enterpriseDomainLabel")}
                       </span>
                       <Text size="xs" c="dimmed">
                         {t("glossaryTab.domainsDerived")}
@@ -836,7 +831,7 @@ export function TermEditForm({
         retypeGlossaryEdge={retypeEdge}
         removeGlossaryEdge={removeEdge}
         addGlossaryEdge={addEdge}
-        setGlossaryEdgeAlias={aliasEdge}
+        refusedEdge={refusedEdge}
         newTerm={{ domainOptions, domainsEnabled, onCreated: onTermCreated }}
       />
       {said("relationships")}

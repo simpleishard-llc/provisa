@@ -37,6 +37,7 @@ def empty_graph_sessions(monkeypatch: Any) -> list[str]:
             user_id, TempSession(id=graph_session.session_id(str(user_id)), kept=True), writes
         )
         token = graph_session._bound.set(held)
+        graph_session.begin()
         temp = temp_tables.bind(held.session)
         try:
             yield held

@@ -1,6 +1,9 @@
 {
   "erdModal": {
     "title": "實體關係圖",
+    "viewLabel": "圖表繪製的內容",
+    "viewTables": "資料表",
+    "viewEntities": "實體",
     "domains": "領域",
     "domainsTooltip": "顯示／隱藏領域",
     "columnDetailLabel": "欄位詳情",
@@ -28,20 +31,26 @@
     "downloadJpeg": "下載 JPEG",
     "downloadJson": "將圖表下載為 JSON（表、欄、關係）",
     "hint": "按一下領域群組可摺疊／展開 · 虛線連接已摺疊的領域",
+    "hintEntities": "每個實體是一個方框，代表包含該實體的資料表，按方框上的按鈕可展開為這些資料表 · 只有外框並以虛線相連的資料表只參照某個實體 · 按一下領域群組可摺疊／展開",
     "resizeHandle": "調整領域方塊大小（{{corner}}）",
     "focus": "聚焦",
     "addToFocus": "加入聚焦",
     "focusDomains": "領域：{{names}}",
     "focusTables": "資料表：{{names}}",
+    "focusEntities": "實體：{{names}}",
     "focusMissing": "找不到：{{names}}",
     "showAll": "全部顯示",
     "showWithdrawn": "顯示已撤回",
     "filterPlaceholder": "按名稱、域、來源或標籤篩選表格",
     "overCap": "所選內容包含 {{tables}} 個表格，超過圖表可繪製的 {{cap}} 個。請選擇較少的域，或篩選表格。",
+    "overCapEntities": "所選內容包含 {{boxes}} 個實體和資料表，超過圖表可繪製的 {{cap}} 個。請選擇較少的領域，或進行篩選。",
     "overCapDomains": "選擇域",
     "overCapFilter": "篩選表格",
     "cardJoin": "連接",
     "cardState": "狀態",
-    "cardNeedsReview": "待審核"
+    "cardNeedsReview": "待審核",
+    "lineChoice_one": "{{count}} 個關係",
+    "lineChoice_other": "{{count}} 個關係",
+    "lineChoiceClose": "關閉關係清單"
   }
 }

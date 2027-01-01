@@ -396,8 +396,21 @@ _CREATE_ONLY = {
     ),
     "access_reviews": "id started_by started_at webhook_status webhook_error webhook_at",
     "admin_audit_log": "id action actor_id subject_id detail created_at",
+    "agents": (
+        "name domain_id other_domains roles commands instructions skills opening_message "
+        "suggested_questions chat_page"
+    ),
+    "agent_approvals": "user_id agent_name text roles given_at",
+    "agent_own_actions": (
+        "id user_id agent_name at trigger_id says command arguments statement reads outcome error "
+        "earlier read_as"
+    ),
+    "agent_setting_values": "user_id agent_name setting value",
     "api_endpoints": "id source_id path method table_name columns ttl created_at",
     "api_sources": "id type base_url spec_url auth created_at",
+    "bi_proposals": (
+        "id source_id model kind name payload unresolved status decided_by decided_at created_at"
+    ),
     "calendars": (
         "name version base_system tz fiscal_anchor_month fiscal_anchor_day retail_anchor "
         "week_start holidays weekend created_at"
@@ -429,6 +442,7 @@ _CREATE_ONLY = {
     ),
     "code_source_vectors": "source_id item_id vector text item_metadata",
     "column_rules": "id tag_id classification role_id action mask tenant_id",
+    "command_usage": "command calls seconds model_calls priced_calls usd",
     "config_stamp": "kind stamp",
     "connectors": (
         'name git ref "commit" path build_command language image digest code_hash arch requires'
@@ -499,12 +513,13 @@ _CREATE_ONLY = {
     "glossary_tag_losses": (
         "id table_id table_ref column_name tag_id term_id term_name confirmed_by confirmed_at"
     ),
+    "glossary_term_commands": "id term_id command_name tenant_id",
     "glossary_term_domains": "id term_id domain_id tenant_id",
     "glossary_term_drafts": (
         "id scan_id ordinal name category sense definition definition_kind proposal match_term_id "
         "match_kind payload status term_id decided_by decided_at tenant_id"
     ),
-    "glossary_term_edges": "id from_term_id to_term_id rel_type alias tenant_id",
+    "glossary_term_edges": "id from_term_id to_term_id rel_type tenant_id",
     "glossary_term_experts": "id term_id user_id kind tenant_id",
     "glossary_term_refs": "id term_id table_id column_name tenant_id",
     "glossary_term_scans": (
@@ -634,6 +649,7 @@ _CREATE_ONLY = {
     "table_write_grants": (
         "id table_id role_id operation columns rows_expr check_expr presets tenant_id"
     ),
+    "table_write_marks": "table_id mark",
     "tag_assignments": (
         "id tag_id object_type source_id table_id column_name relationship_id object_key"
     ),
@@ -676,15 +692,21 @@ _CREATE_ONLY = {
         "id entity hub_key domain_id table_name column_name raw_value reason excluded_by "
         "excluded_at reversed reversal_reason reversed_by reversed_at tenant_id"
     ),
+    "entity_held_decisions": "entity hub_key decision decided_by decided_at tenant_id",
     "entity_groundings": (
         "table_id column_name term_id role key_space survivorship confirmed_by "
         "confirmed_at tenant_id"
     ),
+    "entity_hub_keys": "entity identity hub_key tenant_id",
+    "entity_row_keys": "entity locator row_key tenant_id",
     "entity_text_edges": (
         "id source_domain source_table_id source_table source_column section_id "
         "target_kind target_key entity score mentions origin reason decided_by decided_at "
         "updated_at tenant_id"
     ),
+    "graph_projections": "user_id name described graph created_at modified_at",
+    "graph_session_statements": "id user_id statement params",
+    "paused_agent_answers": "ref user_id role_id agent_name rounds used_at",
     "text_entity_names": (
         "entity norm_value display_value confidence mentions examples approved rejected "
         "found_by decided_by decided_at first_found tenant_id"

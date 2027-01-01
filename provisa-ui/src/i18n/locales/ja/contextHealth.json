@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "用語",
-    "termsAgentVisible": "エージェントに見える",
+    "termsAgentVisible": "AI に見える",
     "termsFromData": "承認済み、データに到達",
     "termsNoData": "承認済み、データに未到達",
     "termsDrafts": "レビュー中の下書き",
@@ -33,6 +33,19 @@
     "vetoesTitle": "識別子の競合",
     "vetoesCount": "分離されたままの行のペア",
     "vetoesPair": "{{domain}} の {{entity}}: {{kind}} が異なる",
+    "heldTitle": "確認のため保留中のマージ",
+    "heldCount": "決定待ちのマージ",
+    "heldHint": "これらの行は、マージが誤りと思われるため分離されています。「解放」を選ぶとエンティティの次回の更新でマージされ、「分離を維持」を選ぶと分離されたままになります。選択は毎回の更新で保持され、ここで変更できます。",
+    "heldRow": "{{domains}} の {{entity}}",
+    "heldSize": "マージした場合 {{size}} 行、上限 {{limit}}",
+    "heldIdentifiers": "{{domain}} で {{kind}} が異なる: {{values}}",
+    "heldRelease": "解放",
+    "heldApart": "分離を維持",
+    "heldDecision": {
+      "waiting": "決定待ち",
+      "release": "解放済み",
+      "apart": "分離を維持中"
+    },
     "blocksTitle": "大きすぎるブロック",
     "blocksCount": "比較されないブロック",
     "blocksBlock": "{{domain}} の {{entity}}: {{key}} = {{value}}",
@@ -53,10 +66,10 @@
     "relationshipsCheck_one_to_one_repeats": "複数回出現する 1 対 1 の値: {{count}}",
     "relationshipsCheck_identity_across_terms": "異なる 2 つの用語のテーブル間の同一性リレーションシップ",
     "relationshipsCheck_identity_names_disagree": "両端の名前が一致しない同一性リレーションシップ: {{count}}",
-    "relationshipsUncovered": "用語エッジでカバーされていないテーブルリレーションシップ",
+    "relationshipsUncovered": "用語エッジでカバーされていない階層テーブルリレーションシップ",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}（下位の用語を含む）",
-    "relationshipsUnstated": "テーブルリレーションシップで裏付けられていない用語エッジ",
+    "relationshipsUnstated": "テーブルリレーションシップで裏付けられていない「の一部」用語エッジ",
     "relationshipsNoEntityEdges": "エンティティエッジのないエンティティ間の用語エッジ",
     "relationshipsWaiting": "テーブルの用語がまだ下書きのテーブルリレーションシップ",
     "relationshipsProposed": "確認待ちの提案された用語エッジ",
@@ -90,14 +103,19 @@
     "bulkAcceptTitle": "提案された用語エッジを承認",
     "bulkAcceptEdge": "用語エッジ",
     "bulkAcceptCovers": "リレーションシップ",
-    "crosswalkTitle": "拒否された相互参照行",
-    "crosswalkCount": "結び付けられていない行",
-    "crosswalkRow": "{{domain}} の {{entity}}: {{table}}、システム {{system}}、キー {{key}}",
+    "crosswalkTitle": "適用されなかった MDM クロスウォーク行",
+    "crosswalkCount": "適用されなかった行",
+    "crosswalkRow": "{{domain}} の {{entity}}: {{table}}、{{record}}",
+    "crosswalkRowNoEntity": "{{domain}} のエンティティなし: {{table}}、{{record}}",
     "crosswalkReason": {
-      "no_golden_id": "ゴールデン ID がありません",
-      "unmapped_system": "そのソースシステムを指定する対応付けがありません (ゴールデン ID {{golden}})",
-      "undecodable_key": "キーテキストをテーブルのキーにデコードできません (ゴールデン ID {{golden}})",
-      "no_source_row": "対応付けたテーブルにこのキーを持つ行がありません (ゴールデン ID {{golden}})"
+      "unknown_entity": "稼働中のどのエンティティも指していません (マスター ID {{master}})",
+      "no_master_id": "マスター ID がありません",
+      "unknown_table": "エンティティに供給する該当テーブルがありません (マスター ID {{master}})",
+      "unknown_columns": "テーブルに該当する列がありません (マスター ID {{master}})",
+      "bad_keys": "キーを読み取れません (マスター ID {{master}})",
+      "unknown_key": "このキーを持つ行がありません (マスター ID {{master}})",
+      "several_rows": "このキーを持つ行が複数あります (マスター ID {{master}})",
+      "mdms_disagree": "このレコードについて MDM が一致しません (マスター ID {{master}})"
     }
   }
 }

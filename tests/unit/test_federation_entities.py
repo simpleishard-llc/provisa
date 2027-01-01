@@ -122,7 +122,8 @@ def _surface():
 
 @pytest.fixture
 def fed():
-    return fed_mod.federated(_surface(), "org-a", "partner")
+    surface = _surface()
+    return fed_mod.federated(surface, "org-a", "partner", surface.schema)
 
 
 def _read(fed, query: str, variables: dict | None = None):
@@ -163,11 +164,14 @@ class TestEntityTypes:
 class TestFederatedCache:
     def test_same_surface_reuses(self):
         surface = _surface()
-        assert fed_mod.federated(surface, "o", "r") is fed_mod.federated(surface, "o", "r")
+        made = fed_mod.federated(surface, "o", "r", surface.schema)
+        assert fed_mod.federated(surface, "o", "r", surface.schema) is made
 
     def test_new_surface_rebuilds(self):
-        first = fed_mod.federated(_surface(), "o", "r")
-        assert fed_mod.federated(_surface(), "o", "r") is not first
+        surface = _surface()
+        first = fed_mod.federated(surface, "o", "r", surface.schema)
+        again = _surface()
+        assert fed_mod.federated(again, "o", "r", again.schema) is not first
 
 
 class TestService:

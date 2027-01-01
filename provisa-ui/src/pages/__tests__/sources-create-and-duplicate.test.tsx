@@ -162,6 +162,52 @@ describe("+ Source opens the create form empty", () => {
   });
 });
 
+// REQ-2451: the form of a Log files source points to the sources that read their own logs. The page
+// it stands on is the page its links name, so each must open what it names from here.
+describe("the links of the Log files form", () => {
+  beforeEach(() => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const asked = String(url);
+      if (asked.includes("/admin/logs/formats"))
+        return new Response(
+          JSON.stringify({
+            formats: [{ name: "postgresql_csvlog", group: "databases", pattern: false }],
+            presets: [],
+          }),
+        );
+      return asked.includes("/admin/logs/held") ? sourceFormAnswer(asked) : new Response("{}");
+    });
+  });
+
+  it("open a source's panel on the settings of its log", async () => {
+    render(<SourcesPage />);
+    await addSource("logs");
+    await userEvent.click(
+      within(await screen.findByTestId("logs-held-note")).getByRole("link", { name: "sales-pg" }),
+    );
+    expect(await within(panel()).findByText("Read this source's statement log")).toBeVisible();
+    expect(screen.getByTestId("source-detail-edit")).toBeInTheDocument();
+    expect(screen.queryByTestId("sources-submit")).toBeNull();
+  });
+
+  it("start a new PostgreSQL source, its form empty", async () => {
+    render(<SourcesPage />);
+    await addSource("logs");
+    await userEvent.type(screen.getByTestId("logs-glob"), "/var/log/pg/x.csv");
+    await userEvent.click(screen.getByTestId("logs-format"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "PostgreSQL csvlog", hidden: true }),
+    );
+    await userEvent.click(await screen.findByRole("link", { name: "New PostgreSQL source" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("sources-type-select")).toHaveValue("postgresql"),
+    );
+    expect(screen.queryByTestId("logs-glob")).toBeNull();
+    expect(screen.getByTestId("sources-id-input")).toHaveValue("");
+    expect(field(/^Host/)).toHaveValue("");
+  });
+});
+
 describe("Duplicate, in a source's panel head", () => {
   it("is beside Edit and Delete, named Duplicate, its tip naming the source", async () => {
     render(<SourcesPage />);

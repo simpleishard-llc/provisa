@@ -87,9 +87,9 @@ test.describe("a data product's lifecycle", () => {
 
     // A new product with no members, owner or description is To review.
     await expect(page.getByTestId(`data-product-${PRODUCT}-to-review`)).toBeVisible();
-    await page.getByTestId("data-products-to-review-only").check();
+    await page.getByTestId("data-products-counts-to-review").click();
     await expect(page.getByTestId(`data-products-row-${PRODUCT}`)).toBeVisible();
-    await page.getByTestId("data-products-to-review-only").uncheck();
+    await page.getByTestId("data-products-counts-to-review").click();
 
     await page.getByTestId(`data-product-publish-${PRODUCT}`).click();
     await expect(badge).toHaveText("Live", { timeout: STATUS_CHANGE_WAIT });

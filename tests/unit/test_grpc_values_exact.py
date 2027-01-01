@@ -318,7 +318,7 @@ async def test_a_numeric_beyond_a_double_fields_range_is_refused_by_name():
             await _served("price", value, declared="NUMERIC")
         assert refused.value.code == grpc.StatusCode.INVALID_ARGUMENT
         assert re.search(
-            r'column "price": value .* is out of range for type double precision',
+            r'column "price" \(double\): value is out of range for type double precision',
             refused.value.details,
         )
     (row,) = await _served("price", Decimal("1.5E+308"), declared="NUMERIC")

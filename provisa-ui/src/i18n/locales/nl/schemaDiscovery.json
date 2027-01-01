@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Schemadetectie: {{sourceId}}",
-    "close": "Sluiten",
     "collection": "Collectie",
     "collectionPlaceholder": "bijv. users",
-    "indexPattern": "Indexpatroon",
-    "indexPatternPlaceholder": "bijv. nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "bijv. analytics",
     "table": "Tabel",
     "tablePlaceholder": "bijv. user_events",
-    "metricName": "Metricnaam",
-    "metricNamePlaceholder": "bijv. http_request_duration_seconds",
     "kafkaTopic": "Topic",
     "kafkaTopicPlaceholder": "bijv. orders",
     "kafkaSchemaRegistryUrl": "Schema Registry-URL (optioneel)",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "Bootstrap-servers (optioneel)",
     "kafkaBootstrapServersPlaceholder": "bijv. localhost:9092",
     "kafkaBootstrapServersDescription": "Alleen gebruikt bij samplen (Schema Registry-URL leeg gelaten); standaard de eigen host:poort van de bron",
-    "discover": "Schema detecteren",
-    "discovering": "Bezig met detecteren...",
     "addColumn": "+ Kolom toevoegen",
     "noColumnsDiscovered": "Geen kolommen gedetecteerd. De bron heeft mogelijk live verbindingsgegevens nodig, of voeg kolommen handmatig toe.",
-    "selectColumnRequired": "Selecteer minstens één kolom met een naam",
-    "domainTableRequired": "Domein-ID en tabelnaam zijn vereist",
     "selectAllColumns": "Alle kolommen selecteren",
+    "selectedOfAll": "{{selected}} van {{total}} kolommen geselecteerd, op alle pagina's",
     "selectColumn": "Kolom {{name}} selecteren",
     "colName": "Naam",
     "colType": "Type",
@@ -41,13 +32,7 @@
     "aliasOptional": "optioneel",
     "descriptionOptional": "optioneel",
     "removeColumn": "Kolom {{name}} verwijderen",
-    "registerTableHeading": "Tabel registreren",
-    "domainId": "Domein-ID",
-    "domainIdPlaceholder": "bijv. analytics",
-    "schema": "Schema",
-    "tableName": "Tabelnaam",
-    "tableNamePlaceholder": "bijv. user_events",
-    "register": "Tabel registreren",
-    "registering": "Bezig met registreren..."
+    "rowColumns": "Elke rij heeft ook: {{columns}}.",
+    "readColumns": "Kolommen lezen"
   }
 }

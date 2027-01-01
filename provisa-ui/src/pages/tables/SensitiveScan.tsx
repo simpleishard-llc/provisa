@@ -43,6 +43,7 @@ export function SensitiveScanBar({ scan }: { scan: SensitiveScanHandle }) {
           onClick={scan.start}
           disabled={!scan.saved || scan.running}
           loading={scan.starting}
+          data-changes="true"
           data-testid="sensitive-scan-start"
         >
           {t("sensitiveScan.scan")}

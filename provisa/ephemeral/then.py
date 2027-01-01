@@ -22,6 +22,7 @@ by its id, any other value as it is. The rest then runs as one statement over th
     MATCH (n:L) WHERE provisa.nodeKey(n) = __b.n      -- a session node, by its id
     MATCH (m) WHERE provisa.nodeIdentity(m) = __b.m   -- a model node, by its identity
     MATCH ()-[r:T]->() WHERE r.__rel_id = __b.r  -- a session relationship, by its id
+    MATCH (s:A)-[r:T]->(e:B) WHERE <s and e are __b's>  -- a foreign key's, by its ends
     [WITH n, r, __b.x AS x]                    -- a value, as it was
     <rest>
 
@@ -36,8 +37,8 @@ is left to it whole.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, fields
+from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from provisa.cypher.parser import CypherParseError
@@ -46,15 +47,50 @@ from provisa.gql.label_map import SESSION_REL_ID
 from provisa.gql.translator_types import NODE_IDENTITY as IDENTITY, NODE_KEY
 
 #: A variable's binding after a write: ("n", graph identity, labels) for a node, ("r", rel id,
-#: type) for a session relationship, ("m", None, what) for a model relationship (which the rest
-#: cannot find again), ("v", value) for any other value; None for null.
+#: type, ends) for a session relationship, ("m", ends, type) for a model relationship -- found again by
+#: its two ends (key_ends) where a foreign key gives it, else not at all, ends None --, ("v",
+#: value) for any other value; None for null.
 Bound = tuple | None
-#: The variables the rest names, each row's bindings of them.
-BoundRows = list[dict[str, Bound]]
+#: The variables the rest names, each row's bindings of them; and each relationship a foreign key
+#: gives that the write made or matched, by :data:`LINK` and its index in the pattern (a Link).
+BoundRows = list[dict[str, Any]]
+LINK = "__link"
+
+
+@dataclass(frozen=True)
+class Link:
+    """A relationship between two rows whose tables a foreign key relates, named or not: both ends
+    are found again along it, since two tables are read together only along a relationship the
+    model registers (REQ-603)."""
+
+    start: str | None
+    rel: str | None
+    end: str | None
+    rel_type: str
+    #: Its two rows (key_ends), and its id where it is the session's.
+    ends: tuple[str, str, str, str]
+    rel_id: str | None
+
 
 #: The parameter the rest's rows are given in, and the variable each is unwound to.
 PARAM = "__bound"
 ROW = "__b"
+
+
+class Found(list[dict[str, Any]]):
+    """The rows a rest is given (:data:`PARAM`), as this module makes them: a client's own
+    parameter of that name is never one. ``given``: the variables among them whose values are the
+    client's (:func:`given_by`). ``judged``: whether the statement was judged whole before the
+    write these are of (judge.Judge)."""
+
+    def __init__(
+        self, rows: list[dict[str, Any]], given: frozenset[str], judged: bool = False
+    ) -> None:
+        super().__init__(rows)
+        self.given = given
+        self.judged = judged
+
+
 #: While the rest runs, a session relationship's id reads as this property (read.overlay), which
 #: the rest finds it again by; it is taken out of the answer's values.
 REL_ID = SESSION_REL_ID
@@ -119,6 +155,10 @@ class Split:
     kind: str
     #: The variables in scope after the head, in order.
     scope: tuple[str, ...]
+    #: Those of them the rest writes a property of (written_later).
+    propertied: frozenset[str] = frozenset()
+    #: The clauses leading the head's write (the IR's steps).
+    leading: tuple[Any, ...] = ()
 
 
 def clause_starts(statement: str) -> list[int]:
@@ -187,6 +227,89 @@ def scope_of(steps: list[Any]) -> list[str]:
             for _, var in step.yields:
                 add(var)
     return out
+
+
+def given_by(steps: Collection[Any], params: dict[str, Any]) -> frozenset[str]:
+    """The variables in scope after ``steps`` whose values are the client's own: unwound from, or
+    written of, literals, parameters and one another alone. A value read of a row is none, nor is
+    one a call makes but ``range``'s."""
+    from provisa.gql import expr_ast as e
+    from provisa.gql.ir import MatchStep, UnwindClause, WithClause
+
+    found = params.get(PARAM)
+    of_rest = found.given if isinstance(found, Found) else frozenset()
+    given: set[str] = set()
+
+    def clients(expr: Any) -> bool:
+        if isinstance(expr, e.Variable):
+            return expr.name in given
+        if isinstance(expr, e.Property):
+            if (
+                isinstance(expr.obj, e.Variable)
+                and expr.obj.name == ROW
+                and isinstance(found, Found)
+            ):
+                return expr.name in of_rest
+            return clients(expr.obj)
+        if isinstance(expr, e.Parameter):
+            # A rest's rows hold what the statement read.
+            return expr.name != PARAM or not isinstance(found, Found)
+        if isinstance(expr, (e.Literal, e.TypedLiteral)):
+            return True
+        if isinstance(expr, e.Paren):
+            return clients(expr.inner)
+        if isinstance(expr, e.Unary):
+            return clients(expr.operand)
+        if isinstance(expr, e.Binary):
+            return clients(expr.left) and clients(expr.right)
+        if isinstance(expr, e.Index):
+            return clients(expr.obj) and clients(expr.index)
+        if isinstance(expr, e.ListLiteral):
+            return all(map(clients, expr.items))
+        if isinstance(expr, e.MapLiteral):
+            return all(clients(value) for _, value in expr.entries)
+        if isinstance(expr, e.FunctionCall):
+            return expr.name.lower() == "range" and all(map(clients, expr.args))
+        return False
+
+    for step in steps:
+        if isinstance(step, UnwindClause):
+            (given.add if clients(step.expression) else given.discard)(step.variable)
+        elif isinstance(step, MatchStep):
+            given -= set(scope_of([step]))
+        elif isinstance(step, WithClause):
+            on = set(given) if any(item.name == "*" for item in step.items) else set()
+            named = {i.alias or i.name: clients(i.expression) for i in step.items if i.name != "*"}
+            given = (on - named.keys()) | {name for name, own in named.items() if own}
+        else:
+            given -= set(scope_of([step]))
+    return frozenset(given)
+
+
+def written_later(scope: Collection[str], steps: list[Any]) -> frozenset[str]:
+    """Each variable of ``scope`` a clause of ``steps`` after it writes a property of, by its own
+    name or one a WITH gives it."""
+    from provisa.gql.expr_ast import Variable
+    from provisa.gql.ir import MergeClause, RemoveClause, SetClause, WithClause
+
+    named = {v: v for v in scope}  # each name it goes by -> the variable
+    out: set[str] = set()
+    for step in steps:
+        if isinstance(step, WithClause):
+            on = named if any(item.name == "*" for item in step.items) else {}
+            for item in step.items:
+                of = item.expression
+                if isinstance(of, Variable) and of.name in named:
+                    on = {**on, item.alias or of.name: named[of.name]}
+            named = on
+            continue
+        items: list[Any] = []
+        if isinstance(step, (SetClause, RemoveClause)):
+            items = step.items
+        elif isinstance(step, MergeClause):
+            items = [*step.on_create, *step.on_match]
+        out |= {named[i.variable] for i in items if not i.labels and i.variable in named}
+    return frozenset(out)
 
 
 def _paths(steps: list[Any]) -> set[str]:
@@ -272,7 +395,10 @@ def split_of(statement: str) -> Split | None:
     ):
         # MERGE p = <pattern>: the path is found again by the elements it matched or made.
         rest = f"MATCH {first.path_variable} = {_path_text(first.pattern)} {rest}"
-    return Split(statement[:rest_at].rstrip(), rest, kind, tuple(scope))
+    later_props = written_later(scope, pipeline[end + 1 :])
+    return Split(
+        statement[:rest_at].rstrip(), rest, kind, tuple(scope), later_props, tuple(pipeline[:at])
+    )
 
 
 def _path_text(path: Any) -> str:
@@ -321,6 +447,7 @@ def names_in(text: str) -> set[str]:
 
 def bound_value(value: Any, label_map: Any, graph: store.Graph) -> Bound:
     """What a value a read returned is bound to, for a rest to find it again."""
+    from provisa.cypher.key_relationships import of_key_type
     from provisa.ephemeral.write import _identity
     from provisa.gql.assembler import Edge, Node
 
@@ -337,9 +464,37 @@ def bound_value(value: Any, label_map: Any, graph: store.Graph) -> Bound:
         return ("n", node_id, keys)
     else:
         return ("v", value)
+    if rel_id in graph.rel_ends and not of_key_type(label_map, rel_type):
+        return ("r", rel_id, rel_type, None)
+    if isinstance(value, Edge):
+        start, end = value.start_node, value.end_node
+    else:
+        start, end = value["startNode"], value["endNode"]
+    ends = (_identity(start, label_map, graph), _identity(end, label_map, graph))
+    between = key_ends(label_map, rel_type, *ends)
     if rel_id in graph.rel_ends:
-        return ("r", rel_id, rel_type)
-    return ("m", None, rel_type)
+        return ("r", rel_id, rel_type, between)
+    return ("m", between, rel_type)
+
+
+def key_ends(
+    label_map: Any,
+    rel_type: str,
+    start: tuple[str, tuple[str, ...]],
+    end: tuple[str, tuple[str, ...]],
+) -> tuple[str, str, str, str] | None:
+    """What a foreign key's relationship between two rows (each its graph identity and the labels
+    it is read by) is found again by: each end's label and identity. A key gives one between two
+    rows; None for a junction's, which may hold several."""
+    from provisa.cypher.key_relationships import by_key
+
+    (start_id, (source, *_)), (end_id, (target, *_)) = start, end
+    if not any(
+        by_key(r) and (r.rel_type, r.source_label, r.target_label) == (rel_type, source, target)
+        for r in label_map.relationships.values()
+    ):
+        return None
+    return label_map.nodes[source].label, start_id, label_map.nodes[target].label, end_id
 
 
 def _quoted(name: str) -> str:
@@ -348,6 +503,81 @@ def _quoted(name: str) -> str:
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
         else ("`" + name.replace("`", "``") + "`")
     )
+
+
+def _links_of(rows: BoundRows, used: list[str]) -> dict[str, list[Link]]:
+    """Each relationship of ``rows`` a foreign key relates the two tables of, one a row, by a name
+    of its own: those the write made or matched (LINK), and any other the variables ``used`` name."""
+    if not rows:
+        return {}
+    out = {n: [row[n] for row in rows if n in row] for n in rows[0] if n.startswith(LINK)}
+    named = {held[0].rel for held in out.values()}
+    for i, var in enumerate(used):
+        bound = [row.get(var) for row in rows]
+        if var in named or any(b is None or b[0] not in ("m", "r") for b in bound):
+            continue
+        held = []
+        for b in bound:
+            assert b is not None
+            ends, rel_id = (b[1], None) if b[0] == "m" else (b[3], b[1])
+            if ends is not None:
+                held.append(Link(None, var, None, b[2], ends, rel_id))
+
+        def end(at: int) -> str | None:
+            """The node the rest names that is this end of it in every row."""
+            for v in used:
+                nodes = [row.get(v) for row in rows]
+                if len(held) == len(rows) and all(
+                    n is not None and n[:2] == ("n", k.ends[at])
+                    for n, k in zip(nodes, held, strict=True)
+                ):
+                    return v
+            return None
+
+        out[f"{LINK}_{i}"] = [replace(k, start=end(1), end=end(3)) for k in held]
+    return {
+        name: held
+        for name, held in out.items()
+        if len(held) == len(rows) and len({(k.rel_type, k.ends[0], k.ends[2]) for k in held}) == 1
+    }
+
+
+def _links_read(links: dict[str, list[Link]], used: list[str]) -> tuple[dict[str, str], set[str]]:
+    """The MATCH of each of ``links`` the rest finds its variables ``used`` again along, by the
+    link's name, and the variables those find: one the rest names, or one whose two ends it
+    names."""
+    matches: dict[str, str] = {}
+    linked: set[str] = set()
+    for name, held in links.items():
+        link = held[0]
+        ends = [v for v in dict.fromkeys((link.start, link.end)) if v in used]
+        if link.rel not in used and (len(ends) < 2 or linked.issuperset(ends)):
+            continue
+        source, _, target, _ = link.ends
+
+        def node(var: str | None, label: str, other: str) -> str:
+            if var in linked:
+                return _quoted(var)
+            return f"{_quoted(var if var in used else f'__{other}_{name}')}:{label}"
+
+        start = node(link.start, source, "s")
+        end = _quoted(link.end) if link.end and link.end == link.start else None
+        end = end or node(link.end, target, "e")
+        rel = _quoted(link.rel if link.rel in used else f"__r_{name}")
+        where = f"{rel}.{REL_ID} = {ROW}.{name}r"
+        kinds = {k.rel_id is None for k in held}
+        if True in kinds:
+            # The model's has no id: by its two rows, each condition of one end's columns.
+            own = f"{rel}.{REL_ID} IS NULL"
+            if len(kinds) > 1:
+                own = f"coalesce({rel}.{REL_ID}, '') = {ROW}.{name}r"
+            where = (
+                f"{IDENTITY}({start.split(':')[0]}) = {ROW}.{name}s "
+                f"AND {IDENTITY}({end.split(':')[0]}) = {ROW}.{name}e AND {own}"
+            )
+        matches[name] = f"MATCH ({start})-[{rel}:{_quoted(link.rel_type)}]->({end}) WHERE {where}"
+        linked |= {v for v in (link.start, link.rel, link.end) if v in used}
+    return matches, linked
 
 
 def rest_read(
@@ -385,7 +615,13 @@ def rest_read(
     carried: list[str] = []  # WITH items
     found: list[str] = []  # the variables a MATCH finds again
     fields_of: dict[str, list[str]] = {}
+    links = _links_of(rows, used)
+    along, linked = _links_read(links, used)
+    matches += along.values()
+    found += [_quoted(v) for v in used if v in linked]
     for var in used:
+        if var in linked:
+            continue
         held = [row.get(var) for row in rows]
         kinds = {b[0] for b in held if b is not None}
         name = _quoted(var)
@@ -399,6 +635,10 @@ def rest_read(
                 f"A read after a write finds {var} again in every row the write gave: it is "
                 f"null in some and not in others"
             )
+        if kinds == {"m", "r"}:
+            # One type's, some rows' the model's and the others' the session's: a key set in one
+            # row and kept in another (REQ-665, amended 2026-12-29).
+            kinds = {"m"}
         if len(kinds) > 1:
             raise CypherParseError(
                 f"{var} is bound to values of more than one kind before the read"
@@ -408,10 +648,39 @@ def rest_read(
             carried.append(f"{field} AS {name}")
             fields_of[var] = [var]
         elif kind == "m":
-            raise CypherParseError(
-                f"{var} is a model relationship: a read after a write finds a session's "
-                f"relationship again, not a model one; return it before the write"
+            between = {
+                (b[1][0], b[1][2], b[2]) if b[1] else None
+                for b in held
+                if b is not None and b[0] == "m"
+            }
+            own = any(b is not None and b[0] == "r" for b in held)
+            if None in between:
+                raise CypherParseError(
+                    f"{var} is a model relationship: a read after a write finds a session's "
+                    f"relationship again, or a foreign key's, not a junction's; return it before "
+                    f"the write"
+                )
+            if len(between) > 1:
+                raise CypherParseError(
+                    f"{var} is bound to relationships between several labels before the read"
+                )
+            [(source, target, rel_type)] = [b for b in between if b is not None]
+            start, end = _quoted(f"__s_{var}"), _quoted(f"__e_{var}")
+            where = (
+                f"{IDENTITY}({start}) = {field} "
+                f"AND {IDENTITY}({end}) = {ROW}.{_quoted(var + '__t')} "
+                f"AND {name}.{REL_ID} IS NULL"
             )
+            ends = (f"{start}:{source}", f"{end}:{target}")
+            if own:
+                # The session's may be between other tables than the model's.
+                where = f"(({where}) OR {name}.{REL_ID} = {field})"
+                ends = (start, end)
+            matches.append(
+                f"MATCH ({ends[0]})-[{name}:{_quoted(rel_type)}]->({ends[1]}) WHERE {where}"
+            )
+            found.append(name)
+            fields_of[var] = [var, var + "__t"]
         elif kind == "r":
             types = {b[2] for b in held if b is not None}
             if len(types) > 1:
@@ -448,8 +717,12 @@ def rest_read(
                 fields_of[var] = [var, var + "__e"]
             found.append(name)
     params: list[dict[str, Any]] = []
-    for row in rows:
-        out: dict[str, Any] = {"__live": True}
+    for i, row in enumerate(rows):
+        out: dict[str, Any] = {"__live": True, "__at": i}
+        for name in along:
+            link = links[name][i]
+            _, out[f"{name}s"], _, out[f"{name}e"] = link.ends
+            out[f"{name}r"] = "" if link.rel_id is None else link.rel_id
         for var, names in fields_of.items():
             if not names:
                 continue  # null in every row: carried as null, never found again
@@ -459,12 +732,16 @@ def rest_read(
                 out[var] = b[1]
             elif b[0] == "r":
                 out[var] = b[1]
+                out.update({n: "" for n in names if n != var})  # no model relationship's end
+            elif b[0] == "m":
+                _, out[var], _, out[var + "__t"] = b[1]
             elif len(names) == 1:
                 out[var] = b[1]
             else:
                 ephemeral = b[1] in graph.node_keys
                 out[var] = "" if ephemeral else b[1]
                 out[var + "__e"] = f"|{b[1]}" if ephemeral else None
+                out[var + "__of"] = "" if ephemeral else b[2][0]
         params.append(out)
     lead = [f"UNWIND ${PARAM} AS {ROW}"]
     if not params:
@@ -472,6 +749,7 @@ def rest_read(
         params.append(
             {
                 "__live": False,
+                "__at": 0,
                 **{n: None if n.endswith("__e") else "" for ns in fields_of.values() for n in ns},
             }
         )
@@ -487,6 +765,37 @@ def rest_read(
         if condition is not None:
             lead[-1] += f" WHERE {condition}"
     return " ".join([*lead, rest.strip()]), params
+
+
+_FOUND = re.compile(
+    rf"MATCH \((?P<name>[A-Za-z_][A-Za-z0-9_]*)\) WHERE {re.escape(IDENTITY)}\((?P=name)\) = "
+    rf"{ROW}\.(?P=name)(?: |\Z)"
+)
+
+
+def found_again(prefix: str, params: dict[str, Any]) -> dict[str, tuple[str, str]] | None:
+    """Where ``prefix`` is only the finding again of model rows, each by its own identity
+    (:func:`rest_read`): each variable's table (type name) and the read that finds it, which
+    answers the place of the row it is of as ``_at``. None for any other clauses, or a variable
+    whose rows are of several tables."""
+    from provisa.ephemeral.write import bound_as
+
+    unwind = f"UNWIND ${PARAM} AS {ROW} "
+    if not prefix.startswith(unwind) or not isinstance(params.get(PARAM), Found):
+        return None  # a client's own statement, whatever it names its parameter, is no rest
+    out: dict[str, tuple[str, str]] = {}
+    at = len(unwind)
+    while at < len(prefix):
+        found = _FOUND.match(prefix, at)
+        if found is None:
+            return None
+        at, var = found.end(), found["name"]
+        tables = {row[f"{var}__of"] for row in params[PARAM] if row["__live"]}
+        if len(tables) != 1:
+            return None
+        text = f"{unwind}{found.group().strip()} RETURN {ROW}.__at AS _at, {var} AS {bound_as(var)}"
+        out[var] = (tables.pop(), text)
+    return out
 
 
 def _columns(statement: str) -> list[str]:
@@ -540,10 +849,12 @@ async def write_then_read(
     again: Again,
     run_read: Callable[[str, dict[str, Any]], Awaitable[list[dict[str, Any]]]],
     run_write: Callable[[str, dict[str, Any]], Awaitable[None]],
+    judged: Callable[[], bool],
 ) -> Answered | None:
     """Do ``statement`` when a write in it is followed by more: the head by ``head``, the rest
     over its rows through ``again`` (the seam: a later write), else ``run_read``. None when no
-    write is followed by more, or the head is the governed path's."""
+    write is followed by more, or the head is the governed path's. ``judged``: whether the
+    statement was judged whole before the head's first write (judge.Judge)."""
     from provisa.cypher.parser import has_write_clause
 
     split = split_of(statement)
@@ -554,7 +865,7 @@ async def write_then_read(
         return None
     made, rows = done
     tail, bound = rest_read(split, rows, store.graph(session))
-    values = {**params, PARAM: bound}
+    values = {**params, PARAM: Found(bound, given_by(split.leading, params), judged())}
     held = session.extensions.get(_FLAG)
     session.extensions[_FLAG] = True
     try:

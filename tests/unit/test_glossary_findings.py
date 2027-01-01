@@ -364,3 +364,29 @@ async def test_the_findings_read_each_tables_key_targets_once(control_plane, mon
     # the Classes' own tables: these, visits, and the surface's customers and accounts
     assert len(set(read)) == len(things) + 3
     assert sorted(read) == sorted(set(read))  # each read once
+
+
+@pytest.mark.asyncio
+async def test_settling_the_key_refs_reads_each_tables_identifiers_once(control_plane, monkeypatch):
+    """A configuration load settles the key refs at every relationship and identifier tag it
+    writes. Each settling asked for each table's identifiers three times over: 7,000 of the
+    41,900 statements of the Start Here demo's load."""
+    things = ("pet", "vet", "clinic", "owner", "breed")
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            ids = [await table_repo.upsert(conn, _keyed(f"{t}s", "id", "note")) for t in things]
+            visits = _keyed("visits", "id", *(f"{t}_id" for t in things))
+            ids.append(await table_repo.upsert(conn, visits))
+
+            read: list[int] = []
+            identifiers = glossary_repo.table_identifiers
+
+            async def _reading(conn, table_id):  # noqa: ANN001
+                read.append(table_id)
+                return await identifiers(conn, table_id)
+
+            monkeypatch.setattr(glossary_repo, "table_identifiers", _reading)
+            await glossary_repo.rehome_keys(conn, set(ids))
+            for thing in things:
+                assert await _term_of(conn, "visits", f"{thing}_id") == thing
+    assert sorted(read) == sorted(ids)

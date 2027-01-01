@@ -50,6 +50,7 @@ from provisa.node.reader import ensure_typescript, read_bundle
 from provisa.node.worker import HOST, host_command
 from provisa.runtime_deps.code_runtimes import CodeRuntimeResolver
 from tests.helpers import engine_state
+from tests.launched_server import launch_server
 
 pytestmark = [pytest.mark.integration]
 
@@ -275,6 +276,7 @@ def _accounts_table() -> dict:
             "path": None,
             "native_filter_type": kind,
             "native_filter_required": False if kind else None,
+            "embedding": False,  # a registered column carries its embedding flag (REQ-421)
         }
 
     return {
@@ -371,7 +373,7 @@ class FrontHost:
             "LIFECYCLE_TRAIL": str(self.trail),
             "LIFECYCLE_HEALTH": str(health),
         }
-        self.process = subprocess.Popen(  # noqa: S603 -- the test's interpreter, Provisa's front
+        self.process = launch_server(
             [
                 sys.executable,
                 front.__file__,

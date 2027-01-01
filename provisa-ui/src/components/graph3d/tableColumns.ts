@@ -16,6 +16,7 @@
 import { operation, rootField, rowsOf, type MetaReader } from "../../api/metaGraph";
 import { modelColumnLabel } from "../../naming";
 import type { GraphData } from "./graphModel";
+import { all, tableDrawn, type Included } from "./included";
 import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFacts";
 
 /** A table's columns as the focused read answers them (tableColumnsQuery). */
@@ -42,8 +43,14 @@ export function tableColumnsQuery(m: MetaReader, table: string): string | null {
   return field === null ? null : operation("TableColumns", [field]);
 }
 
-/** The root field reading ``tables``' columns (table node ids); null when the role cannot. */
-export function tableColumnsField(m: MetaReader, tables: string[]): string | null {
+/** The root field reading ``tables``' columns (table node ids), of those the graph's Include
+ * options draw where it is part of the query the graph opens as (``include``); null when the role
+ * cannot. */
+export function tableColumnsField(
+  m: MetaReader,
+  tables: string[],
+  include?: Included,
+): string | null {
   const ids = tables.map((t) => {
     if (!t.startsWith("t:")) throw new Error(`a table's node id is t:<id>, not ${t}`);
     return Number(t.slice(2));
@@ -63,7 +70,10 @@ export function tableColumnsField(m: MetaReader, tables: string[]): string | nul
         },
       },
     },
-    ids.length === 1 ? { id: { eq: ids[0] } } : { id: { in: ids } },
+    all([
+      ids.length === 1 ? { id: { eq: ids[0] } } : { id: { in: ids } },
+      ...tableDrawn({ include }),
+    ]),
   );
 }
 

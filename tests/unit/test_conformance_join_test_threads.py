@@ -14,6 +14,9 @@ Each scenario runs in its own pytest, as psycopg's suite runs, with thread-excep
 errors. The worker of ``test_origin`` raises at a moment the scenario fixes: without the plugin,
 once the next test has started; with it, inside the origin's join, because the next test cannot
 start while the origin is being torn down.
+
+A connection a failed test leaves open is charged to that test too: ``Connection`` stands for
+psycopg's, whose ``__del__`` warns when it is collected while open.
 """
 
 # Requirements: REQ-1989
@@ -24,7 +27,10 @@ import importlib.util
 import os
 import subprocess  # nosec B404 -- runs this interpreter on a scenario this file wrote
 import sys
+import xml.etree.ElementTree as ET  # nosec B405 -- reads the JUnit this file's own pytest wrote
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 DRIVERS = REPO / "scripts" / "conformance" / "drivers"
@@ -149,6 +155,62 @@ def test_second():
 """
 
 
+_LEFT_OPEN = """
+import gc
+import warnings
+
+import pytest
+
+
+class Connection:
+    closed = False
+
+    def __del__(self):
+        if not self.closed:
+            warnings.warn("deleted while still open", ResourceWarning)
+
+
+def test_innocent_before():
+    pass
+"""
+
+#: The shape of test_pool_common::test_check_connection, then of test_pgconn::test_weakref: a body
+#: that fails before its connection is closed, and a later test that collects.
+LEFT_OPEN_BY_AN_ERROR = (
+    _LEFT_OPEN
+    + """
+
+def test_origin():
+    conn = Connection()
+    raise RuntimeError("pg_terminate_backend refused")
+
+
+def test_innocent():
+    gc.collect()
+"""
+)
+
+#: The failure holds itself, so only a collection frees the connection; pytest.fail's exception is
+#: no Exception, and pytest does not keep it in sys.last_exc.
+LEFT_OPEN_IN_A_CYCLE = (
+    _LEFT_OPEN
+    + """
+
+def test_origin():
+    conn = Connection()
+    try:
+        pytest.fail("DID NOT RAISE")
+    except BaseException as ex:
+        held = ex
+        raise
+
+
+def test_innocent():
+    gc.collect()
+"""
+)
+
+
 def _run(tmp_path: Path, scenario: str, *, plugin: bool) -> dict[str, dict]:
     (tmp_path / "pytest.ini").write_text("[pytest]\n")
     (tmp_path / "test_scenario.py").write_text(scenario)
@@ -159,7 +221,13 @@ def _run(tmp_path: Path, scenario: str, *, plugin: bool) -> dict[str, dict]:
     args = [sys.executable, "-m", "pytest", "test_scenario.py", "-q", "-p", "no:cacheprovider"]
     if plugin:
         args += ["-p", "join_test_threads"]
-    args += ["-W", "error::pytest.PytestUnhandledThreadExceptionWarning", f"--junitxml={junit}"]
+    for warning in (
+        "pytest.PytestUnhandledThreadExceptionWarning",
+        "pytest.PytestUnraisableExceptionWarning",
+        "ResourceWarning",
+    ):
+        args += ["-W", f"error::{warning}"]
+    args.append(f"--junitxml={junit}")
     done = subprocess.run(  # nosec B603 -- see the import
         args, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60
     )
@@ -228,6 +296,41 @@ def test_a_thread_from_before_the_test_is_not_waited_for(tmp_path: Path) -> None
         "test_first": "passed",
         "test_second": "passed",
     }
+
+
+@pytest.mark.parametrize(
+    "scenario", [LEFT_OPEN_BY_AN_ERROR, LEFT_OPEN_IN_A_CYCLE], ids=["error", "cycle"]
+)
+def test_without_the_plugin_a_connection_left_open_lands_on_a_later_test(
+    tmp_path: Path, scenario: str
+) -> None:
+    assert _outcomes(_run(tmp_path, scenario, plugin=False)) == {
+        "test_innocent_before": "passed",
+        "test_origin": "failed",
+        "test_innocent": "failed",
+    }
+
+
+@pytest.mark.parametrize(
+    "scenario", [LEFT_OPEN_BY_AN_ERROR, LEFT_OPEN_IN_A_CYCLE], ids=["error", "cycle"]
+)
+def test_with_the_plugin_a_connection_left_open_lands_on_the_test_that_failed(
+    tmp_path: Path, scenario: str
+) -> None:
+    assert _outcomes(_run(tmp_path, scenario, plugin=True)) == {
+        "test_innocent_before": "passed",
+        "test_origin": "failed",
+        "test_innocent": "passed",
+    }
+    # Reported on the origin, not dropped.
+    origin = [
+        case
+        for case in ET.parse(tmp_path / "junit.xml").getroot().iter("testcase")  # nosec B314
+        if case.get("name") == "test_origin"
+    ]
+    assert "deleted while still open" in "".join(
+        mark.text or "" for case in origin for mark in case.findall("error")
+    )
 
 
 def test_the_psycopg_run_loads_the_plugin() -> None:

@@ -59,6 +59,7 @@ from provisa.api_source.engine_cache import (
 from provisa.api_source.models import ApiEndpoint
 from provisa.core.statement_warnings import warn
 from provisa.core.org_forget import on_forget, schema_of_org
+from provisa.executor.session import write_table
 
 log = logging.getLogger(__name__)
 
@@ -278,6 +279,10 @@ def _ref(conn: Any, table: FillTable) -> str:
     return _table_ref(table.loc, table.name, conn.dialect)
 
 
+def _write(conn: Any, table: FillTable, sql: str) -> None:
+    write_table(conn, table.loc.schema, table.name, sql)
+
+
 def _exists(conn: Any, table: FillTable) -> bool:
     try:
         conn.execute(f"SELECT 1 FROM {_ref(conn, table)} LIMIT 1")
@@ -356,8 +361,7 @@ def _ensure(conn: Any, table: FillTable) -> None:
         # Another shape: this process made it for one, or a table from before this process
         # started lacks a column this definition has.
         if made_as is not None or (_exists(conn, table) and not _has_columns(conn, table)):
-            conn.execute(f"DROP TABLE IF EXISTS {_ref(conn, table)}")
-            conn.fetchall()
+            _write(conn, table, f"DROP TABLE IF EXISTS {_ref(conn, table)}")
         engine_cache.create_and_insert(conn, table.loc, table.name, [], list(table.columns))
         _shapes[key] = table.shape
         _made.setdefault(_bound(), {})[key] = table
@@ -412,8 +416,7 @@ def drop_moved_fills(engine: Any, versions: Mapping[str, int]) -> list[str]:
     with engine.isolated_sync() as conn, _shapes_lock:
         moved = _moved()
         for key, table in moved:
-            conn.execute(f"DROP TABLE IF EXISTS {_ref(conn, table)}")
-            conn.fetchall()
+            _write(conn, table, f"DROP TABLE IF EXISTS {_ref(conn, table)}")
             made.pop(key)
             _shapes.pop(key, None)
             dropped.append(table.name)
@@ -443,10 +446,11 @@ def store(
         return 0
     _ensure(conn, table)
     listed = ", ".join(_string_literal(h, conn.dialect) for h in fills)
-    conn.execute(
-        f"DELETE FROM {_ref(conn, table)} WHERE {_quoted(PARAMS_HASH, conn.dialect)} IN ({listed})"
+    _write(
+        conn,
+        table,
+        f"DELETE FROM {_ref(conn, table)} WHERE {_quoted(PARAMS_HASH, conn.dialect)} IN ({listed})",
     )
-    conn.fetchall()
     now = time.time()
     rows = [
         {**row, PARAMS_HASH: phash, CACHED_AT: None if phash in cut else now}

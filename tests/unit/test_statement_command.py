@@ -128,7 +128,8 @@ def pipeline(monkeypatch):
 
     calls: dict = {}
 
-    async def govern(sql, role_id, *, params=None):
+    async def govern(sql, role_id, *, params=None, model_statement):
+        assert model_statement  # what it calls is its author's
         calls.update(sql=sql, role_id=role_id, params=params)
         return stand_in_plan(embedded=calls.get("embedded"))
 
@@ -217,7 +218,9 @@ async def test_the_command_executor_leaves_the_after_write_to_the_pipeline(monke
     written = AsyncMock()
     monkeypatch.setattr(action_exec, "_table_was_written", written)
     monkeypatch.setattr(
-        action_exec, "govern_action_rows", AsyncMock(side_effect=lambda rows, *_a: (rows, None))
+        action_exec,
+        "govern_action_rows",
+        AsyncMock(side_effect=lambda rows, *_a, **_k: (rows, None)),
     )
     await action_exec.invoke_command("embed_tickets", {}, state, "ops")
     written.assert_not_awaited()

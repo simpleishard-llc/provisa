@@ -26,6 +26,8 @@ import { OffPeakWindowFields } from "../../components/admin/OffPeakWindowFields"
 import { useSourceKind } from "../sources/sourceKind";
 import { RowMaterializeField } from "./RowMaterializeField";
 import { ReadWaitField } from "./ReadWaitField";
+import { offersFreshnessGuarantee } from "./freshnessGuarantee";
+import { FreshnessGuaranteeField } from "./FreshnessGuaranteeField";
 
 export function TableLoadManagementFields({
   editingTable,
@@ -131,6 +133,13 @@ export function TableLoadManagementFields({
             <ReadWaitField
               value={editingTable.readWait ?? null}
               onChange={(readWait) => setEditingTable({ ...editingTable, readWait })}
+            />
+          )}
+          {!liveOnly && offersFreshnessGuarantee(editingTable, editSource) && (
+            <FreshnessGuaranteeField
+              value={editingTable.freshnessGate ?? null}
+              source={editSource}
+              onChange={(freshnessGate) => setEditingTable({ ...editingTable, freshnessGate })}
             />
           )}
           {!liveOnly && editSource?.rowFetchByKeys === true && (

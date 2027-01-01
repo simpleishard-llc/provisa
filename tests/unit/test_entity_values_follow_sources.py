@@ -27,7 +27,7 @@ import sqlglot
 
 import provisa.api.app as appmod
 
-from provisa.entities.build import STEWARDS_ALIAS, matched_ref
+from provisa.entities.build import STEWARDS_ALIAS, matched_ref, referring_ref
 from provisa.entities.governance import (
     NAME_FIELDS,
     HeldInput,
@@ -85,7 +85,7 @@ def _roles(*ids: str, reach: tuple[str, ...] = ("*",)) -> list[dict]:
 
 
 def _inputs(entity: dict | None = None, tables: list[dict] | None = None) -> list[HeldInput]:
-    return held_inputs([entity or _entity()], _DECLARED, [], [], _IDS, tables or _tables(), {})
+    return held_inputs([entity or _entity()], _DECLARED, _IDS, tables or _tables(), {})
 
 
 def _rule(rules: list[dict], role: str, table_id: int) -> str | None:
@@ -236,12 +236,12 @@ def test_a_source_that_is_a_view_is_judged_by_the_tables_behind_it():
         {"entity": "party", "table_id": view, "domain_id": "crm", "table_name": "v_customers",
          "column_name": "name", "role": "name", "lookup": None},
     ]  # fmt: skip
-    inputs = held_inputs([_entity()], declared, [], [], _IDS, tables, {view: frozenset({8})})
+    inputs = held_inputs([_entity()], declared, _IDS, tables, {view: frozenset({8})})
     masks = {(_ACCOUNTS, "a"): {"id": (MaskingRule(mask_type=MaskType.constant), "varchar")}}
     rules = with_held_rules([], tables, inputs, _roles("a"), masks)
     assert _withholds(rules, "a", _VALUES, "v_customers.name")
     # A view whose tables cannot be told withholds its values.
-    unknown = held_inputs([_entity()], declared, [], [], _IDS, tables, {view: None})
+    unknown = held_inputs([_entity()], declared, _IDS, tables, {view: None})
     rules = with_held_rules([], tables, unknown, _roles("a"), {})
     assert _withholds(rules, "a", _VALUES, "v_customers.name")
 
@@ -254,7 +254,7 @@ def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
     )
     legacy = _table(30, "billing", "legacy", "name", ["a"])
     tables = [*_tables(), legacy]
-    assert entity_value_sources(recorded, _DECLARED, {t["id"]: t for t in tables}, ()) == {
+    assert entity_value_sources(recorded, _DECLARED, {t["id"]: t for t in tables}) == {
         "customers.name": frozenset({(_CUSTOMERS, "name")}),
         "accounts.email": frozenset({(_ACCOUNTS, "email")}),
         "legacy.name": frozenset({(30, "name")}),
@@ -268,7 +268,7 @@ def test_a_retired_rows_value_is_judged_by_the_column_it_came_from():
         "customers.name",
         "accounts.email",
     }
-    asked = value_inputs([recorded], _DECLARED, [], [], _IDS)
+    asked = value_inputs([recorded], _DECLARED, _IDS)
     assert 30 in asked[_HUB] and 30 in asked[_VALUES]
 
 
@@ -296,65 +296,71 @@ def test_an_alias_list_and_a_lookup_name_their_columns():
          "column_name": "region_id", "role": "attribute",
          "lookup": {"table_id": 40, "table_name": "regions", "column_name": "label"}},
     ]  # fmt: skip
-    sources = entity_value_sources(entity, looked_up, {t["id"]: t for t in _tables()}, ())
+    sources = entity_value_sources(entity, looked_up, {t["id"]: t for t in _tables()})
     assert sources == {
         "customers.aka": frozenset({(_CUSTOMERS, "aka"), (_CUSTOMERS, "name")}),
         "regions.label": frozenset({(40, "label"), (_ACCOUNTS, "region_id")}),
+        # What a source row names accounts by: its own column, as the reference it only is.
+        referring_ref("accounts.region_id"): frozenset({(_ACCOUNTS, "region_id")}),
     }
 
 
-def test_a_found_name_is_judged_by_every_scanned_text():
-    builtin = [{"name": "text_person"}]
-    ids = {(HUB, "text_person"): 9201, (VALUES, "text_person"): 9202}
-    texts = [(_CUSTOMERS, "name"), (_ACCOUNTS, "email")]
-    inputs = held_inputs([], [], builtin, texts, ids, _tables(email_readers=("a",)), {})
+_PERSON_IDS = {(HUB, "person"): 9201, (VALUES, "person"): 9202}
+
+
+def _person(*texts: tuple[int, str]) -> dict:
+    """An entity whose names were all found in text, in ``texts``."""
+    recorded = [{"ref": "text:found", "table_id": t, "column_name": c} for t, c in texts]
+    return {"name": "person", "alias_lists": [], "value_sources": recorded}
+
+
+def test_a_found_name_is_judged_by_every_text_recorded():
     tables = _tables(email_readers=("a",))
+    person = _person((_CUSTOMERS, "name"), (_ACCOUNTS, "email"))
+    inputs = held_inputs([person], [], _PERSON_IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     assert _shows(rules, "a", 9201, "text:found")
     assert _named("b", 9201, inputs, tables) == set()
 
 
-def test_a_found_name_is_judged_by_every_text_its_builds_recorded():
-    # REQ-2281 (amended 2026-12-14): accounts.email is scanned no more; its found names are still
-    # judged by it. With no text scanned or recorded, they are withheld from every role.
-    recorded = [{"ref": "text:found", "table_id": _ACCOUNTS, "column_name": "email"}]
-    builtin = [{"name": "text_person", "value_sources": recorded}]
-    ids = {(HUB, "text_person"): 9201, (VALUES, "text_person"): 9202}
+def test_with_no_text_recorded_a_found_name_is_withheld_from_every_role():
     tables = _tables(email_readers=("a",))
-    inputs = held_inputs([], [], builtin, [(_CUSTOMERS, "name")], ids, tables, {})
-    rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
-    assert _shows(rules, "a", 9201, "text:found")
-    assert _named("b", 9201, inputs, tables) == set()
-    none = held_inputs([], [], [{"name": "text_person"}], [], ids, tables, {})
+    none = held_inputs([_person()], [], _PERSON_IDS, tables, {})
     assert _named("a", 9201, none, tables) == set()
 
 
 @pytest.mark.asyncio
-async def test_a_text_entitys_build_records_the_texts_scanned_and_keeps_them(
+async def test_a_text_scanned_no_more_still_judges_the_names_found_in_it(
     plane,  # noqa: F811
     monkeypatch,
 ):
     from types import SimpleNamespace
 
     from provisa.entities.text import found
+    from provisa.entities.text.ner import ADD, Proposal
 
-    term_id, ids = plane
-    scanned = [SimpleNamespace(table_id=ids["accounts"], column_name="email")]
+    _term_id, ids = plane
+    text = SimpleNamespace(table_id=ids["accounts"], column_name="email")
+    scanned = [text]
 
     async def load_targets(_conn):
         return scanned
 
     monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
     async with appmod.state.model_db.acquire() as conn:
-        await store.record_value_sources(conn, "text_person", ())
+        await found.record_proposals(
+            conn,
+            [Proposal("text_person", "Ada", 0.9, ADD, (0, 3))],
+            {("text_person", "Ada"): "ada"},
+            text,
+        )
         scanned = []  # the column is untagged
-        await store.record_value_sources(conn, "text_person", ())
+        await store.record_value_sources(conn, "person", ())
         assert await found.found_texts(conn) == [(ids["accounts"], "email")]
-        rows = {r["name"]: r for r in await found.builtin_held_rows(conn)}
-    assert rows["text_person"]["value_sources"] == [
+        person = await store.get_entity(conn, "person")
+    assert person["value_sources"] == [
         {"ref": "text:found", "table_id": ids["accounts"], "column_name": "email"}
     ]
-    assert rows["text_organization"]["value_sources"] == []
 
 
 @pytest.mark.asyncio
@@ -377,7 +383,7 @@ async def test_a_build_records_each_column_it_reads_and_each_source_its_rows_nam
         await store.record_value_sources(conn, "party", ())
         recorded = await store.get_entity(conn, "party")
     assert recorded["value_sources"] == [*feeding, unknown]
-    assert entity_value_sources(recorded, [], {}, ())["gone.name"] == frozenset()
+    assert entity_value_sources(recorded, [], {})["gone.name"] == frozenset()
 
 
 @pytest.mark.asyncio
@@ -423,7 +429,17 @@ async def test_a_text_untagged_while_it_is_scanned_judges_the_names_found_in_it(
     monkeypatch.setattr("provisa.entities.text.scope.load_targets", load_targets)
     monkeypatch.setattr(appmod, "_rebuild_schemas", rebuild)
     monkeypatch.setattr(_entity_tables, "refresh_entities", refresh_entities)
+
+    async def told():
+        did.append("terms")
+
+    async def no_hub(_state, _name):
+        return (), ()
+
     monkeypatch.setattr(_entity_text, "_serve_new_link_tables", serve)
+    monkeypatch.setattr(_entity_text, "terms_changed", told)
+    # The entity made for the name has no hub until it is refreshed.
+    monkeypatch.setattr(_entity_text, "_hub_rows", no_hub)
 
     source = _entity_text.EngineTextSource(appmod.state)
     await source.settle(text, [Proposal("text_person", "Ada Lovelace", 0.9, REVIEW, (0, 12))])
@@ -440,4 +456,4 @@ async def test_a_text_untagged_while_it_is_scanned_judges_the_names_found_in_it(
     async with appmod.state.model_db.acquire() as conn:
         assert (ids["customers"], "email") in await found.found_texts(conn)
     await _entity_text._after_scan(appmod.state, source)
-    assert did == ["rebuild", ("refresh", {"text_organization"}, False), "serve"]
+    assert did == ["rebuild", ("refresh", {"organization"}, False), "terms", "serve"]

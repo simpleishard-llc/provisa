@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, timezone
+from typing import Any
 
 from provisa.api_source.models import ApiColumn, ApiColumnType
 from provisa.api_source.normalizers import get_normalizer
 
-# Requirements: REQ-295, REQ-297, REQ-299, REQ-316
+# Requirements: REQ-295, REQ-297, REQ-299, REQ-316, REQ-2087
 
 
 def _navigate_path(
@@ -57,15 +58,29 @@ def _boolean(value: object) -> bool:
         return _BOOLEAN_TEXT[value.strip().lower()]
     if isinstance(value, int):
         return bool(value)
-    raise ValueError(f"{value!r} is not a boolean")
+    raise ValueError("not a boolean")
 
 
 def _extract_value(row: dict, col: ApiColumn, json_values: bool) -> object:
     """Extract and coerce a single column value from a row dict. ``json_values``: a jsonb
-    column's value is the JSON value itself, not its text."""
+    column's value is the JSON value itself, not its text. A value its column's type does not
+    hold is refused naming the column and the type (REQ-2087)."""
     value = row.get(col.name)
     if value is None:
         return None
+    try:
+        return _coerced(value, col, json_values)
+    except (ValueError, TypeError, OverflowError):
+        pass  # refused below, where Python's own error is no longer the context of the refusal
+    raise ValueError(f"column {col.name!r} was given a value that is not of type {col.type.value}")
+
+
+def _coerced(
+    value: Any,  # noqa: ANN401 -- any JSON value of an API's response
+    col: ApiColumn,
+    json_values: bool,
+) -> object:
+    """``value`` as a column of ``col``'s type holds it; Python's error where it cannot."""
     if col.type == ApiColumnType.jsonb and json_values:
         return value
     if col.type == ApiColumnType.jsonb:

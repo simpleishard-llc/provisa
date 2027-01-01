@@ -128,6 +128,7 @@
     },
     "reachHeading": "Portée",
     "restrictedColumns": "Colonnes restreintes",
+    "restrictedColumnsCount": "Colonnes restreintes ({{count}})",
     "reachError": "Les restrictions de colonne du rôle n'ont pas pu être lues : {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, restreinte à <role>{{role}}</role>"
   }

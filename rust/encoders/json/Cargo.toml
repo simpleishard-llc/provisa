@@ -18,6 +18,8 @@ arrow = { version = "56", default-features = false, features = ["pyarrow", "ffi"
 itoa = "1"
 ryu = "1"
 hashbrown = "0.16"
+# The cells and the readers of them.
+encoder_cells = { path = "../cells", features = ["python"] }
 # REQ-2404: psycopg's libpq and the results the compiled execute reads (pgraw).
 ops_pgexec = { path = "../../ops/pgexec" }
 # REQ-2415: the results the MySQL driver reads (myraw), and its RawResult class.

@@ -273,7 +273,8 @@ jobs:
       # (tools/ci/ci_test.sh), the tests that failed run twice more, for its timing-based tests;
       # each attempt writes its own JUnit, and a later one's report of a test replaces an
       # earlier one's (driver_suite.py read_attempts). join_test_threads waits, for at most two
-      # seconds, for the threads a test started, so a worker's late exception is charged to that
+      # seconds, for the threads a test started, and collects a failed test's garbage, so a worker's
+      # late exception, or the warning of a connection the failure left open, is charged to that
       # test and not to whichever test comes next.
       - name: Run psycopg's suite
         continue-on-error: true

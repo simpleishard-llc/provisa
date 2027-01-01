@@ -75,7 +75,7 @@ async def test_a_write_by_key_read_in_a_query_of_its_own_is_answered_over_every_
     steps = plan.keyed_write[0]
     assert steps.over is not None, steps.write.sql(dialect="postgres")
     assert steps.returned == ["id", "note"], steps.write.sql(dialect="postgres")
-    _names, rows = answer(steps, list(_WRITTEN), None)
+    _names, rows = answer(steps, list(_WRITTEN), None, None)
     assert rows == answered
 
 

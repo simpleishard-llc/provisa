@@ -78,6 +78,7 @@ async def load_api_sources(  # REQ-119, REQ-314, REQ-316, REQ-322
     """
     # Load API sources
     from provisa.encryption import encryption_service  # REQ-686
+    from provisa.neo4j.persist import neo4j_auth
     from provisa.openapi.brands import spec_headers, spec_operation_headers
     from provisa.sparql.source import sparql_auth, sparql_headers
 
@@ -110,6 +111,11 @@ async def load_api_sources(  # REQ-119, REQ-314, REQ-316, REQ-322
                 r["source_username"],
                 r["source_password"],
             )
+        elif r["type"] == "neo4j" and r["source_password"] is not None:
+            # REQ-295: a neo4j source's login is its Source row's, read each load so a changed one
+            # is the one sent. password_ref is NOT NULL, so None is a source with no such row (one
+            # registered by POST /admin/sources/neo4j), whose login is the api source's own above.
+            auth_data = neo4j_auth(r["source_username"], r["source_password"])
         api_src = ApiSource(
             id=r["id"],
             type=ApiSourceType(r["type"]),

@@ -20,11 +20,16 @@ grouping, join -- reads it by its name like any column of the relation."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from typing import Any
 
 import sqlglot.expressions as exp
+from sqlglot.errors import ParseError
+from sqlglot.optimizer.annotate_types import annotate_types
+from sqlglot.schema import MappingSchema
 
 from provisa.core.computed_columns import check, parsed
+from provisa.transpiler.node_names import pg_type_name
 
 
 def expanded(
@@ -65,6 +70,85 @@ def inputs(expression: exp.Expr) -> list[str]:
         if column.name not in seen:
             seen.append(column.name)
     return seen
+
+
+def served_with(table: Mapping[str, Any], served: Collection[str]) -> set[str]:
+    """The computed columns of ``table`` a role served the stored columns ``served`` is served:
+    each whose expression reads those alone."""
+    computed = table.get("computed_columns")
+    if not computed:
+        return set()
+    stored = [c["column_name"] for c in table["columns"]]
+    return {
+        name
+        for name, expression in expanded(table["table_name"], computed, stored)
+        if set(inputs(expression)) <= set(served)
+    }
+
+
+def made_from(table_name: str, computed: Sequence[Mapping[str, Any]]) -> dict[str, set[str]]:
+    """Each of ``computed`` of table ``table_name``, by name, with every other of them its value is
+    computed from, at any depth."""
+    named = {
+        c["name"]: {
+            column.name
+            for column in parsed(table_name, c["name"], c["expression"]).find_all(exp.Column)
+        }
+        for c in computed
+    }
+    out: dict[str, set[str]] = {}
+    for name in named:
+        reached: set[str] = set()
+        ahead = [name]
+        while ahead:
+            found = {n for n in named[ahead.pop()] if n in named} - reached
+            reached |= found
+            ahead += found
+        out[name] = reached
+    return out
+
+
+def type_of(expression: exp.Expr, types: Mapping[str, str | None]) -> str | None:
+    """The type of ``expression`` (an expansion), as PostgreSQL names it, from its inputs' types
+    (``types``: each column of the table to its registered type); None where they do not tell it."""
+    known: dict[str, Any] = {}
+    for name in inputs(expression):
+        registered = types[name]
+        if registered is None:
+            continue
+        try:
+            known[name] = exp.DataType.build(registered, dialect="postgres")
+        except ParseError:
+            continue  # a source's own type PostgreSQL has none of tells nothing here
+    read = expression.copy().transform(
+        lambda n: exp.column(n.name, table="t", quoted=True) if isinstance(n, exp.Column) else n
+    )
+    schema = MappingSchema(dialect="postgres", normalize=False)  # by exact name
+    schema.add_table(
+        exp.table_("t", quoted=True),
+        known,
+        dialect="postgres",
+    )
+    [value] = annotate_types(
+        exp.select(read).from_(exp.table_("t", quoted=True)), schema=schema, dialect="postgres"
+    ).selects
+    kind = value.type
+    if kind is None or kind.is_type(exp.DType.UNKNOWN, exp.DType.NULL):
+        return None
+    return pg_type_name(kind, sized=True)
+
+
+def types_of(
+    table_name: str, computed: Sequence[Mapping[str, str]], columns: Sequence[Mapping[str, Any]]
+) -> dict[str, str | None]:
+    """The type of each of ``computed``'s values (:func:`type_of`), by its name; ``columns``: the
+    table's, each with ``column_name`` and ``data_type``."""
+    if not computed:
+        return {}
+    types = {c["column_name"]: c["data_type"] for c in columns}
+    return {
+        name: type_of(tree, types) for name, tree in expanded(table_name, computed, list(types))
+    }
 
 
 def projected(expression: exp.Expr, value_of: Callable[[str], exp.Expr | None]) -> exp.Expr | None:

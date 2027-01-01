@@ -73,7 +73,7 @@ _OWNER_TABLES = {
 }
 
 
-async def _owners(info, refs):
+async def _owners(monkeypatch, info, refs):
     # The role lookup selects from roles; the member lookup selects from user_role_assignments.
     class Conn(_Conn):
         async def execute_core(self, stmt):
@@ -88,8 +88,8 @@ async def _owners(info, refs):
         def acquire(self):
             return Conn({})
 
-    with patch("provisa.api.admin.schema_query._get_pool", return_value=Pool()):
-        return await Query().resolve_owners(info, refs)
+    monkeypatch.setattr(appmod.state, "model_db", Pool())
+    return await Query().resolve_owners(info, refs)
 
 
 def _bound(request):
@@ -99,7 +99,7 @@ def _bound(request):
 async def test_owner_contact_details_go_to_a_user_management_holder(monkeypatch):
     info, request = grant(monkeypatch, "user_management")
     _bound(request)
-    (owner,) = await _owners(info, ["steward"])
+    (owner,) = await _owners(monkeypatch, info, ["steward"])
     assert (owner.user_id, owner.display_name, owner.email) == (
         "u1",
         "Ada Lovelace",
@@ -110,10 +110,10 @@ async def test_owner_contact_details_go_to_a_user_management_holder(monkeypatch)
 async def test_everyone_else_gets_the_display_name_only(monkeypatch):
     info, request = grant(monkeypatch, "query_development")
     _bound(request)
-    (owner,) = await _owners(info, ["steward"])
+    (owner,) = await _owners(monkeypatch, info, ["steward"])
     assert (owner.user_id, owner.display_name, owner.email) == (None, "Ada Lovelace", None)
     # An unmatched ref is the caller's own input: shown as the name, not as an id.
-    (echo,) = await _owners(info, ["someone"])
+    (echo,) = await _owners(monkeypatch, info, ["someone"])
     assert (echo.user_id, echo.display_name, echo.email) == (None, "someone", None)
 
 
@@ -342,8 +342,8 @@ async def _assignments(monkeypatch, domain_access):
         {"test_role": {"capabilities": ["query_development"], "domain_access": domain_access}},
         raising=False,
     )
+    monkeypatch.setattr(appmod.state, "model_db", _TagPool())
     with (
-        patch("provisa.api.admin.schema_query._get_pool", return_value=_TagPool()),
         patch(
             "provisa.core.repositories.tag.list_assignments",
             new=AsyncMock(return_value=[_model_row(r) for r in _ASSIGNMENTS]),

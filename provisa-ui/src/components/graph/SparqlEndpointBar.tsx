@@ -52,6 +52,7 @@ function PrefixRow({
         error={name !== "" && !nameValid ? t("sparqlEndpoint.invalidPrefix") : undefined}
         onChange={(e) => setName(e.currentTarget.value)}
         onBlur={save}
+        data-changes="true"
         data-testid={`sparql-prefix-name-${prefix}`}
       />
       <TextInput
@@ -62,6 +63,7 @@ function PrefixRow({
         value={ns}
         onChange={(e) => setNs(e.currentTarget.value)}
         onBlur={save}
+        data-changes="true"
         data-testid={`sparql-prefix-namespace-${prefix}`}
       />
       {onRemove && (

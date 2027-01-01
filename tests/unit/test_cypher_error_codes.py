@@ -225,6 +225,7 @@ def test_an_integer_divided_by_zero_is_the_engines_refusal(terms):
 
 def _backend(name: str):
     from provisa.federation import (
+        backend,
         bigquery_backend,
         clickhouse_backend,
         databricks_backend,
@@ -245,6 +246,7 @@ def _backend(name: str):
         "fabric": mssql_warehouse_backend.FabricBackend,
         "synapse": mssql_warehouse_backend.SynapseBackend,
         "sqlalchemy": sqlalchemy_backend.SqlAlchemyBackend,
+        "trino": backend.TrinoBackend,
     }[name](None)
 
 
@@ -291,6 +293,27 @@ def test_each_native_engine_says_which_errors_are_the_statement_s(engine, error,
     assert _backend(engine).classify_error(error) == kind
 
 
+def test_a_statement_trino_refused_is_the_statement_s_however_its_read_was_made():
+    # REQ-778: a read through the Flight proxy raises Trino's error as a FederationError.
+    from provisa.executor.errors import FederationError
+    from provisa.federation.trino_lifecycle import classify_error
+
+    refused = {
+        "error_type": "USER_ERROR",
+        "error_name": "INVALID_CAST_ARGUMENT",
+        "message": "Value cannot be cast to date: x",
+        "query_id": "q",
+    }
+    assert classify_error(FederationError.from_engine_error(SimpleNamespace(**refused))) == "query"
+    # Provisa's own catalog between its drop and its create is no mistake of the statement's.
+    absent = {
+        **refused,
+        "error_name": "CATALOG_NOT_FOUND",
+        "message": "line 1:22: Catalog 'provisa_admin' not found",
+    }
+    assert classify_error(FederationError.from_engine_error(SimpleNamespace(**absent))) is None
+
+
 def test_an_error_no_engine_raises_is_none_of_its_kinds():
     assert _backend("duckdb").classify_error(ValueError("not the engine's")) is None
 
@@ -316,6 +339,41 @@ def test_a_null_on_failure_cast_on_a_postgresql_older_than_16_is_refused_by_name
     )
 
 
+_NAMED = {
+    "QUERY_HAS_TOO_MANY_STAGES": ("cypher.too_many_stages", "give the path a lower hop limit"),
+    "STACK_OVERFLOW": ("cypher.nested_too_deep", "give the path a hop limit"),
+}
+
+
+def _by_trino(name: str) -> list[Exception]:
+    """Trino's own error of this name, from the driver and from a read through the Flight proxy."""
+    import trino.exceptions
+
+    from provisa.executor.errors import FederationError
+
+    said = {"errorType": "USER_ERROR", "errorName": name, "message": "what Trino says"}
+    driver = trino.exceptions.TrinoUserError(said, "q")
+    return [driver, FederationError.from_engine_error(driver)]
+
+
+@pytest.mark.parametrize("name", list(_NAMED))
+@pytest.mark.parametrize("through", [0, 1], ids=["driver", "proxy"])
+def test_a_path_longer_than_trino_plans_is_refused_by_name(monkeypatch, name, through):
+    from provisa.bolt.run_failure import client_failure
+    from provisa.core.read_refusal import ReadRefused
+
+    error = _by_trino(name)[through]
+    code, advice = _NAMED[name]
+    with pytest.raises(ReadRefused) as refused:
+        _run(monkeypatch, error, "trino")
+
+    assert (refused.value.code, refused.value.status) == (code, 400)
+    assert advice in str(refused.value)
+    answered = client_failure(error, _backend("trino"))
+    assert answered is not None and answered[1] == str(refused.value)
+    assert _backend("trino").refusal_of(ValueError("not the engine's")) is None
+
+
 def _run(monkeypatch, error: BaseException, engine: str):
     import asyncio
     from types import SimpleNamespace
@@ -329,7 +387,9 @@ def _run(monkeypatch, error: BaseException, engine: str):
     monkeypatch.setattr(pipeline, "_execute_plan", _refused)
     monkeypatch.setattr(pipeline, "require_governed_plan", lambda _plan: None)
     plan = stand_in_plan(physical_sql="SELECT 1", exec_sql=None)
-    return asyncio.run(_run_plan(plan, SimpleNamespace(federation_engine=_backend(engine))))
+    return asyncio.run(
+        _run_plan(plan, SimpleNamespace(federation_engine=_backend(engine)), sql_shown=True)
+    )
 
 
 def test_a_bound_value_the_engine_cannot_convert_is_400_engine_refused(monkeypatch):

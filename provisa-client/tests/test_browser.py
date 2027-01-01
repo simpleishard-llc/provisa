@@ -195,6 +195,12 @@ def test_a_refusal_and_graphql_errors_raise_with_the_servers_answer(page):
         provisa_client.query("{ nope }")
 
 
+def test_a_parquet_file_is_refused_by_name_and_nothing_is_read(page, tmp_path):
+    with pytest.raises(RuntimeError, match="Parquet file.*in the browser"):
+        provisa_client.query_to_parquet("SELECT 1", tmp_path / "n.parquet")
+    assert _XMLHttpRequest.sent == [] and list(tmp_path.iterdir()) == []
+
+
 def test_a_page_that_has_not_handed_over_its_user_is_refused(page):
     del page.js.provisaAuth
     with pytest.raises(RuntimeError, match="no provisaAuth"):

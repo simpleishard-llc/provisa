@@ -24,7 +24,7 @@ from sqlalchemy.exc import ProgrammingError
 from provisa._encoders import freshness
 from provisa.core.request_context import current_org, reset_current_org, set_current_org
 from provisa.federation import replica_state
-from provisa.federation.replica_state_view import ReplicaStateView, view_for
+from provisa.federation.replica_state_view import view_for
 from tests.unit.test_query_residency import (
     STORE,
     _Backend,
@@ -35,10 +35,12 @@ from tests.unit.test_query_residency import (
     _table,
 )
 from tests.unit.test_replica_facts import (  # noqa: F401 — fixtures
+    NO_ROWS,
     NOW,
     ORG,
     _expired,
     _landed,
+    _tolerant,
     plane,
     wiring,
 )
@@ -53,16 +55,15 @@ async def _residency_of(state):
 
 
 @pytest.mark.asyncio
-async def test_probe2_a_warned_grant_lands_on_the_retry_another_read_published(
+async def test_probe2_the_retry_another_read_published_keeps_the_warning(
     wiring,  # noqa: F811
     plane,  # noqa: F811
     monkeypatch,
 ):
-    """N1. Read A finds the refresh FAILED and answers from the old copy with its warning; it
-    grants the permission after it has left the replica's lock. Before the grant lands, read B
-    (or the reader) publishes the record with the retry requested. The grant attaches to B's
-    entry, and the reader extends it on every pass while the retry stays requested: a busy,
-    live-attached table is served old with a warning, where main reads it live."""
+    """N1. Read A finds the refresh FAILED and answers from the old copy with its warning; read B
+    publishes the record with the retry requested. A permission comes with each record, so none of
+    A's is left on B's: the old copy goes on being served with its warning because B's record
+    allows it, as Python answers by it (REQ-2404, amended 2026-12-24)."""
     monkeypatch.setattr(
         "provisa.federation.replica_routing.live_while_building", lambda source, table, engine: True
     )
@@ -71,62 +72,51 @@ async def test_probe2_a_warned_grant_lands_on_the_retry_another_read_published(
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     await _expired(plane, pets)
     await _failed_rebuild(plane, pets)
-    view = view_for(state)
-    real_grant = view.grant_old_on
-    granted: list[object] = []
-
-    def racing(org_id, key, record, *, warn, now):
-        granted.append(record)
-        if record is not None and record.build_state == replica_state.FAILED:
-            # Read B publishes the retry, last_error kept until a build completes.
-            retried = dataclasses.replace(record, build_state=replica_state.REQUESTED)
-            view.read(org_id, key, retried, by_read=False)
-        real_grant(org_id, key, record, warn=warn, now=now)
-
-    view.grant_old_on = racing  # type: ignore[method-assign]
+    view, org = view_for(state), current_org.get(None)
+    view.kept = True
     first = await _residency_of(state)
-    view.grant_old_on = real_grant  # type: ignore[method-assign]
-    # The race was run: read A's grant, on the FAILED record it judged, came after B's publish.
-    assert [r.build_state for r in granted] == [replica_state.FAILED]
-    assert first.past_freshness  # FAILED: the old copy with its warning, on main and branch
+    _known, failed = view.known(org, _key(pets))
+    assert failed.build_state == replica_state.FAILED and first.past_freshness
     async with plane.acquire() as conn:
         assert await replica_state.request_build(conn, _key(pets), replica_state.REASON_OPERATOR)
-    # Three reader passes, 0.45 s in all: well past the OLD_S the grant gave.
+    retried = dataclasses.replace(failed, build_state=replica_state.REQUESTED)
+    view.read(org, _key(pets), retried, by_read=False)
     for _ in range(3):
         await asyncio.sleep(0.15)
         await view.reread(state, everything=False)
     from_facts = await _residency_of(state)
-    view.forget(current_org.get(None))  # Python decides, as on main
+    view.kept = False
+    view.forget(org)  # Python decides
     by_python = await _residency_of(state)
-    assert _key(pets) not in by_python.replicas_read  # main: read live while the retry runs
-    assert from_facts.replicas_read.keys() == by_python.replicas_read.keys()
-    assert from_facts.past_freshness == by_python.past_freshness
+    assert _key(pets) in by_python.replicas_read
+    assert from_facts.replicas_read == by_python.replicas_read
+    assert from_facts.past_freshness == by_python.past_freshness == first.past_freshness
 
 
-def test_probe2_an_unwarned_grant_lands_on_a_failed_copy_written_in_place():
-    """N1. Read A finds the refresh requested and answers from the copy while it runs; before
-    its grant lands, another read publishes the record of that build, failed after writing part
-    of the copy in place. Main never serves that copy (ReplicaBuildFailed); the facts serve it,
-    with no warning."""
-    view = ReplicaStateView()
+def test_probe2_a_failed_copy_written_in_place_is_never_served():
+    """N1. Read A is answered from the copy while its refresh is requested; another read then
+    publishes the record of that build, failed after writing part of the copy in place. Such a
+    copy is never served (ReplicaBuildFailed): the permission of A's record is gone with it."""
     key = ("src", "public", "t")
-    requested = _landed(key, age=600.0, state=replica_state.REQUESTED)
-    view.read(ORG, key, requested)  # read A's publish, under the lock
+    view = _tolerant(key)
+    rule = freshness.Rule.timed(60.0)
+
+    def verdict() -> int:
+        return view.judge(ORG, key, rule, protected=False, store=STORE, now=NOW)[0]
+
+    view.read(ORG, key, _landed(key, age=600.0, state=replica_state.REQUESTED))
+    assert verdict() == freshness.OLD
     failed = _landed(key, age=600.0, state=replica_state.FAILED)
     mixed = dataclasses.replace(failed, build_progress={"first": False, "wrote": True})
     assert mixed.written_in_place
-    view.read(ORG, key, mixed, by_read=False)  # another read's publish lands first
-    view.grant_old_on(ORG, key, requested, warn=False, now=NOW)  # read A's grant, after the lock
-    verdict, _held = view.judge(
-        ORG, key, freshness.Rule.timed(60.0), protected=False, store=STORE, now=NOW
-    )
-    assert verdict == freshness.PYTHON
+    view.read(ORG, key, mixed, by_read=False)
+    assert verdict() == freshness.PYTHON
 
 
 class _Plane:
     @contextlib.asynccontextmanager
     async def _conn(self):
-        yield object()
+        yield NO_ROWS
 
     def acquire(self):
         return self._conn()

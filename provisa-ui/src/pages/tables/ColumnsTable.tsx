@@ -22,7 +22,10 @@ import { MultiSelect } from "../../components/MultiSelect";
 import { useTranslation } from "react-i18next";
 
 import { isMeasured, shownType, toIrType } from "../../irTypes";
+import { ListPager } from "../../components/list/ListTable";
+import { useListPage } from "../../components/list/useListSortGroup";
 import { NumericSizeInputs } from "./NumericSizeInputs";
+import { useNumericSizeDrafts } from "./numericSizeDrafts";
 import type { Role } from "../../types/auth";
 import type { ColumnForm } from "./types";
 import { MaskListEditor } from "../../components/MaskListEditor";
@@ -52,8 +55,11 @@ export function ColumnsTable({
   onTabChange,
   physicalNames = false,
   marked,
+  refusedColumn,
 }: {
   columns: ColumnForm[];
+  /** The column the last Save was refused over, a new object per refusal: its page opens. */
+  refusedColumn?: { column: string } | null;
   /** Read-only: the column a link names, its row marked and brought into view. */
   marked?: string;
   /** Read-only: the admin's read of the columns' own names, each with its SQL alias (a command's
@@ -121,11 +127,15 @@ export function ColumnsTable({
       setError={setError}
       tabs={tabs}
       selectable={selectable}
+      refusedColumn={refusedColumn}
       tabValue={tabValue}
       onTabChange={onTabChange}
     />
   );
 }
+
+/** What a list of columns is of: other columns open on its first page (REQ-2367). */
+const listOf = (columns: ColumnForm[]): string => columns.map((c) => c.name).join("\n");
 
 /** A column's every attribute, as the hover lists it. A consumer's view (``consumer``) names the
  *  column once, by the name it is queried by (REQ-2158, amended 2026-11-25). */
@@ -189,6 +199,14 @@ function ReadOnlyColumns({
   marked?: string;
 }) {
   const { t } = useTranslation();
+  // REQ-2367: one page of the columns is drawn, first the one holding the column a link names.
+  const page = useListPage(columns, `${testId ?? "columns"}-list`, {
+    of: listOf(columns),
+    open:
+      marked === undefined
+        ? null
+        : { key: marked, index: columns.findIndex((c) => c.name === marked) },
+  });
   // The row a link names is brought into view when it is first shown, not at each render.
   const markedRow = useRef<HTMLTableRowElement | null>(null);
   useEffect(() => {
@@ -237,7 +255,7 @@ function ReadOnlyColumns({
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {columns.map((col) => (
+              {page.rows.map((col) => (
                 <Table.Tr
                   key={col.name}
                   ref={col.name === marked ? markedRow : undefined}
@@ -300,6 +318,7 @@ function ReadOnlyColumns({
           </Table>
         </Table.ScrollContainer>
       )}
+      <ListPager state={page.state} />
     </>
   );
 }
@@ -316,6 +335,7 @@ function EditableColumns({
   selectable,
   tabValue,
   onTabChange,
+  refusedColumn,
 }: {
   columns: ColumnForm[];
   updateCol: (
@@ -332,8 +352,18 @@ function EditableColumns({
   selectable: boolean;
   tabValue?: ColumnTab;
   onTabChange?: (tab: ColumnTab) => void;
+  refusedColumn?: { column: string } | null;
 }) {
   const { t } = useTranslation();
+  // REQ-2367: one page of the columns is drawn. An edit names a column by its place among all.
+  const page = useListPage(columns, "columns-list", {
+    of: listOf(columns),
+    open: refusedColumn && {
+      key: refusedColumn,
+      index: columns.findIndex((c) => c.name === refusedColumn.column),
+    },
+  });
+  const sizeDraft = useNumericSizeDrafts();
   // A table not registered yet has no test data: its columns' own attributes only.
   const [heldTab, setHeldTab] = useColumnTab(tabs);
   const tab = tabValue ?? heldTab;
@@ -400,198 +430,204 @@ function EditableColumns({
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
-            {columns.map((col, i) => (
-              <Fragment key={col.name}>
-                <Table.Tr>
-                  {selectable && (
-                    <Table.Td>
-                      <Checkbox
-                        checked={col.selected}
-                        onChange={(e) => updateCol(i, "selected", e.currentTarget.checked)}
-                        aria-label={t("registerTableForm.includeColumnAriaLabel", {
-                          name: col.name,
-                        })}
-                        data-testid={`register-table-col-selected-${col.name}`}
-                      />
-                    </Table.Td>
-                  )}
-                  <Table.Td ff="monospace" fz="sm">
-                    <ColumnGlossaryHover columnName={col.name} definition={definitionOf(col)}>
-                      {/* A raw source column name can run to 60+ characters: it is cut with an
-                      ellipsis here, and the hover shows it whole with the rest of the column. */}
-                      <Text
-                        ff="monospace"
-                        fz="sm"
-                        truncate="end"
-                        maw={220}
-                        component="span"
-                        style={{ display: "inline-block", verticalAlign: "bottom" }}
-                      >
-                        {col.name}
-                      </Text>
-                    </ColumnGlossaryHover>
-                  </Table.Td>
-                  {tab === "naming" && (
-                    <>
+            {page.rows
+              .map((col, at) => ({ col, i: page.first + at }))
+              .map(({ col, i }) => (
+                <Fragment key={col.name}>
+                  <Table.Tr>
+                    {selectable && (
                       <Table.Td>
-                        <TextInput
-                          aria-label={t("registerTableForm.colHeaderAlias")}
-                          value={col.alias || ""}
-                          onChange={(e) => updateCol(i, "alias", e.currentTarget.value)}
+                        <Checkbox
+                          checked={col.selected}
+                          onChange={(e) => updateCol(i, "selected", e.currentTarget.checked)}
+                          aria-label={t("registerTableForm.includeColumnAriaLabel", {
+                            name: col.name,
+                          })}
+                          data-testid={`register-table-col-selected-${col.name}`}
                         />
                       </Table.Td>
-                      <Table.Td data-testid={`register-table-col-description-${col.name}`}>
-                        <DescriptionField
-                          value={col.description}
-                          onChange={(v) => updateCol(i, "description", v)}
-                          placeholder={t("registerTableForm.descriptionColPlaceholder")}
-                          ariaLabel={t("registerTableForm.colHeaderDescription")}
-                          rows={1}
-                          generating={describing === col.name}
-                          onGenerate={generateFor(i, col.name)}
-                        />
-                      </Table.Td>
-                      {sourceType === "ingest" && (
+                    )}
+                    <Table.Td ff="monospace" fz="sm">
+                      <ColumnGlossaryHover columnName={col.name} definition={definitionOf(col)}>
+                        {/* A raw source column name can run to 60+ characters: it is cut with an
+                      ellipsis here, and the hover shows it whole with the rest of the column. */}
+                        <Text
+                          ff="monospace"
+                          fz="sm"
+                          truncate="end"
+                          maw={220}
+                          component="span"
+                          style={{ display: "inline-block", verticalAlign: "bottom" }}
+                        >
+                          {col.name}
+                        </Text>
+                      </ColumnGlossaryHover>
+                    </Table.Td>
+                    {tab === "naming" && (
+                      <>
                         <Table.Td>
                           <TextInput
-                            aria-label={t("registerTableForm.colHeaderJsonPath")}
-                            value={col.path ?? ""}
-                            onChange={(e) => updateCol(i, "path", e.currentTarget.value)}
-                            placeholder="payload.order_id"
-                            data-testid={`register-table-col-path-${col.name}`}
+                            aria-label={t("registerTableForm.colHeaderAlias")}
+                            value={col.alias || ""}
+                            onChange={(e) => updateCol(i, "alias", e.currentTarget.value)}
                           />
                         </Table.Td>
-                      )}
-                    </>
-                  )}
-                  {tab === "type" && (
-                    <>
-                      <Table.Td>
-                        <Select
-                          aria-label={t("registerTableForm.colHeaderDataType")}
-                          placeholder={t("registerTableForm.dataTypePlaceholder")}
-                          data={Array.from(
-                            new Set([
-                              ...(col.dataType ? [toIrType(col.dataType)] : []),
-                              ...irTypes,
-                            ]),
+                        <Table.Td data-testid={`register-table-col-description-${col.name}`}>
+                          <DescriptionField
+                            value={col.description}
+                            onChange={(v) => updateCol(i, "description", v)}
+                            placeholder={t("registerTableForm.descriptionColPlaceholder")}
+                            ariaLabel={t("registerTableForm.colHeaderDescription")}
+                            rows={1}
+                            generating={describing === col.name}
+                            onGenerate={generateFor(i, col.name)}
+                          />
+                        </Table.Td>
+                        {sourceType === "ingest" && (
+                          <Table.Td>
+                            <TextInput
+                              aria-label={t("registerTableForm.colHeaderJsonPath")}
+                              value={col.path ?? ""}
+                              onChange={(e) => updateCol(i, "path", e.currentTarget.value)}
+                              placeholder="payload.order_id"
+                              data-testid={`register-table-col-path-${col.name}`}
+                            />
+                          </Table.Td>
+                        )}
+                      </>
+                    )}
+                    {tab === "type" && (
+                      <>
+                        <Table.Td>
+                          <Select
+                            aria-label={t("registerTableForm.colHeaderDataType")}
+                            placeholder={t("registerTableForm.dataTypePlaceholder")}
+                            data={Array.from(
+                              new Set([
+                                ...(col.dataType ? [toIrType(col.dataType)] : []),
+                                ...irTypes,
+                              ]),
+                            )}
+                            value={col.dataType ? toIrType(col.dataType) : null}
+                            onChange={(v) => updateCol(i, "dataType", v ?? "")}
+                            error={col.selected && !col.dataType}
+                            searchable
+                            allowDeselect={false}
+                            data-testid={`register-table-col-datatype-${col.name}`}
+                          />
+                          {col.subtype && (
+                            // REQ-2171: the subtype the column registers as, beside its base.
+                            <Text
+                              size="xs"
+                              ff="monospace"
+                              c="dimmed"
+                              data-testid={`register-table-col-subtype-${col.name}`}
+                            >
+                              {shownType(col.dataType, col.subtype)}
+                            </Text>
                           )}
-                          value={col.dataType ? toIrType(col.dataType) : null}
-                          onChange={(v) => updateCol(i, "dataType", v ?? "")}
-                          error={col.selected && !col.dataType}
-                          searchable
-                          allowDeselect={false}
-                          data-testid={`register-table-col-datatype-${col.name}`}
-                        />
-                        {col.subtype && (
-                          // REQ-2171: the subtype the column registers as, beside its base.
-                          <Text
+                          {col.dataType && toIrType(col.dataType) === "numeric" && (
+                            <NumericSizeInputs
+                              key={col.name}
+                              draft={sizeDraft(col.name)}
+                              dataType={col.dataType}
+                              onChange={(v) => updateCol(i, "dataType", v)}
+                              inKey={col.isPrimaryKey}
+                              measured={
+                                isMeasured(col)
+                                  ? {
+                                      declared: col.declareSize ?? false,
+                                      onDeclare: (on) => updateCol(i, "declareSize", on),
+                                    }
+                                  : undefined
+                              }
+                              testId={`register-table-col-numeric-size-${col.name}`}
+                            />
+                          )}
+                        </Table.Td>
+                        <Table.Td ta="center">
+                          <Tip text={t("registerTableForm.primaryKeyTitle")}>
+                            <Checkbox
+                              checked={col.isPrimaryKey}
+                              onChange={(e) =>
+                                updateCol(i, "isPrimaryKey", e.currentTarget.checked)
+                              }
+                              aria-label={t("registerTableForm.primaryKeyAriaLabel", {
+                                name: col.name,
+                              })}
+                              data-testid={`register-table-col-pk-${col.name}`}
+                            />
+                          </Tip>
+                        </Table.Td>
+                        <Table.Td>
+                          <Select
+                            aria-label={t("registerTableForm.colHeaderScope")}
+                            title={t("registerTableForm.scopeHelp")}
+                            data={[
+                              { value: "domain", label: t("registerTableForm.scopeDomain") },
+                              { value: "listed", label: t("registerTableForm.scopeListed") },
+                              { value: "public", label: t("registerTableForm.scopePublic") },
+                              {
+                                value: "own-domain",
+                                label: t("registerTableForm.scopeOwnDomain"),
+                              },
+                            ]}
+                            value={col.scope}
+                            onChange={(v) => updateCol(i, "scope", v ?? "domain")}
+                            allowDeselect={false}
+                          />
+                        </Table.Td>
+                      </>
+                    )}
+                    {tab === "access" && (
+                      <>
+                        <Table.Td>
+                          <MultiSelect
+                            options={roles.map((r) => ({ id: r.id, label: r.id }))}
+                            value={col.visibleTo}
+                            onChange={(selected) => updateCol(i, "visibleTo", selected)}
+                            ariaLabel={t("registerTableForm.colHeaderVisibleTo")}
+                          />
+                          <RestrictedToInherited
+                            value={col.visibleTo}
+                            roles={roles}
+                            testId={`col-inherited-${col.name}`}
+                          />
+                        </Table.Td>
+                        <Table.Td>
+                          <Button
+                            variant="subtle"
                             size="xs"
-                            ff="monospace"
-                            c="dimmed"
-                            data-testid={`register-table-col-subtype-${col.name}`}
+                            aria-expanded={masksOpen.has(col.name)}
+                            onClick={() => toggleMasks(col.name)}
+                            data-testid={`register-mask-toggle-${col.name}`}
                           >
-                            {shownType(col.dataType, col.subtype)}
-                          </Text>
-                        )}
-                        {col.dataType && toIrType(col.dataType) === "numeric" && (
-                          <NumericSizeInputs
-                            key={col.name}
-                            dataType={col.dataType}
-                            onChange={(v) => updateCol(i, "dataType", v)}
-                            inKey={col.isPrimaryKey}
-                            measured={
-                              isMeasured(col)
-                                ? {
-                                    declared: col.declareSize ?? false,
-                                    onDeclare: (on) => updateCol(i, "declareSize", on),
-                                  }
-                                : undefined
-                            }
-                            testId={`register-table-col-numeric-size-${col.name}`}
-                          />
-                        )}
-                      </Table.Td>
-                      <Table.Td ta="center">
-                        <Tip text={t("registerTableForm.primaryKeyTitle")}>
-                          <Checkbox
-                            checked={col.isPrimaryKey}
-                            onChange={(e) => updateCol(i, "isPrimaryKey", e.currentTarget.checked)}
-                            aria-label={t("registerTableForm.primaryKeyAriaLabel", {
-                              name: col.name,
-                            })}
-                            data-testid={`register-table-col-pk-${col.name}`}
-                          />
-                        </Tip>
-                      </Table.Td>
-                      <Table.Td>
-                        <Select
-                          aria-label={t("registerTableForm.colHeaderScope")}
-                          title={t("registerTableForm.scopeHelp")}
-                          data={[
-                            { value: "domain", label: t("registerTableForm.scopeDomain") },
-                            { value: "listed", label: t("registerTableForm.scopeListed") },
-                            { value: "public", label: t("registerTableForm.scopePublic") },
-                            {
-                              value: "own-domain",
-                              label: t("registerTableForm.scopeOwnDomain"),
-                            },
-                          ]}
-                          value={col.scope}
-                          onChange={(v) => updateCol(i, "scope", v ?? "domain")}
-                          allowDeselect={false}
-                        />
-                      </Table.Td>
-                    </>
-                  )}
-                  {tab === "access" && (
-                    <>
-                      <Table.Td>
-                        <MultiSelect
-                          options={roles.map((r) => ({ id: r.id, label: r.id }))}
-                          value={col.visibleTo}
-                          onChange={(selected) => updateCol(i, "visibleTo", selected)}
-                          ariaLabel={t("registerTableForm.colHeaderVisibleTo")}
-                        />
-                        <RestrictedToInherited
-                          value={col.visibleTo}
-                          roles={roles}
-                          testId={`col-inherited-${col.name}`}
-                        />
-                      </Table.Td>
-                      <Table.Td>
-                        <Button
-                          variant="subtle"
-                          size="xs"
-                          aria-expanded={masksOpen.has(col.name)}
-                          onClick={() => toggleMasks(col.name)}
-                          data-testid={`register-mask-toggle-${col.name}`}
-                        >
-                          {masksSummary(col.masks, t)}
-                        </Button>
-                      </Table.Td>
-                    </>
-                  )}
-                </Table.Tr>
-                {tab === "access" && masksOpen.has(col.name) && (
-                  <Table.Tr>
-                    {selectable && <Table.Td></Table.Td>}
-                    <Table.Td colSpan={4}>
-                      <MaskListEditor
-                        value={col.masks}
-                        onChange={(next) => updateCol(i, "masks", next)}
-                        roleOptions={roles.map((r) => ({ id: r.id, label: r.id }))}
-                        dataType={col.dataType || null}
-                        testId={`register-mask-list-${col.name}`}
-                      />
-                    </Table.Td>
+                            {masksSummary(col.masks, t)}
+                          </Button>
+                        </Table.Td>
+                      </>
+                    )}
                   </Table.Tr>
-                )}
-              </Fragment>
-            ))}
+                  {tab === "access" && masksOpen.has(col.name) && (
+                    <Table.Tr>
+                      {selectable && <Table.Td></Table.Td>}
+                      <Table.Td colSpan={4}>
+                        <MaskListEditor
+                          value={col.masks}
+                          onChange={(next) => updateCol(i, "masks", next)}
+                          roleOptions={roles.map((r) => ({ id: r.id, label: r.id }))}
+                          dataType={col.dataType || null}
+                          testId={`register-mask-list-${col.name}`}
+                        />
+                      </Table.Td>
+                    </Table.Tr>
+                  )}
+                </Fragment>
+              ))}
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
+      <ListPager state={page.state} />
     </>
   );
 }

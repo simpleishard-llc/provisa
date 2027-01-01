@@ -136,6 +136,31 @@ def test_a_literal_nested_40_deep_with_computed_items_answers_in_time():
     assert inner == [7, "a", None, {"k": 7}]
 
 
+def test_a_nested_literals_parse_grows_with_its_nesting_whatever_enabled_packrat_first():
+    # The 40-deep literal's time is its parse's: with the grammar's packrat cache at pyparsing's
+    # default 128 entries, doubling the nesting tripled the parse (62 507 tries at 20, 200 907 at
+    # 40), and the test above ran 11 s on a loaded runner. pyiceberg enables packrat at 128 as
+    # it is imported, so it is imported first here, in a process of its own.
+    import subprocess
+    import sys
+
+    probe = (
+        "import pyiceberg.expressions.parser\n"
+        "import pyparsing as pp\n"
+        "from provisa.cypher.expr_parser import _GRAMMAR\n"
+        "for depth in (20, 40):\n"
+        "    text = '[' * depth + \"x, 'a', z, {k: x}\" + ']' * depth\n"
+        "    _GRAMMAR.parse_string(text, parse_all=True)\n"
+        "    print(pp.ParserElement.packrat_cache_stats[1])\n"
+        "    pp.ParserElement.reset_cache()\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
+    )
+    at_20, at_40 = (int(line) for line in done.stdout.split())
+    assert at_40 < 2.5 * at_20, (at_20, at_40)
+
+
 def test_a_time_value_is_written_in_the_answer_as_iso_8601():
     import datetime
 

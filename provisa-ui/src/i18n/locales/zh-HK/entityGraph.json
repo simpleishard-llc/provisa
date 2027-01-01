@@ -8,24 +8,24 @@
       "states": "從 {{from}} 到 {{to}}："
     },
     "instance": {
-      "entity": "實體",
-      "entityPlaceholder": "選擇實體",
       "record": "尋找記錄",
       "recordPlaceholder": "名稱、別名或識別碼",
       "recordMore": "還有更多相符的記錄：請輸入更完整的名稱。",
       "searching": "正在搜尋...",
       "noRecord": "沒有相符的記錄。",
       "gone": "沒有此記錄，或您無權讀取它。",
-      "backToMap": "返回圖",
       "graphLabel": "{{name}} 及其相鄰記錄",
       "expand": "展開",
       "collapse": "摺疊",
-      "showOnMap": "在圖中顯示",
+      "showOnMap": "在 ERD 中顯示",
       "edges": "邊：{{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "更多 {{type}}",
       "moreEdges": "顯示更多",
       "hint": "按兩下記錄可將其展開或摺疊",
+      "noRelationships": "{{entity}} 與其他實體沒有關係。",
+      "addRelationship": "請在「關係」頁面新增。",
+      "noConnections": "{{name}} 未與任何其他記錄相連。",
       "pickHint": "選擇一筆記錄或一條線以查看其詳細資料。",
       "fromRelationship": "來自關係"
     }

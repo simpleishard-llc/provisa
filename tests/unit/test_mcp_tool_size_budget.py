@@ -41,7 +41,11 @@ _REPO = Path(__file__).resolve().parents[2]
 # Raised from 55_000 deliberately (REQ-2411, 2026-12-16): the five channel tools (create, invite,
 # post, read, list) add 1,834 chars, bringing the measured size to 56,829 chars; read_channel's
 # description carries when to check channels, for clients that ignore the server's instructions.
-BUDGET_CHARS = 57_000
+# Raised from 57_000 deliberately (REQ-1835, 2026-12-27): the fixed lists a caller chooses from (the
+# ten term relationship types with what each says and its direction, the profile result kinds and
+# the constraint kinds) add 1,062 chars, bringing the measured size to 57,985 chars; without them an
+# agent guessed a type and learned the real ones from each refusal.
+BUDGET_CHARS = 58_500
 
 
 async def test_tool_definitions_fit_the_budget(monkeypatch):

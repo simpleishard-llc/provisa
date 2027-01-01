@@ -11,6 +11,7 @@
 import type { MutationResult } from "../types/admin";
 import type { MaskEntry } from "../lib/masks";
 import { serverMessage, requestFailed } from "../i18n/serverMessage";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -47,10 +48,20 @@ export interface InlineField {
   masks?: MaskEntry[]; // REQ-2059: the ordered mask list
 }
 
-/** A command's name in one language (REQ-2168): renamed by `name`, or left out by `exclude`. */
+/** The page a command's result is shown in (REQ-2466): one HTML file, by its name and its text, and
+ *  the output columns it needs. */
+export interface ResultTemplate {
+  name: string;
+  html: string;
+  columns: string[];
+}
+
+/** A command's name in one language (REQ-2168): renamed by `name`, or left out by `exclude`. Its
+ *  MCP binding may name a template for its result (REQ-2466). */
 export interface LanguageBinding {
   name?: string;
   exclude?: boolean;
+  template?: ResultTemplate;
 }
 
 export interface TrackedFunction {
@@ -84,12 +95,39 @@ export interface TrackedFunction {
   // REQ-1986: whether a source operation that reads rows is also exposed as a parameterized
   // table derived from it; null for a function with no table form.
   exposedAsTable?: boolean | null;
+  hints?: CommandHints;
+  // REQ-858: set on a command that answers whether a table is fresh; null for any other.
+  freshnessContract?: FreshnessContract | null;
+  known?: KnownHints;
   // REQ-1008: a system command Provisa ships (provisa.<name>); its definition is not editable.
   system?: boolean;
   // REQ-1008 (amended 2026-12-02): a system command's shipped grant, and whether this org
   // grants it otherwise (visibleTo is then the org's grant).
   defaultVisibleTo?: string[];
   grantOverridden?: boolean;
+}
+
+/** What the author of a command declares of it (REQ-2478): null, or left out, is not declared. */
+export interface CommandHints {
+  deterministic?: boolean | null;
+  idempotent?: boolean | null;
+  reversible?: boolean | null;
+  reachesOutside?: boolean | null;
+}
+
+/** What a command that answers for a table's freshness declares of its calls (REQ-858): the least
+ *  time between two calls and the longest one may take, in seconds, and the role it is called as. */
+export interface FreshnessContract {
+  minInterval: number;
+  timeLimit: number;
+  role: string;
+}
+
+/** What Provisa knows of a command from its calls (REQ-2478): null until it has answered one. */
+export interface KnownHints {
+  usesModel: boolean;
+  usualSeconds: number | null;
+  usualCostUsd: number | null;
 }
 
 /** What a statement command's statement declares (REQ-2001), as the server derived it. */
@@ -124,6 +162,10 @@ export interface TrackedWebhook {
   // REQ-209: false when registered but not yet steward-approved — the webhook is absent from
   // the GraphQL schema and every other surface until its latest creation_request is executed.
   approved?: boolean;
+  hints?: CommandHints;
+  // REQ-858: set on a command that answers whether a table is fresh; null for any other.
+  freshnessContract?: FreshnessContract | null;
+  known?: KnownHints;
 }
 
 export async function fetchActions(): Promise<{
@@ -172,16 +214,20 @@ export async function saveFunction(
     languageBindings?: Record<string, LanguageBinding>;
     // REQ-1986: left out, the server keeps it, or at registration takes its default.
     exposedAsTable?: boolean;
+    hints?: CommandHints;
+    freshnessContract?: FreshnessContract | null;
   },
   /** The name of the command saved over (an update), or null for a new one (a create, which
    *  refuses a name that exists). */
   existingName: string | null,
 ): Promise<MutationResult> {
-  const resp = await fetch(actionUrl("functions", existingName), {
-    method: existingName === null ? "POST" : "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+  const resp = await changesTables(
+    fetch(actionUrl("functions", existingName), {
+      method: existingName === null ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
   if (!resp.ok) throw await refusedSave(resp, "Save function");
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };
@@ -202,24 +248,30 @@ export async function saveWebhook(
     kind?: string;
     // REQ-209, REQ-1924: each call is approved by the deployment's approval hook before it is made.
     requiresApproval?: boolean;
+    hints?: CommandHints;
+    freshnessContract?: FreshnessContract | null;
   },
   /** The name of the webhook saved over (an update), or null for a new one. */
   existingName: string | null,
 ): Promise<MutationResult> {
-  const resp = await fetch(actionUrl("webhooks", existingName), {
-    method: existingName === null ? "POST" : "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
+  const resp = await changesTables(
+    fetch(actionUrl("webhooks", existingName), {
+      method: existingName === null ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    }),
+  );
   if (!resp.ok) throw await refusedSave(resp, "Save webhook");
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };
 }
 
 export async function deleteFunction(name: string): Promise<MutationResult> {
-  const resp = await fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}`, {
-    method: "DELETE",
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  );
   if (!resp.ok) throw new Error(requestFailed("Delete function", resp.status));
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };
@@ -228,13 +280,12 @@ export async function deleteFunction(name: string): Promise<MutationResult> {
 /** REQ-1008 (amended 2026-12-02): grant a system command to `visibleTo` in this org, in place of
  *  its shipped grant. Its definition is not touched. */
 export async function setSystemGrant(name: string, visibleTo: string[]): Promise<MutationResult> {
-  const resp = await fetch(
-    `${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`,
-    {
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ visibleTo }),
-    },
+    }),
   );
   if (!resp.ok) throw await refusedSave(resp, "Save grant");
   const result: MutationResult = await resp.json();
@@ -244,9 +295,10 @@ export async function setSystemGrant(name: string, visibleTo: string[]): Promise
 /** REQ-1008 (amended 2026-12-02): drop this org's grant of a system command: its shipped grant
  *  applies again. */
 export async function removeSystemGrant(name: string): Promise<MutationResult> {
-  const resp = await fetch(
-    `${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`,
-    { method: "DELETE" },
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/functions/${encodeURIComponent(name)}/grant`, {
+      method: "DELETE",
+    }),
   );
   if (!resp.ok) throw await refusedSave(resp, "Reset grant");
   const result: MutationResult = await resp.json();
@@ -254,9 +306,11 @@ export async function removeSystemGrant(name: string): Promise<MutationResult> {
 }
 
 export async function deleteWebhook(name: string): Promise<MutationResult> {
-  const resp = await fetch(`${API_BASE}/admin/actions/webhooks/${encodeURIComponent(name)}`, {
-    method: "DELETE",
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/actions/webhooks/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  );
   if (!resp.ok) throw new Error(requestFailed("Delete webhook", resp.status));
   const result: MutationResult = await resp.json();
   return { ...result, message: serverMessage(result, result.message) };

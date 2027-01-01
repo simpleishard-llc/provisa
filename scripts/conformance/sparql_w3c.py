@@ -154,6 +154,34 @@ def run_update(case: manifest.Case, role: str, base: str) -> str | None:
     return "the update was accepted, and this runner has no graph to compare it on"
 
 
+def server_log() -> Path | None:
+    """The instance's log in the job (.github/actions/conformance-instance writes it under
+    RUNNER_TEMP); None where the runner runs outside one, so a local run shows none."""
+    temp = os.environ.get("RUNNER_TEMP")
+    return Path(temp) / "provisa" / "server.log" if temp else None
+
+
+def _log_size(log: Path | None) -> int:
+    return log.stat().st_size if log is not None and log.exists() else 0
+
+
+def show_failed_syntax(case: manifest.Case, why: str, log: Path | None, since: int) -> None:
+    """A failed syntax case in the job log: its statement, its refusal and what the server logged
+    while answering it. The suite step exits 0 below the baseline, so the job's server-log step
+    never runs; this makes a refusal readable from the log alone."""
+    lines = [
+        f"CONFORMANCE-SYNTAX-FAILED {case.group} :: {case.name}",
+        *(f"  | {line}" for line in case.action.read_text(encoding="utf-8").splitlines()),
+        f"  refusal: {why}",
+    ]
+    if log is not None and log.exists():
+        with log.open("rb") as fh:
+            fh.seek(since)
+            logged = fh.read().decode("utf-8", "replace").splitlines()
+        lines += [f"  server.log: {line}" for line in logged[-200:]]
+    print("\n".join(lines), flush=True)
+
+
 def run(
     case: manifest.Case,
     fixture_of: dict[tuple[Path, ...], fixtures.Fixture],
@@ -161,6 +189,8 @@ def run(
     base: str,
 ) -> Outcome:
     empty = fixture_of[()]
+    log = server_log()
+    since = _log_size(log)
     try:
         if case.kind == "query":
             fixture = fixture_of.get(case.data, empty)
@@ -173,6 +203,8 @@ def run(
             why = run_syntax(case, empty.role, base)
     except Exception as exc:  # noqa: BLE001 -- a case the runner cannot finish is failed, by name
         why = f"runner: {type(exc).__name__}: {exc}"
+    if why and case.kind not in ("query", "update"):
+        show_failed_syntax(case, why, log, since)
     return Outcome(case.group, case.name, "failed" if why else "passed", why or "")
 
 

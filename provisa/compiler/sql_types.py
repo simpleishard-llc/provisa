@@ -24,11 +24,13 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 import sqlglot.expressions as exp
 
 from provisa.compiler.naming import model_table_name
+from provisa.compiler.object_columns import ServedObject
 from provisa.core.ir_types import to_ir
 
 if TYPE_CHECKING:
+    from provisa.compiler.drifted_columns import Drifted, DriftedColumns
     from provisa.compiler.native_nested import NestedColumns
-    from provisa.compiler.native_subtype import SubtypeColumns
+    from provisa.compiler.native_subtype import RegisteredColumns, SubtypeColumns
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.core.parameters import ParameterFact
 
@@ -344,9 +346,16 @@ class CompilationContext:
     # REQ-1965: (schema, physical table) lowercased → {column lowercased: its hidden attributes}
     # for every registered column that is natively an array, a struct or a map at its source.
     nested_columns: "NestedColumns" = field(default_factory=dict)
+    # REQ-2320: the registered columns whose type at their source is no longer the recorded one,
+    # keyed alike, and each (table id, metric) that reads one: every read of either is refused.
+    drifted_columns: "DriftedColumns" = field(default_factory=dict)
+    refused_metrics: "dict[tuple[int, str], Drifted]" = field(default_factory=dict)
     # REQ-2171: (schema, physical table) lowercased → {column lowercased: its subtype} for every
     # registered column whose subtype has semantics of its own (an inet, a range, a geometry).
     subtype_columns: "SubtypeColumns" = field(default_factory=dict)
+    # REQ-2171: the stored names of every registered column of each table, keyed alike: which
+    # relation an unqualified name is of. A table two sources hold with other columns has none.
+    registered_columns: "RegisteredColumns" = field(default_factory=dict)
     # REQ-2171: the registered columns of a subtype held as text, read through its read form.
     read_columns: "SubtypeColumns" = field(default_factory=dict)
     # REQ-2171: the registered timestamptz columns, which to_json is told it reads.
@@ -366,12 +375,18 @@ class CompilationContext:
     postgraphile_tables: frozenset[int] = frozenset()
     # table_id → user-designated PK column names (informational; empty = heuristic only)
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
+    # REQ-2377: the tables with a PK column the role is not served, so their pk_columns is part of
+    # the key and says nothing of what is unique.
+    partial_keys: set[int] = field(default_factory=set)
     # REQ-1093: table_id → declared UNIQUE constraints [(name, [col, ...]), ...] (source-introspected)
     unique_constraints: dict[int, list[tuple[str, list[str]]]] = field(default_factory=dict)
     # (table_id, gql_field_name) → physical_column_name (only when they differ)
     exposed_to_physical: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, physical_column_name) → sql_exposed_name (alias direct, or apply_sql_name(phys))
     physical_to_sql: dict[tuple[int, str], str] = field(default_factory=dict)
+    # (table_id, physical_column_name) → the name a column the role is not served is published
+    # under: what a statement reads it by where it may (a relationship's join key, REQ-603).
+    withheld_to_sql: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, physical_column_name) → the GraphQL field name the row type gives it (alias, or
     # the naming convention applied): the name an aggregate's result fields use too.
     physical_to_gql: dict[tuple[int, str], str] = field(default_factory=dict)
@@ -410,6 +425,8 @@ class CompilationContext:
     column_types: dict[tuple[int, str], str] = field(default_factory=dict)
     # (table_id, col_name) pairs where the column is a GQL OBJECT stored as JSON
     gql_json_columns: set[tuple[int, str]] = field(default_factory=set)
+    # REQ-1929: what the role is served of each of them it may read, by the same pair
+    served_objects: dict[tuple[int, str], ServedObject] = field(default_factory=dict)
     # (table_id, col_name) pairs where the GQL OBJECT type is itself a governed (registered) table —
     # these columns are excluded from HOT materialization and must not appear in domain UNION branches
     gql_governed_object_cols: set[tuple[int, str]] = field(default_factory=set)
@@ -442,6 +459,42 @@ class CompilationContext:
         if self._exact is None:
             self._exact = replace(self, exact_decimals=True)
         return self._exact
+
+    def written(self, table_id: int, stored: str) -> str:  # REQ-039, REQ-040
+        """The name a compiled read writes the column ``stored`` of table ``table_id`` by: the one
+        it is published under, which is what its governed relation exposes it as and is never
+        another column's; a virtual column, which is published under none, by its own."""
+        key = (table_id, stored)
+        if key in self.physical_to_sql:
+            return self.physical_to_sql[key]
+        return self.withheld_to_sql.get(key, stored)
+
+    def rule_column_written(self, table_id: int, name: str) -> str:  # REQ-039, REQ-2131
+        """The name a definition writes, to read the column a row rule of table ``table_id`` calls
+        ``name``: a rule's name is the column stored under it, else the one published so
+        (``rls.row_names``); one the table has no column by is given as it is."""
+        from provisa.compiler.rls import row_names
+        from provisa.compiler.sql_rewrite import published_columns
+
+        held = [c for t, c in (*self.physical_to_sql, *self.withheld_to_sql) if t == table_id]
+        names = row_names(held, published_columns(self).get(table_id, {}))
+        stored = names.get(name, names.get(name.lower()))
+        return name if stored is None else self.written(table_id, stored)
+
+    def written_side(self, table_id: int, side: exp.Expr) -> exp.Expr:  # REQ-1586
+        """``side``, a relationship's registered expression over table ``table_id``, with each
+        column it names as :meth:`written`: ``side`` itself when each is so already, so a side
+        many relationships share stays one tree (:func:`fill_alias` copies it at each use)."""
+        if all(self.written(table_id, c.name) == c.name for c in side.find_all(exp.Column)):
+            return side
+
+        def put(node: exp.Expr) -> exp.Expr:
+            if isinstance(node, exp.Column) and self.written(table_id, node.name) != node.name:
+                named = exp.to_identifier(self.written(table_id, node.name), quoted=True)
+                return exp.Column(this=named, table=node.args.get("table"))
+            return node
+
+        return side.transform(put)
 
 
 # --- Compiled query result ---

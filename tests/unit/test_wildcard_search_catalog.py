@@ -154,7 +154,7 @@ class TestSearchTerms:
 
         seen: dict = {}
 
-        async def search_terms(_conn, _query, *, limit, domains):
+        async def search_terms(_conn, _query, *, limit, domains, commands):
             seen["domains"] = domains
             return []
 

@@ -11,8 +11,8 @@
 """Integration: raw-SQL surfaces write and read their own response-cache namespace (REQ-1897, #127).
 
 A real isolated server (DuckDB engine, pgwire + Arrow Flight, the stack's Redis as the response
-cache) over a SQLite source — a VIRTUAL source, so every statement takes the ENGINE route, the
-streaming terminal each transport drains itself. A HIT is proven, not inferred: the entry the MISS
+cache) over a SQLite source, read as types SQLite does not have, so every statement takes the ENGINE
+route, the streaming terminal each transport drains itself. A HIT is proven, not inferred: the entry the MISS
 wrote is located in Redis and its rows are replaced with marker rows (same kind, same schema); a
 read that returns the marker rows was served from the cache, decoded by that surface's reader.
 
@@ -97,9 +97,21 @@ def _start_server(work: Path, org: str, source_extra: dict, **server_opts):
         # Past the start's own GraphQL read (REQ-2403), which lands its answer as a part
         # (REQ-2399) and deletes it: an entry a test finds is then one of its own requests'.
         health="/ready",
+        # Answers when the model its start ends with is served (model_settled below).
+        app="tests.settled_main:app",
         **server_opts,
     )
     srv.start()
+    try:
+        # The first types recorded of the source's columns are a change of the model (REQ-2320),
+        # made by a check no startup waits on, and an answer is kept for the model it was read
+        # under: an entry a MISS writes before that check is not the one its HIT reads after it.
+        from tests.integration.worker_boot_harness import model_settled
+
+        model_settled(srv.base_url)
+    except BaseException:
+        _stop_server(srv, org)
+        raise
     srv.db_path = db  # type: ignore[attr-defined]
     return srv
 

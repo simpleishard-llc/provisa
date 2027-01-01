@@ -24,14 +24,17 @@ from provisa.api.role_surface import role_surface
 
 # Requirements: REQ-222, REQ-256, REQ-266, REQ-267
 
+import base64
+import functools
 import json
 import logging
 from typing import Any, NamedTuple
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from graphql import GraphQLError, GraphQLNonNull, GraphQLObjectType, GraphQLSchema
 
+from provisa.agents.contract import image_of
 from provisa.api.errors import ApiError
 from provisa.cache.middleware import build_cache_headers
 from provisa.core.parameter_binding import ParameterBindingRefused
@@ -604,6 +607,38 @@ _FILE_TYPES = (
 )
 
 
+# REQ-2478: an image a command returns is a row, which may come from source data, served from
+# the API's own origin: it never runs as a page there, and is never read as another type.
+_IMAGE_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+}
+# The type of image that is markup and can carry script: given as a file, never shown in place.
+_MARKUP_IMAGE = "image/svg+xml"
+
+
+def _media_type(said: str) -> str:
+    """A media type as compared: its type alone, without parameters, in lower case."""
+    return said.partition(";")[0].strip().lower()
+
+
+def _command_answer(request: Request, rows: list[dict]) -> Response:
+    """The rows of a command as JSON; those that are an image (REQ-2478) as the image itself, where
+    the request's Accept names its type."""
+    image = image_of(rows)
+    if image is not None:
+        media_type = _media_type(image["media_type"])
+        taken = {_media_type(t) for t in request.headers.get("accept", "").split(",")}
+        if taken & {media_type, "image/*"}:
+            headers = dict(_IMAGE_HEADERS)
+            if media_type == _MARKUP_IMAGE:
+                headers["Content-Disposition"] = "attachment"
+            return Response(
+                base64.b64decode(image["content"]), media_type=image["media_type"], headers=headers
+            )
+    return AppJSONResponse(content={"data": rows})
+
+
 def rest_read_graphql(  # REQ-222, REQ-2222
     surface: Any,
     domain_id: str,
@@ -866,10 +901,13 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         as_of: str | None = Query(None),
         as_recorded: str | None = Query(None),
     ):
+        from provisa.api import http_rest
+
         auth_role = getattr(request.state, "role", None)
         if not auth_role:
             raise HTTPException(status_code=401, detail="authenticated role required")
         role_id = auth_role
+        observed = await http_rest.observe(request)  # REQ-2404
 
         surface = role_surface(state, role_id)  # one snapshot: parts of one build
         if surface is None:
@@ -881,17 +919,18 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         schema = surface.schema
         ctx = surface.context
 
-        read = rest_read_graphql(
+        lowered = functools.partial(
+            rest_read_graphql,
             surface,
             domain_id,
             table_name,
-            dict(request.query_params),
             limit=limit,
             offset=offset,
             fields=fields,
             as_of=as_of,
             as_recorded=as_recorded,
         )
+        read = lowered(dict(request.query_params))
         table, gql_query, variables = read.table, read.gql_query, read.variables
         is_group_by, is_aggregate = read.is_group_by, read.is_aggregate
         accept = request.headers.get("accept", "application/json").lower()
@@ -1031,7 +1070,13 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         # its X-Provisa-Warnings header (REQ-1350).
         for path in truncated:
             warn(to_one_truncated(path))
-        return Response(content=body, media_type="application/json", headers=cache_headers)
+        response = Response(content=body, media_type="application/json", headers=cache_headers)
+        if observed is not None:
+            observed.answered(plan, result)
+            await observed.keep(
+                request, state, http_rest.Lowered(schema, ctx, compiled, lowered), response
+            )
+        return response
 
     def _command_or_404(request: Request, domain_id: str, command_name: str, read: bool):
         """The role's GraphQL command field offered at this path (REQ-1929), and the role."""
@@ -1044,8 +1089,13 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         surface = role_surface(state, role_id)
         if surface is None:
             raise HTTPException(status_code=400, detail=f"No schema available for role {role_id!r}")
-        # REQ-2168: the path names the command's REST command binding.
-        cf = command_at(surface.schema, domain_id, command_name, "rest")
+        from provisa.api.person_schema import served_schema
+
+        # REQ-2168: the path names the command's REST command binding. REQ-2478: of the schema as
+        # the person is served it.
+        cf = command_at(
+            served_schema(state, role_id, surface.schema), domain_id, command_name, "rest"
+        )
         if cf is None:
             # The executor's own answer, the same as for a command the role may not use.
             raise unknown_command(command_name)
@@ -1093,7 +1143,7 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
             raise  # REQ-1986: the app answers it under its code (400)
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
-        return AppJSONResponse(content={"data": rows})
+        return _command_answer(request, rows)
 
     @rest_router.post("/{domain_id}/commands/{command_name}")
     async def rest_command_endpoint(  # pyright: ignore[reportUnusedFunction]  # REQ-1155
@@ -1129,6 +1179,6 @@ def create_rest_router(state: Any) -> APIRouter:  # REQ-222, REQ-256, REQ-266, R
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
 
-        return AppJSONResponse(content={"data": rows})
+        return _command_answer(request, rows)
 
     return rest_router

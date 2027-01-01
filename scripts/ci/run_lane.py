@@ -46,7 +46,8 @@ REPO = Path(__file__).resolve().parents[2]
 # replaces the ini addopts -m.
 _BASE_NO_BENCH = (
     "not packaging and not cluster and not isolated and not requires_warehouse "
-    "and not requires_vector and not demo_walk and not leak and not requires_alation"
+    "and not requires_vector and not demo_walk and not leak and not measure "
+    "and not requires_alation"
 )
 _BASE = f"{_BASE_NO_BENCH} and not bench"
 _KAFKA = "requires_kafka or requires_debezium"
@@ -182,6 +183,9 @@ LANES: dict[str, Lane] = {
     # REQ-2149: one server under a long mixed request loop and an org churn, its growth measured.
     # About half an hour, so it runs on demand and before a release, never in an "all" run (ON_DEMAND).
     "leak": Lane(_SUITE, "leak and not requires_warehouse", clear_addopts=True, bound=3600),
+    # A measurement (the GraphQL explorer's query time): it says how long something takes, not
+    # whether it works, so it runs only when named, never in an "all" run (ON_DEMAND).
+    "measure": Lane(_SUITE, "measure and not requires_warehouse", clear_addopts=True),
     # REQ-1911: every benchmark feature end to end over the bench's own four sources (PostgreSQL,
     # ClickHouse, MongoDB, Neo4j) on a compose project of its own, which no other lane holds.
     "bench": Lane(_SUITE, f"{_BASE_NO_BENCH} and bench"),
@@ -387,10 +391,11 @@ SUITE: dict[str, tuple[int, int]] = {
     "e2e": (1, 120),
     "vector": (1, 90),
     "leak": (1, 75),
+    "measure": (1, 60),
 }
 
 # Suite lanes a dispatch runs only when it names them: "all" leaves them out.
-ON_DEMAND = ("leak",)
+ON_DEMAND = ("leak", "measure")
 
 
 # The lanes a dispatch of integration-suite.yml can run, beside the suite matrix: each its own job.
@@ -708,9 +713,9 @@ def runnable_lanes() -> tuple[str, ...]:
 def matrix(selection: str) -> dict:
     """The suite matrix for ``selection``: "all", or comma-separated lane names. A name that is
     no lane is refused, so a typo cannot dispatch an empty run that reports green. A targeted run
-    (named_tests) is routed instead: each lane that selects a named test runs it, as one job (its
-    few tests are not sharded), whatever lanes were listed; one naming a test no lane it can run
-    selects is refused (routes). An untargeted "all" is refused while a test under the suite's
+    (named_tests) is routed instead: each lane that selects a named test runs it, whatever lanes
+    were listed, as one job, or in a planned lane as the fewest shards its named tests' measured
+    time fits (targeted_shards); one naming a test no lane it can run selects is refused (routes). An untargeted "all" is refused while a test under the suite's
     paths is selected by no lane (unselected): it would pass by never running."""
     names = [n.strip() for n in selection.split(",") if n.strip()]
     targeted = bool(named_tests())
@@ -739,7 +744,9 @@ def matrix(selection: str) -> dict:
         if name not in SUITE:
             continue
         shards, timeout = SUITE[name]
-        if shards == 1 or targeted:
+        if targeted:
+            shards = len(targeted_shards(name, routed[name]))
+        if shards == 1:
             include.append({"lane": name, "shard": "", "timeout": timeout})
         else:
             include += [
@@ -770,6 +777,27 @@ def shard(files: list[str], index: int, total: int) -> list[str]:
     return files[index - 1 :: total]
 
 
+def targeted_shards(lane_name: str, named: list[str]) -> list[list[str]]:
+    """A targeted run's ``named`` tests of the lane, by shard. A planned lane's are dealt out by
+    measured time as the whole lane is (pack): the fewest shards none of which holds more than a
+    shard can (capacity_s), never more than the lane's own; a file's named tests stay together.
+    41 named files run as one core job left 73 of 548 tests unstarted when its budget ran out (run
+    52060431429). Any other lane's run is one job."""
+    if lane_name not in SHARD_TARGET_S:
+        return [named]
+    by_file: dict[str, list[str]] = {}
+    for test in named:
+        by_file.setdefault(test.split("::", 1)[0], []).append(test)
+    files, seconds = list(by_file), recorded_seconds(lane_name)
+    most = max(1, min(len(files), SUITE[lane_name][0]))
+    total = 1
+    while total < most and max(
+        shard_load(s, seconds) for s in pack(files, seconds, total)
+    ) > capacity_s(lane_name):
+        total += 1
+    return [[t for f in part for t in by_file[f]] for part in pack(files, seconds, total)]
+
+
 def targets(lane_name: str, shard_spec: str | None) -> list[str]:
     """What the lane (or its shard) hands pytest: the lane's paths, or the shard's files."""
     lane = LANES[lane_name]
@@ -778,7 +806,18 @@ def targets(lane_name: str, shard_spec: str | None) -> list[str]:
         # dispatch cannot run (routes over runnable_lanes); a lane's own job does not carry the
         # dispatch's PROVISA_INCLUDE_LIVE, and is running, so it routes over every lane and takes
         # its share.
-        return routes(tuple(LANES)).get(lane_name, [])
+        named = routes(tuple(LANES)).get(lane_name, [])
+        if shard_spec is None or lane_name not in SHARD_TARGET_S:
+            return named
+        index, total = (int(x) for x in shard_spec.split("/"))
+        parts = targeted_shards(lane_name, named)
+        if total != len(parts):
+            raise ValueError(
+                f"shard {shard_spec}: this targeted run of {lane_name} is {len(parts)} shards"
+            )
+        if not 1 <= index <= total:
+            raise ValueError(f"shard {index}/{total} is out of range")
+        return parts[index - 1]
     if shard_spec is None:
         return list(lane.paths)
     index, total = (int(x) for x in shard_spec.split("/"))
@@ -930,7 +969,7 @@ def main(argv: list[str]) -> int:
         # that then collects none of them means their markers were read wrong, and they ran
         # nowhere. Never a pass with nothing run.
         print(
-            f"targeted run: lane {args.lane} was routed {' '.join(targets(args.lane, None))} "
+            f"targeted run: lane {args.lane} was routed {' '.join(targets(args.lane, args.shard))} "
             "but selected none of them: run_lane.py read their markers differently from pytest",
             flush=True,
         )

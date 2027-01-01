@@ -41,14 +41,6 @@ def _served(monkeypatch):
     serve_every_column(monkeypatch)
 
 
-class _Pool:
-    def __init__(self, db: Database) -> None:
-        self._db = db
-
-    def acquire(self):
-        return self._db.acquire()
-
-
 @asynccontextmanager
 async def _db(
     control_plane,
@@ -132,16 +124,20 @@ def _info(monkeypatch):
 def _mutation(db: Database):
     from provisa.api.admin.schema_mutation import Mutation
 
-    return Mutation(), patch(
-        "provisa.api.admin.schema_mutation._get_pool", new=AsyncMock(return_value=_Pool(db))
-    )
+    return Mutation(), _saved_alone(db)
 
 
 # --- the shared check -----------------------------------------------------------------------
 
 
 def _t(signal, ttl, **kw) -> TableTtl:
-    flags = dict(materialize=False, row_materialize=False, replicate=None, load_protected=None)
+    flags = dict(
+        materialize=False,
+        row_materialize=False,
+        replicate=None,
+        load_protected=None,
+        freshness_gate=None,
+    )
     flags.update(kw)
     return TableTtl("public", "orders", signal, ttl, **flags)
 
@@ -358,11 +354,21 @@ def _model_store(db: Database):
         state.model_db = held
 
 
+@contextmanager
+def _saved_alone(db: Database):
+    """The model store, with no schema build after the save: what is tested is what is saved."""
+    with (
+        _model_store(db),
+        patch("provisa.api.admin.schema_mutation._rebuild_schemas", new=AsyncMock()),
+    ):
+        yield
+
+
 def _table_patches(db: Database):
     from provisa.core.models import Column
 
     return (
-        patch("provisa.api.admin.schema_mutation._get_pool", new=AsyncMock(return_value=_Pool(db))),
+        _model_store(db),
         patch("provisa.api.admin.capabilities.require_capability", return_value=None),
         # The caller holds every right: the paired right-in-domain check (REQ-1944) too.
         patch("provisa.api.admin.capabilities.right_domain_refusal", return_value=None),
@@ -381,9 +387,6 @@ def _table_patches(db: Database):
         ),
         patch("provisa.api.admin.schema_mutation._rebuild_schemas", new=AsyncMock()),
         patch("provisa.api.admin.schema_mutation._remove_view_mv"),
-        # The org's model store, as the mutation's other readers of it (the checker reschedule)
-        # find it: the same store _get_pool hands out.
-        _model_store(db),
     )
 
 
@@ -432,7 +435,7 @@ async def test_register_table_refuses_inheriting_a_ttl_signal_with_no_cache_ttl(
 
     async with _db(control_plane, source_signal="ttl", table_ttl=60, source_replicate=0) as db:
         with (
-            patch.object(ops, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
+            _model_store(db),
             patch("provisa.api.admin.capabilities.require_capability", return_value=None),
             patch.object(
                 ops,
@@ -465,7 +468,7 @@ async def test_register_table_takes_the_cache_ttl_the_registration_states(contro
             return MutationResult(success=False, message="stop here", code="test.stop")
 
         with (
-            patch.object(ops, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
+            _model_store(db),
             patch("provisa.api.admin.capabilities.require_capability", return_value=None),
             patch.object(
                 ops,
@@ -549,7 +552,9 @@ def test_source_lands_leaves_a_non_code_kind_to_the_kind_rule(monkeypatch):
 
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
     assert source_lands("postgresql", {}) is False
-    assert source_lands("elasticsearch", {}) is True
+    assert source_lands("cassandra", {}) is True
+    # A built-in code source DuckDB attaches through its code host is read live (REQ-2487).
+    assert source_lands("elasticsearch", {}) is False
     assert source_lands("ingest", {}) is False
 
 
@@ -589,8 +594,11 @@ async def test_the_form_is_told_whether_a_kinds_tables_land(monkeypatch):
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
     # DuckDB attaches postgresql and reads it in place; it has no connector for these.
     assert (await kinds.source_kind(None, "postgresql"))["tables_land"] is False
-    for kind in ("elasticsearch", "redis", "microsoft_365"):
+    for kind in ("cassandra", "microsoft_365"):
         assert (await kinds.source_kind(None, kind))["tables_land"] is True, kind
+    # Elasticsearch (REQ-2487) and Redis (REQ-2489) are built-in code sources DuckDB attaches live.
+    for kind in ("elasticsearch", "redis"):
+        assert (await kinds.source_kind(None, kind))["tables_land"] is False, kind
     # A kind that owns no replica is read where it is written.
     assert (await kinds.source_kind(None, "ingest"))["tables_land"] is False
 
@@ -632,13 +640,16 @@ def _replicate_mutation(db: Database):
     rebuild = AsyncMock()
     # A bound engine that reads PostgreSQL in place: only the operator's settings land a table.
     state = SimpleNamespace(
-        config=None, tables=[], federation_engine=build_engine("trino"), org_registry={}
+        config=None,
+        tables=[],
+        federation_engine=build_engine("trino"),
+        org_registry={},
+        model_db=db,
     )
     return (
         schema_mutation.Mutation(),
         rebuild,
         (
-            patch.object(schema_mutation, "_get_pool", new=AsyncMock(return_value=_Pool(db))),
             patch.object(schema_mutation, "_rebuild_schemas", new=rebuild),
             patch("provisa.api.app.state", state),
         ),
@@ -662,7 +673,7 @@ async def test_update_table_replicate_refuses_a_ttl_table_with_no_cache_ttl(
     async with _db(control_plane, source_signal="ttl", table_replicate=None) as db:
         table_id = (await _table_row(db)).id
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_table_replicate(
                 _granted(monkeypatch, state), table_id=table_id, replicate=value
             )
@@ -679,7 +690,7 @@ async def test_update_table_replicate_saves_and_rebuilds_so_the_value_routes(
     async with _db(control_plane, source_signal="ttl", table_ttl=60, table_replicate=None) as db:
         table_id = (await _table_row(db)).id
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_table_replicate(
                 _granted(monkeypatch, state), table_id=table_id, replicate=0
             )
@@ -694,7 +705,7 @@ async def test_update_source_replicate_refuses_a_ttl_table_it_would_replicate_wi
 ):
     async with _db(control_plane, source_signal="ttl", table_replicate=None) as db:
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_replicate(
                 _granted(monkeypatch, state), source_id="s", replicate=0
             )
@@ -713,7 +724,7 @@ async def test_never_is_refused_on_a_load_protected_source(control_plane, monkey
             )
         table_id = (await _table_row(db)).id
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             info = _granted(monkeypatch, state)
             on_source = await m.update_source_replicate(info, source_id="s", replicate=-1)
             on_table = await m.update_table_replicate(info, table_id=table_id, replicate=-1)
@@ -735,7 +746,7 @@ async def test_load_protection_is_refused_on_a_source_set_to_never(control_plane
         source_replicate=-1,
     ) as db:
         m, rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_load_protection(
                 _granted(monkeypatch, state), source_id="s", load_protected=True
             )
@@ -749,7 +760,7 @@ async def test_load_protection_is_refused_on_a_source_set_to_never(control_plane
 async def test_a_value_the_setting_does_not_have_is_refused(control_plane, monkeypatch, value):
     async with _db(control_plane, source_signal="kafka", table_replicate=None) as db:
         m, _rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_replicate(
                 _granted(monkeypatch, state), source_id="s", replicate=value
             )
@@ -762,7 +773,7 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
     """Any threshold above 0 is a legal value, not only the drop-down's standard ones."""
     async with _db(control_plane, source_signal="kafka", table_replicate=None) as db:
         m, _rebuild, patches, state = _replicate_mutation(db)
-        with patches[0], patches[1], patches[2]:
+        with patches[0], patches[1]:
             result = await m.update_source_replicate(
                 _granted(monkeypatch, state), source_id="s", replicate=750
             )
@@ -771,7 +782,10 @@ async def test_a_non_standard_threshold_is_kept_as_saved(control_plane, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("source_type", ["elasticsearch", "redis", "cassandra", "prometheus"])
+# REQ-2487, REQ-2489, REQ-2491: elasticsearch, redis and prometheus are read live through their
+# built-in code sources on DuckDB, so they are not among the types the engine lands: the three tests
+# that follow.
+@pytest.mark.parametrize("source_type", ["cassandra", "databricks"])
 @pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
 async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
     control_plane, monkeypatch, source_type, signal
@@ -795,6 +809,59 @@ async def test_a_table_the_engine_lands_needs_a_cache_ttl_at_save(
                 await landing_ttl_refusal(conn, "s", source=_s(signal, 300), table=_t(None, None))
                 is None
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("engine", ["duckdb", "pg"])
+@pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
+async def test_a_redis_table_read_live_needs_no_cache_ttl_at_save(
+    control_plane, monkeypatch, engine, signal
+):
+    """REQ-2489: DuckDB and PostgreSQL read a Redis source live through its built-in code source,
+    so its tables land nowhere and are saved without a landing clock."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine), raising=False)
+    async with _db(control_plane, source_type="redis", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            assert await landing_ttl_refusal(conn, "s", table=_t(signal, None)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
+async def test_a_prometheus_source_read_live_needs_no_landing_clock(
+    control_plane, monkeypatch, signal
+):
+    """REQ-2491: the DuckDB engine reads a Prometheus source live through its built-in Rust code
+    source, so its ttl / ttl_probe tables land only where the operator's settings say so, and are
+    saved without a landing clock otherwise."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
+    async with _db(control_plane, source_type="prometheus", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            assert await landing_ttl_refusal(conn, "s", table=_t(signal, None)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["ttl", "ttl_probe", "probe"])
+async def test_an_elasticsearch_table_duckdb_reads_live_needs_no_landing_clock(
+    control_plane, monkeypatch, signal
+):
+    """REQ-2487: DuckDB reads an Elasticsearch source live through its built-in code source, so
+    a table saved under any signal without a cache_ttl is accepted: nothing lands."""
+    import provisa.api.app as appmod
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+    from provisa.federation.engine import build_engine
+
+    monkeypatch.setattr(appmod.state, "federation_engine", build_engine("duckdb"), raising=False)
+    async with _db(control_plane, source_type="elasticsearch", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            assert await landing_ttl_refusal(conn, "s", table=_t(signal, None)) is None
 
 
 @pytest.mark.asyncio
@@ -1024,3 +1091,19 @@ def test_kind_lands_pins_code_and_builtin_types_per_engine(monkeypatch, engine_k
 
     monkeypatch.setattr(appmod.state, "federation_engine", build_engine(engine_key), raising=False)
     assert kind_lands(kind) is lands
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signal", ["ttl", "probe", "kafka"])
+@pytest.mark.parametrize("own", [True, False, None])
+async def test_a_tables_own_guarantee_is_saved_whatever_its_change_signal(
+    control_plane, signal, own
+):
+    """REQ-860: the guarantee is a setting a table may state; none is refused at save."""
+    from provisa.api.admin._landing_ttl import landing_ttl_refusal
+
+    async with _db(control_plane, source_signal="kafka", table_replicate=None) as db:
+        async with db.acquire() as conn:
+            table = _t(signal, 60, freshness_gate=own)
+            got = await landing_ttl_refusal(conn, "s", source=_s("ttl", None), table=table)
+    assert got is None

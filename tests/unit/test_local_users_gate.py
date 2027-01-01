@@ -19,6 +19,7 @@ import types
 import pytest
 
 import provisa.api.app as appmod
+from provisa.api.admin import env_rights
 from provisa.api.admin import local_users_router as router
 from provisa.api.errors import ApiError
 
@@ -34,12 +35,21 @@ _ROLES = {
 
 def _request(user_id: str, *roles: str):
     identity = types.SimpleNamespace(user_id=user_id, roles=list(roles), acting_roles=list(roles))
-    return types.SimpleNamespace(state=types.SimpleNamespace(identity=identity))
+    # Bound to its org, as every request reaching these routes is (_OrgRoutingMiddleware).
+    return types.SimpleNamespace(
+        state=types.SimpleNamespace(identity=identity, active_org_id="acme")
+    )
+
+
+async def _prod_alone(_org_id: str) -> dict:
+    """The org holds prod alone, so no other environment defines a role (REQ-1539)."""
+    return {}
 
 
 @pytest.fixture(autouse=True)
 def _roles(monkeypatch):
     monkeypatch.setattr(appmod.state, "roles", _ROLES, raising=False)
+    monkeypatch.setattr(env_rights, "definitions_beside_prod", _prod_alone)
 
 
 @pytest.fixture

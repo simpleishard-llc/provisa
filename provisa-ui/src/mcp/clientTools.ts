@@ -9,8 +9,25 @@
 // permission from the copyright holder.
 
 import type { NavigateFunction } from "react-router-dom";
-import { awaitRun } from "../dataScience/runReports";
+import {
+  ANSWER_LIMIT,
+  answered,
+  askChoice,
+  changeTitle,
+  type ChoiceAnswer,
+  type ClientToolResult,
+  type ConfirmRequest,
+  type PresentChoiceRequest,
+} from "../../packages/agent-react/src/index";
 import { readBack } from "./readBack";
+import {
+  mutationChanges,
+  outcomeUnasked,
+  refusalIn,
+  requestChange,
+  type Change,
+  type RefusedChanges,
+} from "./refusedChanges";
 import { readScreen } from "./screenState";
 import { parseUiActions, runUiActions } from "./uiActions";
 
@@ -22,15 +39,6 @@ const UI_ELEMENT_WAIT_MS = 10_000;
 /** How long a page may take to show what navigate handed it. A docs frame's first load and a
  * query on a loaded demo answer in seconds, and the OpenAPI page gives each a minute. */
 const READ_BACK_WAIT_MS = 60_000;
-
-/** REQ-2071: Explore's Python and Notebook tabs, whose runs report back to the model. */
-const RUN_ROUTES: Record<string, string> = {
-  "/python": "Ran the code in the Python tab.",
-  "/notebook": "Ran the cells in the Notebook tab.",
-};
-/** How long a Python run Polly asked for may take before the tool answers without it. */
-const PYTHON_RUN_TIMEOUT_MS = 180_000;
-let pollyRuns = 0;
 
 /**
  * Client-executed MCP chat tools (REQ-1795) — the browser-only half of the tool set
@@ -46,25 +54,13 @@ let pollyRuns = 0;
  * unchanged, no new privilege surface. `confirm` similarly defers the actual dialog to ChatPanel.
  */
 
-/** REQ-1810: what present_choice asks for and what it resolves with. */
-export type ChoiceMode = "single" | "multi" | "yes_no";
-// null: the user closed the widget without choosing -- an answer of its own, never an empty one.
-export type ChoiceAnswer = string | string[] | boolean | null;
-
-export interface PresentChoiceRequest {
-  question: string;
-  mode: ChoiceMode;
-  options?: string[];
-  // REQ-1816: the options Polly recommends, each one of `options`; they arrive selected.
-  recommended?: string[];
-}
-
-/** What a confirmation shows: a question, and optionally the change itself (REQ-2114). */
-export interface ConfirmRequest {
-  title: string;
-  message: string;
-  detail?: string;
-}
+export type {
+  ChoiceAnswer,
+  ChoiceMode,
+  ClientToolResult,
+  ConfirmRequest,
+  PresentChoiceRequest,
+} from "../../packages/agent-react/src/index";
 
 export interface ClientToolContext {
   navigate: NavigateFunction;
@@ -72,10 +68,11 @@ export interface ClientToolContext {
   runMutation: (name: string, variables: Record<string, unknown>) => Promise<ClientToolResult>;
   // REQ-2114: any admin mutation, sent by the user's own Apollo session; and a file the user
   // chooses for a route that uploads one (null when they cancel).
-  runAdminMutation: (
-    mutation: string,
-    variables: Record<string, unknown>,
-  ) => Promise<ClientToolResult>;
+  runAdminMutation: (mutation: string, variables: Record<string, unknown>) => Promise<AdminAnswer>;
+  /** REQ-2114: the changes the server refused since the person's last question. */
+  refusals: RefusedChanges;
+  /** The sentence a corrected change is confirmed with, saying why the last one was refused. */
+  refusedBefore: (reason: string) => string;
   chooseFile: (prompt: string) => Promise<File | null>;
   // A change admin_request sent to `path`, whatever its outcome: the screens showing what it may
   // have changed read again, as after a person's edit (pollyWrites.ts).
@@ -85,13 +82,20 @@ export interface ClientToolContext {
   presentChoice: (req: PresentChoiceRequest) => Promise<ChoiceAnswer>;
 }
 
-export interface ClientToolResult {
-  success: boolean;
-  message: string;
-  // REQ-1810: present_choice's actual answer, read by the model from the tool_result content —
-  // every other client tool leaves this unset.
-  selected?: ChoiceAnswer;
+/** What a mutation sent as the user answered. `data`: its answer, each mutation's under its name. */
+export interface AdminAnswer extends ClientToolResult {
+  data?: Record<string, unknown> | null;
 }
+
+/** What a change proposed again as it was refused answers: it is not put to the person. */
+const notAskedAgain = (reason: string): ClientToolResult => ({
+  success: false,
+  message:
+    `Not put to the user again: this same change was refused. ${reason} Correct what the reason ` +
+    "names and propose the corrected change, or say what was refused and why.",
+});
+
+const CHANGE_TITLES = { makeChange: "Make this change?", sendRequest: "Send this request?" };
 
 export const CLIENT_TOOL_NAMES = new Set([
   "navigate",
@@ -101,9 +105,6 @@ export const CLIENT_TOOL_NAMES = new Set([
   "admin_request",
   "read_screen",
 ]);
-
-/** How much of a REST route's answer, or of the screen, goes back to the model. */
-const ANSWER_LIMIT = 4000;
 
 /** REQ-2114: one of the UI's admin REST routes, called from the user's session -- the global
  * fetch interceptor attaches their sign-in and acting roles, as for any page's call. */
@@ -117,14 +118,80 @@ async function adminRequest(
   if (!path.startsWith("/") || path.startsWith("//"))
     return { success: false, message: "admin_request: 'path' must start with /" };
   if (method === "GET") return send(path, { method });
-  const change = await prepareChange(method, path, input, ctx);
+  // A file is chosen as it is sent, so an upload is never the same request.
+  const asked = requestChange(method, path, input.upload === true ? {} : pick(input));
+  const change = await prepareChange(method, path, input, asked, ctx);
   if ("cancelled" in change) return { success: false, message: change.cancelled };
+  if ("repeated" in change) return notAskedAgain(change.repeated);
   try {
-    return await send(change.path, change.init);
+    const { refusal, ...result } = await sendChange(change.path, change.init);
+    if (refusal === undefined) return result; // not known to be refused or made
+    ctx.refusals.answered([asked], [refusal]);
+    return refusal === null ? result : { ...result, success: false, refused: refusal };
   } finally {
     // Sent, whatever its outcome: what it may have changed is read again, as after a person's edit.
     ctx.changed(change.path);
   }
+}
+
+/** What of `input` a request to a route sends. */
+const pick = ({ body, archive }: Record<string, unknown>) => ({ body, archive });
+
+/** Send a change, and say why it was refused: null when it was made, none when the server failed
+ *  before it could say. */
+async function sendChange(
+  path: string,
+  init: RequestInit,
+): Promise<ClientToolResult & { refusal?: string | null }> {
+  const res = await fetch(path, init);
+  const said = await res.clone().text();
+  const result = await answered(path, res);
+  if (res.status >= 500) return result;
+  const json = (res.headers.get("content-type") ?? "").includes("json") && said !== "";
+  const body: unknown = json ? JSON.parse(said) : said;
+  if (res.ok) return { ...result, refusal: refusalIn(body) };
+  // A route states its reason as `detail`; one that states it otherwise is told as it answered.
+  const detail = body !== null && typeof body === "object" && "detail" in body && body.detail;
+  const reason = typeof detail === "string" ? detail : said;
+  return { ...result, refusal: (reason || result.message).slice(0, ANSWER_LIMIT) };
+}
+
+/** That a change like `changes` was refused and why, for the dialog of the one correcting it. */
+function correction(changes: Change[], ctx: ClientToolContext): Pick<ConfirmRequest, "refused"> {
+  const reason = ctx.refusals.correcting(changes);
+  return reason === undefined ? {} : { refused: ctx.refusedBefore(reason) };
+}
+
+/** What a mutation sent as the user came to. A refusal is one whether it is an error of the API or
+ *  an answer whose success is false. */
+function madeOrRefused(
+  changes: Change[],
+  { data, ...result }: AdminAnswer,
+  ctx: ClientToolContext,
+): ClientToolResult {
+  if (result.refused !== undefined) {
+    ctx.refusals.answered(
+      changes,
+      changes.map(() => result.refused!),
+    );
+    return result;
+  }
+  if (!result.success) return result; // it did not reach the server, or got no answer
+  const answers = changes.map(({ answeredAs }) => data?.[answeredAs]);
+  if (answers.some(outcomeUnasked)) {
+    return {
+      success: false,
+      message:
+        "The mutation did not select success, message and code, so whether the change was made " +
+        "is not known. Read what is there now before proposing anything.",
+    };
+  }
+  const refusals = answers.map(refusalIn);
+  ctx.refusals.answered(changes, refusals);
+  const reasons = refusals.filter((reason) => reason !== null);
+  if (reasons.length === 0) return result;
+  const refused = reasons.join(" ");
+  return { success: false, message: `Refused: ${refused}\n${result.message}`, refused };
 }
 
 /** A change admin_request sends, once the user confirmed it and chose any file it uploads. */
@@ -132,8 +199,11 @@ async function prepareChange(
   method: string,
   path: string,
   input: Record<string, unknown>,
+  asked: Change,
   ctx: ClientToolContext,
-): Promise<{ path: string; init: RequestInit } | { cancelled: string }> {
+): Promise<{ path: string; init: RequestInit } | { cancelled: string } | { repeated: string }> {
+  const repeated = input.upload === true ? null : ctx.refusals.repeated([asked]);
+  if (repeated !== null) return { repeated };
   const summary = String(input.summary ?? "");
   const body =
     input.body && typeof input.body === "object"
@@ -149,8 +219,9 @@ async function prepareChange(
         )
       : [];
   const ok = await ctx.confirm({
-    title: "Make this change?",
+    title: changeTitle(path, CHANGE_TITLES),
     message: summary,
+    ...correction([asked], ctx),
     detail: [`${method} ${path}`, body ? JSON.stringify(body, null, 2) : "", ...files]
       .filter(Boolean)
       .join("\n"),
@@ -186,12 +257,7 @@ async function prepareChange(
 }
 
 async function send(path: string, init: RequestInit): Promise<ClientToolResult> {
-  const res = await fetch(path, init);
-  const text = await res.text();
-  return {
-    success: res.ok,
-    message: `${res.status} ${res.statusText}\n${text.slice(0, ANSWER_LIMIT)}`,
-  };
+  return answered(path, await fetch(path, init));
 }
 
 export async function executeClientTool(
@@ -211,22 +277,6 @@ export async function executeClientTool(
       input.state && typeof input.state === "object"
         ? (input.state as Record<string, unknown>)
         : undefined;
-    // REQ-2071: Python the model hands the Data Science area to run comes back as the run's
-    // output, so the model can read what its code printed, returned or raised.
-    const handed = typeof state?.code === "string" || Array.isArray(state?.cells);
-    if (route in RUN_ROUTES && state?.autoRun === true && handed) {
-      const runId = `polly-${++pollyRuns}`;
-      const report = awaitRun(runId, PYTHON_RUN_TIMEOUT_MS);
-      ctx.navigate(route, { state: { ...state, runId } });
-      const { stdout, value, error } = await report;
-      const parts = [
-        RUN_ROUTES[route],
-        stdout && `Printed:\n${stdout}`,
-        value && `Value:\n${value}`,
-        error && `Error:\n${error}`,
-      ].filter(Boolean);
-      return { success: error === null, message: parts.join("\n\n") };
-    }
     // REQ-2115: steps on the screen the route opens, each shown as it is taken.
     const actions = input.actions === undefined ? [] : parseUiActions(input.actions);
     if (typeof actions === "string") return { success: false, message: `navigate: ${actions}` };
@@ -270,15 +320,19 @@ export async function executeClientTool(
       input.variables && typeof input.variables === "object"
         ? (input.variables as Record<string, unknown>)
         : {};
+    const changes = mutationChanges(mutation, variables);
+    const repeated = ctx.refusals.repeated(changes);
+    if (repeated !== null) return notAskedAgain(repeated);
     const ok = await ctx.confirm({
       title: "Make this change?",
       message: summary,
+      ...correction(changes, ctx),
       detail: Object.keys(variables).length
         ? `${mutation}\n\n${JSON.stringify(variables, null, 2)}`
         : mutation,
     });
     if (!ok) return { success: false, message: "Cancelled by the user." };
-    return ctx.runAdminMutation(mutation, variables);
+    return madeOrRefused(changes, await ctx.runAdminMutation(mutation, variables), ctx);
   }
 
   if (name === "admin_request") return adminRequest(input, ctx);
@@ -290,48 +344,7 @@ export async function executeClientTool(
     return { success: true, message: JSON.stringify(screen).slice(0, ANSWER_LIMIT) };
   }
 
-  if (name === "present_choice") {
-    const question = String(input.question ?? "");
-    const mode = input.mode as ChoiceMode;
-    if (!question) return { success: false, message: "present_choice: 'question' is required" };
-    if (mode !== "single" && mode !== "multi" && mode !== "yes_no") {
-      return { success: false, message: `present_choice: unknown mode ${JSON.stringify(mode)}` };
-    }
-    const options = Array.isArray(input.options) ? input.options.map(String) : undefined;
-    if (mode !== "yes_no" && (!options || options.length === 0)) {
-      return { success: false, message: `present_choice: 'options' is required for mode ${mode}` };
-    }
-    const recommended = Array.isArray(input.recommended)
-      ? input.recommended.map(String)
-      : undefined;
-    if (recommended && recommended.length > 0) {
-      if (mode === "yes_no") {
-        return { success: false, message: "present_choice: 'recommended' is not for mode yes_no" };
-      }
-      const unknown = recommended.filter((r) => !options!.includes(r));
-      if (unknown.length > 0) {
-        return {
-          success: false,
-          message: `present_choice: recommended ${JSON.stringify(unknown)} is not one of the options`,
-        };
-      }
-      if (mode === "single" && recommended.length > 1) {
-        return {
-          success: false,
-          message: "present_choice: at most one 'recommended' option for mode single",
-        };
-      }
-    }
-    const selected = await ctx.presentChoice({ question, mode, options, recommended });
-    if (selected === null) {
-      return {
-        success: true,
-        message: "The user closed the choice without picking an option.",
-        selected,
-      };
-    }
-    return { success: true, message: "Answered.", selected };
-  }
+  if (name === "present_choice") return askChoice(input, ctx.presentChoice);
 
   throw new Error(`unknown client tool ${JSON.stringify(name)}`);
 }

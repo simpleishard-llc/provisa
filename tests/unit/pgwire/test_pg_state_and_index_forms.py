@@ -23,7 +23,7 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.core.pg_error import MARK, from_engine
+from provisa.core.pg_error import END, MARK, from_engine
 from provisa.transpiler.function_macros import MACROS, Pg
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import expand
@@ -79,7 +79,7 @@ def test_a_refusal_is_clickhouses_throw_where_its_cast_reads_null():
 
 
 def test_an_engine_error_reads_back_as_postgresqls():
-    raised = RuntimeError(f"Code: 395. DB::Exception: {MARK} 22003: integer out of range")
+    raised = RuntimeError(f"Code: 395. DB::Exception: {MARK} 22003: integer out of range{END}")
     error = from_engine(raised)
     assert error is not None and error.sqlstate == "22003"
 

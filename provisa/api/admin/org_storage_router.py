@@ -35,7 +35,7 @@ from pydantic import BaseModel
 from sqlalchemy import select, update
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import require_deployment_settings, require_org_settings
+from provisa.api.admin._platform_guard import require_deployment_settings, require_org_wide_settings
 from provisa.api.errors import ApiError
 from provisa.core.schema_admin import orgs
 
@@ -70,7 +70,7 @@ async def _storage_url_set(org_id: str) -> bool:
 @router.get("/admin/org-storage")
 async def get_org_storage(request: Request):  # REQ-1046, REQ-1049
     """The acting org's storage footprint, its allowance, and whether it brings its own store."""
-    require_org_settings(request)
+    await require_org_wide_settings(request)
     from provisa.storage.quota import storage_report
 
     org_id = require_active_org_id(request)

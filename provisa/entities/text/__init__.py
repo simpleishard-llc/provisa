@@ -16,7 +16,8 @@ links to the tables it governs.
   term names and synonyms, and the registered table and column names.
 * :mod:`.matcher` -- spaCy phrase matching (EntityRuler) with token boundaries, and the statistical
   model's entity types.
-* :mod:`.builtin` -- the built-in text entities, one per statistical type (text_person, ...).
+* :mod:`.builtin` -- the types of name the statistical model detects.
+* :mod:`.type_entities` -- the entity each type's names are rows of, a glossary term's.
 * :mod:`.ner` -- the org setting: each type's handling (add, review, ignore) and the table-based
   entity it also resolves against.
 * :mod:`.mentions` -- row-level mentions as rows of the source domain's link table.

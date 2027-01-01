@@ -47,6 +47,7 @@ _NAMES = {
             {"name": "tags", "type": "list"},
         ],
         "parameters": [{"name": "_nf_n", "type": "bigint"}],
+        "relation": None,
     }
 }
 

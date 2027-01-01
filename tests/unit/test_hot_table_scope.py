@@ -31,7 +31,14 @@ import pytest
 
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.cache import hot_tables
-from provisa.cache.hot_tables import HOT_PREFIX, HotTableCandidate, HotTableManager
+from provisa.cache.hot_tables import (
+    HOT_PREFIX,
+    HotTableCandidate,
+    HotTableEntry,
+    HotTableManager,
+)
+from provisa.core import model_epochs
+from tests.hot_rows import ProcessMarks, hold, reloads, settled
 
 ACME_ROWS = [{"id": 1, "name": "acme customer"}]
 GLOBEX_ROWS = [{"id": 1, "name": "globex customer"}]
@@ -57,7 +64,7 @@ def acting(monkeypatch) -> _Acting:
 
 @pytest.fixture
 async def manager(acting):
-    mgr = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    mgr = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks())
     await mgr._connect()
     await mgr._redis.flushall()
     yield mgr
@@ -77,7 +84,9 @@ async def _load(
     catalog: str = "pg",
     schema: str = "public",
 ) -> None:
-    await mgr._store_rows(table_id, "customers", rows, "id", catalog, schema, {})
+    await mgr._store_rows(
+        table_id, "customers", rows, "id", catalog, schema, {}, await mgr.reading(table_id)
+    )
 
 
 async def _keys(mgr: HotTableManager) -> list[str]:
@@ -132,9 +141,18 @@ async def test_another_worker_of_another_org_does_not_read_the_blob(manager, act
     """Two processes share one Redis. The blob one org's worker wrote is not at the key another
     org's worker reads."""
     await _load(manager, ACME_ROWS)
-    other = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    other = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks())
     acting.place = "globex"
-    await other._store_rows(CUSTOMERS, "customers", GLOBEX_ROWS, "id", "pg", "public", {})
+    await other._store_rows(
+        CUSTOMERS,
+        "customers",
+        GLOBEX_ROWS,
+        "id",
+        "pg",
+        "public",
+        {},
+        await other.reading(CUSTOMERS),
+    )
     assert await other.get_rows(CUSTOMERS) == GLOBEX_ROWS
     acting.place = "acme"
     assert await manager.get_rows(CUSTOMERS) == ACME_ROWS
@@ -252,8 +270,8 @@ async def test_rows_a_caller_hands_over_are_held_under_their_table(manager, acti
             table_id, "customers", catalog, "public", "id", rows=rows, column_names=["id"]
         )
 
-    manager.hold(entry(CUSTOMERS, "pg", ACME_ROWS))
-    manager.hold(entry(OTHER_CUSTOMERS, "warehouse", GLOBEX_ROWS))
+    hold(manager, entry(CUSTOMERS, "pg", ACME_ROWS))
+    hold(manager, entry(OTHER_CUSTOMERS, "warehouse", GLOBEX_ROWS))
     assert manager.get_entry(CUSTOMERS).rows == ACME_ROWS
     assert manager.get_entry(OTHER_CUSTOMERS).rows == GLOBEX_ROWS
 
@@ -301,18 +319,32 @@ class _Engine:
         return QueryResult(rows=self.rows, column_names=self.columns)
 
 
-async def test_a_write_reloads_the_table_with_the_key_it_was_hot_under(manager, acting):
+async def test_a_write_reloads_the_table_with_the_key_it_was_hot_under(
+    manager, acting, monkeypatch
+):
     """A write drops the table's hot rows and loads them again — with its own key and address,
     not a guessed ``id`` column."""
-    await manager._store_rows(CUSTOMERS, "customers", ACME_ROWS, "customer_no", "pg", "crm", {})
+    await manager._store_rows(
+        CUSTOMERS,
+        "customers",
+        ACME_ROWS,
+        "customer_no",
+        "pg",
+        "crm",
+        {},
+        await manager.reading(CUSTOMERS),
+    )
     engine = _Engine([(1, "changed")], ["customer_no", "name"])
+    started = reloads(monkeypatch)
     await manager.refresh_after_write(engine, CUSTOMERS)
+    await settled(started)
     assert engine.sent == ['SELECT * FROM "pg"."crm"."customers"']
     entry = manager.get_entry(CUSTOMERS)
     assert entry.pk_column == "customer_no"
     assert entry.rows == [{"customer_no": 1, "name": "changed"}]
     # A table that is not hot is left alone.
     await manager.refresh_after_write(engine, OTHER_CUSTOMERS)
+    assert started == []
     assert manager.get_entry(OTHER_CUSTOMERS) is None and len(engine.sent) == 1
 
 
@@ -328,6 +360,7 @@ def _hot_settings(monkeypatch) -> None:
     }
     monkeypatch.setattr(settings_registry, "value", lambda key: values[key])
     monkeypatch.setattr("provisa.core.redis_location.redis_url", lambda: None)
+    monkeypatch.setattr(hot_tables, "shared_marks", ProcessMarks)
 
 
 async def test_boot_keeps_two_sources_same_named_tables_apart(monkeypatch, acting):
@@ -392,7 +425,7 @@ def test_a_statement_holds_fetched_rows_under_the_table_it_reads(acting):
 
     held: dict = {}
     manager = SimpleNamespace(
-        hold=lambda e: held.__setitem__(e.table_id, e), entries_for=lambda _ids: {}
+        hold=lambda e, _reading: held.__setitem__(e.table_id, e), entries_for=lambda _ids: {}
     )
     state = SimpleNamespace(
         tables=[
@@ -408,11 +441,13 @@ def test_a_statement_holds_fetched_rows_under_the_table_it_reads(acting):
         "column_types": {"id": "integer"},
     }
 
-    one = _StatementHot(manager, state, [OTHER_CUSTOMERS])
+    one = _StatementHot(manager, state, [OTHER_CUSTOMERS], hot_tables._Reading(7, "mark"))
     one.hold("customers", rows=GLOBEX_ROWS, whole=True, **kw)
     assert list(held) == [OTHER_CUSTOMERS] and held[OTHER_CUSTOMERS].rows == GLOBEX_ROWS
 
-    both = _StatementHot(manager, state, [CUSTOMERS, OTHER_CUSTOMERS])
+    both = _StatementHot(
+        manager, state, [CUSTOMERS, OTHER_CUSTOMERS], hot_tables._Reading(7, "mark")
+    )
     assert isinstance(both.hold("customers", rows=ACME_ROWS, whole=True, **kw), InlineRows)
     assert list(held) == [OTHER_CUSTOMERS]
 
@@ -454,10 +489,10 @@ def test_rows_fetched_with_arguments_are_never_held(acting):
 
     held: dict = {}
     manager = SimpleNamespace(
-        hold=lambda e: held.__setitem__(e.table_id, e), entries_for=lambda _ids: {}
+        hold=lambda e, _reading: held.__setitem__(e.table_id, e), entries_for=lambda _ids: {}
     )
     state = SimpleNamespace(tables=[{"id": CUSTOMERS, "table_name": "customers"}])
-    hot = _StatementHot(manager, state, [CUSTOMERS])
+    hot = _StatementHot(manager, state, [CUSTOMERS], hot_tables._Reading(7, "mark"))
     kw = {
         "catalog": "c",
         "schema": "s",
@@ -589,7 +624,7 @@ async def test_the_generation_moves_with_every_change_to_the_hot_tables(manager,
 
     await _load(manager, ACME_ROWS)
     assert moved()
-    manager.hold(manager.get_entry(CUSTOMERS))
+    hold(manager, manager.get_entry(CUSTOMERS))
     assert moved()
     await manager.invalidate(CUSTOMERS)
     assert moved()
@@ -605,3 +640,54 @@ async def test_the_generation_moves_with_every_change_to_the_hot_tables(manager,
     assert manager.generation != here
     acting.place = "acme"
     assert manager.generation == here  # another org's tables are not this one's
+
+
+def _entry(*, is_api: bool = False) -> HotTableEntry:
+    return HotTableEntry(CUSTOMERS, "customers", "pg", "public", "id", ACME_ROWS, is_api=is_api)
+
+
+async def _changes(manager, acting, entry):
+    """Each way the rows of ``entry`` become hot or stop being hot, one after another."""
+    hold(manager, entry)
+    yield "held"
+    hold(manager, entry)
+    yield "held again"
+    await manager.invalidate(entry.table_id)
+    yield "dropped"
+    hold(manager, entry)
+    yield "held after a write"
+    acting.stamp += 1
+    assert manager.entries_for([entry.table_id]) == {}
+    yield "emptied"
+
+
+async def test_rows_held_for_the_engine_end_no_kept_read(manager, acting):
+    """REQ-236, REQ-2404: a statement sent straight to its source is given none of them, so what
+    the compiled adapters keep of it stands while a join makes its table hot, a write has it loaded
+    again, or it stops being hot. What Python concluded of the hot rows does not."""
+    epoch, generation = model_epochs.current(), manager.generation
+    tables = model_epochs.tables_current()
+    async for change in _changes(manager, acting, _entry()):
+        assert model_epochs.current() == epoch, change
+        assert model_epochs.tables_current() == tables, change
+        assert manager.generation != generation, change
+        generation = manager.generation
+
+
+@pytest.mark.parametrize("held", ["declared hot", "fetched by a statement"])
+async def test_rows_held_for_every_read_end_the_kept_reads_of_their_table(manager, acting, held):
+    """REQ-2404: rows that answer a statement whatever reads it decide a read of their table kept
+    without them, and no read of another table: their change moves their table's turn alone."""
+    if held == "declared hot":
+        manager.register_candidate(
+            HotTableCandidate(CUSTOMERS, "customers", "id", "pg", "public", {}, every_read=True)
+        )
+    epoch, turns = model_epochs.current(), model_epochs.table_turns()
+    async for change in _changes(manager, acting, _entry(is_api=held != "declared hot")):
+        now = model_epochs.table_turns()
+        assert now.get(CUSTOMERS) != turns.get(CUSTOMERS), change
+        assert {t: n for t, n in now.items() if t != CUSTOMERS} == {
+            t: n for t, n in turns.items() if t != CUSTOMERS
+        }, change
+        assert model_epochs.current() == epoch, change
+        turns = now

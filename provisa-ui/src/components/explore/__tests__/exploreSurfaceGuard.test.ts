@@ -76,7 +76,6 @@ const SURFACES: Readonly<Record<string, Surface>> = {
     page: "pages/DataSciencePage.tsx",
     noResultPanel: "the embedded notebook draws each cell's output under the cell",
   },
-  NL: { page: "pages/NlPage.tsx", results: "pages/NlPage.tsx", css: "pages/NlPage.css" },
 };
 
 describe("every Explore surface uses the shared shell and result panel", () => {
@@ -112,7 +111,6 @@ describe("every Explore surface uses the shared shell and result panel", () => {
         "MCP",
         "Python",
         "Notebook",
-        "NL",
       ].sort(),
     );
   });

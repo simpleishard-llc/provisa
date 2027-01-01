@@ -29,12 +29,17 @@ from provisa.codesource.image_build import (
     runtime_layer,
     uv_install,
     uv_install_env,
+    uv_runner,
 )
 from provisa.codesource.install import Http, Runner
 from provisa.codesource.worker import DISCOVERED_ENV
 from provisa.python import install
 from provisa.python.install import LOCKFILES
-from provisa.runtime_deps.code_runtimes import CodeRuntimeResolver, uv_executable
+from provisa.runtime_deps.code_runtimes import (
+    CodeRuntimeResolver,
+    running_interpreter,
+    uv_executable,
+)
 
 __all__ = ["LOCKFILES", "fetch", "layers"]
 
@@ -45,7 +50,12 @@ def fetch(code: Any, registries: Sequence[Any], http: Http, dest: Path) -> Path:
 
 
 def layers(
-    plan: Plan, root: Path, target: CodeRuntimeResolver, arch: str, workdir: Path, run: Runner
+    plan: Plan,
+    root: Path,
+    target: CodeRuntimeResolver,
+    arch: str,
+    workdir: Path,
+    run: Runner | None,
 ) -> ImageParts:
     from provisa.python import install as python_install
     from provisa.python.source import HOST, code_path, entry_module
@@ -59,13 +69,15 @@ def layers(
         env = uv_install_env(plan, home)
         install = [str(uv), *uv_install(arch, site)]
         lock = python_install.lockfile(root)
+        run = run or uv_runner(plan, write=[root, site, home])
         if lock is not None:
             requirements = lock
             if lock.name == "uv.lock":
                 requirements = home / "requirements.txt"
                 run(
-                    [str(uv), "export", "--frozen", "--no-emit-project", "--format",
-                     "requirements-txt", "--output-file", str(requirements)],
+                    [str(uv), "export", "--python", str(running_interpreter().executable),
+                     "--frozen", "--no-emit-project", "--format", "requirements-txt",
+                     "--output-file", str(requirements)],
                     root,
                     env,
                 )  # fmt: skip

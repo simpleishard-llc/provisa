@@ -19,8 +19,13 @@ const SNAPSHOT_PATH = CONFIG_PATH + ".snapshot";
 export default async function globalTeardown() {
   // Counterpart to the start in globalSetup — removing them here keeps the veth teardown out of
   // the window where browsers are running. Unconditional: a lane that never started one just
-  // removes nothing.
-  removeDemoSources();
+  // removes nothing. A failure is printed and does not fail the run: a host with no Docker runs the
+  // specs that read no container, and has none to remove.
+  try {
+    removeDemoSources();
+  } catch (e) {
+    console.error(`[global-teardown] the demo sources were not removed: ${String(e)}`);
+  }
   // The core lane's embedded control planes are stopped after their backends, by webServer entries
   // of their own (playwright.config.ts embeddedControlPlaneStops), not here: Playwright stops the
   // backends after this teardown.

@@ -154,6 +154,10 @@ class _Conn:
         rows = self._pool.rows_by_table.get(table, [])
         if table == "user_role_assignments":  # a grant with no end, where a test names none
             rows = [{"expires_at": None, **row} for row in rows]
+        if _selects_only_the_pin(stmt):
+            # REQ-1596: the membership's environment pin, read by its column; a row that names
+            # none is a membership confined to no environment.
+            rows = [{"env_name": row.get("env_name")} for row in rows]
         return _Result(rows)
 
     async def read_alone(self, stmt):
@@ -169,6 +173,11 @@ class _Conn:
             "REQ-1290: the middleware must never claim the platform-admin slot — claiming is an "
             "explicit POST /auth/claim-bootstrap from the first-login page"
         )
+
+
+def _selects_only_the_pin(stmt) -> bool:
+    """Whether ``stmt`` reads only a membership's environment pin (env_routing._membership_pin)."""
+    return [c.name for c in stmt.selected_columns] == ["env_name"]
 
 
 class _Pool:
@@ -854,7 +863,9 @@ def test_person_scoped_identity_naming_no_org_is_not_given_one_by_lone_membershi
 
 def test_single_tenant_request_names_no_org_and_none_is_looked_up():
     """REQ-1235: a single-tenant deployment has no org to name. No request needs one, a named one
-    changes nothing, and memberships are never read."""
+    changes nothing, and no membership is read to choose one. The one membership read it makes is
+    the environment pin (REQ-1596, amended 2026-12-15: the pin holds on a single-tenant deployment
+    too)."""
 
     class _NoMembershipReads(_Pool):
         def acquire(self):
@@ -865,7 +876,7 @@ def test_single_tenant_request_names_no_org_and_none_is_looked_up():
                     source = stmt.get_final_froms()[0]
                     while isinstance(source, Join):
                         source = source.left
-                    assert source.name != "user_org_memberships", (
+                    assert source.name != "user_org_memberships" or _selects_only_the_pin(stmt), (
                         "a single-tenant deployment looked up org memberships"
                     )
                     return await super().execute_core(stmt)
@@ -1103,7 +1114,7 @@ def _meta_built(monkeypatch) -> tuple[list[tuple], list[tuple]]:
     async def runtime(org_id, env=None):
         runtimes.append((org_id, env))
 
-    async def caps(_identity, _org):
+    async def caps(_identity, _org, _claims=None):
         return set()
 
     def meta_role(acting_set, org_binding, qualifiers=()):
@@ -1177,6 +1188,193 @@ def test_a_default_org_role_sets_meta_role_is_built_in_the_environment_the_reque
     assert resp.json()["role"] == "meta:analyst+developer"
     assert built == [(("analyst", "developer"), ("default", "synthetic"))]
     assert ("default", "synthetic") in runtimes
+
+
+class _RecordedByEnvironment:
+    """An org whose environments record another area for u1, and declare other derived roles."""
+
+    auth_config = {"provider": "firebase", "assignments_source": "claims"}
+    config = None
+
+    @staticmethod
+    def _env() -> str:
+        from provisa.core.request_context import current_env
+
+        return current_env.get() or "prod"
+
+    @property
+    def user_attributes(self) -> dict:
+        return {"u1": {"area": {"prod": "north", "preprod": "south"}[self._env()]}}
+
+    @property
+    def settings_overrides(self) -> dict:
+        declared = {"prod": [], "preprod": [{"attribute": "area", "description": "Area"}]}
+        return {"derived_roles": declared[self._env()]}
+
+
+@pytest.fixture
+def environments(monkeypatch):
+    """Requests of u1 for an org with a preprod environment, which a developer may be served."""
+    from provisa.api import env_routing
+    from provisa.auth.derived_roles import declared_derived_roles
+
+    state = _RecordedByEnvironment()
+    runtimes: list[tuple] = []
+
+    async def selected(_admin, _org, identity, requested, caps):
+        named = requested or identity.credential_env
+        if named not in (None, "prod", "preprod"):
+            raise env_routing.EnvironmentSelectionError(f"no environment named {named!r}")
+        if requested == "preprod" and caps is not None and "query_development" not in caps:
+            raise env_routing.EnvironmentRightError(f"cannot be served by {requested!r}")
+        return named or "prod"
+
+    async def runtime(org_id, env=None):
+        runtimes.append((org_id, env))
+
+    async def org_roles(_org):
+        from provisa.auth import middleware
+
+        return middleware._loaded_roles()
+
+    monkeypatch.setattr("provisa.api.env_routing.resolve_selected_env", selected)
+    monkeypatch.setattr("provisa.api.app.ensure_org_runtime", runtime, raising=False)
+    monkeypatch.setattr("provisa.auth.middleware._org_roles", org_roles)
+    monkeypatch.setattr(
+        "provisa.auth.middleware._loaded_user_attributes",
+        lambda user_id: dict(state.user_attributes[user_id]),
+    )
+    monkeypatch.setattr(
+        "provisa.auth.middleware._loaded_derived_roles", lambda: declared_derived_roles(state)
+    )
+
+    def client(multitenancy: bool, role: str = "developer") -> TestClient:
+        db = _Pool(rows_by_table={"user_role_assignments": [{"role_id": role, "domain_id": "*"}]})
+        admin = _Pool(rows_by_table={"user_org_memberships": [{"org_id": "acme"}]})
+        app = _make_app(
+            assignments_source="provisa",
+            db_pool=db,
+            admin_pool=admin if multitenancy else None,
+            multitenancy=multitenancy,
+            default_org_id="root" if multitenancy else "acme",
+        )
+
+        @app.get("/held")
+        async def _held(request: Request):
+            from provisa.core.request_context import current_session_vars
+
+            return {
+                "area": current_session_vars.get()["area"],
+                "derived": sorted(request.state.identity.derived_roles),
+            }
+
+        @app.get("/stream")
+        async def _stream(request: Request):
+            """The area a stream's reads compare, as it opens and after its owner check."""
+            from provisa.core.request_context import current_session_vars, serving
+            from provisa.subscriptions.owner import Owner, ReadsAs, ensure_held
+
+            owner = Owner(request.state.identity, "acme", (role,))
+            with serving("acme", request.headers.get("x-provisa-env", "prod")):
+                reads = ReadsAs()
+                areas = []
+                for check in (False, True):
+                    if check:
+                        await ensure_held(state, owner, reads)
+                    with reads.scope():
+                        areas.append(current_session_vars.get()["area"])
+            return areas
+
+        return TestClient(app, base_url="http://cloud.provisa.dev")
+
+    return client, runtimes, state
+
+
+_deployment = pytest.mark.parametrize("multitenancy", [True, False], ids=["tenant", "single"])
+
+
+@_deployment
+@pytest.mark.parametrize(
+    ("env", "area", "derived"),
+    [
+        (None, "north", []),
+        ("prod", "north", []),
+        ("preprod", "south", ["area", "area__south"]),
+    ],
+)
+def test_a_request_compares_the_attributes_of_the_environment_it_names(
+    environments, multitenancy, env, area, derived
+):
+    """REQ-1382, REQ-2057: what an environment records of a member, and the derived roles it
+    declares, are its own answer, as on every wire protocol."""
+    client, _runtimes, _state = environments
+    named = {} if env is None else {"x-provisa-env": env}
+    resp = client(multitenancy).get("/held", headers={**_auth_in("u1", "acme"), **named})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"area": area, "derived": derived}
+
+
+@pytest.mark.parametrize("env", ["prod", "preprod"])
+def test_a_credential_issued_into_an_environment_compares_that_environments_attributes(
+    environments, monkeypatch, env
+):
+    client, _runtimes, _state = environments
+    validate = _Provider.validate_token
+
+    async def issued(self, token):
+        identity = await validate(self, token)
+        identity.credential_env = env
+        return identity
+
+    monkeypatch.setattr(_Provider, "validate_token", issued)
+    resp = client(False).get("/held", headers=_auth("u1"))
+    assert resp.json()["area"] == {"prod": "north", "preprod": "south"}[env]
+
+
+@_deployment
+@pytest.mark.parametrize(("env", "area"), [("prod", "north"), ("preprod", "south")])
+def test_a_stream_keeps_the_attributes_of_the_environment_it_was_opened_in(
+    environments, monkeypatch, multitenancy, env, area
+):
+    """As it opens, after its owner check, and as a new request there is given."""
+    from provisa.subscriptions import owner as owner_mod
+    from tests.unit.test_subscription_owner_bound import _Held
+
+    client, _runtimes, _state = environments
+    provider = _Provider()
+    monkeypatch.setattr(owner_mod, "_provider", lambda _state: provider)
+    monkeypatch.setattr(_Provider, "rereads", True)
+
+    async def reread(_self, identity):
+        return identity
+
+    monkeypatch.setattr(_Provider, "reread", reread)
+    monkeypatch.setattr("provisa.auth.bearer.auth_active", lambda *_args: True)
+    monkeypatch.setattr("provisa.auth.held_assignments.held_assignments", _Held("developer"))
+    asks = client(multitenancy)
+    headers = {**_auth_in("u1", "acme"), "x-provisa-env": env}
+    resp = asks.get("/stream", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == [area, area]
+    assert asks.get("/held", headers=headers).json()["area"] == area
+
+
+@_deployment
+@pytest.mark.parametrize(
+    ("env", "role", "status", "code"),
+    [
+        ("gone", "developer", 404, "env.unknown"),
+        ("preprod", "analyst", 403, "env.switch_forbidden"),
+    ],
+)
+def test_an_environment_that_does_not_serve_the_request_is_not_read(
+    environments, multitenancy, env, role, status, code
+):
+    client, runtimes, _state = environments
+    headers = {**_auth_in("u1", "acme"), "x-provisa-env": env}
+    resp = client(multitenancy, role).get("/held", headers=headers)
+    assert (resp.status_code, resp.json()["error"]["code"]) == (status, code)
+    assert ("acme", env) not in runtimes
 
 
 @pytest.fixture(autouse=True)
@@ -1326,3 +1524,64 @@ def test_a_token_on_an_org_host_is_resolved_as_before_req1058(_org_base):
     assert body["user_id"] == "u1"
     assert body["role"] == "analyst"
     assert body["active_org_id"] == "acme"
+
+
+def test_a_caller_with_no_org_has_no_environments_roles_read(monkeypatch):
+    """A sign-in that belongs to no org yet is bound to none: a per-org read is refused there."""
+
+    def _unbound():
+        raise AssertionError("an environment's roles were read with no org bound")
+
+    monkeypatch.setattr("provisa.auth.middleware._loaded_roles", _unbound)
+    db = _Pool(rows_by_table={"user_role_assignments": []})
+    admin = _Pool(rows_by_table={"user_org_memberships": []})
+    app = _make_app(assignments_source="provisa", db_pool=db, admin_pool=admin, multitenancy=True)
+    resp = TestClient(app).get("/auth/me", headers=_auth("newbie"))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["active_org_id"] is None
+
+
+@pytest.mark.parametrize(
+    ("held", "named", "owns"),
+    [
+        (["analyst", "developer"], None, True),
+        (["analyst", "developer"], "analyst,developer", True),
+        (["analyst", "developer"], "analyst", False),
+        (["analyst"], None, True),
+        (["analyst"], "analyst", True),
+        # The default org's administrator: the control-plane role is counted only when picked alone.
+        (["platform_admin", "analyst"], None, True),
+        (["platform_admin", "analyst"], "analyst", True),
+        (["platform_admin", "analyst"], "platform_admin", False),
+        # A role the org does not define is none of the roles acted as.
+        (["analyst", "undefined"], "analyst", True),
+    ],
+)
+def test_the_owner_of_an_environment_acting_as_one_role_has_that_role_alone(
+    monkeypatch, held, named, owns
+):
+    """REQ-1528 (amended 2026-11-14): what owning the environment confers is added only when the
+    request acts as every role held; acting as fewer, a check reads exactly those roles."""
+    from types import SimpleNamespace
+
+    from provisa.api.admin.capabilities import _resolved_capabilities
+
+    _meta_built(monkeypatch)
+    db = _Pool(
+        rows_by_table={
+            "user_role_assignments": [{"role_id": r, "domain_id": "*"} for r in held],
+        }
+    )
+    app = _make_app(assignments_source="provisa", db_pool=db, default_org_id="default")
+    roles = {"analyst": {"capabilities": ["usage"]}, "developer": {"capabilities": []}}
+
+    @app.get("/rights")
+    async def _rights(request: Request):
+        # Settled where the environment is bound (env_routing.bind_owner_capabilities).
+        request.state.identity.env_capabilities = frozenset({"create_view"})
+        return sorted(_resolved_capabilities(request.state.identity, SimpleNamespace(roles=roles)))
+
+    headers = {**_auth("u1"), **({} if named is None else {"X-Provisa-Role": named})}
+    resp = TestClient(app).get("/rights", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == (["create_view", "usage"] if owns else ["usage"])

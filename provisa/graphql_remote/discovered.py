@@ -9,12 +9,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A remote GraphQL endpoint as a built-in code source (REQ-2267 part 2, v0).
+"""A remote GraphQL endpoint as a built-in code source (REQ-2267 part 2), served by Provisa's Rust
+worker (rust/connectors/src/graphql.rs), which is given what it serves as data.
 
-The code source's ``@discover`` (provisa/graphql_remote/graphql_source.py) generates its tables,
-queries and commands from the remote's introspected schema, through the mapping the
-``graphql_remote`` source registers with (:func:`provisa.graphql_remote.mapper.map_schema`), and
-REQ-1986's grouping by row type:
+:func:`write_code` writes the code's configuration (``graphql_source.json``: the remote's url, auth,
+namespace, introspected schema and mapping limits), its credential as the declared secret it is read
+from at each call, never its value (provisa/codesource/credentials.py). :func:`plan` generates the
+tables, queries and commands from the schema, through the mapping the ``graphql_remote`` source
+registers with (:func:`provisa.graphql_remote.mapper.map_schema`), and REQ-1986's grouping by row
+type:
 
 - a root field that requires no argument (a plain list) is a table, its row type the columns the
   mapping gives it and its inputs the arguments it takes (each optional);
@@ -30,14 +33,13 @@ a filter on its own field -- ``where: {key: {_in: [...]}}``, ``where``/``filter:
 (REQ-2100): it takes the key column as an input, and a join's keys are fetched a batch at a time
 in one request, a batch at most one page of the remote's answer (``loader_batch``).
 
-Each item is read as the source reads it today: a table or query through
-:func:`provisa.graphql_remote.executor.execute_remote` (a connection page by page), a command as
-the mutation, its answer selected as its table's columns. A read cut at ``max_rows`` carries the
-warning the source's statement carries (``api.answer_row_cut``), through provisa_services.warn.
+:func:`declarations` writes what the plan generates as a code source's reader writes what its code
+declares, and :func:`operations` how each item is read and called, the document the worker serves
+the source from: a table or query as the source reads it (a connection page by page, at most
+``max_rows`` rows, a read cut there carrying ``api.answer_row_cut``), a key fetch in one request, a
+command as the mutation, its answer selected as its table's columns.
 
-The relationships the mapping detects between the tables (REQ-313) are the code's relationships
-(provisa_services.DiscoveredRelationship). The remote's credential is the source's declared secret,
-read at each call (provisa/codesource/credentials.py), never written beside the code.
+The relationships the mapping detects between the tables (REQ-313) are the code's relationships.
 
 Names: a table, query, column and input is named as the ``graphql_remote`` registration names it
 (its sql name), so the code source's catalog matches it; each input is mapped back to the remote
@@ -48,14 +50,14 @@ argument it is. A command keeps its mutation field's name, as source operations 
 from __future__ import annotations
 
 import json
-import shutil
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING
 
 from provisa.compiler.naming import apply_sql_name
-from provisa.graphql_remote.by_keys import key_fetches, key_request, keyed_rows, reads_own_field
+from provisa.graphql_remote.by_keys import key_fetches, key_request, reads_own_field
 from provisa.graphql_remote.mapper import (
     _build_required_args,
     _find_type,
@@ -64,10 +66,12 @@ from provisa.graphql_remote.mapper import (
     map_schema,
 )
 
-#: The code source's entry module and the configuration written beside it.
-ENTRY = "graphql_source"
+if TYPE_CHECKING:
+    from provisa.codesource.manifest import Manifest
+    from provisa.codesource.worker import HostCommand
+
+#: The code's configuration: all a source's code directory holds.
 CONFIG_FILE = "graphql_source.json"
-_TEMPLATE = Path(__file__).with_name(f"{ENTRY}.py")
 
 #: The fields the configuration must give; :func:`write_code` and :func:`load_config` refuse
 #: one without any of them by name.
@@ -83,15 +87,6 @@ CONFIG_FIELDS = (
     "loader_batch",
     "field_overrides",
 )
-
-#: The mapper's column type, as the Python type a generated row's field declares.
-PYTHON_TYPE: dict[str, Any] = {
-    "text": str,
-    "integer": int,
-    "numeric": float,
-    "boolean": bool,
-    "jsonb": Any,
-}
 
 
 class ConfigRefused(ValueError):
@@ -215,32 +210,15 @@ def declared_secrets(config: dict) -> dict[str, str]:
 
 
 def write_code(code_dir: Path, config: dict) -> Path:
-    """The code source's code in ``code_dir``: its entry module, and ``config`` beside it (the
-    remote's url, auth, namespace, introspected schema and mapping limits). Its credential is
-    written as the declared secret it is read from (:func:`declared_secrets`), never as a value or
-    a reference."""
+    """The code source's code in ``code_dir``: ``config`` (the remote's url, auth, namespace,
+    introspected schema and mapping limits), which Provisa's Rust worker serves the source from.
+    Its credential is written as the declared secret it is read from (:func:`declared_secrets`),
+    never as a value or a reference."""
     _checked(config)
     held, _ = _held_auth(config)
     code_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(_TEMPLATE, code_dir / f"{ENTRY}.py")
     (code_dir / CONFIG_FILE).write_text(json.dumps({**config, "auth": held}))
     return code_dir
-
-
-def _auth(config: dict) -> dict | None:
-    """The configuration's auth as a call is made with it: its credential read now (REQ-2267)."""
-    from provisa.codesource.credentials import resolved
-
-    return resolved(config["auth"])
-
-
-def _carried(warnings: list) -> None:
-    """REQ-2267: the warnings a read raised (core.statement_warnings), carried by the call's
-    answer as the built-in source's statement carries them."""
-    import provisa_services  # pyright: ignore[reportMissingImports] -- on the host's path
-
-    for warning in warnings:
-        provisa_services.warn(warning.code, warning.message, **warning.params)
 
 
 def load_config(code_dir: Path) -> dict:
@@ -372,161 +350,306 @@ def plan(config: dict) -> Plan:
     return out
 
 
-# -- reads ----------------------------------------------------------------------------------------
+# -- the declarations -----------------------------------------------------------------------------
+
+#: The mapper's column type, as a declaration's (codesource.manifest): what a generated row's field,
+#: input or parameter of that type declares.
+DECLARED_TYPE: dict[str, dict] = {
+    "text": {"kind": "string"},
+    "integer": {"kind": "number", "integer": True},
+    "numeric": {"kind": "number"},
+    "boolean": {"kind": "boolean"},
+    "jsonb": {"kind": "any"},
+}
+
+#: A declared field: its name, the mapper's type, whether it is required, and its description.
+_FieldSpec = tuple[str, str, bool, "str | None"]
 
 
-def _variables(read: Read, given: dict[str, Any]) -> dict[str, Any]:
-    """The remote variables for the inputs ``given`` (by sql name); an input not an argument of
-    ``read`` (a loader's key) is not one."""
-    remote = {a.name: a.remote for a in read.arguments}
-    return {remote[k]: v for k, v in given.items() if k in remote and v is not None}
+def _fields(fields: Sequence[_FieldSpec]) -> list[dict]:
+    """``fields`` as an object declares them: one that may be left out may also be null."""
+    return [
+        {
+            "name": name,
+            "optional": False,
+            "default": not required,
+            "type": DECLARED_TYPE[kind]
+            if required
+            else {"kind": "union", "members": [DECLARED_TYPE[kind], {"kind": "null"}]},
+            "description": description or "",
+        }
+        for name, kind, required, description in fields
+    ]
 
 
-async def _read_rows(config: dict, read: Read, columns: tuple[Column, ...], given: dict) -> list:
-    from provisa.core.statement_warnings import collecting_apart
-
-    with collecting_apart() as raised:
-        answer = await _execute_read(config, read, columns, given)
-    _carried(raised)
-    return [r for r in answer.rows if isinstance(r, dict)]
+def _argument_fields(arguments: Sequence[Argument]) -> list[_FieldSpec]:
+    return [(a.name, a.type, a.required, None) for a in arguments]
 
 
-async def _execute_read(
-    config: dict, read: Read, columns: tuple[Column, ...], given: dict
-) -> Any:  # a graphql_remote.executor.RemoteAnswer
-    from provisa.graphql_remote.executor import execute_remote
-
-    return await execute_remote(
-        url=config["url"],
-        auth=_auth(config),
-        field_name=read.field_name,
-        columns=[c.selection for c in columns],
-        variables=_variables(read, given) or None,
-        required_args=read.required_args() or None,
-        limit=config["max_list_items"],
-        pagination=read.pagination,
-        rows_path=read.rows_path,
-        max_rows=config["max_rows"],
-    )
+def _parameters(fields: list[dict]) -> list[dict]:
+    """``fields`` as a query's or command's parameters."""
+    return [
+        {"name": f["name"], "optional": f["default"], "rest": False, "type": f["type"]}
+        for f in fields
+    ]
 
 
-async def _rows_by_keys(config: dict, table: Table, values: list) -> list[dict]:
-    """The rows of ``table`` whose key is one of ``values``, in one request
-    (:func:`provisa.graphql_remote.by_keys.key_request`)."""
-    from provisa.graphql_remote.executor import execute_remote
-
-    fetch = table.key_fetch
-    assert fetch is not None and table.key is not None  # only a table with a loader key
-    variables, selections = key_request(fetch, values, [c.selection for c in table.columns])
-    # A filter on the table's own field answers its rows where the table's are: a connection's
-    # rows under its path, read at the page size the loader's batch is (loader_batch).
-    own = reads_own_field(fetch)
-    answer = await execute_remote(
-        url=config["url"],
-        auth=_auth(config),
-        field_name=fetch["field"],
-        columns=selections,
-        variables=variables,
-        required_args=[{"name": fetch["arg"], "gql_type": fetch["arg_type"]}],
-        rows_path=table.read.rows_path if own else None,
-        pagination=table.read.pagination if own and table.read.rows_path else None,
-        limit=config["max_list_items"] if own and table.read.rows_path else None,
-    )
-    return keyed_rows(answer.rows, table.key)
+def _entry(name: str, tag: str, description: str | None, parameters: list, returns: dict) -> dict:
+    return {
+        "name": name,
+        "tags": [tag],
+        "tag_arguments": [],
+        "description": description or "",
+        "signatures": [{"parameters": parameters, "returns": returns}],
+        "handler": f"serve_{tag}",
+    }
 
 
-def _filtered_keys(table: Table, filters: Sequence[Any]) -> list | None:
-    """The key values a read's ``filters`` (provisa_services.Filter) hold its rows to -- an ``eq``
-    or ``in`` on the table's loader key, the first such filter -- or None where none does."""
-    for f in filters:
-        if f.column != table.key:
-            continue
-        if f.op == "eq":
-            return [f.value]
-        if f.op == "in":
-            return list(dict.fromkeys(f.value))
-    return None
-
-
-async def read_table(
-    plan: Plan, name: str, inputs: dict, keys: dict | None, filters: Sequence[Any]
-) -> Any:
-    """The table ``name``'s rows for ``inputs``; for a loader's batch (``keys``: ``{hash: key}``),
-    each key's rows by its hash, from one request. A read whose ``filters`` hold its rows to keys
-    of a table its remote fetches by a list of keys sends those keys in its one request
-    (REQ-2267, amended 2026-11-27: every key the endpoint can express is pushed into its call);
-    the rest of the statement is answered over the rows it returns."""
-    table = plan.tables[name]
-    if keys is not None:
-        wanted: dict[str, Any] = {}
-        for hashed, key in keys.items():
-            if key.get(table.key) is None:
-                raise ValueError(f"{name}: a loader key gives no {table.key}: {key!r}")
-            wanted[hashed] = key[table.key]
-        rows = await _rows_by_keys(plan.config, table, list(dict.fromkeys(wanted.values())))
-        by_value: dict[Any, list[dict]] = {}
-        for row in rows:
-            by_value.setdefault(row[table.key], []).append(row)
-        return {hashed: by_value.get(value, []) for hashed, value in wanted.items()}
-    if table.key is not None and inputs.get(table.key) is not None:
-        return await _rows_by_keys(plan.config, table, [inputs[table.key]])
-    if table.key is not None and (wanted_keys := _filtered_keys(table, filters)) is not None:
-        return await _rows_by_keys(plan.config, table, wanted_keys)
-    return await _read_rows(plan.config, table.read, table.columns, inputs)
-
-
-async def run_query(plan: Plan, name: str, arguments: dict) -> list[dict]:
-    """The query ``name``'s rows: its root field read with ``arguments``, selected as the
-    columns of the table whose rows it returns."""
-    query = plan.queries[name]
-    return await _read_rows(plan.config, query.read, plan.tables[query.table].columns, arguments)
-
-
-def _selection(schema: dict, type_ref: dict) -> str:
-    from provisa.executor.source_operation import _ANSWER_DEPTH, _selection as answer_selection
-
-    return answer_selection(schema, type_ref, _ANSWER_DEPTH)
-
-
-def command_document(plan: Plan, name: str, given: list[str]) -> str:
-    """The mutation ``name`` called with the arguments ``given`` (remote names), each a variable
-    of its declared type; its answer selected as its table's columns, else as a source
-    operation's answer is (REQ-1924)."""
-    command = plan.commands[name]
-    declared = {a.remote: a.gql_type for a in command.arguments}
-    passed = [a for a in given if a in declared]
-    head = f"({', '.join(f'${a}: {declared[a]}' for a in passed)})" if passed else ""
-    call = f"({', '.join(f'{a}: ${a}' for a in passed)})" if passed else ""
+def _command_returns(command: Command, rows: dict[str, dict]) -> dict:
+    """What a command returns: its table's rows; else an object as a record, or its scalar."""
     if command.table is not None:
-        answer = "{ " + " ".join(c.selection for c in plan.tables[command.table].columns) + " }"
-    else:
-        mutation = next(f for f in _mutation_fields(plan.config["schema"]) if f["name"] == name)
-        answer = _selection(plan.config["schema"], mutation["type"])
-    return f"mutation{head} {{ {name}{call}{f' {answer}' if answer else ''} }}"
+        return {"kind": "array", "element": rows[command.table]}
+    if command.returns == "jsonb":
+        return {"kind": "record"}
+    return {"kind": "union", "members": [DECLARED_TYPE[command.returns], {"kind": "null"}]}
 
 
-async def run_command(plan: Plan, name: str, arguments: dict) -> Any:
-    """The mutation ``name`` called with ``arguments``: its table's rows, else its answer."""
-    import httpx
+def declarations(plan: Plan) -> dict:
+    """What the plan generates, as a code source's reader writes what its code declares: each
+    table with its row type and inputs (its loader key one of them, REQ-2100), each query and
+    command with its parameters, and the relationships the mapping detects (REQ-313)."""
+    types: dict[str, dict] = {}
 
-    from provisa.graphql_remote.introspect import _build_headers
-    from provisa.graphql_remote.executor import _safe_json
+    def named(name: str, fields: Sequence[_FieldSpec]) -> dict:
+        types[name] = {"name": name, "fields": _fields(fields)}
+        return {"kind": "ref", "name": name}
+
+    exports: list[dict] = [
+        {
+            "name": "discover",
+            "tags": ["discover"],
+            "tag_arguments": [],
+            "description": "The remote's tables, queries and commands, as its schema and the "
+            "mapping give them.",
+            "signatures": [{"parameters": [], "returns": {"kind": "ref", "name": "Discovered"}}],
+        }
+    ]
+    rows: dict[str, dict] = {}
+    for t in plan.tables.values():
+        rows[t.name] = named(
+            f"{t.name}_row", [(c.name, c.type, False, c.description) for c in t.columns]
+        )
+        inputs = _argument_fields(t.read.arguments)
+        key = next((c for c in t.columns if c.name == t.key), None)
+        if key is not None:
+            inputs.append((key.name, key.type, False, None))
+        if inputs:
+            named(f"{t.name}_inputs", inputs)
+        entry = _entry(
+            t.name,
+            "table",
+            t.description,
+            [
+                {
+                    "name": "inputs",
+                    "optional": False,
+                    "rest": False,
+                    "type": {"kind": "object", "fields": _fields(inputs)},
+                },
+                {
+                    "name": "context",
+                    "optional": False,
+                    "rest": False,
+                    "type": {"kind": "ref", "name": "ReadContext"},
+                },
+            ],
+            {"kind": "array", "element": rows[t.name]},
+        )
+        if key is not None:
+            entry["tag_arguments"].append(
+                {"tag": "loader", "text": str(plan.config["loader_batch"])}
+            )
+        exports.append(entry)
+    for q in plan.queries.values():
+        fields = _argument_fields(q.read.arguments)
+        if fields:
+            named(f"{q.name}_parameters", fields)
+        exports.append(
+            _entry(
+                q.name,
+                "query",
+                q.description,
+                _parameters(_fields(fields)),
+                {"kind": "array", "element": rows[q.table]},
+            )
+        )
+    for c in plan.commands.values():
+        fields = _argument_fields(c.arguments)
+        if fields:
+            named(f"{c.name}_parameters", fields)
+        exports.append(
+            _entry(
+                c.name, "command", c.description, _parameters(_fields(fields)),
+                _command_returns(c, rows),
+            )
+        )  # fmt: skip
+    relationships = [
+        {
+            "name": r["id"],
+            "source_table": r["source_table_id"],
+            "source_column": r["source_column"],
+            "target_table": r["target_table_id"],
+            "target_column": r["target_column"],
+            "cardinality": r["cardinality"],
+            "description": "",
+        }
+        for r in plan.relationships
+    ]
+    return {
+        "exports": exports,
+        "types": dict(sorted(types.items())),
+        "relationships": relationships,
+        "diagnostics": [],
+    }
+
+
+# -- what the worker serves it from ---------------------------------------------------------------
+
+#: A selection that aliases a single-subfield object projection down to a scalar
+#: (``employee_id: employee { id }``): the worker answers the subfield's value under the alias,
+#: as the column is declared (graphql_remote.executor._flatten_scalar_projections).
+_SCALAR_PROJECTION = re.compile(r"^(\w+):\s*\w+\s*\{\s*(\w+)\s*\}$")
+
+
+def _selected(selection: str) -> dict:
+    """A selection as the worker sends it: its text, what the retry without the fields that need
+    a selection of subfields compares (its first word), and its scalar projection, if it is one."""
+    projected = _SCALAR_PROJECTION.match(selection.strip())
+    return {
+        "text": selection,
+        "head": selection.split()[0],
+        "projection": list(projected.groups()) if projected else None,
+    }
+
+
+def _written_arguments(arguments: Sequence[Argument]) -> list[dict]:
+    return [{"name": a.name, "remote": a.remote, "gql_type": a.gql_type} for a in arguments]
+
+
+def _written_read(read: Read) -> dict:
+    """How the worker reads a root field: a connection by its ``after`` cursor
+    (``executor.connection_cursor_type``: None where the source was registered before it was
+    introspected, which the read refuses by name), a list with its limit argument where it has one."""
+    paging = read.pagination or {}
+    return {
+        "field": read.field_name,
+        "rows_path": read.rows_path,
+        "limit_arg": paging.get("limit_arg") or None,
+        "cursor_type": paging.get("cursor_type") or None,
+        "arguments": _written_arguments(read.arguments),
+    }
+
+
+def _written_fetch(table: Table) -> dict | None:
+    """How the worker fetches ``table``'s rows by a list of its key's values in one request
+    (:func:`provisa.graphql_remote.by_keys.key_request`): the variable the values go in, and the
+    row selection -- the type's fragment where the field answers an interface or union."""
+    fetch = table.key_fetch
+    if fetch is None:
+        return None
+    _, selections = key_request(fetch, [], [c.selection for c in table.columns])
+    return {
+        "style": fetch["style"],
+        "field": fetch["field"],
+        "arg": fetch["arg"],
+        "arg_type": fetch["arg_type"],
+        "key": fetch.get("key"),
+        "op": fetch.get("op"),
+        "on": fetch.get("on") or None,
+        # A filter on the table's own field answers its rows where the table's are.
+        "own": reads_own_field(fetch),
+        "selections": [_selected(s) for s in selections],
+    }
+
+
+def _answer_selection(plan: Plan, name: str) -> str:
+    """What a mutation's answer selects: its table's columns, else what a source operation's
+    answer selects (REQ-1924)."""
+    from provisa.executor.source_operation import _ANSWER_DEPTH, _selection
 
     command = plan.commands[name]
-    remote = {a.name: a.remote for a in command.arguments}
-    variables = {remote[k]: v for k, v in arguments.items() if v is not None}
-    document = command_document(plan, name, list(variables))
-    headers = {"Content-Type": "application/json", **_build_headers(_auth(plan.config))}
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(
-            plan.config["url"], json={"query": document, "variables": variables}, headers=headers
-        )
-    resp.raise_for_status()
-    body = _safe_json(resp)
-    if body.get("errors"):
-        raise ValueError(f"{name}: the remote refused the mutation: {body['errors']}")
-    answer = (body.get("data") or {}).get(name)
-    if command.table is None:
-        return answer
-    rows = answer if isinstance(answer, list) else [answer]
-    return [r for r in rows if isinstance(r, dict)]
+    if command.table is not None:
+        return "{ " + " ".join(c.selection for c in plan.tables[command.table].columns) + " }"
+    mutation = next(f for f in _mutation_fields(plan.config["schema"]) if f["name"] == name)
+    return _selection(plan.config["schema"], mutation["type"], _ANSWER_DEPTH)
+
+
+def operations(plan: Plan) -> dict:
+    """What each table, query and command is read and called through: all the worker is given of
+    the source. Its credential is in it as the declared secret it is read from, never its value."""
+    from provisa.core.demo_bundles import running_provisa
+
+    config = plan.config
+    return {
+        "type": "graphql_remote",
+        "url": config["url"],
+        # An API may refuse a library's default; the convention of provisa.sparql.source.
+        "user_agent": f"Provisa/{running_provisa()} (https://provisa.dev)",
+        "auth": config["auth"],
+        "max_list_items": config["max_list_items"],
+        "max_rows": config["max_rows"],
+        "tables": {
+            name: {
+                "read": _written_read(t.read),
+                "columns": [
+                    {"name": c.name, "type": c.type, **_selected(c.selection)} for c in t.columns
+                ],
+                "key": t.key,
+                "fetch": _written_fetch(t),
+            }
+            for name, t in plan.tables.items()
+        },
+        "queries": {
+            name: {"read": _written_read(q.read), "table": q.table}
+            for name, q in plan.queries.items()
+        },
+        "commands": {
+            name: {
+                "arguments": _written_arguments(c.arguments),
+                "answer": _answer_selection(plan, name),
+                "rows": c.table is not None,
+            }
+            for name, c in plan.commands.items()
+        },
+    }
+
+
+@dataclass(frozen=True)
+class GraphQLCode:
+    """One remote GraphQL source's code: the configuration :func:`write_code` wrote, and the plan
+    its schema generates."""
+
+    plan: Plan
+
+    @classmethod
+    def load(cls, directory: Path) -> GraphQLCode:
+        return cls(plan(load_config(directory)))
+
+    def declarations(self) -> dict:
+        return declarations(self.plan)
+
+    def manifest(self) -> Manifest:
+        """Its tables, queries and commands; refused with every problem by name."""
+        from provisa.codesource.manifest import PYTHON_RULES, read_manifest
+
+        # What the schema generates is held to the rules every declaration of generated items is.
+        return read_manifest(self.declarations(), PYTHON_RULES)
+
+    def operations(self) -> dict:
+        return operations(self.plan)
+
+    def host_command(self, directory: Path, manifest: Manifest) -> HostCommand:
+        """How Provisa's Rust worker serves the code ``directory`` holds."""
+        from provisa.codesource.connectors import connector_command
+
+        return connector_command(directory, self.operations(), manifest)

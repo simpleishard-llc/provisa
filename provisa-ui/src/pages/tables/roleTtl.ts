@@ -44,7 +44,8 @@ export function roleTtlValid(rows: RoleTtl[]): boolean {
  * row_materialize is not exposed to the admin UI, so that case is enforced by the server alone.
  */
 export function tableTtlSignalError(
-  table: Pick<RegisteredTable, "changeSignal" | "materialize" | "replicate" | "loadProtected">,
+  table: Pick<RegisteredTable, "changeSignal" | "materialize" | "replicate" | "loadProtected"> &
+    Partial<Pick<RegisteredTable, "freshnessGate">>,
   source:
     | (Pick<Source, "changeSignal" | "replicate" | "loadProtected"> &
         Partial<Pick<Source, "freshnessGate">>)
@@ -60,5 +61,10 @@ export function tableTtlSignalError(
       resolvedReplicate(table.replicate, source?.replicate),
       table.loadProtected ?? source?.loadProtected ?? false,
     );
-  return ttlSignalMissingCacheTtl(signal, resolvedCacheTtl, landed, source?.freshnessGate === true);
+  return ttlSignalMissingCacheTtl(
+    signal,
+    resolvedCacheTtl,
+    landed,
+    (table.freshnessGate ?? source?.freshnessGate) === true,
+  );
 }

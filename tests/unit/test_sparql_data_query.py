@@ -51,6 +51,11 @@ BASE = "https://provisa.example/"
         "ASK { ?s a ex:C }",
         "CONSTRUCT { ?s ?p ?o } WHERE { ?s ?p ?o }",
         "DESCRIBE <https://provisa.example/x>",
+        "DESCRIBE<https://provisa.example/x>",
+        "DESCRIBE ?s WHERE { ?s ?p ?o }",
+        "describe # which\n p:x",
+        "DESCRIBE :x",
+        "DESCRIBE * WHERE { ?s ?p ?o }",
         "SELECT ?s WHERE { ?s ex:p ?o FILTER(ex:f(?o)) }",
     ],
 )
@@ -63,6 +68,8 @@ def test_a_sparql_query_is_detected(text):
     "text, target",
     [
         ("SELECT 1", "sql"),
+        ("DESCRIBE shop.orders", "sql"),
+        ("DESCRIBE SELECT * FROM shop.orders", "sql"),
         ("SELECT * FROM shop.orders WHERE id = $1", "sql"),
         ("SELECT $1::int", "sql"),
         ("select a, b from t where c = ?", "sql"),
@@ -148,7 +155,12 @@ def _served(monkeypatch, form: str = "SELECT"):
 
     async def _solutions(query, compiled_, read_, request, surface, role_id, state):
         assert (compiled_, read_) == (compiled, read)
-        return list(_SOLUTIONS), "SELECT 1", None
+        # The one statement that read them: its physical SQL is what the stats show a developer
+        # (tests/unit/test_graph_stats_need_query_development.py).
+        plan = SimpleNamespace(physical_sql="SELECT 1", exec_sql=None)
+        return sparql_router.Solutions(
+            list(_SOLUTIONS), (plan, SimpleNamespace(cache_entry=None), {})
+        )
 
     monkeypatch.setattr(sparql_router, "compiled_query", _compiled)
     monkeypatch.setattr(sparql_router, "_solutions", _solutions)

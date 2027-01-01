@@ -74,6 +74,16 @@ class _FakeHotManager:
             if table_id in self.hot
         }
 
+    generation = 1
+
+    async def confirm(self, _engine, table_ids):
+        from provisa.cache.hot_tables import Answering
+
+        return Answering("acme", self.generation, self.entries_for(table_ids))
+
+    def promotable_of(self, _table_ids):
+        return []
+
 
 def _ctx() -> CompilationContext:
     ctx = CompilationContext()

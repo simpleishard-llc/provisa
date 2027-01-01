@@ -68,6 +68,57 @@
   "sqlJoinCanvas": {
     "removeMetric": "Metrik {{metricName}} entfernen",
     "dimensionsHeading": "Dimensionen",
-    "noDimensions": "Keine zugehörigen Dimensionsspalten gefunden"
+    "noDimensions": "Keine zugehörigen Dimensionsspalten gefunden",
+    "count": "Tabellen: {{tables}} · Joins: {{joins}}",
+    "dropHint": "Tabellen aus der Seitenleiste auf diese Arbeitsfläche ziehen",
+    "sqlError": "Das SQL hat einen Fehler in Zeile {{line}}, Spalte {{col}}: {{message}}. Die Arbeitsfläche zeigt die Abfrage, wie sie zuletzt gelesen wurde.",
+    "sqlErrorNoPosition": "Das SQL hat einen Fehler: {{message}}. Die Arbeitsfläche zeigt die Abfrage, wie sie zuletzt gelesen wurde.",
+    "readFailed": "Die Arbeitsfläche konnte das SQL nicht lesen: {{reason}}",
+    "editRefused": "Nicht geändert: {{reason}}",
+    "readOnly": "Die Arbeitsfläche zeigt diese Abfrage schreibgeschützt; bearbeiten Sie sie im SQL.",
+    "metricNeedsEmpty": "Eine Metrik beginnt eine eigene Abfrage: leeren Sie zuerst das SQL.",
+    "notApproved": "Keine genehmigte Beziehung",
+    "removeJoin": "Diesen Join entfernen",
+    "changeJoinType": "Join-Typ: {{type}}. Ändern",
+    "joinKeeps": {
+      "inner": "Nur übereinstimmende Zeilen",
+      "left": "Auch Zeilen ohne Übereinstimmung in {{table}}",
+      "right": "Alle Zeilen von {{table}}, mit oder ohne Übereinstimmung",
+      "full": "Alle Zeilen beider Seiten, mit oder ohne Übereinstimmung"
+    },
+    "alsoInSql": "Außerdem im SQL (schreibgeschützt)",
+    "alsoKind": {
+      "cte": "CTE",
+      "relation": "Unterabfrage oder andere Quelle",
+      "select": "Ausdruck",
+      "on": "Join-Bedingung",
+      "using": "USING-Join",
+      "union": "UNION-Zweig",
+      "statement": "Anweisung",
+      "statements": "Weitere Anweisungen"
+    },
+    "onlyMatches": "Nur Übereinstimmungen behalten",
+    "onlyMatchesHelp": "Aus: Zeilen ohne Übereinstimmung bleiben im Ergebnis. An: Jede Verknüpfung behält nur die übereinstimmenden Zeilen.",
+    "connect": {
+      "ask": "Wie hängen diese zusammen?",
+      "pickHint": "Klicken Sie mit gedrückter Umschalttaste auf zwei oder mehr Tabellen, um zu sehen, wie sie zusammenhängen",
+      "heading": "Wie hängen {{tables}} zusammen?",
+      "headingRest": "Wie hängt {{table}} mit dem Rest zusammen?",
+      "close": "Schließen",
+      "looking": "Verbindungen werden gesucht…",
+      "failed": "Die Verbindungen konnten nicht gelesen werden: {{reason}}",
+      "none": "Keine genehmigten Beziehungen verbinden diese Tabellen.",
+      "noneInDomains": "Keine genehmigten Beziehungen verbinden diese Tabellen innerhalb der ausgewählten Domänen.",
+      "noneWithin": "Keine Verbindung mit bis zu {{max}} Tabellen dazwischen gefunden.",
+      "cut": "Es kann weitere Wege geben: Nur die kürzesten sind aufgeführt.",
+      "one": "Jede Zeile in {{from}} passt zu einer Zeile in {{to}}.",
+      "many": "Jede Zeile in {{from}} kann zu vielen Zeilen in {{to}} passen.",
+      "oneThrough": "Jede Zeile in {{from}} passt über {{through}} zu einer Zeile in {{to}}.",
+      "manyThrough": "Jede Zeile in {{from}} kann über {{through}} zu vielen Zeilen in {{to}} passen.",
+      "allDirect": "Diese Tabellen sind direkt miteinander verknüpft.",
+      "allThrough": "Alle diese Tabellen hängen über {{tables}} zusammen.",
+      "onCanvas": "Bereits auf der Arbeitsfläche",
+      "add": "Diese Tabellen hinzufügen"
+    }
   }
 }

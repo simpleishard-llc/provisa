@@ -51,6 +51,8 @@ def _registry_row(table_id: int, name: str) -> SimpleNamespace:
             "replicate": None,  # Default: replicated once busy, at the global threshold
             "region": None,  # REQ-1921: its source's region (this world declares no regions)
             "load_protected": None,
+            "freshness_gate": None,  # REQ-860: its source's
+            "probe_type": None,
             "change_signal": None,
             "cache_ttl": None,
             "columns": [registry_column("id", "integer")],

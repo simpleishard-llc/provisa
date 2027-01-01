@@ -379,48 +379,27 @@ class TestQueryResultIntrospection:
 # ---------------------------------------------------------------------------
 
 
+def _export_statements(nodes: list[dict], edges: list[dict]) -> list[str]:
+    """The statements the export writes the graph with; each edge numbered in order."""
+    from provisa.api.rest.neo4j_statements import (
+        ExportedEdge,
+        ExportedNode,
+        ModelTypes,
+        statements,
+    )
+
+    return statements(
+        [ExportedNode.model_validate(n) for n in nodes],
+        [ExportedEdge.model_validate({"id": i, **e}) for i, e in enumerate(edges)],
+        ModelTypes(),
+    ).data
+
+
 class TestNeo4jExportEdgeOnly:
     """REQ-795: neo4j-export with nodes=[] generates only edge MERGE statements."""
 
-    def _cypher_literal(self, v: Any) -> str:
-        from provisa.api.rest.graph_tools_router import _neo4j_cypher_literal
-
-        return _neo4j_cypher_literal(v)
-
     def _build_statements(self, nodes: list[dict], edges: list[dict]) -> list[str]:
-        """Mirror the statement-building logic from neo4j_export."""
-        statements: list[str] = []
-
-        for n in nodes:
-            table_label = n.get("tableLabel", "")
-            full_label = n.get("label", "")
-            parts = full_label.split(":", 1) if ":" in full_label else [full_label]
-            effective_table = table_label or (parts[1] if len(parts) == 2 else full_label) or "Node"
-            effective_domain = parts[0] if len(parts) == 2 else ""
-            node_id = n.get("id")
-            props: dict = n.get("properties", {})
-            set_parts = ", ".join(f"{k}: {self._cypher_literal(v)}" for k, v in props.items())
-            set_str = f" SET n += {{{set_parts}}}" if set_parts else ""
-            label_str = (
-                f"`{effective_table}`:`{effective_domain}`"
-                if effective_domain and effective_domain != effective_table
-                else f"`{effective_table}`"
-            )
-            statements.append(f"MERGE (n:{label_str} {{_provisa_id: {node_id}}}){set_str}")
-
-        for e in edges:
-            start = e.get("start")
-            end = e.get("end")
-            rel_type = e.get("type", "REL")
-            src_label = e.get("startNodeLabel", "Node")
-            tgt_label = e.get("endNodeLabel", "Node")
-            statements.append(
-                f"MATCH (a:`{src_label}` {{_provisa_id: {start}}}), "
-                f"(b:`{tgt_label}` {{_provisa_id: {end}}}) "
-                f"MERGE (a)-[:`{rel_type}`]->(b)"
-            )
-
-        return statements
+        return _export_statements(nodes, edges)
 
     def test_edge_only_produces_no_merge_node_statements(self):
         edges = [
@@ -504,9 +483,9 @@ class TestNeo4jCypherLiteral:
     """REQ-795: Cypher literal serialization used in export statements."""
 
     def _lit(self, v: Any) -> str:
-        from provisa.api.rest.graph_tools_router import _neo4j_cypher_literal
+        from provisa.api.rest.neo4j_statements import literal
 
-        return _neo4j_cypher_literal(v)
+        return literal(v).text
 
     def test_none_renders_as_null(self):
         assert self._lit(None) == "null"
@@ -567,37 +546,7 @@ class TestNeo4jExportGraphIntegrity:
     """REQ-797: Exported graph integrity — every edge references nodes by _provisa_id."""
 
     def _build_statements(self, nodes: list[dict], edges: list[dict]) -> list[str]:
-        from provisa.api.rest.graph_tools_router import _neo4j_cypher_literal
-
-        statements: list[str] = []
-        for n in nodes:
-            table_label = n.get("tableLabel", "")
-            full_label = n.get("label", "")
-            parts = full_label.split(":", 1) if ":" in full_label else [full_label]
-            effective_table = table_label or (parts[1] if len(parts) == 2 else full_label) or "Node"
-            effective_domain = parts[0] if len(parts) == 2 else ""
-            node_id = n.get("id")
-            props: dict = n.get("properties", {})
-            set_parts = ", ".join(f"{k}: {_neo4j_cypher_literal(v)}" for k, v in props.items())
-            set_str = f" SET n += {{{set_parts}}}" if set_parts else ""
-            label_str = (
-                f"`{effective_table}`:`{effective_domain}`"
-                if effective_domain and effective_domain != effective_table
-                else f"`{effective_table}`"
-            )
-            statements.append(f"MERGE (n:{label_str} {{_provisa_id: {node_id}}}){set_str}")
-        for e in edges:
-            start = e.get("start")
-            end = e.get("end")
-            rel_type = e.get("type", "REL")
-            src_label = e.get("startNodeLabel", "Node")
-            tgt_label = e.get("endNodeLabel", "Node")
-            statements.append(
-                f"MATCH (a:`{src_label}` {{_provisa_id: {start}}}), "
-                f"(b:`{tgt_label}` {{_provisa_id: {end}}}) "
-                f"MERGE (a)-[:`{rel_type}`]->(b)"
-            )
-        return statements
+        return _export_statements(nodes, edges)
 
     def test_all_edge_statements_reference_start_provisa_id(self):
         edges = [

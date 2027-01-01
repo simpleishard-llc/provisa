@@ -18,13 +18,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING
 
 from provisa.executor.pool import SourceHandles
 from provisa.executor.result import QueryResult
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
+
+if TYPE_CHECKING:
+    from provisa.compiler.sql_types import CompilationContext
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
@@ -76,6 +80,7 @@ async def execute_direct(  # REQ-027, REQ-031
                 span.set_attribute(_k, _v)
         sql = statement.text
         span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
         span.set_attribute("db.statement", sql[:1000])
 
         is_write = statement.writes  # REQ-913: read from the statement's tree
@@ -120,6 +125,37 @@ async def execute_direct(  # REQ-027, REQ-031
         raise last_exc  # type: ignore[misc]
 
 
+async def write_direct[T](  # REQ-039
+    pool: SourceHandles,
+    source_id: str,
+    statements: Sequence[BoundStatement],
+    then: Callable[[list[QueryResult]], T],
+    span_attrs: dict[str, str] | None = None,
+) -> T:
+    """What ``then`` makes of the results of ``statements``, writes to one source, in one
+    transaction where its driver opens one (:meth:`SourceHandles.write_together`). Under one span,
+    named as :func:`execute_direct` names a statement's. Never tried again: a write is sent once."""
+    span_name = "provisa.query.direct" if span_attrs else "direct.execute"
+    with _stage(_tracer, span_name, name="execute") as span:
+        for key, value in (span_attrs or {}).items():
+            span.set_attribute(key, value)
+        span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
+        span.set_attribute("db.statement", ";\n".join(s.text for s in statements)[:1000])
+        log.info("[EXEC DIRECT] source=%s | writes=%d", source_id, len(statements))
+
+        def ran(results: list[QueryResult]) -> T:
+            span.set_attribute("db.row_count", sum(r.stats.row_count for r in results))
+            return then(results)
+
+        try:
+            return await pool.write_together(source_id, statements, ran)
+        except Exception as exc:
+            span.set_attribute("error", True)
+            span.set_attribute("error.message", str(exc)[:500])
+            raise
+
+
 async def load_direct(  # REQ-586
     pool: SourceHandles,
     source_id: str,
@@ -127,17 +163,20 @@ async def load_direct(  # REQ-586
     table: str,
     columns: Sequence[str],
     rows: Sequence[Sequence[object]],  # object-ok: the rows' values
+    *,
+    served: CompilationContext | None = None,
 ) -> None:
-    """Write ``rows`` into a source's table in bulk through its driver (:meth:`SourceHandles.load`).
-    Never tried again: a write is sent once."""
+    """Write ``rows`` into a source's table in bulk through its driver (:meth:`SourceHandles.load`,
+    which says what ``served`` is). Never tried again: a write is sent once."""
     with _stage(_tracer, "direct.load", name="execute") as span:
         span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
         span.set_attribute("db.row_count", len(rows))
         log.info(
             "[LOAD DIRECT] source=%s | table=%s.%s | rows=%d", source_id, schema, table, len(rows)
         )
         try:
-            await pool.load(source_id, schema, table, columns, rows)
+            await pool.load(source_id, schema, table, columns, rows, served=served)
         except Exception as exc:
             span.set_attribute("error", True)
             span.set_attribute("error.message", str(exc)[:500])
@@ -160,6 +199,7 @@ async def open_direct_stream(  # REQ-1190
     with _stage(_tracer, "direct.stream", name="execute") as span:
         sql = statement.text
         span.set_attribute("db.source_id", source_id)
+        span.set_attribute("db.system", pool.dialect_for(source_id))
         span.set_attribute("db.statement", sql[:1000])
         log.info("[EXEC DIRECT STREAM] source=%s | sql=%s", source_id, sql[:200])
         return await pool.open_stream(source_id, statement)

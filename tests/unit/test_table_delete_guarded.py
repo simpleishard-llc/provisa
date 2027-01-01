@@ -171,7 +171,10 @@ async def test_a_set_of_registrations_is_removed_without_the_guard(plane):
 
 async def _loop(db: Database, name: str, sql: str) -> list[str]:
     async with db.acquire() as conn:
-        return await integrity.view_loop(conn, name, sql)
+        saved = integrity.TableNames.of(
+            {"table_name": name, "alias": None, "domain_id": "sales", "schema_name": "public"}
+        )
+        return await integrity.view_loop(conn, name, sql, saved)
 
 
 async def test_a_view_that_reads_tables_and_other_views_closes_no_loop(plane):
@@ -199,6 +202,27 @@ async def test_a_longer_loop_names_every_view_in_it(plane):
 
 async def test_a_view_that_reads_itself_is_a_loop(plane):
     assert await _loop(plane, "v_self", "SELECT id FROM v_self") == ["v_self", "v_self"]
+
+
+async def test_a_view_that_reads_its_namesake_of_another_domain_is_no_loop(plane):
+    """REQ-2281: a domain's golden records may be named as the entity whose hub they read."""
+    assert await _loop(plane, "party", "SELECT party.id FROM entities.party") == []
+    for own in ("party", "sales.party", "public.party"):
+        assert await _loop(plane, "party", f"SELECT id FROM {own}") == ["party", "party"]
+
+
+async def test_a_table_is_deleted_though_a_view_reads_its_namesake_of_another_domain(plane):
+    party = await _table(plane, "party")
+    reader = await _table(plane, "party_golden", "SELECT party.id FROM entities.party")
+    async with plane.acquire() as conn:
+        assert await integrity.guard(conn, integrity.ObjectRef("table", party)) == []
+        await conn.execute_core(
+            registered_tables.update()
+            .where(registered_tables.c.id == reader)
+            .values(view_sql="SELECT id FROM sales.party")
+        )
+        (blocks,) = await integrity.guard(conn, integrity.ObjectRef("table", party))
+    assert blocks.ref == integrity.ObjectRef("table", reader)
 
 
 async def test_view_sql_that_does_not_parse_is_refused_naming_the_view(plane):
@@ -240,9 +264,6 @@ async def test_the_write_path_refuses_the_loop_and_writes_nothing(plane):
 def served(plane, monkeypatch) -> list[int]:
     rebuilds: list[int] = []
 
-    async def _pool():
-        return plane
-
     async def _rebuild() -> None:
         rebuilds.append(1)
 
@@ -250,7 +271,7 @@ def served(plane, monkeypatch) -> list[int]:
         rebuilds.append(-len(list(table_ids)))
         return 0
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr("provisa.cache.tenancy.invalidate_tables", _invalidate)
     monkeypatch.setattr(appmod.state, "hot_manager", None, raising=False)

@@ -383,6 +383,10 @@ async def with_carried_settings(
         if inp.approval_hook is None:
             raise TableSaveRefused(null_refused("approvalHook"))
         updates["approval_hook"] = inp.approval_hook  # REQ-204
+    if carried(inp.mdm_mapping):
+        if inp.mdm_mapping is None:
+            raise TableSaveRefused(null_refused("mdmMapping"))
+        updates["mdm_mapping"] = inp.mdm_mapping  # REQ-2281
     if carried(inp.replicate):
         refusal = invalid_replicate(inp.replicate)
         if refusal is not None:
@@ -450,8 +454,8 @@ async def keep_uncarried(conn: "Connection", inp: "TableInput", model: "Table") 
     return kept.model_copy(
         update={
             name: getattr(model, name)
-            # REQ-2074, REQ-627, REQ-204, REQ-2451
-            for name in ("write_grants", "root_fields", "approval_hook", "log")
+            # REQ-2074, REQ-627, REQ-204, REQ-2281, REQ-2451
+            for name in ("write_grants", "root_fields", "approval_hook", "mdm_mapping", "log")
             if carried(getattr(inp, name))
         }
     )
@@ -569,6 +573,48 @@ async def load_protection_refusal(
         model.cache_ttl if model.cache_ttl is not None else (src.cache_ttl if src else None),
         model.change_signal or (src.change_signal if src else None),
         f"table {model.table_name}",
+    )
+
+
+async def freshness_command_refusal(
+    conn: "Connection", model: "Table", *, is_view: bool
+) -> MutationResult | None:  # REQ-858
+    """Why a table cannot be judged by the freshness command it names, or None: the command is not
+    registered or does not declare the contract, or the table is one no command is asked about."""
+    from provisa.core.change_signal import resolve
+    from provisa.core.freshness_contract import refusal
+    from provisa.core.schema_org import tracked_functions, tracked_webhooks
+
+    if model.probe_type != "command" and model.freshness_command is None:
+        return None
+    commands: dict[str, dict] = {}
+    for registry in (tracked_functions, tracked_webhooks):
+        found = await conn.execute_core(
+            select(registry.c.name, registry.c.freshness_contract).where(
+                registry.c.name == model.freshness_command
+            )
+        )
+        commands |= {r.name: {"freshness_contract": r.freshness_contract} for r in found.fetchall()}
+    source = (
+        await conn.execute_core(
+            select(sources.c.change_signal).where(sources.c.id == model.source_id)
+        )
+    ).fetchone()
+    refused = refusal(
+        named=f"table {model.table_name!r}",
+        probe_type=model.probe_type,
+        freshness_command=model.freshness_command,
+        is_view=is_view,
+        change_signal=resolve(model.change_signal, source.change_signal if source else None),
+        commands=commands,
+    )
+    if refused is None:
+        return None
+    return MutationResult(
+        success=False,
+        message=refused,
+        code="schema.freshness_command_refused",
+        params={"table": model.table_name, "reason": refused},
     )
 
 

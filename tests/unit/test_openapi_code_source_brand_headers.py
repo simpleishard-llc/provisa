@@ -19,15 +19,15 @@ the code its save writes, and sent with that code's reads and commands.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
-import httpx
 import pytest
-import respx
 
 from provisa.codesource.builtin import _openapi_code
 from provisa.openapi import brands
 from provisa.openapi import code_source as oc
 from provisa.openapi.brands import BRANDS, Brand, brand_spec
+from tests.openapi_worker import Remote, remote, serve  # noqa: F401 -- fixtures
 
 pytestmark = pytest.mark.unit
 
@@ -98,19 +98,6 @@ VENDOR_SPEC = {
 }
 
 
-@pytest.fixture(autouse=True)
-def ps(monkeypatch):
-    """Provisa's services module, on the path as the host puts it (provisa/python/host.py)."""
-    import importlib
-    import sys
-
-    from provisa.python.source import HOST
-
-    monkeypatch.syspath_prepend(str(HOST.parent / "services"))
-    yield importlib.import_module("provisa_services")
-    sys.modules.pop("provisa_services", None)
-
-
 @pytest.fixture
 def vendor(monkeypatch):
     """A brand whose version is read from the spec's own header parameter, shipping VENDOR_SPEC."""
@@ -134,65 +121,70 @@ def vendor(monkeypatch):
     )
 
 
-def _saved(tmp_path, source_id: str, path: str, mapping: dict | None = None) -> oc.OpenAPICode:
-    """The source's code as its save writes it (provisa/codesource/builtin.py), loaded as the
-    code's entry module loads it."""
+def _saved(
+    tmp_path, source_id: str, path: str, mapping: dict | None = None, base_url: str | None = None
+) -> Path:
+    """The source's code as its save writes it (provisa/codesource/builtin.py)."""
     directory = tmp_path / "code"
-    _openapi_code(directory, source_id, path, mapping or {}, None)
+    _openapi_code(directory, source_id, path, mapping or {}, base_url)
+    return directory
+
+
+def _loaded(directory: Path) -> oc.OpenAPICode:
     return oc.OpenAPICode.load(directory)
 
 
-def _sent(route: respx.Route, header: str) -> list[str | None]:
-    return [call.request.headers.get(header) for call in route.calls]
+def _sent(remote: Remote, method: str, path: str, header: str) -> list[str | None]:  # noqa: F811
+    return [call.headers.get(header.lower()) for call in remote.to(method, path)]
 
 
 # -- a version_from="parameter" brand: each operation's own version ---------------------------------
 
 
-@respx.mock
-async def test_a_parameter_brands_reads_carry_the_version_each_operation_declares(tmp_path, vendor):
-    code = _saved(tmp_path, "vendor-src", "brand:vendor")
-    bookings = respx.get(f"{VENDOR}/v2/bookings").mock(
-        return_value=httpx.Response(200, json=[{"id": 1, "title": "a"}])
-    )
-    schedules = respx.get(f"{VENDOR}/v2/schedules").mock(
-        return_value=httpx.Response(200, json=[{"id": 2, "name": "b"}])
-    )
-    teams = respx.get(f"{VENDOR}/v2/teams").mock(return_value=httpx.Response(200, json=[]))
-
-    assert await code.serve_table("list_bookings", {}, _Context()) == [{"id": 1, "title": "a"}]
-    assert await code.serve_table("list_schedules", {}, _Context()) == [{"id": 2, "name": "b"}]
-    assert await code.serve_table("list_teams", {}, _Context()) == []
-
-    assert _sent(bookings, "cal-api-version") == ["2024-08-13"]
-    assert _sent(schedules, "cal-api-version") == ["2024-06-11"]
-    assert _sent(teams, "cal-api-version") == [None]  # an operation that declares none
-
-
-@respx.mock
-async def test_a_parameter_brands_command_carries_the_version_its_operation_declares(
-    tmp_path, vendor
+def test_a_parameter_brands_reads_carry_the_version_each_operation_declares(
+    tmp_path,
+    vendor,
+    remote,  # noqa: F811
+    serve,  # noqa: F811
 ):
-    code = _saved(tmp_path, "vendor-src", "brand:vendor")
-    made = respx.post(f"{VENDOR}/v2/bookings").mock(
-        return_value=httpx.Response(201, json={"id": 7})
-    )
+    code = serve(_saved(tmp_path, "vendor-src", "brand:vendor", base_url=remote.url))
+    remote.answer("GET", "/v2/bookings", [{"id": 1, "title": "a"}])
+    remote.answer("GET", "/v2/schedules", [{"id": 2, "name": "b"}])
+    remote.answer("GET", "/v2/teams", [])
 
-    await code.serve_command("createBooking", {"body": {"title": "c"}})
+    assert code.table("list_bookings") == [{"id": 1, "title": "a"}]
+    assert code.table("list_schedules") == [{"id": 2, "name": "b"}]
+    assert code.table("list_teams") == []
 
-    assert _sent(made, "cal-api-version") == ["2024-08-13"]
-    assert json.loads(made.calls[0].request.content) == {"title": "c"}
+    assert _sent(remote, "GET", "/v2/bookings", "cal-api-version") == ["2024-08-13"]
+    assert _sent(remote, "GET", "/v2/schedules", "cal-api-version") == ["2024-06-11"]
+    # an operation that declares none
+    assert _sent(remote, "GET", "/v2/teams", "cal-api-version") == [None]
+
+
+def test_a_parameter_brands_command_carries_the_version_its_operation_declares(
+    tmp_path,
+    vendor,
+    remote,  # noqa: F811
+    serve,  # noqa: F811
+):
+    code = serve(_saved(tmp_path, "vendor-src", "brand:vendor", base_url=remote.url))
+    remote.answer("POST", "/v2/bookings", {"id": 7}, status=201)
+
+    code.command("createBooking", body={"title": "c"})
+
+    assert _sent(remote, "POST", "/v2/bookings", "cal-api-version") == ["2024-08-13"]
+    assert json.loads(remote.calls[0].body) == {"title": "c"}
 
 
 def test_a_parameter_brand_never_sends_the_specs_info_version_with_every_call(tmp_path, vendor):
-    code = _saved(tmp_path, "vendor-src", "brand:vendor")
+    code = _loaded(_saved(tmp_path, "vendor-src", "brand:vendor"))
     assert "cal-api-version" not in code.headers
-    assert code.source().headers_for("GET", "/v2/teams") == {}
+    teams = code.operations()["tables"]["list_teams"]["endpoint"]
+    assert {**code.operations()["headers"], **teams["headers"]} == {}
 
 
 # -- Stripe: the shipped spec's version with every call -----------------------------------------------
-
-STRIPE = "https://api.stripe.com"
 
 
 @pytest.fixture(scope="module")
@@ -200,40 +192,33 @@ def stripe_version() -> str:
     return brand_spec("stripe")["info"]["version"]
 
 
-@respx.mock
-async def test_stripes_reads_and_commands_carry_its_shipped_specs_version(tmp_path, stripe_version):
-    code = _saved(tmp_path, "stripe-src", "brand:stripe")
-    listed = respx.get(f"{STRIPE}/v1/customers").mock(
-        return_value=httpx.Response(
-            200, json={"object": "list", "data": [{"id": "cus_1"}], "has_more": False}
-        )
-    )
-    made = respx.post(f"{STRIPE}/v1/customers").mock(
-        return_value=httpx.Response(200, json={"id": "cus_2"})
-    )
+def test_stripes_reads_and_commands_carry_its_shipped_specs_version(
+    tmp_path,
+    stripe_version,
+    remote,  # noqa: F811
+    serve,  # noqa: F811
+):
+    code = serve(_saved(tmp_path, "stripe-src", "brand:stripe", base_url=remote.url))
+    listing = {"object": "list", "data": [{"id": "cus_1"}], "has_more": False}
+    remote.answer("GET", "/v1/customers", listing)
+    remote.answer("POST", "/v1/customers", {"id": "cus_2"})
 
-    rows = await code.serve_table("get_customers", {}, _Context())
-    await code.serve_command("PostCustomers", {"body": {"email": "a@b.test"}})
+    rows = code.table("get_customers")
+    code.command("PostCustomers", body={"email": "a@b.test"})
 
     assert [r["id"] for r in rows] == ["cus_1"]
-    assert _sent(listed, "Stripe-Version") == [stripe_version]
-    assert _sent(made, "Stripe-Version") == [stripe_version]
+    assert _sent(remote, "GET", "/v1/customers", "Stripe-Version") == [stripe_version]
+    assert _sent(remote, "POST", "/v1/customers", "Stripe-Version") == [stripe_version]
 
 
 def test_the_mappings_own_headers_are_kept_beside_the_brands(tmp_path, stripe_version):
-    code = _saved(tmp_path, "stripe-src", "brand:stripe", {"headers": {"X-Trace": "on"}})
+    code = _loaded(_saved(tmp_path, "stripe-src", "brand:stripe", {"headers": {"X-Trace": "on"}}))
     assert code.headers == {"X-Trace": "on", "Stripe-Version": stripe_version}
 
 
 def test_a_spec_of_the_stewards_own_carries_no_brand_header(tmp_path):
     spec = tmp_path / "spec.json"
     spec.write_text(json.dumps(VENDOR_SPEC))
-    code = _saved(tmp_path, "own-src", str(spec))
+    code = _loaded(_saved(tmp_path, "own-src", str(spec)))
     assert code.headers == {}
     assert code.operation_headers == {}
-
-
-class _Context:
-    """A read's context as the host gives it to a table handler: not a loader call."""
-
-    keys = None

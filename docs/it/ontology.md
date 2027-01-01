@@ -4,7 +4,7 @@ L'ontologia è un vocabolario vivo sopra il vostro modello di dati. Ogni colonna
 
 È un grafo di concetti, delle loro definizioni e delle relazioni tra loro. Provisa lo associa alle tabelle e alle colonne che contengono i valori, ed è questo che gli permette di rispondere a domande sui vostri dati. Un termine è una bozza finché uno steward non lo approva, e se raggiunge dati si ricava dal grafo. L'ontologia è separata dalle metriche. Un termine dice che cos'è un concetto, e una metrica dice come si calcola un numero.
 
-Quel vocabolario condiviso collega il linguaggio del business ai dati fisici. Un agente IA che sa che «customer» indica ogni colonna con un identificativo cliente non deve indovinare quale tra `cust_id`, `customerId` e `CUSTOMER_KEY` sia quella giusta. Si risolvono tutte nello stesso termine, e il termine porta la definizione.
+Quel vocabolario condiviso collega il linguaggio del business ai dati fisici. Un client IA che sa che «customer» indica ogni colonna con un identificativo cliente non deve indovinare quale tra `cust_id`, `customerId` e `CUSTOMER_KEY` sia quella giusta. Si risolvono tutte nello stesso termine, e il termine porta la definizione.
 
 ## Classi, proprietà e concetti {: #classes-properties-and-concepts }
 
@@ -52,13 +52,19 @@ Una classe ancorata in più tabelle che le relazioni di stessa entità non colle
 
 ### Entità chiuse e fonti canoniche {: #closed-entities-and-canonical-sources }
 
+[Risoluzione delle entità e dati anagrafici](entity-resolution.md) spiega che cos'è un'entità, le tabelle che Provisa costruisce per essa, come vengono abbinati i record e come si inserisce un MDM esterno. Le sezioni da qui a [Golden record](#golden-records) sono il riferimento per le sue impostazioni.
+
 La riga dell'hub di un'entità raccoglie le righe che descrivono una stessa cosa nelle sue tabelle. Una fonte canonica è un ancoraggio di nome o di identificatore che si ordina per rango. Il primo ancoraggio classificato collegato a una riga dell'hub le dà il nome visualizzato e gli identificatori di riferimento. Se nessuno è classificato, il nome visualizzato segue la regola di sopravvivenza dell'entità.
+
+Un ruolo vede il nome di una riga dell'hub solo quando legge la fonte da cui proviene il nome. Ogni costruzione registra quella fonte. Un hub costruito da una versione precedente di Provisa conserva le fonti registrate da quella versione fino al successivo aggiornamento dell'entità, e un upgrade non ne avvia nessuno. Aggiornate l'entità dopo un upgrade per applicare ai suoi nomi le regole attuali.
 
 Un'entità è **aperta** per impostazione predefinita: le righe di qualsiasi fonte possono creare una riga dell'hub. Attivando **Chiusa**, solo le fonti canoniche creano righe dell'hub. Le righe di ogni altra fonte si collegano a una riga dell'hub di una fonte canonica o sono elencate come non abbinate.
 
+[GLEIF e Wikidata](entities-gleif-wikidata.md) mostra entrambi i registri configurati come fonti canoniche di un'entità azienda. La tabella master di un MDM si configura [allo stesso modo](entity-resolution.md#use-the-mdms-names), e il suo crosswalk viene tradotto nella [tabella di crosswalk MDM canonica](entity-resolution.md#the-canonical-mdm-crosswalk-table).
+
 ### Tipi di identificatore e chiavi esterne {: #identifier-kinds-and-foreign-keys }
 
-Un ancoraggio assume un ruolo: nome, identificatore, surrogato o attributo. Un ancoraggio di identificatore assume anche un tipo, come `lei` o `email_address`. I valori di uno stesso tipo corrispondono esattamente tra le fonti. Scelga un tipo noto, oppure ne digiti uno nuovo per crearlo. Una colonna intera accetta solo un tipo di codice numerico.
+Un ancoraggio assume un ruolo: nome, identificatore, alias o chiave autorevole. Ogni altra colonna di una tabella in cui è ancorata la classe dell'entità è un **Attributo**: il suo valore viene conservato nel golden record e niente viene abbinato in base a esso. **Escludi** non fa né l'una né l'altra cosa. Scegliere di nuovo Attributo riporta una colonna esclusa. Un ancoraggio di identificatore assume anche un tipo, come `lei` o `email_address`. I valori di uno stesso tipo corrispondono esattamente tra le fonti. Scegliete un tipo noto, oppure digitatene uno nuovo per crearlo. Una colonna intera accetta solo un tipo di codice numerico.
 
 Una colonna che è una chiave esterna verso la riga dell'hub della stessa entità non assume alcun ruolo. La pagina dell'entità la elenca come riferimento, tramite la relazione che porta la chiave.
 
@@ -69,9 +75,25 @@ Un ancoraggio alias contiene altri nomi del nome nella stessa riga. Ogni alias v
 - Una colonna di array di testo viene letta come elenco: ogni elemento è un alias.
 - Una colonna di testo accetta un separatore facoltativo. Ogni valore viene diviso su quel testo esatto, ogni parte viene ripulita dagli spazi e le parti vuote vengono scartate. Senza separatore, ogni valore è un alias.
 
+Quando una tabella separata abbina ogni alias al nome che rappresenta, usate invece **Aggiungi elenco di alias** nel modulo di modifica dell'entità. Scegliete la colonna canonica e la colonna degli alias e, facoltativamente, una colonna di punteggio con una soglia. Le sue righe forniscono solo alias e non sono mai record dell'entità.
+
+### Suggerimenti di alias {: #alias-suggestions }
+
+La scheda **Revisione degli alias** della pagina Entità elenca i nomi che potrebbero essere altri nomi di un'entità, dal punteggio migliore. Provisa li suggerisce e non ne applica nessuno. Provengono da tre fonti:
+
+- il nome di una riga di origine che l'abbinamento approssimato ha valutato rispetto al nome di un altro record;
+- un nome trovato dalla scansione del testo che è vicino al nome di un record, quando il suo tipo [si risolve rispetto a](#resolve-against) l'entità;
+- un alias che le colonne di alias dell'entità associano a due nomi diversi.
+
+Il punteggio è la media geometrica dei segnali alla base del suggerimento, quindi un solo segnale debole lo abbassa. Puntate il punteggio per vederli.
+
+**Accetta** rende il nome un alias del nome canonico che scegliete, come se l'aveste digitato. Da quel momento lo scanner del testo cerca anche quello. **Rifiuta** chiede un motivo e lo rende un nome che non corrisponde mai all'entità, da nessuna parte, così non viene più suggerito. Per annullare l'una o l'altra cosa, rimuovete il nome dagli alias dell'entità.
+
+Gli steward del dominio Entità decidono i suggerimenti. Un nome visto solo in domini che non potete leggere viene contato e non mostrato.
+
 ### Impostazioni dell'entità {: #entity-settings }
 
-Un'entità non è un oggetto separato. È un termine di classe marcato come entità.
+Un'entità non è un oggetto separato. È un termine marcato come entità. Qualsiasi termine può esserlo, che sia una classe, una proprietà o un concetto.
 
 Le impostazioni dell'entità del termine contengono il tipo dell'entità, i ruoli di ancoraggio, la fonte autorevole, gli alias e gli alias negativi, le regole di normalizzazione, le soglie e l'opzione chiusa. Sono memorizzate e versionate con il termine, esportate con esso e lo accompagnano nei rami di ambiente e nei pacchetti demo. In `config.yaml` si trovano sotto la chiave `entity:` del termine. Ritirare o eliminare un termine porta via con sé le sue impostazioni dell'entità.
 
@@ -79,9 +101,128 @@ Le impostazioni dell'entità del termine contengono il tipo dell'entità, i ruol
 
 Un termine diventa un'entità non appena ha almeno un ancoraggio di nome o di identificatore. Quella è un'entità **risolta**: Provisa abbina i record tra le fonti su quei valori, una riga dell'hub per ogni cosa distinta del mondo reale.
 
-Un'entità **con chiave** non ha identificatore. Lo steward designa una fonte come autorevole; la sua chiave primaria diventa l'identità dell'entità, una riga dell'hub per ogni riga della fonte autorevole, senza alcun passo di abbinamento tra fonti. Un'altra fonte si unisce a un'entità con chiave solo tramite una relazione con la tabella autorevole o tramite un nome che corrisponde a una delle sue righe. Le entità con chiave ottengono archi di entità dagli archi di termine come qualsiasi entità risolta.
+Un'entità **con chiave** non ha identificatore. Lo steward designa una fonte come autorevole; la sua chiave primaria diventa l'identità dell'entità, una riga dell'hub per ogni riga della fonte autorevole, senza alcun passo di abbinamento tra fonti. Un'altra fonte si unisce a un'entità con chiave solo tramite una relazione di identità con la tabella autorevole, o tramite un nome o un identificatore uguale a quello di una delle sue righe. Le entità con chiave ottengono archi di entità dalle relazioni di tabella come qualsiasi entità risolta.
 
 Stato del contesto conta le entità con chiave separatamente e non le segnala mai come non risolte o sospette.
+
+### Golden record {: #golden-records }
+
+Ogni entità ha un golden record, `<entity>__golden`, nel dominio Entità. È una vista dell'hub e della tabella dei valori, quindi non memorizza nulla e mostra sempre le loro righe attuali. Un attributo aggiunto all'entità diventa una colonna al successivo aggiornamento. Se due dei valori di un'entità prendessero lo stesso nome di colonna, l'entità non ha golden record finché uno dei due non viene rinominato, e il log del server nomina l'entità e la colonna.
+
+Ogni tabella di origine dell'entità ha una relazione con il golden record tramite la tabella dei collegamenti del suo dominio, e l'hub ne ha una su `hub_key`. Ognuna prende il nome dalla vista, come `IS_COMPANY_GOLDEN`, e ha la sua inversa. [Relazioni con il golden record](entity-resolution.md#relationships-to-the-golden-record) le mostra in una query.
+
+Un dominio adotta i record di un'entità come golden record materializzandoli in una vista di sua proprietà. Aprite l'entità, scegliete **Adotta come golden record** sotto **Golden record**, e indicate il dominio che adotta, il nome della vista e il suo intervallo di aggiornamento in secondi. Gli schemi a stella, i prodotti e i report di quel dominio usano la vista. Nulla viene riscritto nelle fonti.
+
+Entrambe le viste hanno una riga per ogni record dell'entità in servizio. I record esclusi e ritirati restano fuori. Le loro colonne sono:
+
+- `hub_key`, la chiave del record e la chiave primaria della vista;
+- `display_name`;
+- `aliases`, i nomi normalizzati che le sue fonti portano, uniti da `; `;
+- `sources`, le tabelle con una riga abbinata a esso, unite da `, `;
+- una colonna per tipo di identificatore, come `lei`;
+- una colonna per attributo, con il suo valore superstite;
+- `authoritative_key`, per un'entità con chiave.
+
+Ogni colonna è testo. Le colonne di una vista adottata vengono fissate alla sua creazione, quindi un attributo aggiunto in seguito all'entità si aggiunge alla vista modificandola.
+
+L'adozione collega anche la vista alle tabelle di origine e all'hub dell'entità, in entrambe le direzioni. Le relazioni prendono il nome dalla vista, preceduto dal nome del dominio quando un'entità o il suo golden record usa già quel nome. La pagina dell'entità elenca quelle che potete leggere.
+
+La vista registra la scelta: l'entità da cui è stata creata, chi l'ha creata e quando, accanto al suo intervallo di aggiornamento. La pagina dell'entità elenca ogni vista creata da essa e conta quelle nei domini che non potete leggere. Modificare la vista conserva questa registrazione finché resta materializzata. In `config.yaml` è la chiave `golden_record:` della tabella.
+
+Vi servono l'accesso al dominio Entità e il diritto di creare una vista nel dominio che adotta. L'entità deve essere stata aggiornata almeno una volta. Un nome già in uso viene rifiutato.
+
+### Scansione del testo {: #text-scanning }
+
+Provisa legge la prosa alla ricerca di entità. Un modello linguistico statistico (spaCy) trova nel testo i nomi di persone, organizzazioni, luoghi e altre cose, e ogni nome diventa una riga di un'entità integrata come **Persona (dal testo)**. Non c'è niente da creare prima. Scegliete che cosa accade a ogni tipo e dove viene eseguito il modello.
+
+Vengono lette solo le colonne con tag. Mettete il tag `natural_language` su una colonna di testo, oppure lasciate che il sistema lo faccia per la colonna `body` di una tabella di documenti della biblioteca. Un tag semplice cerca nella colonna ogni entità, termine del glossario e nome registrato di tabella e colonna. `natural_language:customer,vendor` lo restringe alle entità e ai termini che nominate.
+
+#### Mantenere il testo ricercabile {: #keeping-the-text-searchable }
+
+Lo stesso tag rende una colonna ricercabile per significato. Provisa ne incorpora il testo in background, a partire da quando mettete il tag, e nel frattempo potete continuare a lavorare. La tabella ha bisogno di una chiave primaria.
+
+Ogni 15 minuti Provisa legge le righe nuove o modificate. Il modo in cui trova una riga modificata dipende da ciò che la tabella gli dice:
+
+| Che cosa ha la tabella | Quali modifiche vengono trovate |
+| --- | --- |
+| Eventi di modifica che portano la riga (Kafka, Debezium) | Ogni riga nominata dagli eventi |
+| Una colonna con tag `nl_timestamp` | Ogni riga con un'ora in quella colonna successiva all'ultima letta |
+| Una colonna watermark e nessun tag `nl_timestamp` | Ogni riga con un'ora successiva nella colonna watermark |
+| Nessuna di queste | Nessuna fino a un controllo completo. Le righe nuove vengono comunque trovate, tramite le loro chiavi |
+
+Mettete `nl_timestamp` sulla colonna che indica quando è cambiato l'ultima volta il testo di una riga. Accetta una colonna di data e ora (`timestamp` o `timestamptz`), e una tabella ne ha al massimo una. La vostra applicazione deve impostare la colonna a ogni modifica: un testo modificato senza una nuova ora viene trovato solo da un controllo completo. Il tag riguarda solo l'incorporamento. La copia della tabella continua ad aggiornarsi in base alla sua colonna watermark.
+
+A una colonna con tag si può dare in seguito un altro tipo, da parte vostra o della sua fonte. Il tag resta, ma la colonna non dice più quando un testo è cambiato, quindi le modifiche attendono un controllo completo e lo stato di incorporamento della colonna nomina la colonna. Ridatele un tipo di data e ora, oppure spostate il tag.
+
+Un controllo completo legge ogni testo della tabella e incorpora ciò che differisce. Eseguitelo con il comando `provisa.check_embeddings` e l'id della tabella. Per controllare regolarmente una tabella, create un trigger che richiami lo stesso comando con la pianificazione che volete.
+
+Le righe eliminate vengono ripulite a parte, una volta al giorno, confrontando le chiavi. Una riga eliminata può quindi restare negli incorporamenti fino a un giorno. Lo stesso confronto trova ogni riga nuova sfuggita a un aggiornamento precedente. Se la tabella non può essere letta, o non restituisce alcun testo, non viene rimosso nulla e lo stato della colonna ne indica il motivo. Una riga che la vostra colonna di eliminazione logica marca come eliminata perde il suo incorporamento prima, al primo aggiornamento che legge la modifica.
+
+Le impostazioni si trovano nella pagina Entità sotto **Scansione del testo**. Chiunque raggiunga il dominio Entità può leggerle, e gli amministratori dell'organizzazione le salvano.
+
+#### Gestione {: #handling }
+
+Ogni tipo ha una gestione.
+
+| Gestione | Che cosa accade a un nome trovato dal modello |
+| --- | --- |
+| **Aggiungi** | Viene aggiunto subito, marcato come trovato dal modello, e la sua menzione si collega con la confidenza del modello. Un nome che potrebbe essere uno di più vostre entità attende invece nella scheda **Nomi trovati**. |
+| **Revisione** | Attende nella scheda **Nomi trovati** della pagina Entità, con la scelta prevista suggerita. |
+| **Ignora** | Nessuna menzione viene conservata. |
+
+La gestione si applica a un nome che non corrisponde a nulla. Un nome che corrisponde a una riga o a un alias vi si collega senza revisione.
+
+Organizzazione, persona, luogo e prodotto partono da Aggiungi. Nazionalità o gruppo, evento, opera d'arte, legge e lingua partono da Ignora. Date, importi e altri numeri non vengono mai offerti. Un tag ristretto ad alcune entità usa solo i tipi di cui nomina l'entità di testo, o l'entità rispetto a cui si risolvono.
+
+#### Risolvere rispetto a {: #resolve-against }
+
+Un tipo può anche risolversi rispetto alle vostre entità basate su tabelle, elencate in ordine. Organizzazione rispetto a `company` è il caso consueto. Un nome che corrisponde a un valore o a un alias di un'entità elencata si collega alla sua riga. Un nome può essere una riga di più entità, come una veterinaria che è anche cliente, e si collega a ciascuna.
+
+Che cosa accade a un nome che non corrisponde a nessuna dipende dall'elenco:
+
+| L'elenco | Aggiungi | Revisione |
+| --- | --- | --- |
+| Un'entità, aperta | Il nome diventa una riga di quell'entità | Attende, con quell'entità suggerita |
+| Più entità, almeno una aperta | Attende, senza suggerimento | Attende, senza suggerimento |
+| Vuoto, o tutte le entità chiuse | Il nome diventa una riga dell'entità di testo | Attende, con l'entità di testo suggerita |
+
+L'ordine decide quale entità viene offerta per prima nella revisione. Un tipo impostato su Ignora non ha nulla da risolvere.
+
+Quando cambiate un tipo in **Aggiungi**, o ne cambiate l'elenco, la scansione successiva applica questa tabella ai nomi che nessuno steward ha deciso, sia quelli in attesa sia quelli aggiunti prima. Un cambio in **Revisione** rimanda indietro solo i nomi che erano stati aggiunti all'entità di testo e che ora sono attesi in un'altra, o potrebbero essere in più di una. Un nome deciso da uno steward resta come è stato deciso.
+
+#### Nomi trovati {: #found-names }
+
+La scheda **Nomi trovati** elenca ogni nome trovato, prima quelli in attesa. Uno steward del dominio Entità seleziona i nomi e sceglie una di queste opzioni:
+
+| Scelta | Che cosa diventa il nome |
+| --- | --- |
+| **Accetta suggerimenti** | Ciò che suggerisce la colonna **Si risolve in** |
+| **Aggiungi a…** | Una riga di ogni entità aperta che scegliete |
+| **Alias di…** | Un altro nome di una riga esistente, in un'entità elencata, aperta o chiusa, o nell'entità di testo stessa |
+| **Mantieni come suo tipo** | Una riga dell'entità di testo |
+| **Rifiuta** | Niente. Non viene più aggiunto |
+
+La decisione vale per i documenti successivi: la scansione seguente collega le menzioni del nome, e così ogni scansione dopo di essa. Un nome già deciso può essere deciso di nuovo. Rendere i nomi dell'entità di testo alias l'uno dell'altro riunisce le grafie di una persona in un'unica riga.
+
+Un nome aggiunto a un'entità viene mostrato solo ai lettori che possono leggere le colonne di testo da cui proviene.
+
+#### Menzioni {: #mentions }
+
+Una riga il cui testo è stato scansionato è collegata a ogni record di entità che il testo nomina. La riga non deve essere essa stessa un record di entità: una richiesta il cui messaggio nomina un animale raggiunge quell'animale. La relazione passa per la tabella dei collegamenti di entità del dominio e compare nella pagina Relazioni, marcata come generata. In Cypher è `MENTIONS` dalla riga al record, e `MENTIONED_IN` dal record a ogni riga che lo nomina. Quando un dominio ha adottato i golden record dell'entità, la riga raggiunge il record adottato allo stesso modo, così il dominio vede le sue menzioni senza il dominio Entità. Lo `score` dell'abbinamento ne è una proprietà.
+
+Quando le righe sono esse stesse record di un'entità, come i documenti, ogni menzione collega anche i due record. Quel collegamento è un arco di entità di tipo `MENTIONS`, dal documento al record che nomina. Viene servito come gli altri archi di entità: in SQL e GraphQL, in Cypher e nel grafo dei record. Porta il punto del testo in cui si trova il nome (`span`), come vi è scritto (`spelling`) e lo `score` dell'abbinamento.
+
+`MENTIONS` è riservato. Non proviene da alcuna relazione di tabella né da alcun arco di termine, e una menzione non propone mai un arco di termine.
+
+#### Posizionamento e budget {: #placement-and-budget }
+
+**Posizionamento** indica dove viene eseguito il modello. **Server Provisa** lo esegue nel processo Provisa. **Worker remoto associato** lo colloca su un worker.
+
+**Budget** è il numero di testi che lo scanner rilegge in un ciclo, un numero intero di almeno 1. Un ciclo parte ogni 5 minuti e ruota tra le colonne con tag, così un corpus grande viene coperto in più cicli. Il budget parte da 200 per il server e da 5000 per il worker remoto.
+
+**Scansiona ora**, nella pagina Entità, scansiona tutti insieme gli elementi con tag, fuori dal budget. La riga di stato accanto riporta l'avanzamento dello scanner.
+
+Un'impostazione che nomina un tipo di valore, un tipo, una gestione o un posizionamento sconosciuti, un'entità non basata su tabelle, o un budget inferiore a 1 viene rifiutata con il motivo.
 
 ### Tipi di relazione {: #relationship-kinds }
 
@@ -100,22 +241,32 @@ I controlli sul tipo vengono eseguiti quando aprite Stato del contesto e secondo
 
 #### Archi di termine proposti dai tipi di relazione {: #term-edges-proposed-from-relationship-kinds }
 
-Una relazione di tabella tra due tabelle ancorate propone un arco di glossario tra i loro termini. Il tipo decide il tipo di arco:
+Una relazione di tabella gerarchica o di riferimento tra due tabelle ancorate propone un arco di glossario tra i loro termini. Il tipo decide il tipo di arco:
 
 | Tipo | Arco proposto |
 | --- | --- |
 | Gerarchica | `PART_OF`: il termine del lato uno è il tutto |
-| Correlata | `RELATED_TO` |
 | Riferimento | `VALID_VALUE_OF` |
+| Correlata | Nessuno. La pagina del termine elenca la relazione stessa |
 | Identità | Nessuno: si risolve in un unico soggetto |
 
 Per quante relazioni di tabella esprimano la stessa coppia, i due termini condividono un solo arco per tipo. Uno steward conferma o rifiuta la proposta nell'elenco degli archi del termine; la conferma registra chi ha deciso e quando. Uno steward non sceglie mai un tipo di arco di termine per una singola relazione di tabella: lo fa il tipo di relazione.
 
+`RELATED_TO` è fatto perché lo dichiari una persona, o perché lo porti un'importazione. Nessuna relazione di tabella lo propone.
+
+#### Relazioni di tabella nella pagina di un termine {: #table-relationships-on-a-terms-page }
+
+La sezione **Relazioni** di un termine elenca anche le relazioni a cui partecipano le sue tabelle, marcate **Dai dati**. Ognuna mostra il proprio nome e la tabella o la junction da cui proviene: `pet TREATED_BY vet, from pet_visits`. Non c'è niente da approvare. Vedete una relazione quando potete leggere ogni tabella che la sottende, junction compresa.
+
 #### Mappa delle entità {: #entity-map }
 
-La pagina Entità si apre con una mappa dei termini marcati come entità, uniti dagli archi `PART_OF` e `RELATED_TO` tra di essi. Ogni arco mostra il suo alias quando è impostato. Espandendo un'entità si scende nei suoi termini ancorati, poi nelle loro colonne e tabelle.
+La mappa delle entità è l'ERD nella vista **Entità**. **Visualizza ERD**, nella pagina Entità, la apre, limitata all'entità aperta se ce n'è una. L'ERD delle pagine Tabelle, Relazioni e Schema ha lo stesso selettore **Tabelle** ed **Entità**, e ogni pagina ricorda la propria scelta.
 
-La mappa è lo schema delle entità. I record di entità si aprono dal pannello di una riga dell'hub o da una query Cypher sotto l'etichetta `Entity`.
+Ogni entità è un riquadro che rappresenta tutte le tabelle le cui righe sono quell'entità, da qualunque origine o dominio provengano. Il pulsante sul riquadro lo espande nelle sue tabelle e lo comprime di nuovo. Una tabella che fa solo riferimento a un'entità, come un ordine con la chiave di un cliente, resta una tabella, disegnata con il solo contorno e unita al riquadro da una linea tratteggiata. Una tabella che non appartiene a nessuna entità è disegnata come sempre.
+
+Le linee sono le relazioni tra tabelle, disegnate dal riquadro e con il nome della relazione. Più relazioni con lo stesso nome tra gli stessi due riquadri sono una sola linea con il loro numero. Una tabella di giunzione è ripiegata nella sua linea, e scegliendo la linea si vedono la tabella di giunzione e le sue colonne. Un arco tra termini, da solo, non disegna alcuna linea. Si vedono solo le tabelle che si possono leggere.
+
+La mappa è lo schema delle entità. Per vedere un singolo record, scegliere un'entità e usare **Cerca un record** nel suo pannello, come descrive [Trovare e controllare un record](entity-resolution.md#find-and-check-a-record).
 
 ## Come si ricavano i termini {: #how-terms-are-derived }
 
@@ -141,7 +292,7 @@ L'insieme generico comprende sostantivi di attributo (`name`, `date`, `status`, 
 
 Un termine ricavato segue il **nome di business** della colonna: il suo alias, se il modellatore ne ha impostato uno, altrimenti il suo nome fisico. Quando `usr_nm` ha l'alias `user name`, il termine ricavato è `user name`, dove espandere `usr_nm` avrebbe potuto dare `user number`.
 
-Dare un alias alla colonna è la correzione più forte. Un alias arriva a ogni superficie che legge la colonna (SQL, GraphQL, agenti IA, il catalogo), così il modello si descrive correttamente ovunque. Rinominare il termine corregge una voce di catalogo e lascia la colonna come `usr_nm` per il lettore successivo. Il banner Bozza nella UI lo dice: date prima un alias alla colonna, e rinominate il termine solo quando il nome della colonna è giusto e il vocabolario no.
+Dare un alias alla colonna è la correzione più forte. Un alias arriva a ogni superficie che legge la colonna (SQL, GraphQL, client IA, il catalogo), così il modello si descrive correttamente ovunque. Rinominare il termine corregge una voce di catalogo e lascia la colonna come `usr_nm` per il lettore successivo. Date prima un alias alla colonna, e rinominate il termine solo quando il nome della colonna è giusto e il vocabolario no.
 
 Cambiare l'alias di una colonna ricava di nuovo il suo termine in bozza, così l'ontologia segue il modello e non chiede mai due volte la stessa correzione. Dopo che un curatore ha aggiunto a un termine una definizione, una relazione, un esperto o un tag, una modifica dell'alias lascia la colonna dov'è, perché quel lavoro è del curatore e resta.
 
@@ -153,9 +304,9 @@ Senza il taglio, `user_by_name` proporrebbe una classe `user name` in conflitto 
 
 ## Perché approvazione e ancoraggio contano {: #why-approval-and-grounding-matter }
 
-Gli agenti e altra automazione trovano i dati su cui operano attraverso l'ontologia, e la citano. Un agente parte da un termine che una persona ha approvato. Segue un percorso fino a dati di cui può vedere l'affidabilità, ancorati o ancora in attesa di un'approvazione. Arriva a tabelle e colonne che legge con i permessi, le regole di riga e le maschere del suo ruolo. Ogni passo di quel percorso ha un nome che un agente può mettere in una citazione.
+L'IA e altra automazione trovano i dati su cui operano attraverso l'ontologia, e la citano. L'IA parte da un termine che una persona ha approvato. Segue un percorso fino a dati di cui può vedere l'affidabilità, ancorati o ancora in attesa di un'approvazione. Arriva a tabelle e colonne che legge con i permessi, le regole di riga e le maschere del suo ruolo. Ogni passo di quel percorso ha un nome che l'IA può mettere in una citazione.
 
-Quindi due fatti su un termine decidono che cosa un agente può farne. Le persone impostano il suo **stato**. Provisa calcola il suo **ancoraggio**. La pagina li mostra come due chip separati, e voi filtrate su ciascuno.
+Quindi due fatti su un termine decidono che cosa l'IA può farne. Le persone impostano il suo **stato**. Provisa calcola il suo **ancoraggio**. La pagina li mostra come due chip separati, e voi filtrate su ciascuno.
 
 ## Stato {: #status }
 
@@ -176,13 +327,13 @@ L'ancoraggio dice se un termine raggiunge dati. Nessuno lo imposta. Provisa lo r
 
 L'ancoraggio di un termine guarda in basso lungo i suoi percorsi verso i dati. Un percorso va dal termine, attraverso le sue relazioni, fino al primo termine che contiene una colonna o una tabella, il termine all'estremo dei dati, che detiene il legame. Contano solo i termini strettamente tra i due estremi. Il termine stesso non conta mai contro il proprio ancoraggio, e nemmeno ciò che sta sopra di lui.
 
-| Ancoraggio | Segno | Significato |
+| Ancoraggio | Marcatura | Significato |
 | --- | --- | --- |
 | **Ancorato** | icona ⏚ verde | Qualche percorso verso il basso non ha termini in bozza tra il termine e l'estremo dei dati. |
-| **Ancorato · percorso in attesa di approvazione** | icona ⏚ attenuata | Ogni percorso verso il basso ha un termine in bozza nel mezzo. Passate il mouse sull'icona: dice «Raggiunge dati, ma solo tramite termini non ancora approvati». |
+| **Ancorato · tramite una bozza** | icona ⏚ attenuata | Ogni percorso verso il basso ha un termine in bozza nel mezzo. Passate il mouse sull'icona: dice «Raggiunge dati, ma solo tramite termini non ancora approvati». |
 | **Non ancorato** | nessuno | Nessun percorso raggiunge dati. |
 
-L'icona è il simbolo elettrico della terra. Compare nell'elenco dei termini accanto al numero di colonne, nella pagina del termine, prima del nome del termine nei grafi e nella legenda del grafo. Il testo al passaggio del mouse di un termine ancorato dice fin dove arriva, per esempio «Ancorato: raggiunge dati in 3 colonne»; un lettore di schermo legge le stesse parole.
+L'icona è il simbolo elettrico della terra. Compare accanto a **Ancoraggio** nel pannello di un termine, prima del nome del termine nei grafi e nella legenda del grafo. Mentre un termine è aperto, l'elenco ristretto dei termini la mostra dopo il nome di ogni concetto. Una classe o una proprietà contiene dati propri, quindi l'elenco omette l'icona per esse. Senza termini aperti, la colonna **Ancorato a** dell'elenco lo dice a parole. Il testo al passaggio del mouse di un termine ancorato dice fin dove arriva, per esempio «Ancorato: raggiunge dati in 3 colonne»; un lettore di schermo legge le stesse parole.
 
 Alcuni casi seguono direttamente dalla regola:
 
@@ -192,17 +343,17 @@ Alcuni casi seguono direttamente dalla regola:
 - Basta un secondo percorso pulito. Una bozza accanto non cambia nulla.
 - I termini deprecati e ritirati spezzano la catena. Un termine il cui unico percorso passava per uno di essi smette di essere ancorato, e i suoi chip e filtri lo dicono.
 
-## Che cosa vede un agente {: #what-an-agent-sees }
+## Che cosa vede l'IA {: #what-an-agent-sees }
 
-La ricerca di termini MCP, il vocabolario di SPARQL e ogni altra superficie per agenti mostrano a un agente la stessa porzione dell'ontologia:
+La ricerca di termini MCP, il vocabolario di SPARQL e ogni altra superficie per l'IA le mostrano la stessa porzione dell'ontologia:
 
 - un termine approvato su un percorso verso i dati;
 - un termine in bozza definito su un percorso verso i dati che contiene almeno un termine approvato, marcato come bozza;
 - un termine non definito su un percorso del genere solo come passo anonimo, senza nome né definizione. Ogni passo resta distinto, così la forma del percorso non cambia.
 
-Nient'altro raggiunge un agente. Una catena senza termini approvati resta nascosta, come i termini che non raggiungono dati e i termini deprecati o ritirati. Le persone vedono ogni termine nella pagina Ontologia, con stato e ancoraggio.
+Nient'altro raggiunge l'IA. Una catena senza termini approvati resta nascosta, come i termini che non raggiungono dati e i termini deprecati o ritirati. Le persone vedono ogni termine nella pagina Ontologia, con stato e ancoraggio.
 
-Ogni risultato di ricerca porta lo stato e l'ancoraggio del termine, le sue colonne e tabelle, i suoi esperti e i suoi percorsi verso i dati. Ogni passo di un percorso è un termine con nome o un passo anonimo, e l'estremo dei dati elenca ciò a cui è legato. È quel percorso che un agente segue e cita.
+Ogni risultato di ricerca porta lo stato e l'ancoraggio del termine, le sue colonne e tabelle, i suoi esperti e i suoi percorsi verso i dati. Ogni passo di un percorso è un termine con nome o un passo anonimo, e l'estremo dei dati elenca ciò a cui è legato. È quel percorso che l'IA segue e cita.
 
 ### Deprecare un termine {: #deprecating-a-term }
 
@@ -269,17 +420,9 @@ Le relazioni sono orientate. La UI mostra sia gli archi in uscita (questo termin
 
 Gli archi stanno in una tabella associativa dichiarata come relazione di giunzione. La sua colonna del tipo di relazione è il discriminatore, così ogni tipo sopra è un tipo di relazione Cypher distinto tra due nodi termine. Nulla di tutto questo è specifico dell'ontologia: è dichiarata come dichiarereste una giunzione sulle vostre tabelle, e lo stesso codice la legge.
 
-### Alias dell'arco di termine {: #term-edge-alias }
-
-Un arco di termine può avere un alias facoltativo: un nome secondo la convenzione Cypher, letto dal suo termine di origine al suo termine di destinazione. Per esempio, un arco `RELATED_TO` da `company` a `person` potrebbe avere l'alias `EMPLOYS`. Gli archi di entità tra le righe dell'hub di quei due termini vengono allora serviti come `EMPLOYS` invece che come `RELATED_TO`.
-
-Il significato e l'inferenza derivano solo dal tipo dell'arco. `PART_OF` è gerarchico sia che il suo alias dica `SUBSIDIARY_OF` sia qualsiasi altra cosa. L'alias è un nome mostrato a chi scrive le query; non cambia nulla nel modo in cui Provisa percorre il grafo.
-
-Uno steward aggiunge un alias dal modulo di modifica del termine. La mappa delle entità mostra ogni arco con il suo alias quando è impostato.
-
 ## Costruire un glossario che ancora {: #building-a-glossary-that-grounds }
 
-Un termine aiuta un agente solo quando è ancorato, cioè quando un percorso di relazioni porta da lui a una colonna o a una tabella. Gli agenti vedono solo i termini su percorsi del genere, come descrive [Che cosa vede un agente](#what-an-agent-sees). Un termine ancorato vi dice dove stanno i suoi dati. Uno non ancorato nomina un'idea e vi lascia cercare i dati da soli.
+Un termine aiuta l'IA solo quando è ancorato, cioè quando un percorso di relazioni porta da lui a una colonna o a una tabella. L'IA vede solo i termini su percorsi del genere, come descrive [Che cosa vede l'IA](#what-an-agent-sees). Un termine ancorato vi dice dove stanno i suoi dati. Uno non ancorato nomina un'idea e vi lascia cercare i dati da soli.
 
 I tipi di relazione che scegliete decidono se quel percorso esiste. L'ancoraggio scende da un termine più ampio a uno più ristretto. `revenue` raggiunge dati perché `order amount` ne fa parte e `order amount` contiene una colonna. Non risale mai, quindi `order amount` non guadagna nulla dall'essere parte di `revenue`.
 
@@ -305,7 +448,7 @@ Quando aggiungete una relazione o ne cambiate il tipo, il selettore dei tipi ele
 
 Correlato a è l'ultima risorsa. Poiché non ancora, un termine i cui unici collegamenti sono Correlato a non raggiunge dati, per quanti ne abbia. Trattate ciascuno come un segnaposto per una coppia che non avete ancora risolto.
 
-Per lavorare sui segnaposto, spuntate **Correlato a** sopra l'elenco dei termini, accanto a **Deprecato** e **Da rivedere**. L'elenco si riduce ai termini con almeno un collegamento Correlato a, a uno dei due estremi. L'icona del libro accanto alla casella apre questa sezione.
+Per lavorare sui segnaposto, spuntate **Correlato a** sopra l'elenco dei termini, accanto a **Ancoraggio** e **Visibili all'IA**. L'elenco si riduce ai termini con almeno un collegamento Correlato a, a uno dei due estremi. L'icona del libro accanto alla casella apre questa sezione.
 
 Un termine che non raggiunge dati e ha solo collegamenti Correlato a mostra una nota nella sua pagina. La nota dice che alla coppia potrebbe mancare un termine intermedio e nomina le forme che la risolverebbero. È solo un'indicazione. Nulla del termine viene bloccato.
 
@@ -327,7 +470,7 @@ A volte il termine intermedio esiste già, e basta cambiare il tipo dei collegam
 
 ### Preferite la forma più stretta {: #prefer-the-tightest-shape }
 
-Più il nuovo termine è ampio, meno il suo ancoraggio dice a chi legge. Festa collega la torta e le candeline con la stessa certezza di decorazione per torta. Ma un nodo così ampio sta anche sopra la lista degli invitati, il locale e la musica, quindi il suo ancoraggio non dice più quali dati rispondono a una domanda sulle candeline. Decorazione per torta dà a un agente un percorso breve verso le colonne giuste. Festa gli dà un percorso lungo verso molte.
+Più il nuovo termine è ampio, meno il suo ancoraggio dice a chi legge. Festa collega la torta e le candeline con la stessa certezza di decorazione per torta. Ma un nodo così ampio sta anche sopra la lista degli invitati, il locale e la musica, quindi il suo ancoraggio non dice più quali dati rispondono a una domanda sulle candeline. Decorazione per torta dà all'IA un percorso breve verso le colonne giuste. Festa gli dà un percorso lungo verso molte.
 
 Partite dal tipo di componente e scendete nell'elenco solo quando una forma più stretta non è adatta. Usate un genere comune o un'enumerazione comune quando la coppia non condivide nulla di più ristretto.
 
@@ -354,7 +497,7 @@ L'assistente collega termini che esistono già, e non aggiunge mai un termine. P
 Il report **Ontology quality** misura il glossario a partire dal modello, per dominio e per steward. Apritelo nel [visualizzatore di report](admin.md#reports-viewer). Riporta:
 
 - la quota di termini in servizio che sono ancorati, contando a parte quelli ancorati pienamente e quelli in attesa di approvazione;
-- la quota di termini approvati e ancorati, cioè quelli che un agente può usare;
+- la quota di termini approvati e ancorati, cioè quelli che l'IA può usare;
 - i segnaposto non risolti, cioè i collegamenti Correlato a e i termini i cui unici collegamenti sono Correlato a;
 - la precisione dell'ancoraggio, come passi da ogni termine ai dati e come numero di percorsi che passano per un termine nodo ampio;
 - i termini ancorati solo tramite bozze, ciascuno con il termine la cui approvazione lo ancorerebbe pienamente;
@@ -369,7 +512,7 @@ La deriva viene mostrata sotto il report e si calcola dalla cronologia delle ver
 
 Un concetto non ha colonne né tabelle proprie. Usatene uno per un'idea di business che abbraccia più termini concreti, poi collegatelo ai termini che contengono dati. `revenue`, per esempio, potrebbe essere un concetto, con archi `PART_OF` da `order amount`, `adjustment amount` e `refund amount`.
 
-Un concetto che non riesce a raggiungere alcuna colonna o tabella attraverso il grafo delle relazioni non nomina dati. Non compare nella ricerca di termini degli agenti né nell'esportazione dei metadati, e **Da rivedere** lo elenca come *nessun dato*. I domini si applicano solo a un concetto. Ogni altro termine prende i domini dalle tabelle che ancora o dalle colonne che contiene.
+Un concetto che non riesce a raggiungere alcuna colonna o tabella attraverso il grafo delle relazioni non nomina dati. Non compare nella ricerca di termini dell'IA né nell'esportazione dei metadati, e **Da rivedere** lo elenca come *nessun dato*. I domini si applicano solo a un concetto. Ogni altro termine prende i domini dalle tabelle che ancora o dalle colonne che contiene.
 
 ## PII sul significato {: #pii-on-meanings }
 
@@ -400,7 +543,7 @@ Una colonna che mantiene il tag tramite la propria marcatura non richiede confer
 
 ## Da rivedere {: #to-review }
 
-L'ontologia riporta ciò che richiede la vostra attenzione sotto forma di rilievi. Un termine con un rilievo è **Da rivedere**, e l'elenco dei termini filtra su di esso. Una semplice bozza non è un rilievo; le bozze sono lo stato ordinario dell'ontologia. Un termine che raggiunge dati solo tramite bozze lo è, perché una sola approvazione lo metterebbe davanti agli agenti.
+L'ontologia riporta ciò che richiede la vostra attenzione sotto forma di rilievi. Un termine con un rilievo è **Da rivedere**, e l'elenco dei termini filtra su di esso. Una semplice bozza non è un rilievo; le bozze sono lo stato ordinario dell'ontologia. Un termine che raggiunge dati solo tramite bozze lo è, perché una sola approvazione lo metterebbe davanti all'IA.
 
 | Rilievo | Che cosa significa | La correzione |
 | --- | --- | --- |
@@ -409,7 +552,7 @@ L'ontologia riporta ciò che richiede la vostra attenzione sotto forma di riliev
 | Tag sul tipo sbagliato | Un termine che non è una proprietà porta un tag che solo una proprietà trasmette alle colonne. | Togliete il tag. |
 | Ritiro bloccato | Un termine deprecato ha superato la data di ritiro prevista ma contiene ancora colonne o tabelle. | Ritiratelo con un successore. |
 | Nessun dato | Un concetto in bozza non raggiunge dati. | Collegatelo a un termine che contiene dati. |
-| Approvato, non ancorato | Un termine approvato non raggiunge dati, quindi nessun agente lo vede. | Collegatelo a un termine che contiene dati. |
+| Approvato, non ancorato | Un termine approvato non raggiunge dati, quindi l'IA non lo vede. | Collegatelo a un termine che contiene dati. |
 | Ancorato · percorso in attesa di approvazione | Ogni percorso verso i dati passa per una bozza. Il rilievo nomina la bozza la cui approvazione ancora il termine. | Aprite quel termine e approvatelo. |
 
 I rilievi riportano; non cambiano nulla finché non agite.
@@ -430,17 +573,42 @@ Ciò che conta è se il business usa la parola. Un identificativo di batch ETL h
 
 ## Lavorare con l'ontologia {: #working-with-the-ontology }
 
-Aprite **Context** nella barra di navigazione, poi **Ontologia**. Il pannello di sinistra elenca ogni termine con il suo ruolo, il suo stato se non è approvato, e il suo chip di ancoraggio. I filtri **Stato** e **Ancoraggio** restringono l'elenco per ciascuno, la casella **Deprecato** mostra o nasconde i termini deprecati, **Da rivedere** lo restringe ai termini con rilievi, e **Correlato a** lo restringe ai termini con un collegamento Correlato a. Fate clic su un termine per aprirne il pannello.
+Aprite **Contesto** nella barra di navigazione, poi **Ontologia**. Senza termini aperti, l'elenco dei termini occupa tutta la larghezza della pagina:
 
-Il pannello mostra affiancati il ruolo, lo stato e l'ancoraggio del termine, e per una proprietà la sua marcatura PII con il numero di colonne che copre. Un termine ⏚ attenuato nomina le bozze la cui approvazione lo ancorerebbe. Un termine deprecato o ritirato mostra chi ne ha cambiato lo stato e perché. Un termine con rilievi si apre con una sezione **Da rivedere**: fate clic su un rilievo per vedere che cosa è stato trovato e l'azione che lo corregge.
+| Colonna | Che cosa mostra |
+| --- | --- |
+| **Termine** | L'icona del ruolo del termine e il suo nome, con un'icona a forma di occhio quando il termine è Da rivedere. |
+| **Definizione** | La prima riga della definizione. |
+| **Stato** | Bozza, Approvato, Deprecato o Ritirato. |
+| **Ancorato a** | La tabella o la colonna a cui è ancorato il termine, come link, e quante altre ce ne sono, per esempio `+2`. Un termine senza tabella né colonna propria mostra invece il suo ancoraggio: Ancorato, Ancorato · tramite una bozza o Non ancorato. |
+| **Relazioni** | Quante relazioni ha il termine. |
+
+Quando la pagina è troppo stretta per tutte le colonne, viene nascosta prima **Definizione**, poi **Relazioni**.
+
+Questi controlli restringono l'elenco, e si combinano:
+
+- **Cerca** trova qualsiasi testo mostrato da una riga, e l'intera definizione.
+- Le pillole di stato accanto alla casella di ricerca contano i termini in ogni stato. Fate clic su una per elencare solo quello stato.
+- La pillola **Da rivedere**, dopo le pillole di stato, restringe l'elenco ai termini con rilievi. Compare solo quando ce ne sono, o finché è attiva.
+- **Ancoraggio** restringe l'elenco a un ancoraggio.
+- **Visibili all'IA** lo restringe ai termini che l'IA può vedere.
+- **Correlato a** lo restringe ai termini con un collegamento Correlato a.
+
+Fate clic su un termine per aprirne il pannello a destra. L'elenco si riduce ai nomi, e un termine deprecato o ritirato mantiene il suo stato accanto al nome. Fate clic su un altro nome per cambiare termine. Chiudete il pannello, o fate di nuovo clic sul termine aperto, e l'elenco completo ritorna con la stessa pagina, lo stesso ordinamento e gli stessi filtri.
+
+Fate clic su un termine correlato nel pannello per aprirlo lì. **Torna a** e il nome del termine precedente, in cima al pannello, vi riportano al termine da cui venivate. L'indirizzo della pagina nomina sempre il termine aperto, così potete copiarlo come link. Se avete modifiche non salvate, Provisa chiede conferma prima di lasciare il termine.
+
+Il pannello mostra il ruolo, lo stato e l'ancoraggio del termine. Per una proprietà, il pulsante PII in cima al pannello mostra se il termine è marcato, e il suo tooltip indica il numero di colonne coperte dalla marcatura. Un termine ⏚ attenuato nomina le bozze la cui approvazione lo ancorerebbe. Un termine deprecato o ritirato mostra chi ne ha cambiato lo stato e perché. Un termine con rilievi si apre con una sezione **Da rivedere**: fate clic su un rilievo per vedere che cosa è stato trovato e l'azione che lo corregge.
 
 ### Riepilogo di stewardship {: #stewardship-summary }
 
-Senza termini aperti, il pannello mostra il riepilogo di stewardship. Elenca i termini che gli agenti possono vedere, i termini ⏚ attenuati che attendono ciascuno un'approvazione, con il termine da approvare, e i termini approvati che non raggiungono dati. **Approva le bozze definite e ancorate** elenca ogni bozza che ha una definizione ed è ancorata; togliete la spunta a quelle con una definizione non giusta, e approvate le altre insieme. Il pulsante degli appunti nell'intestazione riporta il riepilogo.
+Il riepilogo di stewardship si trova in cima a **Contesto**, poi **Stato del contesto**. Ha tre elenchi: i termini che l'IA può vedere, i termini ⏚ attenuati che attendono ciascuno un'approvazione, con il termine da approvare, e i termini approvati che non raggiungono dati. Ogni elenco ha il suo filtro, e ogni termine rimanda al suo pannello nella pagina Ontologia.
+
+**Approva bozze definite e ancorate** elenca ogni bozza che ha una definizione ed è ancorata; togliete la spunta a quelle con una definizione non giusta, e approvate le altre insieme. Vi serve la capability `glossary_rw` per vedere il pulsante.
 
 ### Vedere prima l'impatto {: #seeing-the-impact-first }
 
-Approvare, ritirare e legare un termine cambiano ciascuno ciò che raggiunge i dati. Prima di ognuna di queste azioni, la pagina mostra che cosa cambierebbe: quanti termini diventano ancorati, ⏚ attenuati o non ancorati, e verso quante tabelle gli agenti guadagnano o perdono un percorso. Per esempio, «Approvare region ancora 3 termini e dà agli agenti un percorso verso altre 2 tabelle». **Approva** apre l'anteprima con il suo pulsante di conferma, **Ritira** la mostra sotto il successore che scegliete, e ancorare una tabella nel modulo di modifica la mostra sotto la tabella prima di salvare.
+Approvare, ritirare e legare un termine cambiano ciascuno ciò che raggiunge i dati. Prima di ognuna di queste azioni, la pagina mostra che cosa cambierebbe: quanti termini diventano ancorati, ⏚ attenuati o non ancorati, e verso quante tabelle l'IA guadagna o perde un percorso. Per esempio, «Approvare region ancora 3 termini e dà all'IA un percorso verso altre 2 tabelle». **Approva** apre l'anteprima con il suo pulsante di conferma, **Ritira** la mostra sotto il successore che scegliete, e ancorare una tabella nel modulo di modifica la mostra sotto la tabella prima di salvare.
 
 **Modifica** apre l'intero termine in un solo modulo. Salvare applica tutte le modifiche insieme.
 
@@ -456,7 +624,7 @@ Accanto a Modifica, il pannello offre le azioni di stato che il termine consente
 
 Dal menu ✨, **Definizioni** compila ogni definizione vuota in un passaggio e non sovrascrive mai il testo di una persona. **Relazioni** aggiunge archi tipizzati su tutto l'elenco dei termini; le proposte che nominano termini sconosciuti, lo stesso termine due volte o un tipo non riconosciuto vengono scartate. Ogni Correlato a che aggiunge viene elencato per l'esame, come descrive [Come sceglie l'assistente delle relazioni](#how-the-relationship-assistant-chooses). Entrambi gli assistenti lavorano entro i domini attualmente selezionati nel filtro dei domini: ciò che leggono, propongono e scrivono è limitato a quei domini.
 
-Il banner **Bozza** su un termine vi dice se gli serve ancora una definizione (date un alias alla colonna o aggiungetene una) o solo la vostra approvazione. Un banner a parte dice quando un termine non raggiunge dati. Collegatelo a un termine che ha dati.
+Passate il mouse sullo stato **Bozza** nel pannello di un termine per vedere se al termine serve ancora una definizione (date un alias alla colonna o aggiungetene una) o solo la vostra approvazione. Quando un termine in bozza o approvato non raggiunge dati, una nota sotto **Ancoraggio** lo dice. Collegate il termine a uno che ha dati.
 
 ### Trovare termini in documenti e tabelle {: #finding-terms-in-documents-and-tables }
 
@@ -496,7 +664,7 @@ L'ontologia è uno schema che potete interrogare, chiamato `ontology`, accanto a
 |---|---|
 | `_terms` | Termine, con il suo stato, il suo ancoraggio, la sua definizione e se è una classe, una proprietà o entrambe |
 | `_term_refs` | Legame di una proprietà a una colonna, con la tabella e il dominio della colonna |
-| `_term_edges` | Relazione tra due termini, con il suo alias quando è impostato |
+| `_term_edges` | Relazione tra due termini, con il suo tipo |
 | `_domains` | Dominio a cui appartiene un termine |
 | `_experts` | Esperto o autore assegnato a un termine |
 | `_axioms` | Enunciato dell'ontologia in RDFS, OWL e SKOS |
@@ -557,6 +725,7 @@ Una query generata dal prodotto non contiene caratteri jolly. Quando aprite una 
 
 ## Vedi anche {: #see-also }
 
+- [Risoluzione delle entità e dati anagrafici](entity-resolution.md) tratta le entità, i golden record e i sistemi MDM esterni.
 - [Esportazione dei metadati](metadata-export.md) spiega come termini e relazioni vengono pubblicati in cataloghi di dati esterni.
 - [Lineage a livello di colonna](lineage.md) spiega l'esploratore del lineage e come una colonna fisica riporta i termini a essa legati.
 
@@ -574,7 +743,7 @@ Cinque viste espongono il contenuto del glossario:
 | --- | --- |
 | `_terms` | Ogni termine: nome, ruolo (classe, proprietà, concetto), definizione, stato e ancoraggio. |
 | `_term_refs` | Ogni legame termine-colonna: il nome del termine, la sorgente, la tabella e la colonna. |
-| `_term_edges` | Ogni arco di relazione: termine di origine, tipo di arco, termine di destinazione e alias quando è impostato. |
+| `_term_edges` | Ogni arco di relazione: termine di origine, tipo di arco e termine di destinazione. |
 | `_domains` | Appartenenza ai domini: il nome del termine e ogni dominio a cui appartiene. |
 | `_experts` | Assegnazioni di esperti: il nome del termine, l'ID utente e il ruolo (`expert` o `author`). |
 
@@ -586,7 +755,9 @@ Un **legame di termine**, cioè un termine legato a una colonna e registrato in 
 
 Ogni termine di classe non ritirato diventa una vista nello schema `ontology` con il nome di quel termine, con gli spazi sostituiti da trattini bassi. Una classe ancorata in una tabella produce una vista; una classe ancorata in più tabelle produce l'unione di quelle tabelle.
 
-In una vista di unione compaiono le righe di ogni tabella di origine. La colonna `_source_table` indica da quale tabella viene ogni riga contenendo il nome qualificato della tabella, `domain.table`. Una colonna di proprietà che una tabella di origine non lega vale `NULL` per le sue righe. Una proprietà legata a più colonne di una stessa tabella diventa una colonna array.
+Una tabella che richiede un parametro resta fuori dalla vista, perché non può essere letta senza un valore. Potete comunque interrogarla con il suo nome. Una tabella i cui parametri sono tutti facoltativi viene inclusa. Una classe ancorata solo in tabelle che richiedono un parametro non ha vista; `GET /admin/glossary/terms` restituisce il motivo nel campo `class_refused` del termine.
+
+In una vista di unione compaiono le righe di ogni tabella inclusa. La colonna `_source_table` indica da quale tabella viene ogni riga contenendo il nome qualificato della tabella, `domain.table`. Una colonna di proprietà che una tabella di origine non lega vale `NULL` per le sue righe. Una proprietà legata a più colonne di una stessa tabella diventa una colonna array.
 
 Ogni colonna di una vista di classe corrisponde a una proprietà legata. La vista è governata dalla stessa pipeline di qualsiasi altra lettura.
 
@@ -605,7 +776,7 @@ Valgono qui le stesse regole di governance delle vostre tabelle.
 
 Un termine compare nelle viste di definizione solo se raggiungete almeno uno dei suoi domini. Un termine senza dominio è visibile a tutti. Una riga di legame compare solo quando la sua colonna vi viene servita. Un arco compare solo quando entrambi i suoi termini vi sono visibili. Una colonna di proprietà in una vista di classe compare solo quando le sue colonne sottostanti vengono servite.
 
-Non serve alcun accesso speciale. Se potete interrogare una tabella, potete interrogare i termini di classe ancorati in essa.
+Non serve alcun accesso speciale. Se potete interrogare una tabella, potete interrogare i termini di classe che la includono, in ogni linguaggio di interrogazione. La capability `glossary_read` apre le viste di definizione, non le tabelle di classe.
 
 ### SPARQL {: #sparql }
 

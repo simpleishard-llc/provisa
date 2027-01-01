@@ -58,7 +58,13 @@ _MODEL = {"vendor": "anthropic", "model": "claude-haiku-4-5-20251001"}
 
 
 #: The settings the dialog always sends, at their defaults (REQ-413, amended 2026-11-18).
-_SETTINGS = {"threshold": 0.7, "samples_per_column": 5}
+_SETTINGS = {
+    "threshold": 0.7,
+    "samples_per_column": 5,
+    "sample_size": 10_000,
+    "contained_at": 0.95,
+    "shared_ceiling": 0.6,
+}
 
 
 def _count(inst: Instance, scope: dict) -> httpx.Response:
@@ -89,9 +95,46 @@ def _activity(inst: Instance) -> dict[str, int]:
     return seen
 
 
+#: How long the boot's work after ready (the demo's Context pages and the embedding of its
+#: ``natural_language`` columns) has to end.
+_BOOT_WORK_SECONDS = 240
+
+
+def _embeddings(inst: Instance) -> dict[str, str]:
+    """Each ``natural_language`` column's embedding as the admin page states it: its error, or
+    its state."""
+    r = httpx.post(
+        f"{inst.url}/admin/graphql",
+        json={"query": "{ textEmbeddings { domainId tableName columnName state error } }"},
+        headers=_HEADERS,
+        timeout=120,
+    )
+    assert r.status_code == 200 and "errors" not in r.json(), r.text
+    return {
+        f"{c['domainId']}.{c['tableName']}.{c['columnName']}": c["error"] or c["state"]
+        for c in r.json()["data"]["textEmbeddings"]
+    }
+
+
+def _boot_work_ended(inst: Instance) -> None:
+    """Once the work the instance starts after it reports ready has ended: the demo's Context
+    pages (app_startup._fill_demo_context) start the embedding of every ``natural_language``
+    column, and the embedding reads its table from the table's source -- the shelter's
+    ``animal_breeds`` from the GraphQL demo, about a minute after ready, with nothing asked of the
+    instance. Every column's embedding has then finished."""
+    deadline = time.monotonic() + _BOOT_WORK_SECONDS
+    while True:
+        states = _embeddings(inst)
+        if states and set(states.values()) == {"finished"}:
+            return
+        assert time.monotonic() < deadline, f"the embeddings have not finished: {states}"
+        time.sleep(2)
+
+
 def _settled(inst: Instance) -> dict[str, int]:
-    """The instance's activity once what it started at boot has ended (its landings): unchanged
-    over three seconds."""
+    """The instance's activity once what it started at boot has ended (its landings, and the
+    work after ready): unchanged over three seconds."""
+    _boot_work_ended(inst)
     deadline = time.monotonic() + 120
     before = _activity(inst)
     while True:

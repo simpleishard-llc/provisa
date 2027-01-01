@@ -260,6 +260,15 @@ and geography in text only (PostGIS sends EWKB; Provisa holds WKT); the text-onl
 whose binary is an oid or an internal structure the text does not carry; a TEXT column's `str()` of
 any value that is not nested; tsvector positions past 16383 (PostgreSQL never writes one).
 
+### Binary COPY (REQ-2498)
+
+`copy_stream` (Arrow batches) and `copy_rows_stream` (a row result) write PostgreSQL's
+`COPY ... TO STDOUT (FORMAT binary)` as whole CopyData messages. A tuple is what a binary DataRow
+carries, so the column writers are the same ones. `row_messages=True` sends a message a row, as
+PostgreSQL does; `False` sends one a batch. `tests/unit/pgwire_encoder/test_copy_binary.py` replays
+PostgreSQL 17.11's recorded answers for every type with a binary form here, and
+`tests/integration/test_copy_binary_pg17.py` holds the recording and the encoder to a live 17.11.
+
 ### PostgreSQL check (`pg_types_check.py`)
 
 A throwaway PostgreSQL 18.4 (Homebrew) cluster on a Unix socket: for each type's case, the

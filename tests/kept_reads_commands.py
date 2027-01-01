@@ -8,10 +8,14 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The registered commands of tests/unit/test_http_sql_cached_reads.py's servers (REQ-885)."""
+"""The registered commands of tests/unit/test_http_sql_cached_reads.py's and
+tests/unit/test_pgwire_kept_plan_callers.py's servers (REQ-885)."""
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
 from typing import Any
 
 
@@ -27,3 +31,8 @@ def badges(_payload: dict[str, Any], _session: Any) -> list[dict[str, Any]]:
 def echoed(payload: dict[str, Any], _session: Any) -> list[dict[str, Any]]:
     """The rows of its relation argument."""
     return payload["given"]["rows"]
+
+
+def listed(_payload: dict[str, Any], _session: Any) -> list[dict[str, Any]]:
+    """The rows the file ``KEPT_READS_LISTED`` names holds as it is called: a test changes them."""
+    return json.loads(Path(os.environ["KEPT_READS_LISTED"]).read_text())

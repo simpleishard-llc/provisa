@@ -94,7 +94,7 @@
     "consumerKind_person": "A person",
     "consumerKind_team": "A team",
     "consumerKind_data_product": "Another data product",
-    "consumerKind_agent": "An agent",
+    "consumerKind_agent": "An AI client",
     "bidPurpose": "Purpose",
     "bidPurposeHint": "Starts from the offer's stated usage; say what this request is for.",
     "agreeToTerms": "I agree to this offer's terms of use",

@@ -151,7 +151,8 @@ async def test_a_dynamic_table_and_a_task_are_offered_and_run(seeded, monkeypatc
     monkeypatch.setattr("provisa.api.app.state", state)
     try:
         # What a steward views: the Dynamic Table as a table, the operations as commands.
-        offered = await native_tables(_SID, "snowflake", _SCHEMA, pool, None, state)  # type: ignore[arg-type]
+        handles = pool.now("the test lists what the source offers")
+        offered = await native_tables(_SID, "snowflake", _SCHEMA, handles, None, state)  # type: ignore[arg-type]
         assert {t.name: t.comment for t in offered or []} == {
             "DAILY_SALES": "DYNAMIC TABLE",
             "ORDERS": None,

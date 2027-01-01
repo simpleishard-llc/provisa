@@ -76,12 +76,10 @@ async def test_probe_a_text_scanned_then_untagged_before_any_build_still_judges_
     plane,  # noqa: F811
     monkeypatch,
 ):
-    # A scan records the names it finds (found.record_proposals, via EngineTextSource.settle);
-    # only a build of the text entity records the texts scanned (store.record_value_sources ->
-    # found.record_found_sources), and a name left for review triggers no build. With column C
-    # (customers.email) untagged before any build, the names found in C are judged by D
-    # (accounts.email) alone: a steward reading D whole but not C is shown them and their
-    # examples (entity_text_router.list_found_values, the alias review).
+    # A scan records the names it finds and the text it found them in (found.record_proposals, via
+    # EngineTextSource.settle), whether or not they are left for review. With column C
+    # (customers.email) untagged before any build, the names found in C are still judged by it, not
+    # by D (accounts.email) alone.
     from types import SimpleNamespace
 
     from provisa.entities.text import found
@@ -103,14 +101,16 @@ async def test_probe_a_text_scanned_then_untagged_before_any_build_still_judges_
             [Proposal("text_person", "Ada Lovelace", 0.9, "review", (0, 12))],
             {("text_person", "Ada Lovelace"): "ada lovelace"},
         )
-        scanned = [d]  # C is untagged; no build of text_person has run
+        scanned = [d]  # C is untagged; no entity holds the name yet
         texts = await found.found_texts(conn)
-        # The name approved and built only now: its hub and values rows (display_source and
-        # source_ref 'text:found') are judged by the texts this build records, D alone.
+        # The name approved only now, which makes entity person: its rows (source_ref 'text:found')
+        # are judged by the text the scan recorded.
         from provisa.entities import store
+        from provisa.entities.text import decisions
 
-        await store.record_value_sources(conn, "text_person", ())
-        held = {r["name"]: r for r in await found.builtin_held_rows(conn)}["text_person"]
+        await decisions.settle_as_type(conn, [("text_person", "ada lovelace")], keep=True, by="s")
+        held = await store.get_entity(conn, "person")
+    assert held is not None
     assert (ids["customers"], "email") in texts
     assert {"ref": "text:found", "table_id": ids["customers"], "column_name": "email"} in held[
         "value_sources"
@@ -123,9 +123,7 @@ async def test_probe_a_text_scanned_then_untagged_before_any_build_still_judges_
 def test_probe_a_values_row_naming_no_source_is_withheld_from_a_whole_reader():
     tables = [_table(7, "crm", "customers", "name", ["a"])]
     entity = {"name": "party", "alias_lists": [], "value_sources": []}
-    inputs = held_inputs(
-        [entity], [_grounding(7, "crm", "customers", "name")], [], [], _IDS, tables, {}
-    )
+    inputs = held_inputs([entity], [_grounding(7, "crm", "customers", "name")], _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a"), {})
     assert _values_read(_rule(rules, "a", _VALUES)) == [("acme",)]
 
@@ -142,7 +140,7 @@ def test_probe_a_ref_two_same_named_tables_may_be_needs_both_read_whole():
         _grounding(7, "crm", "customers", "name"),
         _grounding(17, "billing", "customers", "name"),
     ]
-    inputs = held_inputs([entity], declared, [], [], _IDS, tables, {})
+    inputs = held_inputs([entity], declared, _IDS, tables, {})
     rules = with_held_rules([], tables, inputs, _roles("a", "b"), {})
     assert _values_read(_rule(rules, "b", _VALUES)) == []
     assert _values_read(_rule(rules, "a", _VALUES)) == [("acme",)]
@@ -157,12 +155,8 @@ def test_probe_a_recorded_source_of_no_known_column_keeps_every_role_from_held_w
         "alias_lists": [],
         "value_sources": [{"ref": "gone.name", "table_id": None, "column_name": None}],
     }
-    inputs = held_inputs(
-        [entity], [_grounding(7, "crm", "customers", "name")], [], [], _IDS, tables, {}
-    )
+    inputs = held_inputs([entity], [_grounding(7, "crm", "customers", "name")], _IDS, tables, {})
     assert held_whole([], tables, inputs, _roles("a"), {}) == frozenset()
     known = {"name": "party", "alias_lists": [], "value_sources": []}
-    whole = held_inputs(
-        [known], [_grounding(7, "crm", "customers", "name")], [], [], _IDS, tables, {}
-    )
+    whole = held_inputs([known], [_grounding(7, "crm", "customers", "name")], _IDS, tables, {})
     assert held_whole([], tables, whole, _roles("a"), {}) == {("a", _HUB), ("a", _VALUES)}

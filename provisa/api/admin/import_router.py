@@ -35,12 +35,22 @@ import yaml
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from provisa.api.admin._platform_guard import is_anonymous, platform_rights
+from provisa.agents.contract import AgentContract, AgentSetting, LayoutBlock
+from provisa.agents.skills import Skill
+from provisa.api.admin.agents_admin import require_agents_importable
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    platform_rights,
+    refuse_token_for_another_env,
+    request_identity,
+)
 from provisa.api.admin.capabilities import has_capability_request
+from provisa.api.admin.contract_right import request_contract_right
 from provisa.api.admin.roles_router import require_roles_definable
 from provisa.api.errors import ApiError
+from provisa.core.freshness_contract import ContractRight
 from provisa.core.models import ProvisaConfig, Table
-from provisa.security.rights import PLATFORM_RIGHTS, Capability
+from provisa.security.rights import PLATFORM_RIGHTS, Capability, tag_right
 from provisa.import_shared.document import config_document
 from provisa.import_shared.refused import ImportRefused
 from provisa.import_shared.upload import DDN, HASURA_V2, UploadError, staged_upload
@@ -69,7 +79,10 @@ SECTION_RIGHTS: dict[str, tuple[str, ...]] = {
     "tables": (_C.TABLE_REGISTRATION.value,),
     "relationships": (_C.CREATE_RELATIONSHIP.value,),
     "metrics": (_C.TABLE_REGISTRATION.value,),
+    "agents": (_C.AGENT_RW.value,),  # REQ-2465
     "tags": (_C.TABLE_REGISTRATION.value,),
+    # What a tag on an object of the table registry asks; each tag asks its own object's right
+    # (_section_rights).
     "tag_assignments": (_C.TABLE_REGISTRATION.value,),
     "rls_rules": (_C.MASKING_CONFIG.value,),
     # REQ-2278: a hide rule exercises column_grant and a mask rule masking_config.
@@ -102,6 +115,15 @@ def _declared_sections(config: ProvisaConfig) -> list[str]:
     return [s for s in SECTION_RIGHTS if (held[s] if s in held else getattr(config, s))]
 
 
+def _section_rights(declared: list[str], tagged: list[Any]) -> dict[str, tuple[str, ...]]:
+    """The rights each section of ``declared`` asks. Its tags ask the right of each object they
+    are on, as the tag forms do: ``tagged`` is the object type each names."""
+    rights = {section: SECTION_RIGHTS[section] for section in declared}
+    if "tag_assignments" in rights:
+        rights["tag_assignments"] = tuple(sorted({tag_right(kind) for kind in tagged}))
+    return rights
+
+
 def _require_an_import_right(request: Request) -> None:
     if any(has_capability_request(request, right) for right in IMPORT_RIGHTS):
         return
@@ -115,7 +137,8 @@ def _require_an_import_right(request: Request) -> None:
 
 def _require_section_rights(request: Request, config: ProvisaConfig) -> None:
     """Refuse an apply declaring an object whose own right the caller lacks, naming each."""
-    _require_rights_of(request, _declared_sections(config))
+    tagged = [a.object_type for a in config.tag_assignments]
+    _require_rights_of(request, _section_rights(_declared_sections(config), tagged))
 
 
 def _require_section_rights_as_written(request: Request, raw: dict) -> None:
@@ -125,7 +148,12 @@ def _require_section_rights_as_written(request: Request, raw: dict) -> None:
 
     written = sections_as_written(raw)
     written["naming.rules"] = (written.get("naming") or {}).get("rules")
-    _require_rights_of(request, [section for section in SECTION_RIGHTS if written.get(section)])
+    assigned = written.get("tag_assignments")
+    # What is no list of assignments is refused when the document is parsed.
+    entries = assigned if isinstance(assigned, list) else [assigned]
+    tagged = [a.get("object_type") if isinstance(a, dict) else None for a in entries]
+    declared = [section for section in SECTION_RIGHTS if written.get(section)]
+    _require_rights_of(request, _section_rights(declared, tagged))
 
 
 def _has_import_right(
@@ -146,19 +174,24 @@ def _has_import_right(
     return has_capability_request(request, right)
 
 
-def _require_rights_of(request: Request, declared: list[str]) -> None:
-    held_platform = platform_rights(request.state.identity) if not is_anonymous(request) else set()
+def _require_rights_of(request: Request, declared: dict[str, tuple[str, ...]]) -> None:
+    """Refuse the caller who lacks a right of ``declared``, section -> the rights it asks."""
+    if any(PLATFORM_RIGHTS.intersection(rights) for rights in declared.values()):
+        refuse_token_for_another_env(request)  # REQ-1503: as require_deployment_settings does
+    held_platform = (
+        platform_rights(request_identity(request)) if not is_anonymous(request) else set()
+    )
     missing = sorted(
         {
             r
-            for s in declared
-            for r in SECTION_RIGHTS[s]
+            for rights in declared.values()
+            for r in rights
             if not _has_import_right(request, r, held_platform)
         }
     )
     if not missing:
         return
-    lacking = [s for s in declared if any(r in missing for r in SECTION_RIGHTS[s])]
+    lacking = [s for s, rights in declared.items() if any(r in missing for r in rights)]
     raise ApiError(
         403,
         "import.rights_required",
@@ -255,6 +288,23 @@ class ImportSectionChanges(BaseModel):  # REQ-2222
     remove: list[str]
 
 
+class ImportAgentText(BaseModel):  # REQ-2465
+    """The text of an agent an import carries, all of which reaches a model or the person
+    chatting: shown in full before the import saves it."""
+
+    name: str
+    domain_id: str
+    purpose: str | None
+    instructions: str | None
+    update_when: str | None
+    skills: list[Skill]  # each file's text
+    opening_message: str | None
+    suggested_questions: list[str]
+    contract: AgentContract | None
+    settings: list[AgentSetting]  # their defaults
+    layout: list[LayoutBlock]  # its page's text
+
+
 class ImportDryRunReport(BaseModel):  # REQ-2222
     """What an apply of this config would do, read from the store before the rollback."""
 
@@ -262,6 +312,7 @@ class ImportDryRunReport(BaseModel):  # REQ-2222
     unchanged: int
     sections: dict[str, ImportSectionChanges]
     unreachable_change_feeds: list[str]
+    agents: list[ImportAgentText]  # REQ-2465
     # What an apply does beyond the model build that a dry run does not exercise.
     not_run: list[str]
 
@@ -460,7 +511,9 @@ async def _require_residency_of_import(request: Request, conn, config: ProvisaCo
         ) from refused
 
 
-async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2222
+async def _dry_run_report(
+    config: ProvisaConfig, contract_right: ContractRight | None = None
+) -> ImportDryRunReport:  # REQ-2222
     """The dry run's report, or the model's refusal by name: a build's refusals are ValueErrors
     (a contract's is its own type), and a constraint the store holds names itself."""
     from sqlalchemy.exc import IntegrityError
@@ -472,7 +525,7 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     from provisa.core.repositories.key_size import KeyColumnUnsized
 
     try:
-        outcome = await dry_run_configuration(config)
+        outcome = await dry_run_configuration(config, contract_right=contract_right)
     except TableDomainRequired as refused:  # REQ-1531: refused by name, with its own code
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
     except KeyColumnUnsized as refused:  # REQ-826: a key column declares its size
@@ -489,6 +542,10 @@ async def _dry_run_report(config: ProvisaConfig) -> ImportDryRunReport:  # REQ-2
     return ImportDryRunReport(
         **outcome.changes,
         unreachable_change_feeds=outcome.unreachable_change_feeds,
+        agents=[
+            ImportAgentText(**a.model_dump(include=set(ImportAgentText.model_fields)))
+            for a in config.agents
+        ],
         not_run=list(NOT_RUN),
     )
 
@@ -592,15 +649,34 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         if changes:
             raise ApiError(403, "import.sensitive_data_required", refusal(changes))
 
+    from provisa.api.admin.materialize_right import config_refusal
+
     async with state.model_db.acquire() as conn:
+        try:
+            unheld = await config_refusal(
+                conn, getattr(request.state, "identity", None), state, config
+            )
+        except ValueError as exc:  # its metrics do not compile, so applying it is refused too
+            raise ApiError(400, "import.invalid_config", f"config is not valid: {exc}") from exc
+        if unheld is not None:
+            raise ApiError(  # REQ-2516
+                403,
+                "import.materialize_view_required",
+                unheld.message,
+                views=unheld.views,
+                domains=unheld.domains,
+            )
         # REQ-1327/REQ-1337: an imported role passes what the role forms ask, and carries only
         # rights its importer holds.
         await require_roles_definable(conn, request, config)
         await _require_residency_of_import(request, conn, config)  # REQ-1921
+        await require_agents_importable(conn, request, config)  # REQ-2465
     if req.dry_run:  # REQ-2222
         return ImportApplyResponse(
-            summary=_summarize(config), dry_run=await _dry_run_report(config)
+            summary=_summarize(config),
+            dry_run=await _dry_run_report(config, request_contract_right(request)),
         )
+    from provisa.compiler.metric_expand import MetricNotCompiled
     from provisa.compiler.rls_validate import RowRuleRefused
     from provisa.core.config_loader import first_registered, registered_identities
     from provisa.core.domain_policy import (
@@ -610,12 +686,22 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     )
     from provisa.core.repositories.key_size import KeyColumnUnsized
     from provisa.core.repositories.relationship import ColumnNotRegistered
+    from provisa.file_source.files_glob import (
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
+    )
 
     async with state.model_db.acquire() as conn:
         held = await registered_identities(conn, config)
     try:
         identity = getattr(request.state, "identity", None)
-        await apply_configuration(config, applied_by=getattr(identity, "user_id", "anonymous"))
+        await apply_configuration(
+            config,
+            applied_by=getattr(identity, "user_id", "anonymous"),
+            contract_right=request_contract_right(request),
+        )
     except TableDomainRequired as refused:  # REQ-1531: every imported table names its domain
         raise ApiError(422, refused.code, str(refused), table=refused.table) from refused
     except KeyColumnUnsized as refused:  # REQ-826: a key column declares its size
@@ -623,12 +709,18 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
     # Refused by name, as its dry run refuses it: the file turns domains off over tables outside
     # the default domain, or states no domain mode and places a table outside the one domain of an
     # org with domains off (REQ-1919), or relates a column that is not registered (REQ-2400), or
-    # carries a row rule or write grant the model does not answer (REQ-1676).
+    # carries a row rule or write grant the model does not answer (REQ-1676), or a file pattern
+    # that is no table of its source (REQ-788).
     except (
         PlacedOutsideOneDomain,
         TablesOutsideDefaultDomain,
         ColumnNotRegistered,
         RowRuleRefused,
+        MetricNotCompiled,  # REQ-2438
+        FileColumnsDiffer,
+        FileGlobMatchesNothing,
+        FileOutsideSourceGlob,
+        FileTypesDiffer,
     ) as refused:
         raise ApiError(
             400, "import.refused", str(refused), refusal=type(refused).__name__

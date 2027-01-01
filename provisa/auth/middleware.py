@@ -26,11 +26,14 @@ from starlette.responses import JSONResponse
 
 from provisa._encoders.token import role_names
 from provisa.audit.context import audit_identity_scope
-from provisa.auth import kept_principals
+from provisa.auth import access_watch, kept_principals, sign_in_turned_on
 from provisa.auth.models import (
+    DIRECTORY_NOT_ASKED,
     REGISTERED_SCHEME,
     AuthIdentity,
     AuthProvider,
+    DirectoryUnreachable,
+    OwnerListsUnread,
     RoleAssignment,
     public_visitor_id,
     verified_email,
@@ -603,6 +606,13 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         resolver = self._config_resolver
         if resolver is None:
             return  # eager/test path — settings were passed in and are final
+        await self._resolve(resolver)
+        if self._provider is None:
+            # REQ-120: another worker's setup may have turned sign-in on.
+            sign_in_turned_on.confirm_off(_app_state())
+            await self._resolve(resolver)
+
+    async def _resolve(self, resolver: Callable[[], dict]) -> None:
         gen = self._current_generation()
         if self._resolved and gen == self._resolved_generation:
             return
@@ -630,7 +640,12 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         """Record last-seen identity in user_profiles (platform control plane).
 
         provider_name is part of the AuthProvider contract; a missing one is a
-        wiring bug, not something to mask with an "unknown" audit record."""
+        wiring bug, not something to mask with an "unknown" audit record.
+
+        REQ-1263: a personal access token carries no sign-in. Its request records that its owner
+        was seen, and who they are only where no row says so yet: what their last sign-in wrote
+        (the address, whether it was verified, the name, the provider) stays as it is."""
+        by_token = identity.credential == "pat"
         assert self._admin_pool is not None
         assert self._provider is not None
         provider_name = self._provider.provider_name
@@ -648,7 +663,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     "last_seen": func.now(),
                 },
                 index_elements=["user_id"],
-                update_columns=["email", "email_verified", "display_name", "provider", "last_seen"],
+                update_columns=["last_seen"]
+                if by_token
+                else ["email", "email_verified", "display_name", "provider", "last_seen"],
             )
         # REQ-1439: the same identity, copied into the tenant plane, so the ops report views can
         # LEFT JOIN a name onto the user_id they log. The platform profile above is the record of
@@ -665,14 +682,18 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     "updated_at": func.now(),
                 },
                 index_elements=["user_id"],
-                update_columns=["email", "email_verified", "display_name", "updated_at"],
+                update_columns=[]  # insert if absent
+                if by_token
+                else ["email", "email_verified", "display_name", "updated_at"],
             )
+        if by_token:
+            # REQ-1263: a personal access token carries no sign-in. What its owner's identity
+            # provider sent is READ from these mirrors; a request under the token never rewrites
+            # them.
+            return
         await _record_idp_attributes(self._db_pool, identity)
         roles_changed = False
-        if self._assignments_source == "claims" and identity.credential != "pat":
-            # REQ-1263: a personal access token carries no sign-in. Its owner's roles are READ
-            # from this mirror (held_assignments.mirrored_claims); a request under the token
-            # never rewrites it.
+        if self._assignments_source == "claims":
             roles_changed = await _record_idp_roles(self._db_pool, identity)
         await _record_idp_entitlements(self._db_pool, identity, roles_changed)
 
@@ -691,7 +712,11 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             return await read_assignments(self._db_pool, identity, self._default_assignments)
 
     async def _served_binding(
-        self, request: Request, org_id: str, identity: AuthIdentity | None
+        self,
+        request: Request,
+        org_id: str,
+        identity: AuthIdentity | None,
+        capabilities: set[str] | None = None,
     ) -> tuple[str, str] | JSONResponse | None:
         """The runtime a request in ``org_id`` is served from, made ready: the environment the
         request names (X-Provisa-Env), resolved as _OrgRoutingMiddleware resolves it and binds the
@@ -699,7 +724,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         runs. None for the default org's prod: the runtime the process serves unbound, where a
         meta-role built with no binding already is. A name the org has no environment by is
         refused as the routing middleware refuses it; the right to be served by it is judged
-        there."""
+        by ``capabilities`` where given, before anything is built, and there."""
         from provisa.api.app import ensure_org_runtime
         from provisa.api.env_routing import (
             EnvironmentRightError,
@@ -711,7 +736,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
 
         requested = env_header_value(request.scope.get("headers") or [])
         try:
-            env = await resolve_selected_env(self._admin_pool, org_id, identity, requested, None)
+            env = await resolve_selected_env(
+                self._admin_pool, org_id, identity, requested, capabilities
+            )
         except EnvironmentSelectionError as exc:
             return JSONResponse(
                 {"error": {"code": "env.unknown", "message": str(exc)}}, status_code=404
@@ -744,9 +771,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         return AuthMiddleware._in_org(org_binding, build)
 
     @staticmethod
-    def _in_org(org_binding: tuple[str, str | None] | None, build: Callable[[], str]) -> str:
-        """``build()`` run with the request's org (and environment) bound, where the role it
-        resolves is built."""
+    def _in_org[T](org_binding: tuple[str, str | None] | None, build: Callable[[], T]) -> T:
+        """``build()`` run with the request's org (and environment) bound: where the role it
+        resolves is built, or what it reads of the person is recorded."""
         from provisa.core.request_context import (
             reset_current_env,
             reset_current_org,
@@ -862,7 +889,10 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         ):
             return None
 
-        await self._ensure_resolved()
+        try:
+            await self._ensure_resolved()
+        except access_watch.Unconfirmed as exc:
+            return _deny(request, 503, str(exc), cause="sign-in not confirmed off")
 
         from provisa.core.request_context import reset_current_org, set_current_org
 
@@ -956,6 +986,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             raw_claims={},
             active_org_id=org_id,
             acting_roles=[PUBLIC_ROLE],
+            acts_as_all=True,
             # A visitor is no member, so the org records nothing of it.
             org_attributes={},
             derived_roles={},
@@ -1118,6 +1149,7 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 # platform_admin is the special case: break-glass acts as both of its roles, on
                 # both planes, whatever a request names.
                 su_identity.acting_roles = list(su_identity.roles)
+                su_identity.acts_as_all = True
                 # Break-glass is no org's member, so no org records anything of it.
                 su_identity.org_attributes = {}
                 su_identity.derived_roles = {}
@@ -1212,6 +1244,12 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             response = _deny(request, 429, str(locked))
             response.headers["Retry-After"] = str(locked.retry_after)
             return response
+        except OwnerListsUnread as unread:  # REQ-1263
+            return _deny(request, 401, str(unread), cause=str(unread.__cause__))
+        except DirectoryUnreachable as down:
+            # REQ-2440: what the caller holds is unknown, which is neither a bad token nor nothing
+            # held: refused by name, never served as the default role.
+            return _deny(request, 503, DIRECTORY_NOT_ASKED, cause=str(down))
         except (ValueError, jwt.PyJWTError) as exc:
             # Only genuine token-validation failures map to 401; infra/unexpected
             # errors (DB down, JWKS fetch failure, misconfig) must propagate.
@@ -1276,12 +1314,11 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         if self._assignments_source == "provisa" and self._db_pool:
             platform_assignments = await self._read_assignments(identity)
         elif self._assignments_source == "claims" and identity.credential == "pat":
-            # REQ-1263: a token's owner holds what their identity provider last sent, as every
+            # REQ-1263: a token's owner holds what their identity provider gives them, as every
             # transport reads it for a token (provisa.auth.held_assignments.read_held).
-            from provisa.auth.held_assignments import mirrored_claims
+            from provisa.auth.held_assignments import owner_claims
 
-            assert self._db_pool, "no tenant control plane bound for the active org"
-            platform_assignments = await mirrored_claims(self._db_pool, identity.user_id)
+            platform_assignments = owner_claims(identity)
         else:
             platform_assignments = resolve_assignments(identity)
 
@@ -1306,8 +1343,6 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         if not self._multitenancy:
             active_org_id = self._default_org_id
             assignments = platform_assignments
-            org_attributes = _loaded_user_attributes(identity.user_id)
-            role_attributes = _loaded_derived_roles()
         else:
             # REQ-1327: EVERYONE is confined to orgs they belong to — including platform admins.
             # platform_admin is a control-plane role (org lifecycle, infra, audited recovery
@@ -1520,16 +1555,12 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     assignments = await self._read_assignments(identity)
                     # The org's own role definitions decide what its assignments carry (below).
                     tenant_roles = _loaded_roles()
-                    org_attributes = _loaded_user_attributes(identity.user_id)
-                    role_attributes = _loaded_derived_roles()
                 finally:
                     if env_token is not None:
                         reset_current_env(env_token)
                     reset_current_org(org_token)
             else:
                 assignments = platform_assignments
-                org_attributes = _loaded_user_attributes(identity.user_id)
-                role_attributes = _loaded_derived_roles()
 
             # REQ-1297: platform_admin is actively ignored in a tenant org. The role is seeded into
             # every org schema (it is the FK target for the retired-id rewrite), so a tenant schema
@@ -1583,6 +1614,31 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                 if _org_binding[1] != named_env[1]:
                     await ensure_org_runtime(active_org_id, _org_binding[1])
 
+        if _org_binding is None and active_org_id is not None:
+            # An org whose assignments are the platform read's (the default org, or any org whose
+            # roles come from claims): the environment serving the request is resolved here as
+            # _OrgRoutingMiddleware resolves it -- the one it names, the credential's, or the
+            # membership's pin (REQ-1596) -- so the attributes and derived roles read below are
+            # that environment's. A pinned member naming none is served the pin, never prod's
+            # record of them. One membership read (resolve_selected_env).
+            bound = await self._served_binding(
+                request,
+                active_org_id,
+                identity,
+                await org_env_capabilities(
+                    identity, active_org_id, _assignments_to_claims(assignments)
+                ),
+            )
+            if isinstance(bound, JSONResponse):
+                return bound
+            _org_binding = bound
+        # REQ-1382, REQ-2057: what the environment serving the request records of the person and
+        # declares, as each wire protocol reads it (derived_roles.principal_of) and as a stream's
+        # owner check reads it again.
+        org_attributes, role_attributes = self._in_org(
+            _org_binding,
+            lambda: (_loaded_user_attributes(identity.user_id), _loaded_derived_roles()),
+        )
         identity.org_attributes = org_attributes
         from provisa.auth.derived_roles import principal_bindings
 
@@ -1727,17 +1783,8 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
                     return JSONResponse(
                         status_code=403, content={"detail": role_probe.refusal(probe, said)}
                     )
-            if (
-                _org_binding is None
-                and active_org_id is not None
-                and (qualifiers or len(acting_set) > 1)
-            ):
-                # The default org's request: its meta-role is built in the environment it will be
-                # served from, as a tenant org's is above.
-                bound = await self._served_binding(request, active_org_id, identity)
-                if isinstance(bound, JSONResponse):
-                    return bound
-                _org_binding = bound
+            # A meta-role is built in _org_binding: the environment serving the request, resolved
+            # above for every request in an org (None: the default org's prod).
             if qualifiers:
                 # A set naming derived roles acts as its meta-role even with one data role. Named
                 # with no data role it reaches no data, and is refused as such.
@@ -1776,6 +1823,18 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         identity.acting_roles = _assignments_to_claims(
             [a for a in assignments if a.role_id in acting_ids]
         )
+        # REQ-1528: judged by the roles the request NAMED, so a control-plane role picked alone is
+        # not every role held. Counted as the UI counts them: the data-plane roles the environment
+        # serving the request defines; with no org bound there is none, and the platform plane's
+        # definitions answer, as above. A person naming none acts as all they hold, whichever role
+        # their claims are mapped to (held_assignments.settle_acting).
+        served_roles = (
+            _all_roles if _org_binding is None else self._in_org(_org_binding, _loaded_roles)
+        )
+        identity.acts_as_all = (not requested_roles and token_roles is None) or {
+            r for r in _data_plane_roles if r in served_roles
+        } <= (set(requested_roles) if requested_roles else acting_ids)
+        identity.acts_as = role
 
         request.state.identity = identity
         request.state.role = role

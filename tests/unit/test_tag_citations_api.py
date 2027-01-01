@@ -26,7 +26,7 @@ from sqlalchemy import insert, update
 
 import provisa.api.app as appmod
 from provisa.api.admin import reference_library_router as router
-from provisa.api.admin import schema_mutation, schema_query
+from provisa.api.admin import schema_mutation
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.api.admin.schema_query import Query
 from provisa.api.admin.types import LibraryCitationInput, TagAssignmentInput, TagInput
@@ -84,11 +84,7 @@ async def library(control_plane, monkeypatch):
                 ],
             )
 
-    async def _pool():
-        return db
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(router, "_pool", lambda: db)
     monkeypatch.setattr("provisa.core.domain_policy.single_domain", lambda: False)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _nothing)

@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "Descoberta de esquema: {{sourceId}}",
-    "close": "Fechar",
     "collection": "Coleção",
     "collectionPlaceholder": "ex.: users",
-    "indexPattern": "Padrão de índice",
-    "indexPatternPlaceholder": "ex.: nginx-access-*",
     "keyspace": "Keyspace",
     "keyspacePlaceholder": "ex.: analytics",
     "table": "Tabela",
     "tablePlaceholder": "ex.: user_events",
-    "metricName": "Nome da métrica",
-    "metricNamePlaceholder": "ex.: http_request_duration_seconds",
     "kafkaTopic": "Tópico",
     "kafkaTopicPlaceholder": "ex.: orders",
     "kafkaSchemaRegistryUrl": "URL do Schema Registry (opcional)",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "Bootstrap Servers (opcional)",
     "kafkaBootstrapServersPlaceholder": "ex.: localhost:9092",
     "kafkaBootstrapServersDescription": "Usado somente na amostragem (URL do Schema Registry em branco); o padrão é host:porta da própria fonte",
-    "discover": "Descobrir esquema",
-    "discovering": "Descobrindo...",
     "addColumn": "+ Adicionar coluna",
     "noColumnsDiscovered": "Nenhuma coluna descoberta. A fonte pode precisar de dados de conexão ativa, ou você pode adicionar colunas manualmente.",
-    "selectColumnRequired": "Selecione pelo menos uma coluna com um nome",
-    "domainTableRequired": "ID do domínio e nome da tabela são obrigatórios",
     "selectAllColumns": "Selecionar todas as colunas",
+    "selectedOfAll": "{{selected}} de {{total}} colunas selecionadas, em todas as páginas",
     "selectColumn": "Selecionar coluna {{name}}",
     "colName": "Nome",
     "colType": "Tipo",
@@ -41,13 +32,7 @@
     "aliasOptional": "opcional",
     "descriptionOptional": "opcional",
     "removeColumn": "Remover coluna {{name}}",
-    "registerTableHeading": "Registrar tabela",
-    "domainId": "ID do domínio",
-    "domainIdPlaceholder": "ex.: analytics",
-    "schema": "Esquema",
-    "tableName": "Nome da tabela",
-    "tableNamePlaceholder": "ex.: user_events",
-    "register": "Registrar tabela",
-    "registering": "Registrando..."
+    "rowColumns": "Cada linha também tem: {{columns}}.",
+    "readColumns": "Ler colunas"
   }
 }

@@ -31,7 +31,7 @@
     "lastPage": "Last page",
     "pageOf": "Page {{page}} / {{totalPages}}",
     "purposeTitle": "What relationships are for",
-    "purposeBody": "A relationship declares how two tables join, including across different sources. With one declared, a query, an agent, or the ERD can traverse from one table to another without guessing a join. Joins are governed, so a role traverses only the relationships it holds rights to.",
+    "purposeBody": "A relationship declares how two tables join, including across different sources. With one declared, a query, AI, or the ERD can traverse from one table to another without guessing a join. Joins are governed, so a role traverses only the relationships it holds rights to.",
     "purposeAdd": "Declare one by hand when you know the keys, or use Suggest with AI to propose candidates and accept or reject each.",
     "purposeAria": "About relationships",
     "erdHelpTitle": "Entity-relationship diagram",

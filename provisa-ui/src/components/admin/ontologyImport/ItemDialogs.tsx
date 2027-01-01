@@ -248,6 +248,7 @@ export function AddAlignmentDialog({
           onCancel={onClose}
           action={
             <Button
+              data-changes="true"
               onClick={() => void add()}
               loading={busy}
               disabled={target === null}

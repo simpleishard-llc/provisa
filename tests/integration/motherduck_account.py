@@ -8,9 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The MotherDuck test account the warehouse lane signs in to (MOTHERDUCK_API_TOKEN), and the
-guard the MotherDuck e2es hold while the pinned DuckDB cannot load MotherDuck's extension
-(REQ-1998, REQ-1999)."""
+"""The MotherDuck test account the warehouse lane signs in to (MOTHERDUCK_API_TOKEN), and
+the scratch database a MotherDuck e2e writes to (REQ-1998, REQ-1999)."""
 
 # Requirements: REQ-1998, REQ-1999
 
@@ -44,23 +43,6 @@ def endpoint_host(md_token: str) -> str:
     match = _REGION.match(claims["mdRegion"])
     assert match is not None, f"unexpected MotherDuck region claim {claims['mdRegion']!r}"
     return f"pg.{match.group(1)}-aws.motherduck.com"
-
-
-def pinned_duckdb_refusal() -> str:
-    """Why MotherDuck's extension does not load on the DuckDB this install pins.
-
-    Fails once the pinned DuckDB is one MotherDuck's extension loads on: the e2es that call it
-    assert the land path and the refusal, and on such a DuckDB their attach assertions (in place
-    through md:, one statement under dual execution, MotherDuck as the engine's store) come back,
-    as they stood before fix/r517-motherduck-load (git show 1d77538936:<test file>)."""
-    from provisa.core.engine_memory import motherduck_extension_limit
-
-    limit = motherduck_extension_limit()
-    assert limit is not None, (
-        "MotherDuck's extension loads on this DuckDB: restore the attach assertions of the "
-        "MotherDuck e2es (git show 1d77538936:<test file>) in place of the land-path ones"
-    )
-    return limit
 
 
 _SCRATCH = re.compile(r"^provisa_it_(\d{14})_[0-9a-f]{8}$")

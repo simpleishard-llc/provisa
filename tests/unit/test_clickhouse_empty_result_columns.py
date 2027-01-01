@@ -83,7 +83,7 @@ SQL = "SELECT event_type FROM perf_bench.order_events WHERE customer_id = %(p1)s
 def test_a_stream_with_no_batch_names_the_statements_columns():
     client = _Client([("event_type", "String")])
     cur = _ArrowStreamCursor(client)
-    cur.execute(SQL, {"p1": 44}, "q1")
+    cur.execute(SQL, {"p1": 44}, "q1", {})
     assert cur.description == [("event_type",)]
     assert cur.fetch_batch() is None
     assert client.queries == [(SQL, {"p1": 44})]  # nothing more is asked

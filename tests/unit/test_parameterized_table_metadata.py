@@ -24,6 +24,7 @@ import pytest
 
 from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.core import schema_org
+from provisa.core.derived_tags import parameterized_tag
 from provisa.core.parameters import (
     ParameterFact,
     RequiresParameters,
@@ -336,6 +337,30 @@ def test_the_meta_view_of_tables_says_which_require_parameters(live):
     ]
 
 
+def test_the_meta_view_of_tables_says_which_have_a_parameter(live):
+    """REQ-2174 (amended 2026-12-05): parameterized is any parameter, required or not -- what a
+    graph leaves out -- and requires_parameters a required one."""
+    c = schema_org.table_columns
+    with live.connect() as conn:
+        # Undone with the connection: the plane is every test's.
+        conn.execute(
+            c.update()
+            .where(c.c.table_id == PETS_BY_STATUS)
+            .values(native_filter_required=False, required_by_steward=False)
+        )
+        rows = conn.exec_driver_sql(
+            "SELECT table_name, parameterized, requires_parameters FROM registered_tables_meta "
+            "ORDER BY id"
+        ).fetchall()
+        conn.rollback()
+    assert [tuple(r) for r in rows] == [
+        ("get_order_by_id", True, True),
+        ("orders", False, False),
+        ("find_pets_by_status", True, False),
+        ("events", True, True),
+    ]
+
+
 def test_the_meta_view_of_columns_states_each_parameters_limits(live):
     stated = _rows(
         live,
@@ -377,12 +402,15 @@ def test_the_views_and_the_one_place_agree_on_every_table(live):
 def test_the_pg_catalog_comment_states_the_limits_as_every_catalog_does(live):
     comments = dict(_rows(live, "SELECT id, comment FROM table_details"))
     for table_id, columns in _COLUMNS.items():
-        assert comments[table_id] == describe_limits(_DESCRIPTIONS.get(table_id), columns)
-    assert comments[ORDER_BY_ID] == f"One order {_ORDER_LIMITS}"
+        stated = describe_limits(_DESCRIPTIONS.get(table_id), columns)
+        # REQ-1443: the tag of a table that requires a parameter follows, as every tag does.
+        tag = parameterized_tag(columns)
+        assert comments[table_id] == (stated if tag is None else f"{stated} [{tag}]")
+    assert comments[ORDER_BY_ID] == f"One order {_ORDER_LIMITS} [parameterized]"
     assert comments[ORDERS] == "The orders"
     assert comments[EVENTS] == (
         "Requires parameters: tenant (text, real column). "
-        "Gives no row count, profile or sample without them."
+        "Gives no row count, profile or sample without them. [parameterized]"
     )
 
 
@@ -390,6 +418,7 @@ def test_every_new_meta_column_is_described():
     from provisa.api._catalog_descriptions import COLUMN_DESCRIPTIONS
 
     assert "requires_parameters" in COLUMN_DESCRIPTIONS["registered_tables"]
+    assert "parameterized" in COLUMN_DESCRIPTIONS["registered_tables"]
     for column in (
         "parameter_required_by_source",
         "parameter_required_by_steward",

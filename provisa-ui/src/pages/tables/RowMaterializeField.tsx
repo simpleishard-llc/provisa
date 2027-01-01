@@ -30,7 +30,7 @@ export function RowMaterializeField({
   return (
     <FormField
       size="long"
-      docs="configuration/#per-source-federation-hints"
+      docs="configuration/#row-level-replication"
       help={t("rowMaterialize.help")}
     >
       <Checkbox

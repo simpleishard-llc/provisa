@@ -57,6 +57,7 @@ export function RequestDeliverySetting({ onError }: { onError: (message: string)
         />
       </Text>
       <SegmentedControl
+        data-changes="true"
         size="xs"
         aria-labelledby="request-delivery-label"
         value={delivery ?? ""}

@@ -153,13 +153,10 @@ async def test_the_mutation_refuses_with_the_list(plane, monkeypatch):
     view = await _view(plane, "margins", view_sql="SELECT m.total FROM metrics.margin m")
     rebuilds: list[int] = []
 
-    async def _pool():
-        return plane
-
     async def _rebuild() -> None:
         rebuilds.append(1)
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     request = types.SimpleNamespace(state=types.SimpleNamespace(identity=None, active_org_id="a"))
     info: Any = types.SimpleNamespace(context={"request": request})

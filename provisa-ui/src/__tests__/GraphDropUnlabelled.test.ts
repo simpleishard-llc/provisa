@@ -200,7 +200,7 @@ describe("REQ-2135 a drop onto a result with unlabelled nodes", () => {
 describe("REQ-2135 Show children keeps to the selected domains", () => {
   it("labels each child from the schema, one MATCH per label pair, and none outside the domains", () => {
     const rels = [...RELS, rel("ABOUT", INQUIRIES, PETS)];
-    expect(neighboursQuery(INQUIRIES, 17, "children", rels, new Set(), SELECTED)).toBe(
+    expect(neighboursQuery(INQUIRIES, [17], "children", rels, new Set(), SELECTED)).toBe(
       [
         "MATCH (n:PetStore:Inquiries)-[r:SUBMITTED_BY]->(child:PetStore:Users)",
         "WHERE id(n) IN [17]",
@@ -214,13 +214,13 @@ describe("REQ-2135 Show children keeps to the selected domains", () => {
   });
 
   it("reaches another domain when that domain is selected", () => {
-    const q = neighboursQuery(INQUIRIES, 17, "children", RELS, new Set(), scopeOf(LABELS));
+    const q = neighboursQuery(INQUIRIES, [17], "children", RELS, new Set(), scopeOf(LABELS));
     expect(q).toContain("(child:Finance:Customers)");
     expect(q).not.toContain(REGISTERED);
   });
 
   it("reads parents the same way", () => {
-    expect(neighboursQuery(INQUIRIES, 3, "parents", RELS, new Set(), SELECTED)).toBe(
+    expect(neighboursQuery(INQUIRIES, [3], "parents", RELS, new Set(), SELECTED)).toBe(
       [
         "MATCH (parent:PetStore:Pets)-[r:HAS_INQUIRY]->(n:PetStore:Inquiries)",
         "WHERE id(n) IN [3]",
@@ -231,7 +231,7 @@ describe("REQ-2135 Show children keeps to the selected domains", () => {
 
   it("asks nothing when no child is within the selected domains", () => {
     expect(
-      neighboursQuery(INQUIRIES, 17, "children", [RELS[4], RELS[5]], new Set(), SELECTED),
+      neighboursQuery(INQUIRIES, [17], "children", [RELS[4], RELS[5]], new Set(), SELECTED),
     ).toBeNull();
   });
 });
@@ -265,6 +265,11 @@ describe("REQ-2135 the queries tests/unit/test_cypher_drop_shapes.py runs", () =
         "RETURN r, n1, n2, rCompany, mCompany",
         "LIMIT 25",
         "UNION ALL",
+        "MATCH (n1:Person)-[r:WORKS_AT]->(n2:Company)",
+        "OPTIONAL MATCH (n2)-[rCompany:PARENT]->(mCompany:Company)",
+        "RETURN r, n1, n2, rCompany, mCompany",
+        "LIMIT 25",
+        "UNION ALL",
         "MATCH (n1:Company)-[r:PARENT]->(n2:Company)",
         "OPTIONAL MATCH (n1)-[rCompany:PARENT]->(mCompany:Company)",
         "RETURN r, n1, n2, rCompany, mCompany",
@@ -274,7 +279,7 @@ describe("REQ-2135 the queries tests/unit/test_cypher_drop_shapes.py runs", () =
   });
 
   it("asks a person's children", () => {
-    expect(neighboursQuery("Person", 1, "children", HR, new Set(), PERSON_COMPANY)).toBe(
+    expect(neighboursQuery("Person", [1], "children", HR, new Set(), PERSON_COMPANY)).toBe(
       [
         "MATCH (n:Person)-[r:KNOWS]->(child:Person)",
         "WHERE id(n) IN [1]",

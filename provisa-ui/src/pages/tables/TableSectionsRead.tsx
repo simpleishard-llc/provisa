@@ -8,6 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
+import { freshnessGuaranteeText, offersFreshnessGuarantee } from "./freshnessGuarantee";
 import { ttlText } from "../../components/form/cacheTtl";
 import { Alert, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
@@ -22,6 +23,7 @@ import { entityName } from "../../components/entityName";
 import { EntityLink } from "../../components/EntityLink";
 import { useSourceKind } from "../sources/sourceKind";
 import { ReplicaBuildLine } from "./ReplicaBuildLine";
+import { FreshnessUnknownNotice } from "./ProbeTypeFields";
 import {
   changeSignalChoices,
   isCheckerSource,
@@ -39,6 +41,7 @@ import {
   snapshotFields,
 } from "./loadReadFields";
 import { viewMetricsFields } from "./queryReadFields";
+import { generatedFromFields } from "./generatedView";
 import { QueryItLinks } from "../../components/QueryIt";
 import { useRelationshipSurfaces } from "../../components/relationships/useRelationshipSurfaces";
 import { tableAggregateLinks, tableQueryLinks } from "../../components/relationships/tableQueries";
@@ -242,12 +245,29 @@ export function LoadRead({ table, source }: { table: RegisteredTable; source?: S
       ? [
           {
             label: t("tableEditForm.probeTypeLabel"),
-            value: table.probeType ?? t("tableEditForm.probeTypeAuto"),
+            value:
+              table.probeType === "command"
+                ? t("freshnessCommand.probeTypeOption")
+                : (table.probeType ?? t("tableEditForm.probeTypeAuto")),
           },
-          {
-            label: t("tableEditForm.freshnessProbeLabel"),
-            value: table.probeQuery ? <code>{table.probeQuery}</code> : null,
-          },
+          ...(table.probeType === "command"
+            ? [
+                { label: t("freshnessCommand.command"), value: table.freshnessCommand },
+                ...(table.freshnessUnknown
+                  ? [
+                      {
+                        label: t("freshnessCommand.freshness"),
+                        value: <FreshnessUnknownNotice reason={table.freshnessUnknown} />,
+                      },
+                    ]
+                  : []),
+              ]
+            : [
+                {
+                  label: t("tableEditForm.freshnessProbeLabel"),
+                  value: table.probeQuery ? <code>{table.probeQuery}</code> : null,
+                },
+              ]),
         ]
       : []),
     ...(isView
@@ -299,6 +319,14 @@ export function LoadRead({ table, source }: { table: RegisteredTable; source?: S
             label: t("landingScope.readWaitLabel"),
             value: readWaitText(t, table.readWait ?? null),
           },
+          ...(!liveOnly && offersFreshnessGuarantee(table, source)
+            ? [
+                {
+                  label: t("sourceFormFieldsExtended.freshnessGate"),
+                  value: freshnessGuaranteeText(t, table.freshnessGate ?? null, source),
+                },
+              ]
+            : []),
           {
             label: t("landingScope.readFilter"),
             value: table.landingFilter ? <code>{table.landingFilter}</code> : null,
@@ -383,6 +411,11 @@ export function QueryRead({
     { label: t("tableEditForm.enableAggregatesLabel"), value: yesNo(t, table.enableAggregates) },
     { label: t("tableEditForm.enableGroupByLabel"), value: yesNo(t, table.enableGroupBy) },
     {
+      label: t("tableEditForm.mdmMappingLabel"),
+      testId: "table-read-mdm-mapping",
+      value: yesNo(t, table.mdmMapping),
+    },
+    {
       label: t("approvalFlag.label"),
       testId: "table-read-approval-flag",
       value: yesNo(t, table.approvalHook),
@@ -419,6 +452,7 @@ export function QueryRead({
             },
           ]
         : []),
+    ...generatedFromFields(t, table),
     ...viewMetricsFields(t, table),
   ];
   return (

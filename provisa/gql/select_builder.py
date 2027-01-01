@@ -11,17 +11,19 @@
 """SelectBuilderMixin — SELECT clause and path object construction.
 
 Extracted from translator.py to stay under 1000 lines.
-Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars,
-_shortestpath_hops_col, and _parse_expr.
+Mixed into _Translator; relies on _var_table, _graph_vars, _path_vars, and _parse_expr.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
-from provisa.gql import spatial, temporal
+from provisa.compiler.walk_checks import as_key
+from provisa.gql import object_reads, spatial, temporal
 from provisa.gql.expr_ast import (
     CypherExpr,
     FunctionCall,
@@ -46,6 +48,7 @@ from provisa.gql.translator_helpers import (  # REQ-1586, REQ-348
     junction_edge_fields,
     oriented_rel,
     via_column,
+    where_matched,
 )
 from provisa.gql.translator_types import NODE_COLUMN
 
@@ -66,7 +69,8 @@ def _variable_property(expr: CypherExpr) -> tuple[str, str] | None:
 #: A graph function whose aliased value the assembler reads back as edges or nodes.
 #: The graph kind of each item of a list of graph elements (translator._element_list_kind) whose
 #: items the answer reads as nodes or relationships.
-_ELEMENT_KINDS = {"node": "NODE", "rel": "EDGE"}
+#: "element" is one of a path's nodes and relationships, which its JSON says (REQ-2168).
+_ELEMENT_KINDS = {"node": "NODE", "rel": "EDGE", "element": "ELEMENT"}
 
 _GRAPH_FUNCTIONS = {
     "relationship": "EDGE",
@@ -161,7 +165,10 @@ def node_properties_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyri
 
 def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The node ``alias`` reads, as RETURN n and an edge's startNode and endNode are: its
-    identity (node_identity), labels and properties."""
+    identity (node_identity), labels (a graph session's node's every one, labels_pair) and
+    properties."""
+    from provisa.gql.translator_union import labels_pair
+
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
@@ -173,6 +180,7 @@ def node_json(alias: str, nm: NodeMapping) -> exp.Expression:  # pyright: ignore
             exp.Literal.string(nm.table_label),
             exp.Literal.string("properties"),
             node_properties_json(alias, nm),
+            *labels_pair(nm, alias),
         ],
     )
 
@@ -191,15 +199,21 @@ def path_edge_json(
     tgt_nm: "NodeMapping",
     is_reversed: bool = False,
     via: "tuple[str, JunctionMapping] | None" = None,
+    with_id: bool = False,
+    ends: "tuple[exp.Expression, exp.Expression] | None" = None,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A path's relationship as its JSON object: the relationship as stored, from ``src_alias``'s
     node to ``tgt_alias``'s, or the other way round where the path traversed it against its stored
-    direction (``is_reversed``)."""
+    direction (``is_reversed``). ``with_id``: beside the ``id`` a hop of no one type names it by
+    (translator_union), which id(r) reads -- the one shape a distinct UNION's parts give it.
+    ``ends``: the two nodes' objects, ``src_alias``'s first, where the statement holds them."""
+    src_node, tgt_node = ends or (node_json(src_alias, src_nm), node_json(tgt_alias, tgt_nm))
     if is_reversed:
         # Traversed against its stored direction: the relationship as stored, its start
         # the node it leaves and its end the node it enters (Neo4j), and its identity
         # the same either way (as show-children names it).
         src_alias, src_nm, tgt_alias, tgt_nm = tgt_alias, tgt_nm, src_alias, src_nm
+        src_node, tgt_node = tgt_node, src_node
     src_id_cast = node_key_text(src_alias, src_nm)
     tgt_id_cast = node_key_text(tgt_alias, tgt_nm)
     identity = exp.DPipe(
@@ -219,12 +233,20 @@ def path_edge_json(
         ),
         expression=tgt_id_cast,
     )
+    # Its identity: two relationships of two types between the same rows are two (REQ-394).
+    own_id: exp.Expression = identity.copy()  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     if via is not None and via[1].identity_column is not None:
         # REQ-2176: an edge of its own row is named by it, as a bare edge is.
         identity = via_column(via[0], via[1].identity_column)
+        own_id = identity.copy()
+        if with_id:
+            # In name order, as an open hop and a walk read a session's relationship (path_walk).
+            in_order = dict(sorted(via[1].attributes.items()))
+            via = (via[0], replace(via[1], attributes=in_order))
     return exp.Anonymous(
         this="JSON_OBJECT",
         expressions=[
+            *([exp.Literal.string("id"), own_id] if with_id else []),
             exp.Literal.string("identity"),
             identity,
             exp.Literal.string("type"),
@@ -234,9 +256,9 @@ def path_edge_json(
             exp.Literal.string("end"),
             tgt_id_cast,
             exp.Literal.string("startNode"),
-            node_json(src_alias, src_nm),
+            src_node,
             exp.Literal.string("endNode"),
-            node_json(tgt_alias, tgt_nm),
+            tgt_node,
             # REQ-1586: a path step over a junction carries the junction's columns as the
             # step edge's properties, the same as a single-hop edge does.
             *junction_edge_fields(via),
@@ -249,9 +271,61 @@ NODE_OF_STAR = "provisa_node"
 #: meta key: set on a ``table.*`` that selects a node of a union of labels' rows, whose node value
 #: is the table's NODE_COLUMN (graph_rewriter reads it)
 UNION_NODE_OF_STAR = "provisa_union_node"
+#: Meta key on a node's star: whether its value names its every label (a graph session's node's), as
+#: one of a union of labels does, which a distinct UNION's part compares it with.
+LABELS_OF_STAR = "provisa_node_labels"
 #: Meta key on a selected expression whose value is a session walk's nodes or relationships, each
 #: its JSON object already (REQ-751): graph_rewriter passes it through as it is.
 ELEMENTS_BUILT = "provisa_elements_built"
+#: Meta key on a projection of a distinct UNION's part: what tells its value apart (value_identity),
+#: "node", "edge" or "path", and whether it is a list of them.
+TOLD_APART_AS = "provisa_told_apart_as"
+
+
+def _member(value: exp.Expression, member: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    return _anon_fn("JSON_EXTRACT_SCALAR", value.copy(), exp.Literal.string(f"$.{member}"))
+
+
+def _member_of_each(items: exp.Expression, member: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``member`` of each item of ``items`` (a list of JSON values), in order."""
+    each = _member(exp.column("_item"), member)
+    listed = exp.Cast(this=items.copy(), to=exp.DataType.build("JSON[]", dialect="postgres"))
+    return exp.Transform(
+        this=listed, expression=exp.Lambda(this=each, expressions=[exp.to_identifier("_item")])
+    )
+
+
+#: What an edge is told apart by: a session's by its own id; a model's by its type and ends, and its
+#: properties, which two between one pair differ in.
+_EDGE_TOLD_BY = ("identity", "startNode.id", "endNode.id", "properties")
+
+
+def value_identity(value: exp.Expression, kind: str, listed: bool) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """What tells the node, edge or path ``value`` (its JSON object; ``listed``: a list of them)
+    apart, as a list of text: the same whichever of a graph session's labels, or none, it was read
+    by. Null for null, and for a path that names no nodes."""
+    named = exp.Literal.string(f"{kind}s" if listed else kind)
+    head = exp.Array(value_constructor=False, expressions=[named])
+    known: exp.Expression = value  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    if kind == "path":
+        known = _anon_fn("JSON_EXTRACT", value.copy(), exp.Literal.string("$.nodes"))
+        edges = _anon_fn("JSON_EXTRACT", value.copy(), exp.Literal.string("$.edges"))
+        lists = [_member_of_each(known, "id")]
+        lists += [_member_of_each(edges, member) for member in ("identity", "properties")]
+    elif listed:
+        members = ("id",) if kind == "node" else _EDGE_TOLD_BY
+        items = _anon_fn("JSON_EXTRACT", value.copy(), exp.Literal.string("$"))
+        lists = [_member_of_each(items, member) for member in members]
+    else:
+        members = ("id",) if kind == "node" else _EDGE_TOLD_BY
+        for member in members:
+            head.append("expressions", _member(value, member))
+        lists = []
+    told = exp.ArrayConcat(null_propagation=False, this=head, expressions=lists) if lists else head
+    return exp.Case(
+        ifs=[exp.If(this=exp.Is(this=known.copy(), expression=exp.null()), true=exp.null())],
+        default=told,
+    )
 
 
 class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
@@ -260,8 +334,10 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _var_table: dict
     _graph_vars: dict
     _path_vars: dict
+    _path_steps: dict[str, tuple[list, list]]
+    _optional_paths: dict[str, list[exp.Expression]]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     _carried_paths: set[str]
-    _shortestpath_hops_col: exp.Expression | None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    _split_carried: dict[str, tuple[str, list[str]]]
     _lm: CypherLabelMap
     _rel_var_types: dict
     _rel_var_type_exprs: dict
@@ -269,7 +345,9 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     _rel_var_via: dict  # REQ-1586: rel variable → (junction alias, JunctionMapping)
     _domain_nodes: dict[str, str]
     _union_columns: dict[str, list[str]]
+    _all_rels_rel_vars: set[str]
     _varlen_rel_vars: dict  # varlen rel variable → outer path variable
+    _one_shape: bool
     _walk_trails: dict  # session walk's path or rel variable → (its nodes, its relationships)
 
     def _parse_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -311,6 +389,10 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         identities and Neo4j semantics (a relationship's direction is intrinsic, not dependent on
         which end the query pattern named first).
         """
+        if self._one_shape:
+            return path_edge_json(
+                rel_type, src_alias, src_nm, tgt_alias, tgt_nm, is_reversed, via, with_id=True
+            )
         src_id_col = exp.Column(
             this=exp.Identifier(this=src_nm.id_column, quoted=True),
             table=exp.Identifier(this=src_alias),
@@ -392,18 +474,21 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         if trail is not None:
             # REQ-751: a session walk's path, every node and relationship of its trail.
             nodes, rels = trail
+            # As JSON: a list is no value Trino's JSON_OBJECT takes (to_json is CAST AS JSON there).
             path = exp.Anonymous(
                 this="JSON_OBJECT",
                 expressions=[
                     exp.Literal.string("nodes"),
-                    nodes.copy(),
+                    exp.Anonymous(this="to_json", expressions=[nodes.copy()]),
                     exp.Literal.string("edges"),
-                    rels.copy(),
+                    exp.Anonymous(this="to_json", expressions=[rels.copy()]),
                 ],
             )
             # An OPTIONAL MATCH's walk that found nothing is no row of it (its LEFT JOIN's
             # nulls): the path is null, never a path of null nodes.
-            walked = [c for c in nodes.find_all(exp.Column) if c.name == "nodes"]
+            from provisa.gql.written_walk import WALKED_NODES
+
+            walked = [c for c in nodes.find_all(exp.Column) if c.name.rstrip("_") in WALKED_NODES]
             if not walked:
                 return path
             absent = exp.or_(*(exp.Is(this=c.copy(), expression=exp.Null()) for c in walked))
@@ -429,22 +514,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             path = self._build_path_json(
                 step_nodes, step_edges, getattr(self, "_path_step_either_way", {}).get(path_var)
             )
-            if path_var not in getattr(self, "_optional_paths", set()):
-                return path
-            # An OPTIONAL MATCH's path that matched nothing is null, never a path of null nodes.
-            absent = exp.or_(
-                *(
-                    exp.Is(
-                        this=exp.Column(
-                            this=exp.Identifier(this=nm.id_column, quoted=True),
-                            table=exp.Identifier(this=alias),
-                        ),
-                        expression=exp.Null(),
-                    )
-                    for alias, nm in step_nodes
-                )
-            )
-            return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=path)
+            return self._where_path_matched(path_var, path)
         one_node = self._zero_hop_paths().get(path_var)
         if one_node is not None:
             return self._one_node_path(one_node)
@@ -494,12 +564,15 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if src_var
             else exp.Identifier(this=src_id_col_name, quoted=True)
         )
-        if is_recursive and self._shortestpath_hops_col is not None:
+        if is_recursive:
             tgt_id: exp.Expression = exp.Column(
                 this=exp.Identifier(this="cur_id"),
                 table=exp.Identifier(this="_t"),
             )
-            length_val: exp.Expression = self._shortestpath_hops_col  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            length_val: exp.Expression = exp.Column(
+                this=exp.Identifier(this="hops"),
+                table=exp.Identifier(this="_t"),
+            )
         else:
             tgt_id = (
                 exp.Column(
@@ -522,6 +595,34 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             ],
         )
 
+    def _where_path_matched(self, path_var: str, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """``value``, read of the fixed path ``path_var``: null where its OPTIONAL MATCH matched
+        nothing, never one of a path of null nodes. A node is told by its key's real value: one the
+        role reads masked may be null of every node (walk_checks.as_key)."""
+        matched = self._optional_paths.get(path_var)
+        if matched is None or path_var not in self._path_steps:
+            return value
+        # A hop between two nodes the statement holds (#303) leaves both where it matched none.
+        for where in matched:
+            value = where_matched(where, value)
+        if isinstance(value, exp.Null):
+            return value
+        absent = exp.or_(
+            *(
+                exp.Is(
+                    this=as_key(
+                        exp.Column(
+                            this=exp.Identifier(this=nm.id_column, quoted=True),
+                            table=exp.Identifier(this=alias),
+                        )
+                    ),
+                    expression=exp.Null(),
+                )
+                for alias, nm in self._path_steps[path_var][0]
+            )
+        )
+        return exp.Case(ifs=[exp.If(this=absent, true=exp.Null())], default=value)
+
     def _one_node_path(self, var: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """A path of no hops (MATCH p = (a)): its one node, as RETURN a answers it, and no edge."""
         alias, nm = self._var_table[var]
@@ -541,10 +642,16 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 exp.Anonymous(this="JSON_ARRAY", expressions=[node]),
                 exp.Literal.string("edges"),
                 exp.Anonymous(this="JSON_ARRAY", expressions=[]),
-                exp.Literal.string("length"),
-                exp.Literal.number(0),
+                *self._path_length(0),
             ],
         )
+
+    def _path_length(self, hops: int) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The key and value of a path's length; none in the one shape a distinct UNION's parts
+        give a path, which a path of hops of no one type has no length in."""
+        if self._one_shape:
+            return []
+        return [exp.Literal.string("length"), exp.Literal.number(hops)]
 
     def _build_path_json(
         self,
@@ -560,7 +667,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         """
 
         _node_obj = node_json
-        _edge_obj = path_edge_json
+        _edge_obj = partial(path_edge_json, with_id=self._one_shape)
 
         if not step_nodes and step_edges:
             seen: set[str] = set()
@@ -604,8 +711,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 nodes_array,
                 exp.Literal.string("edges"),
                 edges_array,
-                exp.Literal.string("length"),
-                exp.Literal.number(len(step_edges)),
+                *self._path_length(len(step_edges)),
             ],
         )
         matched = [exp.or_(fwd.copy(), bwd.copy()) for fwd, bwd in (w for w in ways if w)]
@@ -682,6 +788,10 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     ) -> exp.Expr:
         """Emit SELECT expression for a bare relationship variable."""
         self._graph_vars[alias or expr_text] = graph_var_kind_edge
+        return exp.alias_(self._rel_value(expr_text), alias or expr_text)
+
+    def _rel_value(self, expr_text: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The relationship ``expr_text`` between labelled nodes, as RETURN answers it."""
         endpoints = getattr(self, "_rel_var_endpoints", {}).get(expr_text)
         if endpoints:
             _, _, tgt_alias, tgt_nm, _ = endpoints
@@ -689,9 +799,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             matched = getattr(self, "_rel_var_matched", {}).get(expr_text)
             if matched is not None:
                 # Between two nodes the statement holds (#303): an edge where its condition holds.
-                edge_expr = exp.Case(
-                    ifs=[exp.If(this=matched.copy(), true=edge_expr)], default=exp.null()
-                )
+                edge_expr = where_matched(matched, edge_expr)
             elif expr_text in getattr(self, "_optional_rel_vars", set()):
                 # An OPTIONAL MATCH that matched no relationship binds none: null, not an edge
                 # of null ends.
@@ -705,7 +813,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 )
         else:
             edge_expr = exp.Null()
-        return exp.alias_(edge_expr, alias or expr_text)
+        return edge_expr
 
     def _select_node_var(
         self,
@@ -722,11 +830,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
                 this=exp.Star(),
                 table=exp.Identifier(this=table_alias),
             )
-            if alias or table_alias != expr_text:
+            tbl_col.meta[LABELS_OF_STAR] = self._one_shape
+            # The node's mapping, whatever name the statement gives it.
+            tbl_col.meta[NODE_OF_STAR] = var_info[1]
+            if alias or table_alias != expr_text or expr_text in self._split_carried:
                 # A node a WITH carries is a row of that WITH, beside what else it carries: named
                 # by its variable, it is the node (graph_rewriter) and not every column carried.
-                # The node's mapping rides on the star, for a name the RETURN gives it.
-                tbl_col.meta[NODE_OF_STAR] = var_info[1]
                 return exp.alias_(tbl_col, alias or expr_text)
             return tbl_col
         if expr_text in getattr(self, "_union_columns", {}):
@@ -754,8 +863,13 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         named as the statement writes it, as openCypher names a column: ``a.name``, ``min(x)``."""
         from provisa.gql.translator_types import GraphVarKind
 
-        parsed = self._parse_expr(expr)
         name = alias or (written if written and not isinstance(expr, Variable) else None)
+        if name:
+            fields = object_reads.selected_fields(expr, self._temporal_context().served_object)
+            if fields is not None:  # REQ-1929: decoded as the column itself is, below
+                expr = fields
+                self._graph_vars[name.lower()] = GraphVarKind.MAP
+        parsed = self._parse_expr(expr)
         if name is None and isinstance(expr, Variable):
             name = expr.name if self._temporal_context().temporal_kind(expr) else None
         held = self._temporal_context().temporal_kind(expr) if name else None
@@ -775,6 +889,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             if zone is not None:
                 parsed = temporal.returned_in_zone(parsed, zone)
                 self._graph_vars[name.lower()] = GraphVarKind.ZONED
+        key = self._temporal_context().map_key(expr)
+        if name and key is not None and key.mixed and isinstance(expr, Property):
+            # Integers and floats: each as the map gives it, not both as the float they are
+            # computed with.
+            parsed = self._temporal_context().map_key_json(self._parse_expr(expr.obj), expr.name)
+            self._graph_vars[name.lower()] = GraphVarKind.JSON_VALUE
         _prop_m = _variable_property(expr)
         if _prop_m:
             _var, _prop = _prop_m
@@ -801,7 +921,12 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         alias: str | None,
         graph_var_kind_edge: "GraphVarKind",
     ) -> exp.Expr:
-        """Emit SELECT expression for a variable-length relationship variable (e.g. c from [c*..5]).
+        """Emit SELECT expression for a variable-length relationship variable (e.g. c from [c*..5])."""
+        self._graph_vars[alias or expr_text] = graph_var_kind_edge
+        return exp.alias_(self._varlen_rel_value(expr_text), alias or expr_text)
+
+    def _varlen_rel_value(self, expr_text: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """The relationships of a variable-length hop, as RETURN answers them.
 
         Flat-join paths: JSON_ARRAY of edge objects from the resolved schema path steps.
         A session walk: the relationships of its trail (path_walk).
@@ -809,14 +934,13 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         """
         path_var = self._varlen_rel_vars[expr_text]
         path_step_info = getattr(self, "_path_steps", {}).get(path_var)
-        self._graph_vars[alias or expr_text] = graph_var_kind_edge
         trail = self._walk_trails.get(expr_text)
         if trail is not None:
             # REQ-751: a session walk's relationships, in the order it took them.
-            return exp.alias_(trail[1].copy(), alias or expr_text)
+            return trail[1].copy()
         if path_step_info is not None:
-            return exp.alias_(self._step_edges_json(path_step_info[1]), alias or expr_text)
-        return exp.alias_(exp.Null(), alias or expr_text)
+            return self._where_path_matched(path_var, self._step_edges_json(path_step_info[1]))
+        return exp.Null()
 
     def _step_edges_json(self, step_edges: list) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The relationships of a path's fixed steps, as a JSON array of edge objects."""
@@ -856,15 +980,55 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         object carries: the graph draws each node once."""
         return node_json(alias, nm)
 
+    def _told_apart_as(self, expr: CypherExpr) -> tuple[str, bool] | None:
+        """What tells the value of ``expr`` apart where it is a node, an edge or a path, and
+        whether it is a list of them (TOLD_APART_AS); None for any other value."""
+        name = expr.name if isinstance(expr, Variable) else ""
+        if name in getattr(self, "_varlen_rel_vars", {}):
+            return "edge", True
+        if name in self._path_vars or name in self._carried_paths:
+            return "path", False
+        if name in self._rel_var_types or name in self._all_rels_rel_vars:
+            return "edge", False
+        if name in getattr(self, "_passthrough_vars", set()) or name in self._union_columns:
+            return "node", False
+        if self._var_table.get(name, (name, None))[1] is not None:
+            return "node", False
+        kinds = {"node": "node", "rel": "edge", "path": "path"}
+        item = kinds.get(self._element_item_kind(expr) or "")
+        if item is not None:
+            return item, False
+        held = kinds.get(self._element_list_kind(expr) or "")
+        if (
+            held is None
+            and isinstance(expr, FunctionCall)
+            and expr.name.lower() in ("nodes", "relationships")
+        ):
+            held = "node" if expr.name.lower() == "nodes" else "edge"
+        # A list of paths is compared as it is: each is a list of its own.
+        return None if held in (None, "path") else (held, True)
+
     def _build_select(self, return_clause: ReturnClause) -> list[exp.Expr]:
+        """The RETURN's select list; in a distinct UNION's part, each projection of a node, an edge
+        or a path says what tells its value apart (TOLD_APART_AS)."""
+        exprs = self._select_list(return_clause)
+        if self._one_shape:
+            for item, selected in zip(return_clause.items, exprs, strict=True):
+                told = self._told_apart_as(item.expression)
+                if told is not None:
+                    selected.meta[TOLD_APART_AS] = told
+        return exprs
+
+    def _select_list(self, return_clause: ReturnClause) -> list[exp.Expr]:
         from provisa.gql.translator_types import GraphVarKind  # avoid circular at module level
 
         exprs: list[exp.Expr] = []
         passthrough_vars = getattr(self, "_passthrough_vars", set())
 
         for item in return_clause.items:
-            expr = item.expression
-            alias = item.alias
+            # properties(m) of a map is the map m, answered as m is, under the name written.
+            expr = self._temporal_context().map_itself(item.expression)
+            alias = item.alias if expr is item.expression else item.alias or item.name.strip()
             is_bare = isinstance(expr, Variable)
             expr_text = expr.name if isinstance(expr, Variable) else ""
 

@@ -66,7 +66,8 @@ function serve() {
       if (at.includes("/data/graph-counts"))
         return ok({ node_count: 2, rel_count: 2, label_counts: {}, rel_counts: {} });
       if (at.includes("/data/graph-schema")) return ok(SCHEMA);
-      if (at.includes("/data/cypher/session")) return ok({ labels: [], types: [], empty: true });
+      if (at.includes("/data/cypher/session"))
+        return ok({ labels: [], types: [], statements: 0, empty: true });
       if (at.startsWith("/data/cypher") && init?.method === "POST") {
         const { query } = JSON.parse(String(init.body)) as { query: string };
         sent.push(query);

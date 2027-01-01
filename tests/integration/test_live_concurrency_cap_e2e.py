@@ -88,8 +88,18 @@ def servers(tmp_path_factory):
     db = work / "events.sqlite"
     _seed(db)
     cfg = _config(work, db)
-    a = IsolatedServer(_ORG, engine="duckdb", config=str(cfg), control_plane="postgres")
-    b = IsolatedServer(_ORG, engine="duckdb", config=str(cfg), control_plane="postgres")
+    # Past each start's own data query (REQ-2403): it reads the capped source live too, so it takes
+    # a permit of its own, which the test below would count beside its four reads'.
+    a, b = (
+        IsolatedServer(
+            _ORG,
+            engine="duckdb",
+            config=str(cfg),
+            control_plane="postgres",
+            health="/ready",
+        )
+        for _ in range(2)
+    )
     a.start()
     try:
         b.start()

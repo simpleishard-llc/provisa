@@ -89,6 +89,8 @@ def name_tables(manifest: Manifest) -> dict[str, dict[str, Any]]:
             "columns": columns,
             "parameters": parameters,
             "takes": list(export.takes),
+            # REQ-2486: the one schema's relation it is listed as; None, its own name in each.
+            "relation": None if export.relation is None else list(export.relation),
         }
     if problems:
         raise ManifestRefused(problems)

@@ -9,6 +9,7 @@
 // permission from the copyright holder.
 
 import { useEffect, useMemo, useState } from "react";
+import { domainNames } from "../entityName";
 import { useRememberedChoice } from "../../hooks/useRememberedChoice";
 import { useLocation } from "react-router-dom";
 import { namedIn, useRememberedDetail } from "../list/useDetailParam";
@@ -91,6 +92,7 @@ import { CreateButton } from "../CreateButton";
 // reference library document and its sections are tagged as the other objects are.
 const SCOPES: TagObjectType[] = [
   "source",
+  "domain", // REQ-1375: technical on one covers its tables; any tag of the org's own may too
   "table",
   "column",
   "relationship",
@@ -101,6 +103,7 @@ const SCOPES: TagObjectType[] = [
   "rls_rule",
   "role",
   "metric",
+  "agent", // REQ-2465
   "document",
   "section",
 ];
@@ -227,6 +230,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
   const [formReasonPolicy, setFormReasonPolicy] = useState<TagFieldPolicy>("optional");
   const [formExpiresPolicy, setFormExpiresPolicy] = useState<TagFieldPolicy>("optional");
   const [formParamPolicy, setFormParamPolicy] = useState<TagParamPolicy>("none");
+  const [formSensitive, setFormSensitive] = useState(false);
   const [formRequiresCitation, setFormRequiresCitation] = useState(false);
   const [formRequired, setFormRequired] = useState(false);
   // REQ-2208: the domains whose objects the tag is offered on, as a source's; none = every domain.
@@ -265,6 +269,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy("optional");
     setFormExpiresPolicy("optional");
     setFormParamPolicy("none");
+    setFormSensitive(false);
     setFormRequiresCitation(false);
     setFormRequired(false);
     setFormDomains([]);
@@ -312,6 +317,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy(tag.reasonPolicy);
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
+    setFormSensitive(tag.sensitive);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -327,6 +333,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
     setFormReasonPolicy(tag.reasonPolicy);
     setFormExpiresPolicy(tag.expiresPolicy);
     setFormParamPolicy(tag.paramPolicy);
+    setFormSensitive(tag.sensitive);
     setFormRequiresCitation(tag.requiresCitation);
     setFormRequired(tag.required);
     setFormDomains([...tag.allowedDomains]);
@@ -383,6 +390,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
         sectionPage,
       })),
       formDomains,
+      formSensitive,
     );
     if (result.success) {
       notifications.show({ color: "green", message: t("tagsTab.saved", { id }) });
@@ -526,6 +534,18 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
       </FormField>
       <FormChecks>
         <FormField
+          docs="test-data/#sensitive-columns"
+          help={t("tagsTab.sensitiveDesc")}
+          size="medium"
+        >
+          <Switch
+            label={t("tagsTab.sensitiveLabel")}
+            checked={formSensitive}
+            onChange={(e) => setFormSensitive(e.currentTarget.checked)}
+            data-testid="tags-sensitive"
+          />
+        </FormField>
+        <FormField
           docs="admin/#tags-library-sections-and-objects"
           help={t("tagCitations.requiresCitationDesc")}
           size="medium"
@@ -661,7 +681,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
             ? [
                 {
                   label: t("sourceFormFieldsExtended.allowedDomains"),
-                  value: tag.allowedDomains.join(", "),
+                  value: domainNames(tag.allowedDomains),
                 },
               ]
             : []),
@@ -693,6 +713,10 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
               {
                 label: t("tagsTab.paramPolicyLabel"),
                 value: t(`tagsTab.paramPolicy_${tag.paramPolicy}`),
+              },
+              {
+                label: t("tagsTab.sensitiveLabel"),
+                value: tag.sensitive ? t("detailFields.yes") : t("detailFields.no"),
               },
               {
                 label: t("tagCitations.requiresCitationLabel"),
@@ -739,6 +763,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
                   rightSection={
                     readOnly ? undefined : (
                       <ActionIcon
+                        data-changes="true"
                         size="xs"
                         variant="transparent"
                         color="gray"
@@ -778,6 +803,7 @@ export function TagsTab({ readOnly = false, title }: { readOnly?: boolean; title
               <FormFooter
                 action={
                   <Button
+                    data-changes="true"
                     onClick={() => void handleAddValue(tag.id)}
                     data-testid={`tags-add-value-${tag.id}`}
                   >
@@ -1020,8 +1046,8 @@ function TagUsesRead({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagUse>
   );
 }
 
-/** REQ-2259, REQ-2208: a tag's tables and columns and what depends on it, on the Context Tags page,
- * one line each: the counts; the panel names them. A derived tag is computed off each table's
+/** REQ-2259, REQ-2208: a tag's tables, columns and domains and what depends on it, on the
+ * Context Tags page, one line each: the counts; the panel names them. A derived tag is computed off each table's
  * registration and never assigned, so it is applied nowhere by name. */
 function ContextColumns({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagUse> | null }) {
   const { t } = useTranslation();
@@ -1037,7 +1063,10 @@ function ContextColumns({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagU
   return (
     <>
       <Table.Td data-testid={`tags-where-summary-${tag.id}`}>
-        <Text size="xs" c={use.usages.length + use.hiddenUsages === 0 ? "dimmed" : undefined}>
+        <Text
+          size="xs"
+          c={use.usages.length + use.domains.length + use.hiddenUsages === 0 ? "dimmed" : undefined}
+        >
           {whereAppliedSummary(use, t)}
         </Text>
       </Table.Td>

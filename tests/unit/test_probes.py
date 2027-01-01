@@ -17,8 +17,12 @@ from provisa.events import probes
 # -- capability matrix -----------------------------------------------------------------------------
 
 
+#: What a source itself is asked; a command answers for its table instead (REQ-858).
+_ASKED_OF_A_SOURCE = probes.VALID_PROBE_TYPES - {probes.COMMAND}
+
+
 def test_sql_source_supports_all_probe_types():
-    assert probes.probe_capabilities("postgresql") == probes.VALID_PROBE_TYPES
+    assert probes.probe_capabilities("postgresql") == _ASKED_OF_A_SOURCE
 
 
 def test_file_source_only_hash_or_none():
@@ -26,7 +30,7 @@ def test_file_source_only_hash_or_none():
 
 
 def test_http_api_supports_all():
-    assert probes.probe_capabilities("openapi") == probes.VALID_PROBE_TYPES
+    assert probes.probe_capabilities("openapi") == _ASKED_OF_A_SOURCE
 
 
 def test_streaming_source_has_no_probe_capability():
@@ -233,6 +237,11 @@ async def test_can_probe_says_what_build_probe_can_ask_for(
         "source_path": source_path,
         "file_glob": file_glob,
     }
+    if probe_type == probes.COMMAND and not from_loader:
+        # REQ-858: a table that names a command is never built a probe that does not ask it.
+        with pytest.raises(ValueError, match="asks the table's command"):
+            probes.build_probe(probe_type, query_scalar=scalar, ref=_REF, **given)
+        return
     transport = probes.build_probe(
         probe_type,
         query_scalar=scalar,

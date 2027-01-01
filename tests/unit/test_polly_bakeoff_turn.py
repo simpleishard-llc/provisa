@@ -81,7 +81,12 @@ def test_a_choice_no_one_can_make_ends_the_question_with_that_error():
         "prior_messages": [],
     }
     events = [
-        {"type": "tool_use", "name": "present_choice", "input": {"question": "Which?"}},
+        {
+            "type": "tool_use",
+            "name": "present_choice",
+            "input": {"question": "Which?"},
+            "client": True,
+        },
         pause,
         _usage(1, None),
         {"type": "done"},
@@ -100,3 +105,21 @@ def test_the_reasoning_beside_a_blank_reply_is_recorded():
     ]
     turn = ask(lambda convo: iter(events), "q")
     assert turn.reasoning == "The top path is /products."
+
+
+def test_the_end_of_each_of_two_lookups_running_at_once_is_its_own():
+    """REQ-2470: two calls of one tool run together and end in any order."""
+    call = {"type": "tool_use", "name": "run_sql"}
+    end = {"type": "tool_result", "name": "run_sql"}
+    events = [
+        {**call, "id": "t0", "input": {"sql": "SELECT 1"}},
+        {**call, "id": "t1", "input": {"sql": "SELECT nope"}},
+        {**end, "id": "t1", "is_error": True},
+        {**end, "id": "t0", "is_error": False},
+        {"type": "done"},
+    ]
+    turn = ask(lambda convo: iter(events), "q")
+    assert turn.tools == [
+        {"name": "run_sql", "input": {"sql": "SELECT 1"}, "is_error": False},
+        {"name": "run_sql", "input": {"sql": "SELECT nope"}, "is_error": True},
+    ]

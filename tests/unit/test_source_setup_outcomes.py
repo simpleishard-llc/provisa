@@ -129,7 +129,6 @@ async def test_a_configuration_carries_the_record(plane):
 
 async def test_the_mutation_records_it_and_the_sources_query_reads_it(plane, monkeypatch):
     import provisa.api.app as app_mod
-    from provisa.api.admin import schema_mutation
     from provisa.api.admin.schema_mutation import Mutation
     from provisa.api.admin.types import (
         SetupQueryOutcome,
@@ -138,10 +137,7 @@ async def test_the_mutation_records_it_and_the_sources_query_reads_it(plane, mon
     )
     from tests.unit.gate_identity import grant
 
-    async def pool():
-        return plane
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", plane)
     info = grant(monkeypatch, "source_registration", state=app_mod.state)[0]
     async with model_change.scope("save", actor=lambda: "ada"):
         result = await Mutation().set_source_setup_outcomes(
@@ -174,15 +170,11 @@ async def test_the_mutation_records_it_and_the_sources_query_reads_it(plane, mon
 
 async def test_the_mutation_needs_source_registration(plane, monkeypatch):
     import provisa.api.app as app_mod
-    from provisa.api.admin import schema_mutation
     from provisa.api.admin.schema_mutation import Mutation
     from provisa.api.admin.types import SetupTablesOutcome
     from tests.unit.gate_identity import grant
 
-    async def pool():
-        return plane
-
-    monkeypatch.setattr(schema_mutation, "_get_pool", pool)
+    monkeypatch.setattr("provisa.api.app.state.model_db", plane)
     info = grant(monkeypatch, "usage", state=app_mod.state)[0]
     with pytest.raises(PermissionError):
         await Mutation().set_source_setup_outcomes(

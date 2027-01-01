@@ -99,7 +99,7 @@
     "consumerKind_person": "אדם",
     "consumerKind_team": "צוות",
     "consumerKind_data_product": "מוצר נתונים אחר",
-    "consumerKind_agent": "סוכן",
+    "consumerKind_agent": "לקוח AI",
     "bidPurpose": "מטרה",
     "bidPurposeHint": "מתחיל מהשימוש שצוין בהצעה; ציינו למה הבקשה מיועדת.",
     "agreeToTerms": "אני מסכים/ה לתנאי השימוש של הצעה זו",

@@ -1,7 +1,7 @@
 {
   "contextHealth": {
     "termsTitle": "术语",
-    "termsAgentVisible": "智能体可见",
+    "termsAgentVisible": "AI 可见",
     "termsFromData": "已批准，可到达数据",
     "termsNoData": "已批准，未到达任何数据",
     "termsDrafts": "审核中的草稿",
@@ -33,6 +33,19 @@
     "vetoesTitle": "标识符冲突",
     "vetoesCount": "保持分开的行对",
     "vetoesPair": "{{domain}} 中的 {{entity}}：{{kind}} 不同",
+    "heldTitle": "待审核的合并",
+    "heldCount": "等待决定的合并",
+    "heldHint": "这些行保持分开，因为合并它们看起来不正确。“放行”会在实体下次刷新时合并它们；“保持分开”则让它们继续分开。您的选择在每次刷新时都有效，并可在此更改。",
+    "heldRow": "{{domains}} 中的 {{entity}}",
+    "heldSize": "如果合并，共 {{size}} 行，上限 {{limit}}",
+    "heldIdentifiers": "{{domain}} 中的 {{kind}} 不同：{{values}}",
+    "heldRelease": "放行",
+    "heldApart": "保持分开",
+    "heldDecision": {
+      "waiting": "等待决定",
+      "release": "已放行",
+      "apart": "已保持分开"
+    },
     "blocksTitle": "过大的分块",
     "blocksCount": "从未比较的分块",
     "blocksBlock": "{{domain}} 中的 {{entity}}：{{key}} = {{value}}",
@@ -53,10 +66,10 @@
     "relationshipsCheck_one_to_one_repeats": "重复出现的一对一值：{{count}}",
     "relationshipsCheck_identity_across_terms": "两个不同术语的表之间的身份关系",
     "relationshipsCheck_identity_names_disagree": "两端名称不一致的身份关系：{{count}}",
-    "relationshipsUncovered": "没有术语边覆盖的表关系",
+    "relationshipsUncovered": "没有术语边覆盖的层级表关系",
     "relationshipsPair": "{{from}} – {{to}}",
     "relationshipsPairRolledUp": "{{from}} – {{to}}（含更具体的术语）",
-    "relationshipsUnstated": "没有表关系陈述的术语边",
+    "relationshipsUnstated": "没有表关系陈述的“是其一部分”术语边",
     "relationshipsNoEntityEdges": "实体之间没有实体边的术语边",
     "relationshipsWaiting": "表的术语仍为草稿的表关系",
     "relationshipsProposed": "待确认的已提议术语边",
@@ -90,14 +103,19 @@
     "bulkAcceptTitle": "接受建议的术语边",
     "bulkAcceptEdge": "术语边",
     "bulkAcceptCovers": "关系",
-    "crosswalkTitle": "被拒绝的交叉引用行",
-    "crosswalkCount": "未链接的行",
-    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，系统 {{system}}，键 {{key}}",
+    "crosswalkTitle": "未应用的 MDM 对照行",
+    "crosswalkCount": "未应用的行",
+    "crosswalkRow": "{{domain}} 中的 {{entity}}：{{table}}，{{record}}",
+    "crosswalkRowNoEntity": "{{domain}} 中无实体：{{table}}，{{record}}",
     "crosswalkReason": {
-      "no_golden_id": "没有黄金 ID",
-      "unmapped_system": "没有映射指定其源系统（黄金 ID {{golden}}）",
-      "undecodable_key": "其键文本无法解码为该表的键（黄金 ID {{golden}}）",
-      "no_source_row": "映射表中没有行具有此键（黄金 ID {{golden}}）"
+      "unknown_entity": "未指向任何在用的实体（主 ID {{master}}）",
+      "no_master_id": "没有主 ID",
+      "unknown_table": "没有该名称的表为此实体提供数据（主 ID {{master}}）",
+      "unknown_columns": "表中没有这些列（主 ID {{master}}）",
+      "bad_keys": "无法读取其键（主 ID {{master}}）",
+      "unknown_key": "没有行具有这些键（主 ID {{master}}）",
+      "several_rows": "有多行具有这些键（主 ID {{master}}）",
+      "mdms_disagree": "各 MDM 对此记录意见不一致（主 ID {{master}}）"
     }
   }
 }

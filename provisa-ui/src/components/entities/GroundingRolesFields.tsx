@@ -27,6 +27,10 @@
 //
 // Amended 2026-12-08 (NOT A SOURCE IS KEPT): a column nobody has decided on shows Undecided, apart
 // from Not a source, which withdraws it; Undecided is offered only while the column is undecided.
+//
+// Amended 2026-12-27 (ATTRIBUTE IS A CHOICE): a column the entity's Classes hold as an attribute is
+// always offered Attribute (its value kept, not matched), in place of Undecided; Not a source is
+// shown as Leave out.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,6 +43,7 @@ import {
 } from "../../api/entities";
 import { Select } from "../Select";
 import {
+  ATTRIBUTE,
   UNDECIDED,
   choiceFor,
   groundingKey,
@@ -46,6 +51,7 @@ import {
   kindsFor,
   nearKinds,
   normalizeKind,
+  roleChoice,
   rolesFor,
   type GroundingChoice,
 } from "./groundingChoice";
@@ -171,9 +177,10 @@ export function GroundingRolesFields({
         }
         const held = choices[key] ?? null;
         const keyed = g.integer && g.key;
-        const choice: GroundingRoleChoice | null = held === UNDECIDED ? null : held;
+        const choice: GroundingRoleChoice | null = roleChoice(held);
         const roleOptions = [
           ...rolesFor(g, kinds).map((r) => ({ value: r, label: t(`groundingRoles.role.${r}`) })),
+          ...(g.attribute ? [{ value: ATTRIBUTE, label: t("groundingRoles.keepAttribute") }] : []),
           ...(isUndecided(g) ? [{ value: UNDECIDED, label: t("groundingRoles.undecided") }] : []),
           { value: NONE, label: t("groundingRoles.none") },
         ];
@@ -201,7 +208,7 @@ export function GroundingRolesFields({
               <Select
                 label={place}
                 data={roleOptions}
-                value={held === UNDECIDED ? UNDECIDED : held === null ? NONE : held.role}
+                value={held === null ? NONE : typeof held === "string" ? held : held.role}
                 allowDeselect={false}
                 onChange={(v) =>
                   v !== null &&
@@ -209,8 +216,8 @@ export function GroundingRolesFields({
                     key,
                     v === NONE
                       ? null
-                      : v === UNDECIDED
-                        ? UNDECIDED
+                      : v === UNDECIDED || v === ATTRIBUTE
+                        ? v
                         : choiceFor(g, v as GroundingRole),
                   )
                 }

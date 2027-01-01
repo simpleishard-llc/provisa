@@ -65,7 +65,11 @@ CREATE TABLE tag_assignments (
     id TEXT PRIMARY KEY, tag_id TEXT, base_tag_id TEXT, object_type TEXT, source_id TEXT,
     table_id INTEGER, column_name TEXT, relationship_id TEXT, command_name TEXT,
     object_key TEXT, reason TEXT, expires_on TEXT, tenant_id TEXT, product_id TEXT,
-    term_id INTEGER);
+    term_id INTEGER, domain_id TEXT);
+-- A view of the control plane's own functions; no assignment here is read by its object.
+CREATE TABLE tag_objects (
+    object_key TEXT PRIMARY KEY, object_id TEXT, domain_id TEXT, read_all_domains TEXT,
+    read_any_domains TEXT, read_term_domains TEXT, read_roles TEXT);
 CREATE TABLE lineage_edges (
     target_table_id INTEGER, target_column_name TEXT,
     passthrough BOOLEAN NOT NULL DEFAULT 0);

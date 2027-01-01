@@ -100,11 +100,9 @@ def test_gleifs_legal_name_is_the_first_canonical_source():
     )
 
 
-def test_the_customer_term_is_part_of_itself_as_child_of():
+def test_the_customer_term_is_part_of_itself():
     term = GlossaryTermConfig.model_validate(_customer())
-    assert [(e.to, e.rel_type, e.alias) for e in term.edges] == [
-        ("customer", "PART_OF", "CHILD_OF")
-    ]
+    assert [(e.to, e.rel_type) for e in term.edges] == [("customer", "PART_OF")]
 
 
 def _tables() -> dict[str, int]:

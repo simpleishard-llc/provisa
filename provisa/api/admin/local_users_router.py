@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import bcrypt
 from fastapi import APIRouter, Request
@@ -23,7 +23,16 @@ from pydantic import BaseModel
 from sqlalchemy import delete as _delete, func, insert, select, update
 
 from provisa.api.admin._guards import require_active_org_id
-from provisa.api.admin._platform_guard import require_held_roles_removable, require_roles_removable
+from provisa.api.admin._platform_guard import (
+    is_anonymous,
+    is_unsecured_user,
+    platform_rights,
+    request_identity,
+    require_account_roles_grantable,
+    require_held_roles_removable,
+    require_roles_removable,
+    require_roles_removable_in,
+)
 from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.admin.last_platform_admin import (
     is_root_org,
@@ -34,10 +43,18 @@ from provisa.api.errors import ApiError
 from provisa.auth.role_grants import regrant
 from provisa.auth.scram_store import write_verifier
 from provisa.core.database import Database
-from provisa.core.schema_admin import local_users
-from provisa.core.org_membership import SELF_ROLE_CHANGE_MESSAGE, is_self_role_change
+from provisa.core.schema_admin import local_users, user_org_memberships
+from provisa.core.org_membership import (
+    JOINED_VIA_ADMIN,
+    SELF_ROLE_CHANGE_MESSAGE,
+    is_self_role_change,
+    record_membership,
+)
 from provisa.core.schema_org import user_role_assignments
 from provisa.security.rights import Capability, is_control_plane_role
+
+if TYPE_CHECKING:
+    from provisa.api.admin.env_rights import EnvRights
 
 router = APIRouter(prefix="/admin/users", tags=["admin"])
 
@@ -118,7 +135,45 @@ def _admin_pool(_request: Request) -> Database:  # pyright: ignore[reportUnusedP
 
 
 def _require_user_management(request: Request) -> None:
+    """user_management in the environment serving the request: for its role assignments and
+    attributes, which that environment holds."""
     require_capability_request(request, Capability.USER_MANAGEMENT.value)
+
+
+async def _require_account_management(request: Request) -> "EnvRights | None":  # REQ-1539
+    """user_management as prod defines and assigns it (``env_rights.org_rights``): for the
+    accounts and profiles on the platform plane and the organization's membership, which no one
+    environment holds (REQ-1503: a token issued for another environment is refused). Returns
+    those rights; None for the anonymous caller."""
+    from provisa.api.admin.capabilities import _resolved_capabilities
+    from provisa.api.admin.env_rights import org_rights
+
+    if is_anonymous(request):
+        return None  # dev mode — no auth configured
+    org_id = getattr(request.state, "active_org_id", None)
+    if org_id is None:
+        raise ApiError(
+            409, "users.no_active_org", "no org is bound to this request; sign in to an org first"
+        )
+    held = await org_rights(request, org_id)
+    right = Capability.USER_MANAGEMENT.value
+    if right not in _resolved_capabilities(held.identity, held):
+        raise ApiError(403, "auth.missing_capability", f"Missing capability: {right!r}")
+    return held
+
+
+async def _defined_beside_prod(
+    request: Request, held: "EnvRights | None"
+) -> dict[str, dict[str, dict]]:  # REQ-1539
+    """Every environment but prod with its role definitions, for a role on an account
+    (``_platform_guard.require_account_roles_grantable``); read before any connection is held."""
+    from provisa.api.admin import env_rights
+
+    if held is None:
+        # Dev mode (no auth configured) grants as the deployment, which no definition limits
+        # (require_account_roles_grantable), so none is read.
+        return {}
+    return await env_rights.definitions_beside_prod(require_active_org_id(request))
 
 
 def _refuse_platform_role(request: Request, role_ids: list[str]) -> None:
@@ -131,16 +186,127 @@ def _refuse_platform_role(request: Request, role_ids: list[str]) -> None:
     require_roles_removable(request, role_ids)
 
 
+def _acts_across_orgs(request: Request) -> bool:
+    """Whether the caller holds the cross-org right (or is the unauthenticated dev identity,
+    which holds every right): a platform right, so it is the deployment's to give and a role of a
+    tenant organization never carries it (:func:`platform_rights`)."""
+    from provisa.security.rights import can_act_cross_org
+
+    if is_anonymous(request):
+        return True
+    return can_act_cross_org(platform_rights(request_identity(request)))
+
+
+def _confined_to_org(request: Request) -> str | None:
+    """The org whose members are the only accounts the request sees; None when it sees every
+    account: the caller acts across orgs, or the deployment has one org, whose accounts they all
+    are (it records no memberships for its local users)."""
+    from provisa.api.app import state
+
+    if not state.multitenancy or _acts_across_orgs(request):
+        return None
+    return require_active_org_id(request)
+
+
+async def _require_visible(request: Request, user_id: str) -> None:
+    """404 for an account the request does not see (:func:`_confined_to_org`), as for one that does
+    not exist. Asked before anything else is said about the account."""
+    org_id = _confined_to_org(request)
+    if org_id is None:
+        return
+    members = user_org_memberships.c
+    async with _admin_pool(request).acquire() as conn:
+        member = await conn.execute_core(
+            select(members.user_id).where(members.user_id == user_id, members.org_id == org_id)
+        )
+        if member.fetchone() is None:
+            raise ApiError(404, "users.user_not_found", "User not found")
+
+
+async def _platform_rights_of(request: Request, user_id: str) -> set[str]:
+    """The platform rights the account ``user_id`` holds: as the deployment's bootstrap
+    administrator, by a role granted in the deployment's own organization, or by one its row
+    lists -- each read as that organization defines it."""
+    from provisa.api.app import state
+    from provisa.auth.role_grants import in_force
+    from provisa.core.platform_admins import platform_admin_user_ids
+    from provisa.security.rights import (
+        PLATFORM_RIGHTS,
+        capabilities_for_claims,
+        platform_rights_in,
+    )
+
+    admin_db, platform_db = _admin_pool(request), state.platform_model_db
+    assert platform_db is not None, "the deployment org's model store holds the platform grants"
+    if user_id in await platform_admin_user_ids(admin_db, platform_db):
+        return set(PLATFORM_RIGHTS)
+    t = user_role_assignments
+    async with platform_db.acquire() as conn:
+        granted = await conn.execute_core(
+            select(t.c.role_id).where(t.c.user_id == user_id, in_force())
+        )
+        role_ids = {r[0] for r in granted.fetchall()}
+    async with admin_db.acquire() as conn:
+        listed = await conn.execute_core(
+            select(local_users.c.roles).where(local_users.c.id == user_id)
+        )
+        for row in listed.fetchall():
+            role_ids.update(row[0])
+    return set(platform_rights_in(capabilities_for_claims(role_ids, state.platform_roles)))
+
+
+async def _require_account_changeable(request: Request, user_id: str) -> None:
+    """403 unless the caller may change the account itself: its password, email and the rest of its
+    row, which every org the person belongs to signs them in by. Theirs to change are their own
+    account and one that is wholly within the caller's reach: a member of no other org, holding no
+    platform right the caller does not. Anyone else's is changed by the person or by a platform
+    administrator; removing the person from the caller's org stays open (:func:`delete_user`)."""
+    identity = getattr(request.state, "identity", None)
+    if _acts_across_orgs(request) or getattr(identity, "user_id", None) == user_id:
+        return
+    beyond = bool(await _platform_rights_of(request, user_id) - platform_rights(identity))
+    org_id = _confined_to_org(request)
+    if org_id is not None and not beyond:
+        members = user_org_memberships.c
+        async with _admin_pool(request).acquire() as conn:
+            elsewhere = await conn.execute_core(
+                select(members.org_id)
+                .where(members.user_id == user_id, members.org_id != org_id)
+                .limit(1)
+            )
+            beyond = elsewhere.fetchone() is not None
+    if beyond:
+        raise ApiError(
+            403,
+            "users.account_beyond_org",
+            "This account also belongs to another organization or holds a platform right. Only the "
+            "person or a platform administrator can change it; you can remove it from your "
+            "organization.",
+        )
+
+
 @router.post("/")
 async def create_user(body: CreateUserBody, request: Request):  # REQ-124, REQ-125
     import uuid
 
-    _require_user_management(request)
-    _refuse_platform_role(request, body.roles)
+    held = await _require_account_management(request)
+    require_account_roles_grantable(
+        request, body.roles, held, await _defined_beside_prod(request, held)
+    )
 
     pool = _admin_pool(request)
     user_id = str(uuid.uuid4())
-    async with pool.acquire() as conn:
+    # The account is a member of the org it is made for: that is what shows it on the org's Users
+    # page, and what lets the person sign in there.
+    org_id = _confined_to_org(request)
+    if org_id is not None:
+        # A member granted no role holds the deployment's default assignments, so making the
+        # account confers them, and asks what granting each asks.
+        from provisa.api.app import state
+
+        defaults = (state.auth_config or {}).get("default_assignments") or []
+        require_roles_removable_in(request, [a["role_id"] for a in defaults], held)
+    async with pool.acquire() as conn, conn.transaction():
         # A username names one user: a taken one is refused by name, before anything is written.
         if (
             await conn.execute_core(
@@ -171,6 +337,8 @@ async def create_user(body: CreateUserBody, request: Request):  # REQ-124, REQ-1
             .returning(local_users)
         )
         row = result.fetchone()
+        if org_id is not None:
+            await record_membership(conn, user_id, org_id, joined_via=JOINED_VIA_ADMIN)
     # REQ-1394: the SCRAM verifier is derived here because this is one of only two moments the
     # plaintext password exists. A user created before SCRAM was configured has none until they
     # change their password, which is why pgwire must tolerate its absence.
@@ -180,17 +348,29 @@ async def create_user(body: CreateUserBody, request: Request):  # REQ-124, REQ-1
 
 @router.get("/")
 async def list_users(request: Request):
+    # The Users page reaches each account's assignments in the serving environment through
+    # this read, so it asks that environment's user_management (REQ-1539).
     _require_user_management(request)
+    accounts = select(local_users).order_by(local_users.c.created_at)
+    org_id = _confined_to_org(request)
+    if org_id is not None:
+        members = user_org_memberships.c
+        accounts = accounts.where(
+            local_users.c.id.in_(select(members.user_id).where(members.org_id == org_id))
+        )
     pool = _admin_pool(request)
     async with pool.acquire() as conn:
-        result = await conn.execute_core(select(local_users).order_by(local_users.c.created_at))
+        result = await conn.execute_core(accounts)
         rows = result.fetchall()
     return [_strip_hash(r) for r in rows]
 
 
 @router.get("/{user_id}")
 async def get_user(user_id: str, request: Request):
+    # The Users page reaches each account's assignments in the serving environment through
+    # this read, so it asks that environment's user_management (REQ-1539).
     _require_user_management(request)
+    await _require_visible(request, user_id)
     pool = _admin_pool(request)
     async with pool.acquire() as conn:
         result = await conn.execute_core(select(local_users).where(local_users.c.id == user_id))
@@ -204,7 +384,7 @@ def _reject_self_role_change(request: Request, user_id: str) -> None:  # REQ-130
     """403 when the caller is targeting their own role assignment."""
     identity = getattr(request.state, "identity", None)
     actor = getattr(identity, "user_id", None) if identity is not None else None
-    if actor == "anonymous":
+    if is_unsecured_user(actor):
         actor = None
     if is_self_role_change(actor, user_id):
         raise ApiError(403, "users.self_role_change", SELF_ROLE_CHANGE_MESSAGE)
@@ -212,17 +392,20 @@ def _reject_self_role_change(request: Request, user_id: str) -> None:  # REQ-130
 
 @router.put("/{user_id}")
 async def update_user(user_id: str, body: UpdateUserBody, request: Request):
-    _require_user_management(request)
+    held = await _require_account_management(request)
+    await _require_visible(request, user_id)
     values: dict[str, Any] = {}
     if body.email is not None:
         values["email"] = body.email
     if body.display_name is not None:
         values["display_name"] = body.display_name
+    beside_prod: dict[str, dict[str, dict]] = {}
     if body.roles is not None:
         # REQ-1308: the local_users.roles list is a claims source, so editing your own is a self
         # role change no less than editing your own assignment row.
         _reject_self_role_change(request, user_id)
-        _refuse_platform_role(request, body.roles)
+        beside_prod = await _defined_beside_prod(request, held)
+        require_account_roles_grantable(request, body.roles, held, beside_prod)
         # JSON columns take Python objects directly.
         values["roles"] = body.roles
     if body.attributes is not None:
@@ -234,20 +417,23 @@ async def update_user(user_id: str, body: UpdateUserBody, request: Request):
     if body.is_active is False:
         # REQ-2291: disabling the last platform_admin's account leaves nobody to administer.
         await refuse_last_platform_admin(user_id)
+    await _require_account_changeable(request, user_id)
     values["updated_at"] = func.now()
     pool = _admin_pool(request)
     async with pool.acquire() as conn:
         if body.roles is not None:
             # REQ-1327 (amended 2026-11-16): rewriting the list takes away the roles it drops, and
             # removing a role asks what granting it asks (rights.check_role_grant).
-            held = (
+            listed = (
                 await conn.execute_core(
                     select(local_users.c.roles).where(local_users.c.id == user_id)
                 )
             ).fetchone()
-            if held is None:
+            if listed is None:
                 raise ApiError(404, "users.user_not_found", "User not found")
-            _refuse_platform_role(request, sorted(set(held[0]) - set(body.roles)))
+            require_account_roles_grantable(
+                request, sorted(set(listed[0]) - set(body.roles)), held, beside_prod
+            )
         result = await conn.execute_core(
             update(local_users)
             .where(local_users.c.id == user_id)
@@ -262,10 +448,16 @@ async def update_user(user_id: str, body: UpdateUserBody, request: Request):
 
 @router.patch("/{user_id}/password")
 async def change_password(user_id: str, body: ChangePasswordBody, request: Request):  # REQ-124
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
     identity = getattr(request.state, "identity", None)
-    # A user may set their own password; setting anyone else's is user management.
+    # A user may set their own password; setting anyone else's is user management. Either is the
+    # account's, so a token issued for another environment than prod sets neither (REQ-1503).
+    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))
     if getattr(identity, "user_id", None) != user_id or identity is None:
-        _require_user_management(request)
+        await _require_account_management(request)
+        await _require_visible(request, user_id)
+        await _require_account_changeable(request, user_id)
     pool = _admin_pool(request)
     async with pool.acquire() as conn:
         result = await conn.execute_core(
@@ -282,19 +474,6 @@ async def change_password(user_id: str, body: ChangePasswordBody, request: Reque
     # hashes cannot be converted into one.
     await write_verifier(pool, row[0], row[1], body.password)
     return {"id": row[0]}
-
-
-def _acts_across_orgs(request: Request) -> bool:
-    """Whether the caller holds the cross-org right (or is the unauthenticated dev identity,
-    which holds every right)."""
-    from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state
-    from provisa.security.rights import can_act_cross_org
-
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
-        return True
-    return can_act_cross_org(_resolved_capabilities(identity, state))
 
 
 @router.delete("/{user_id}")
@@ -317,9 +496,11 @@ async def delete_user(user_id: str, request: Request):  # REQ-1302, REQ-1305, RE
         remove_from_org,
     )
 
+    from provisa.api.admin.env_rights import refuse_token_for_another
+
+    refuse_token_for_another(request, getattr(request.state, "active_org_id", None))  # REQ-1503
     across_orgs = _acts_across_orgs(request)
-    if not across_orgs:
-        _require_user_management(request)
+    held = None if across_orgs else await _require_account_management(request)
     admin_db = _admin_pool(request)
     if across_orgs:
         if not await _account_exists(admin_db, user_id):
@@ -362,7 +543,7 @@ async def delete_user(user_id: str, request: Request):  # REQ-1302, REQ-1305, RE
     if is_root_org(org_id):
         # REQ-2291: leaving the root org takes platform_admin with it; refused by name first.
         await refuse_last_platform_admin(user_id)
-    await require_held_roles_removable(request, model_db, user_id)  # REQ-1327
+    await require_held_roles_removable(request, model_db, user_id, held)  # REQ-1327, REQ-1539
     try:
         await assert_not_last_org_admin(model_db, user_id, org_id)
     except LastOrgAdminError as exc:
@@ -394,7 +575,7 @@ async def delete_user(user_id: str, request: Request):  # REQ-1302, REQ-1305, RE
 
 async def _account_exists(admin_db: Database, user_id: str) -> bool:
     """Whether anything of the person's is recorded: a credential row, a profile or a membership."""
-    from provisa.core.schema_admin import user_org_memberships, user_profiles
+    from provisa.core.schema_admin import user_profiles
 
     async with admin_db.acquire() as conn:
         for table, column in (
@@ -413,6 +594,7 @@ async def _account_exists(admin_db: Database, user_id: str) -> bool:
 @router.get("/{user_id}/assignments")
 async def list_assignments(user_id: str, request: Request):
     _require_user_management(request)
+    await _require_visible(request, user_id)
     pool = _pool(request)
     t = user_role_assignments
     async with pool.acquire() as conn:
@@ -444,6 +626,7 @@ async def _record_effective(conn: Any, user_id: str) -> None:
 @router.post("/{user_id}/assignments")
 async def add_assignment(user_id: str, body: AssignmentBody, request: Request):  # REQ-042
     _require_user_management(request)
+    await _require_visible(request, user_id)
     _reject_self_role_change(request, user_id)  # REQ-1308
     _refuse_platform_role(request, [body.role_id])
     # REQ-2291: an expiry on the last platform_admin's grant would lapse the deployment to zero.
@@ -485,6 +668,7 @@ async def grant_access(user_id: str, body: AccessBody, request: Request):  # REQ
     from provisa.entitlements import store
 
     _require_user_management(request)
+    await _require_visible(request, user_id)
     _reject_self_role_change(request, user_id)  # REQ-1308
     role_ids = list(dict.fromkeys(r.strip() for r in body.role_ids if r.strip()))
     if not role_ids:
@@ -557,6 +741,7 @@ async def grant_access(user_id: str, body: AccessBody, request: Request):  # REQ
 @router.delete("/{user_id}/assignments/{assignment_id}")
 async def remove_assignment(user_id: str, assignment_id: int, request: Request):
     _require_user_management(request)
+    await _require_visible(request, user_id)
     _reject_self_role_change(request, user_id)  # REQ-1308
     pool = _pool(request)
     t = user_role_assignments
@@ -593,14 +778,15 @@ class GitIdBody(BaseModel):
 
 async def _require_person(request: Request, user_id: str) -> None:
     """404 unless ``user_id`` is somebody the caller administers: a member of the org the request
-    acts in, or a holder of a role there (a single-org install records no memberships for its local
-    users). The holder of the cross-org right reaches any account."""
-    from provisa.core.schema_admin import user_org_memberships
-
+    acts in or, on a deployment of one org, a holder of a role there (it records no memberships for
+    its local users). The holder of the cross-org right reaches any account."""
     if _acts_across_orgs(request):
         if await _account_exists(_admin_pool(request), user_id):
             return
         raise ApiError(404, "users.user_not_found", "User not found")
+    if _confined_to_org(request) is not None:
+        await _require_visible(request, user_id)
+        return
     members, grants = user_org_memberships.c, user_role_assignments.c
     async with _admin_pool(request).acquire() as conn:
         member = await conn.execute_core(
@@ -635,8 +821,10 @@ async def set_git_id(user_id: str, body: GitIdBody, request: Request):  # REQ-15
     from provisa.core.org_membership import record_admin_action
     from provisa.core.schema_admin import user_profiles
 
-    _require_user_management(request)
+    await _require_account_management(request)
     await _require_person(request, user_id)
+    # Kept once for the person: it names who reviews in every org they belong to.
+    await _require_account_changeable(request, user_id)
     git_id = (body.git_id or "").strip() or None
     async with _admin_pool(request).acquire() as conn:
         await conn.upsert(
@@ -689,6 +877,7 @@ async def list_attributes(user_id: str, request: Request):  # REQ-1382, REQ-1383
     provider supplied at their last sign-in to this org. Where both name an attribute, the org's
     value is in force and the provider's is reported as overridden."""
     _require_user_management(request)
+    await _require_visible(request, user_id)
     async with _pool(request).acquire() as conn:
         return await _attributes_of(conn, user_id)
 
@@ -700,6 +889,7 @@ async def set_attribute(user_id: str, name: str, body: AttributeBody, request: R
     from provisa.core.repositories import user_attribute as attr_repo
 
     _require_user_management(request)
+    await _require_visible(request, user_id)
     problem = attribute_name_problem(name)
     if problem is not None:
         code, message = problem
@@ -719,6 +909,7 @@ async def delete_attribute(user_id: str, name: str, request: Request):
     from provisa.core.repositories import user_attribute as attr_repo
 
     _require_user_management(request)
+    await _require_visible(request, user_id)
     async with _pool(request).acquire() as conn:
         removed = await attr_repo.delete(conn, user_id, name)
         if not removed:

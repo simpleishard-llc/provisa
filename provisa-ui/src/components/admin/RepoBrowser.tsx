@@ -166,7 +166,14 @@ export function RepoBrowser({ orgId }: { orgId: string }) {
                     <Code>{shortSha(c.sha)}</Code> {c.message}
                   </Text>
                 }
-                description={c.author}
+                description={
+                  c.requests.length === 0
+                    ? c.author
+                    : t("improvementRequests.commitFor", {
+                        author: c.author,
+                        requests: c.requests.map((id) => `#${id}`).join(", "),
+                      })
+                }
               />
             ))}
           </ScrollArea>

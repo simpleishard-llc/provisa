@@ -146,7 +146,9 @@ def ran_sql(monkeypatch) -> list[str]:
             raise ValueError(_REFUSAL)
         # run_sql quotes each identifier before the statement runs
         assert '"ontology"."_term_refs"' in sql
-        return {"rows": _REFS, "truncated": False}
+        # run_sql's answer is mcp_tools.capped_rows' shape: rows with row_count, total_rows and
+        # truncated (REQ-2434 reads the counts for the call's end).
+        return mcp_tools.capped_rows(_REFS, len(_REFS))
 
     monkeypatch.setattr(mcp_tools, "run_sql", _run_sql)
     return ran

@@ -1,6 +1,6 @@
 {
   "mcpServerTab": {
-    "intro": "De Model Context Protocol-server (MCP) stelt beheerde catalogusverkenning en SQL-uitvoering beschikbaar aan externe AI-agents. Elke aanroep wordt bepaald door de rol van de aanroeper, en de server valt nooit terug op admin.",
+    "intro": "De Model Context Protocol-server (MCP) stelt beheerde catalogusverkenning en SQL-uitvoering beschikbaar aan AI-clients. Elke aanroep wordt bepaald door de rol van de aanroeper, en de server valt nooit terug op admin.",
     "loading": "Laden…",
     "statusLabel": "Status",
     "statusEnabled": "Ingeschakeld",

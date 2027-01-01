@@ -45,13 +45,16 @@ export function useEmbeddingWords() {
       ? null
       : t("textEmbedding.counted", { embedded: number(e.embedded), texts: number(e.texts) });
 
+  /** "120 texts a second", or a minute where fewer than one a second. */
+  const rateOf = (perSecond: number) =>
+    perSecond < 1
+      ? t("textEmbedding.perMinute", { rate: number(perSecond * MINUTE, 1) })
+      : t("textEmbedding.perSecond", { rate: number(perSecond, perSecond < 10 ? 1 : 0) });
+
   /** How fast a run under way goes and how long it has left, or how fast the last one went. */
   const pace = (e: TextEmbedding) => {
     if (e.perSecond === null) return null;
-    const rate =
-      e.perSecond < 1
-        ? t("textEmbedding.perMinute", { rate: number(e.perSecond * MINUTE, 1) })
-        : t("textEmbedding.perSecond", { rate: number(e.perSecond, e.perSecond < 10 ? 1 : 0) });
+    const rate = rateOf(e.perSecond);
     return e.secondsLeft === null || e.secondsLeft === 0
       ? rate
       : t("textEmbedding.paceLeft", { rate, left: duration(e.secondsLeft) });
@@ -77,17 +80,30 @@ export function useEmbeddingWords() {
           removed: number(e.removed),
         });
 
+  /** A model's service, with its address where it is the org's own. */
+  const serviceOf = (name: string, host: string | null) =>
+    host === null ? name : t("textEmbedding.serviceAt", { service: name, host });
+
   /** The model's service, with its address where it is the org's own. */
   const service = (e: TextEmbedding) =>
-    e.service === null
-      ? null
-      : e.serviceHost === null
-        ? e.service
-        : t("textEmbedding.serviceAt", { service: e.service, host: e.serviceHost });
+    e.service === null ? null : serviceOf(e.service, e.serviceHost);
 
   /** Why it stopped, or what keeps the column from being embedded; null where nothing does. */
   const problem = (e: TextEmbedding) =>
     e.state === "no_key" ? t("textEmbedding.needsKey") : e.error;
 
-  return { counted, pace, refused, state, finishedAt, changes, service, problem };
+  return {
+    counted,
+    pace,
+    refused,
+    state,
+    finishedAt,
+    changes,
+    service,
+    problem,
+    number,
+    duration,
+    rateOf,
+    serviceOf,
+  };
 }

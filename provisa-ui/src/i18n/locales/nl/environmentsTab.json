@@ -151,6 +151,8 @@
     "selectTitle": "Objecten die deze merge zou meenemen",
     "selectHelp": "Vink objecten aan om alleen die te mergen. Laat alle vakjes leeg om het hele model te mergen.",
     "pulledIn": "Ook meegenomen, omdat de selectie ze vereist:",
+    "regenerated": "De SQL van deze gegenereerde views wordt opnieuw geschreven vanuit wat die in het doel genereert:",
+    "keptGenerated": "Deze views worden gegenereerd, dus de SQL uit de remote wordt niet gebruikt. Zet die SQL in een view met een andere naam om die te behouden:",
     "rebuild": "Opnieuw opbouwen",
     "rebuilt": "Het model van {{env}} is opnieuw naar de repository gecommit.",
     "rebuildFailed": "{{env}} is nog steeds afgeweken, omdat de commit niet is aangekomen.",

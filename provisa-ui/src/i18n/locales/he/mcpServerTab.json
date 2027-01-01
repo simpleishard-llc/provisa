@@ -1,6 +1,6 @@
 {
   "mcpServerTab": {
-    "intro": "שרת Model Context Protocol‏ (MCP) חושף לסוכני AI חיצוניים גילוי קטלוג מנוהל והרצת SQL. כל קריאה כפופה לתפקיד של הגורם הקורא, והשרת לעולם לא חוזר כברירת מחדל ל-admin.",
+    "intro": "שרת Model Context Protocol‏ (MCP) חושף ללקוחות AI גילוי קטלוג מנוהל והרצת SQL. כל קריאה כפופה לתפקיד של הגורם הקורא, והשרת לעולם לא חוזר כברירת מחדל ל-admin.",
     "loading": "טוען…",
     "statusLabel": "סטטוס",
     "statusEnabled": "מופעל",

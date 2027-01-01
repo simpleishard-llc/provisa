@@ -32,7 +32,7 @@ import pytest
 
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
-from tests.integration.worker_boot_harness import WorkerBoot, _config
+from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
 from tests.unit.test_http_graphql_adapter import _PYTHONS, Records, _ask, _kept, _state
 
 pytestmark = [pytest.mark.integration]
@@ -295,6 +295,7 @@ def _launched(
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
+        kept_reads_settled(boot)
         yield boot
     finally:
         print(boot.log_text()[-6000:])
@@ -497,14 +498,13 @@ def test_a_kept_read_ends_at_its_deadline_and_with_its_client_and_gives_back_its
                     start = time.monotonic()
                     lates.append(_ask(server, query, variables))
                     assert 1.5 < time.monotonic() - start < 10
-                kept = records.rest()
-                records.settled()
+                kept = records.take(2 * (_POOL_MAX + 1))
                 pythons = _ask(server, query, variables, **_PYTHONS)
                 _until(lambda: waiting() == 0)
             assert pythons.status == 504, pythons
             assert lates == [pythons] * (_POOL_MAX + 1)
             assert [r["status_code"] for r in kept] == [
-                r["status_code"] for r in records.rest()
+                r["status_code"] for r in records.take(2)
             ] * (_POOL_MAX + 1)
         finally:
             _set(server, limits__request_timeout=None)
@@ -703,7 +703,9 @@ def test_a_kept_read_that_fails_after_its_first_batch_is_answered_as_pythons_is(
         assert pythons.status == 200, pythons
         answered = json.loads(pythons.body)
         assert len(answered["data"]["parcels"]) == _STREAM_BATCH_ROWS, answered.get("errors")
-        assert "kept late boom" in answered["errors"][0]["message"], answered["errors"]
+        # The function's own text could quote its row, so it is never told: its SQLSTATE is (REQ-2087).
+        said = [error["message"] for error in answered["errors"]]
+        assert said == ["the source refused the statement (SQLSTATE 45000)"], answered["errors"]
 
         kept = _ask(server, query, None, role="whole")
         assert kept.status == pythons.status, kept

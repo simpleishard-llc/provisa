@@ -17,7 +17,7 @@ declared; a declaration the store refuses is refused naming the entity; an entit
 through the admin API is written back out as edited; and retiring the term retires its entity. A
 real control plane (embedded PostgreSQL)."""
 
-# Requirements: REQ-2281, REQ-2374
+# Requirements: REQ-2281, REQ-2374, REQ-2475
 
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ from provisa.core.schema_org import (
     sources,
 )
 from provisa.entities import store
+from provisa.entities.crosswalk import COLUMNS
 from tests.unit.gate_identity import serve_every_column
 
 pytestmark = pytest.mark.asyncio
@@ -76,6 +77,7 @@ ENTITY: dict[str, Any] = {
     "name_frequency_threshold": 0.05,
     "blocking_keys": ["phonetic", "prefix:3"],
     "block_size_limit": 50,
+    "hub_size_limit": 60,
     "closed": True,
 }
 
@@ -247,6 +249,169 @@ async def test_the_store_writes_the_entity_back_as_declared_and_a_reapply_holds(
         assert _blocks(await store_model(conn)) == [ENTITY]
 
 
+async def test_a_column_set_not_a_source_is_declared_written_back_and_a_reapply_holds(
+    control_plane, monkeypatch
+):
+    """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): an entity's configuration carries the
+    choice, so a column of a Class's table feeds no attribute where the model is loaded."""
+    from provisa.core.store_config import store_model, with_store_model
+    from provisa.entities.groundings import entity_attributes
+
+    left_out = {"table": "customers", "column": "tier", "role": "withdrawn"}
+    block = {**ENTITY, "groundings": [*ENTITY["groundings"][:-1], left_out]}
+    raw = _raw(block)
+    raw["tables"][0]["class_term"] = "customer"
+
+    async def attributes(conn) -> set[str]:
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        return {a["column_name"] for a in await entity_attributes(conn, entity["term_id"])}
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, raw)
+        assert ("customers", "tier", "withdrawn", None, None) in await _grounded(conn)
+        assert "tier" not in await attributes(conn)
+        model = await store_model(conn)
+        [written] = _blocks(model)
+        [kept] = [g for g in written["groundings"] if g["role"] == "withdrawn"]
+        assert (kept["table"], kept["column"]) == ("customers", "tier")
+        await _apply(conn, with_store_model(raw, model))
+        assert ("customers", "tier", "withdrawn", None, None) in await _grounded(conn)
+        assert "tier" not in await attributes(conn)
+
+
+async def test_a_views_computed_columns_are_grounded_as_declared_and_stay_so(
+    control_plane, monkeypatch
+):
+    """REQ-2281, REQ-2475: a view's computed columns, which table sync grounds to no term, feed
+    the entity its configuration declares them in. The view is its thing's Class, its source
+    table another's, and each keeps the refs of its own rows."""
+    raw = _raw(
+        {
+            "groundings": [
+                {"table": "staff_list", "column": "full_name", "role": "name", "term": "staff"},
+                {
+                    "table": "staff_list",
+                    "column": "email",
+                    "role": "identifier",
+                    "key_space": "email_address",
+                    "term": "staff email",
+                },
+            ],
+        }
+    )
+    kind_of = [{"to": "party", "rel_type": "KIND_OF"}]
+    raw["glossary_terms"] += [
+        {"name": "staff", "definition": "Works here", "domains": ["billing"], "edges": kind_of},
+        {
+            "name": "staff email",
+            "definition": "Their work address",
+            "domains": ["billing"],
+            "edges": kind_of,
+        },
+        {"name": "staff record", "definition": "The roster's row", "domains": ["billing"]},
+    ]
+    view = {
+        **_table("billing", "staff_list", ["full_name", "email"]),
+        "source_id": DERIVED_SOURCE_ID,
+        "schema": "views",
+        "class_term": "staff",
+        "view_sql": 'SELECT "id", "first_name" || \' \' || "last_name" AS "full_name", '
+        '"contact"->>\'email\' AS "email" FROM "billing"."staff"',
+    }
+    roster = _table("billing", "staff", ["first_name", "last_name", "contact"])
+    raw["tables"] += [view, {**roster, "class_term": "staff record"}]
+    async with _store(control_plane, monkeypatch) as conn:
+        await _derived_source(conn)
+        for _ in range(2):
+            await _apply(conn, raw)
+            refs = (
+                await conn.execute_core(
+                    select(
+                        registered_tables.c.table_name,
+                        glossary_term_refs.c.column_name,
+                        glossary_terms.c.name,
+                    )
+                    .join(glossary_terms, glossary_terms.c.id == glossary_term_refs.c.term_id)
+                    .join(
+                        registered_tables,
+                        registered_tables.c.id == glossary_term_refs.c.table_id,
+                    )
+                    .where(registered_tables.c.table_name.in_(["staff", "staff_list"]))
+                )
+            ).fetchall()
+            held = {(r.table_name, r.column_name): r.name for r in refs}
+            assert held["staff_list", "full_name"] == "staff"
+            assert held["staff_list", "email"] == "staff email"
+            assert held["staff", "id"] == "staff record"
+            assert await _grounded(conn) == {
+                ("staff_list", "full_name", "name", None, None),
+                ("staff_list", "email", "identifier", "email_address", None),
+            }
+
+
+async def _made_unique(conn, table: str, column: str) -> None:
+    """The mark a boot, a relationship or a steward leaves on a column that is a key (REQ-2170)."""
+    from provisa.core.repositories import table as table_repo
+
+    table_id = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.table_name == table)
+        )
+    ).scalar_one()
+    await table_repo.update_column_values(conn, table_id, column, {"is_alternate_key": True})
+
+
+async def _term_of(conn, column: str) -> str:
+    return (
+        await conn.execute_core(
+            select(glossary_terms.c.name)
+            .join(glossary_term_refs, glossary_term_refs.c.term_id == glossary_terms.c.id)
+            .where(glossary_term_refs.c.column_name == column)
+        )
+    ).scalar_one()
+
+
+async def _a_key_on_its_class(conn, raw: dict[str, Any]) -> None:
+    """``raw`` without its entity, applied to a store where customers.email became a key: its ref
+    is on the customers' Class, where a resync puts a key no curated term holds."""
+    bare = {**raw, "glossary_terms": [raw["glossary_terms"][0], TERM]}
+    await _apply(conn, bare)
+    await _made_unique(conn, "customers", "email")
+    await _apply(conn, bare)
+    assert await _term_of(conn, "email") == "customer"
+
+
+async def test_a_key_feeds_its_entity_from_its_class_whatever_term_its_grounding_names(
+    control_plane, monkeypatch
+):
+    """REQ-2141: a key's ref follows its table's Class. The grounding names the entity's term, and
+    the Class is a kind of it: the key stays there and is the entity's identifier, each time."""
+    raw = _raw(ENTITY)
+    raw["tables"][0]["class_term"] = "customer"
+    async with _store(control_plane, monkeypatch) as conn:
+        await _a_key_on_its_class(conn, raw)
+        for _start in range(2):
+            await _apply(conn, raw)
+            assert await _term_of(conn, "email") == "customer"
+            assert ("customers", "email", "identifier", "email_address", None) in await _grounded(
+                conn
+            )
+
+
+async def test_a_key_of_a_class_outside_the_entity_is_refused_by_name(control_plane, monkeypatch):
+    """Its Class is no kind of the entity, so left there it would not feed it: refused, never
+    dropped."""
+    raw = _raw({**ENTITY, "groundings": [g for g in ENTITY["groundings"] if "term" not in g]})
+    raw["glossary_terms"][0] = {k: v for k, v in CUSTOMER.items() if k != "edges"}
+    raw["glossary_terms"][1]["entity"]["canonical"] = [{"table": "accounts", "column": "holder"}]
+    raw["tables"][0]["class_term"] = "customer"
+    async with _store(control_plane, monkeypatch) as conn:
+        await _a_key_on_its_class(conn, raw)
+        with pytest.raises(ValueError, match="entity 'party': column .*email is a key: it follows"):
+            await _apply(conn, raw)
+
+
 async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypatch):
     from provisa.core.store_config import store_model
 
@@ -254,7 +419,9 @@ async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypa
     async with _store(control_plane, monkeypatch) as conn:
         await _apply(conn, _raw(plain))
         # The design default limit is stored, and written back as the number it is.
-        assert _blocks(await store_model(conn)) == [{**plain, "block_size_limit": 1000}]
+        assert _blocks(await store_model(conn)) == [
+            {**plain, "block_size_limit": 1000, "hub_size_limit": 1000}
+        ]
 
 
 @pytest.mark.parametrize(
@@ -435,7 +602,7 @@ async def test_a_keyed_entity_is_declared_by_its_authoritative_key_alone(
         # The authoritative source is the keyed entity's one canonical source.
         assert entity["canonical"] == [{"table_id": inquiries, "column_name": "id"}]
         model = await store_model(conn)
-        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000}]
+        assert _blocks(model) == [{**KEYED, "block_size_limit": 1000, "hub_size_limit": 1000}]
         await _apply(conn, with_store_model(raw, model))
         assert await _grounded(conn) == {("inquiries", "id", "key", None, None)}
 
@@ -527,6 +694,43 @@ async def test_retiring_the_term_retires_its_entity(control_plane, monkeypatch):
         assert _blocks(await store_model(conn)) == []
 
 
+async def test_names_found_in_text_no_longer_resolve_against_a_retired_entity(
+    control_plane, monkeypatch
+):
+    """REQ-2282: the org's text_scan setting names entities in service, so retiring one takes it
+    out of the setting, and the setting still loads. The rest of the setting is as it was."""
+    from provisa.api._entity_text import load_settings
+    from provisa.core.repositories import glossary as glossary_repo
+    from provisa.core.schema_org import org_settings
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _raw({"groundings": [ENTITY["groundings"][2]]}))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        types_set = {
+            "person": {"handling": "review", "resolve_against": ["party"]},
+            "organization": {"handling": "add", "resolve_against": "party"},
+            "place": {"handling": "ignore", "resolve_against": []},
+        }
+        block = {"types": types_set, "placement": "server", "budget": {"server": 7}}
+        await conn.execute_core(insert(org_settings).values(key="text_scan", value=block))
+        assert (await load_settings(conn)).types["person"].resolve_against == ("party",)
+        successor = await glossary_repo.create_abstract_term(
+            conn, "counterparty", domains={"entities"}
+        )
+        await glossary_repo.retire_term(
+            conn, entity["term_id"], reason="merged", successor=successor, by="u-curator"
+        )
+        settings = await load_settings(conn)
+        assert {k: settings.types[k].handling for k in types_set} == {
+            "person": "review",
+            "organization": "add",
+            "place": "ignore",
+        }
+        assert all(not s.resolve_against for s in settings.types.values())
+        assert settings.budget == 7
+
+
 def _request(body: dict | None = None) -> Any:
     identity = types.SimpleNamespace(
         user_id="u-steward", roles=["steward"], acting_roles=["steward"]
@@ -570,7 +774,14 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
         await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
         await _apply(conn, _raw(ENTITY))
     await entities_router.update_entity(
-        _request({"disclosure": "count", "fuzzy_threshold": None, "block_size_limit": 75}),  # type: ignore[arg-type]
+        _request(
+            {
+                "disclosure": "count",
+                "fuzzy_threshold": None,
+                "block_size_limit": 75,
+                "hub_size_limit": 80,
+            }
+        ),  # type: ignore[arg-type]
         "party",
     )
     await entities_router.add_alias(
@@ -582,6 +793,7 @@ async def test_an_entity_a_steward_edits_through_the_api_is_written_back_as_edit
     expected = {k: v for k, v in ENTITY.items() if k != "fuzzy_threshold"}
     expected |= {
         "block_size_limit": 75,
+        "hub_size_limit": 80,
         # REQ-2281 (amended 2026-12-04): an alias is kept as written.
         "aliases": [{"alias": "Bob", "canonical": "Robert"}, *ENTITY["aliases"]],
     }
@@ -850,150 +1062,117 @@ async def test_an_environment_tree_carries_an_alias_list_by_its_table_path_and_a
         assert _blocks(await store_model(conn)) == written
 
 
-# -- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): cross-reference adapters -----
+# -- REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): the mark on a table or a view --------
 
-#: An Informatica-style cross-reference table in billing mapping its CRM system to the customers.
-CROSSWALKS: list[dict[str, Any]] = [
-    {
-        "table": "billing.party_xref",
-        "golden_column": "rowid_object",
-        "system_column": "rowid_system",
-        "key_column": "pkey_src_object",
-        # A source table, a separator: none, as written back (each unset).
-        "mappings": [{"system": "CRM", "table": "sales.customers", "columns": ["id"]}],
-    }
-]
+XREF_SQL = (
+    "SELECT 'party' AS entity, rowid_object AS master_id, 'crm' AS source, 'customers' AS \"table\","
+    " '[\"id\"]' AS columns, '[' || pkey_src_object || ']' AS keys FROM billing.party_xref"
+)
 
 
-def _crosswalk_raw(crosswalks: list[dict[str, Any]]) -> dict[str, Any]:
-    """A configuration whose ``party`` entity is the customers' full name with ``crosswalks``, the
-    billing domain holding a cross-reference table."""
-    raw = _raw({"groundings": [ENTITY["groundings"][2]], "crosswalks": crosswalks})
-    raw["tables"].append(
-        _table("billing", "party_xref", ["rowid_object", "rowid_system", "pkey_src_object"])
-    )
+def _marked_raw(columns: tuple[str, ...] = COLUMNS, **column: Any) -> dict[str, Any]:
+    """A configuration whose billing domain holds an MDM's cross-reference table and a view of it
+    marked as an MDM mapping, with ``columns``."""
+    raw = _raw({"groundings": [ENTITY["groundings"][2]]})
+    raw["tables"].append(_table("billing", "party_xref", ["rowid_object", "pkey_src_object"]))
+    raw["views"] = [
+        {
+            "id": "party_crosswalk",
+            "domain_id": "billing",
+            "sql": XREF_SQL,
+            "mdm_mapping": True,
+            "columns": [
+                {"name": c, "data_type": "varchar", "visible_to": ["r"], **column} for c in columns
+            ],
+        }
+    ]
     return raw
 
 
-async def test_a_declared_crosswalk_is_stored_written_back_and_a_reapply_holds(
+async def _derived_source(conn) -> None:
+    """The source a view is a table of, seeded in every org."""
+    await conn.execute_core(insert(sources).values(id=DERIVED_SOURCE_ID, type="derived"))
+
+
+def _config(raw: dict[str, Any]) -> dict[str, Any]:
+    from provisa.core.config_loader import views_as_tables
+
+    return views_as_tables(raw)
+
+
+async def _marks(conn) -> dict[str, bool]:
+    rows = await conn.execute_core(
+        select(registered_tables.c.table_name, registered_tables.c.mdm_mapping)
+    )
+    return {r.table_name: r.mdm_mapping for r in rows.fetchall()}
+
+
+async def test_a_view_marked_as_an_mdm_mapping_is_stored_written_back_and_a_reapply_holds(
     control_plane, monkeypatch
 ):
     from provisa.core.store_config import store_model, with_store_model
+    from provisa.entities.crosswalk_store import marked_tables
 
     async with _store(control_plane, monkeypatch) as conn:
-        raw = _crosswalk_raw(CROSSWALKS)
+        await _derived_source(conn)
+        raw = _config(_marked_raw())
         await _apply(conn, raw)
-        stored = [
-            {
-                "table_id": await _table_id(conn, "party_xref"),
-                "golden_column": "rowid_object",
-                "system_column": "rowid_system",
-                "source_table_column": None,
-                "key_column": "pkey_src_object",
-                "mappings": [
-                    {
-                        "system": "CRM",
-                        "source_table": None,
-                        "table_id": await _table_id(conn, "customers"),
-                        "separator": None,
-                        "columns": ["id"],
-                    }
-                ],
-            }
-        ]
-        entity = await store.get_entity(conn, "party")
-        assert entity is not None
-        assert entity["crosswalks"] == stored
+        assert await _marks(conn) == {
+            "customers": False,
+            "accounts": False,
+            "party_xref": False,
+            "view_party_crosswalk": True,
+        }
+        [marked] = await marked_tables(conn)
+        assert (marked.domain_id, marked.table_name) == ("billing", "view_party_crosswalk")
+        assert marked.columns == COLUMNS
         model = await store_model(conn)
-        [block] = _blocks(model)
-        assert block["crosswalks"] == CROSSWALKS
+        assert {
+            t.get("table_name", t.get("table")) for t in model["tables"] if t.get("mdm_mapping")
+        } == {"view_party_crosswalk"}
         await _apply(conn, with_store_model(raw, model))
-        entity = await store.get_entity(conn, "party")
-        assert entity is not None
-        assert entity["crosswalks"] == stored
+        assert (await _marks(conn))["view_party_crosswalk"] is True
 
 
-def _mapped(**changes: Any) -> list[dict[str, Any]]:
-    [walk] = CROSSWALKS
-    [mapping] = walk["mappings"]
-    return [{**walk, "mappings": [{**mapping, **changes}]}]
-
-
-@pytest.mark.parametrize(
-    ("crosswalks", "named"),
-    [
-        (
-            [{**CROSSWALKS[0], "table": "billing.nowhere"}],
-            "entity 'party': No table 'billing.nowhere' you can read",
-        ),
-        (
-            [{**CROSSWALKS[0], "golden_column": "nothing"}],
-            "entity 'party': Table billing.party_xref has no column 'nothing'",
-        ),
-        (
-            [{**CROSSWALKS[0], "golden_column": "rowid_system"}],
-            "entity 'party': A cross-reference adapter's golden-id, source-system",
-        ),
-        (
-            _mapped(columns=["full_name"]),
-            "entity 'party': Table sales.customers's key is id",
-        ),
-        (
-            _mapped(source_table="CUSTOMER"),
-            "entity 'party': A mapping names a source-table value exactly when",
-        ),
-        (
-            _mapped(separator=""),
-            "entity 'party': A separator is text that is not empty",
-        ),
-        (
-            [{**CROSSWALKS[0], "mappings": CROSSWALKS[0]["mappings"] * 2}],
-            "entity 'party': Source system 'CRM' is mapped twice",
-        ),
-        (
-            CROSSWALKS * 2,
-            "entity 'party': Entity 'party' is given one cross-reference table twice",
-        ),
-    ],
-)
-async def test_a_crosswalk_the_store_refuses_is_refused_by_name(
-    control_plane, monkeypatch, crosswalks, named
+@pytest.mark.parametrize("missing", COLUMNS)
+async def test_a_mark_on_a_table_missing_a_canonical_column_is_refused_naming_it(
+    control_plane, monkeypatch, missing
 ):
+    raw = _config(_marked_raw(tuple(c for c in COLUMNS if c != missing)))
     async with _store(control_plane, monkeypatch) as conn:
-        with pytest.raises(ValueError, match=named):
-            await _apply(conn, _crosswalk_raw(crosswalks))
+        await _derived_source(conn)
+        with pytest.raises(
+            ValueError,
+            match=f"billing.view_party_crosswalk cannot be an MDM mapping: it has no column {missing}",
+        ):
+            await _apply(conn, raw)
 
 
-async def test_an_environment_tree_carries_a_crosswalk_by_its_table_paths_and_a_deploy_writes_it_back(
+async def test_an_entity_block_declares_no_crosswalk(control_plane, monkeypatch):
+    raw = _raw({**ENTITY, "crosswalks": []})
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match="crosswalks"):
+            await _apply(conn, raw)
+
+
+async def test_an_environment_tree_carries_the_mark_and_a_deploy_writes_it_back(
     control_plane, monkeypatch
 ):
-    from sqlalchemy import delete
+    from sqlalchemy import update
 
     from provisa.core.env_deploy import deploy_tree
     from provisa.core.env_project import project
-    from provisa.core.schema_org import entities, entity_aliases
-    from provisa.core.store_config import store_model
 
     async with _store(control_plane, monkeypatch) as conn:
-        await _apply(conn, _crosswalk_raw(CROSSWALKS))
-        written = _blocks(await store_model(conn))
-        held = (await store.get_entity(conn, "party") or {})["crosswalks"]
+        await _derived_source(conn)
+        await _apply(conn, _config(_marked_raw()))
         tree = await project(conn, "org_default")
-    [body] = tree["terms/party.yaml"]["entity"]
-    [walk] = body["crosswalks"]
-    # Its tables by their paths, never their serials.
-    assert walk["table"] == "billing/tables/party_xref.yaml"
-    assert [m["table"] for m in walk["mappings"]] == ["sales/tables/customers.yaml"]
-    assert "table_id" not in walk and "table_id" not in walk["mappings"][0]
+    [path] = [p for p in tree if "view_party_crosswalk" in p]
+    assert tree[path]["mdm_mapping"] is True
 
     db = control_plane.org()
     async with db.acquire() as conn:
-        await conn.execute_core(delete(entity_aliases))
-        await conn.execute_core(delete(entity_groundings))
-        await conn.execute_core(delete(entities))
+        await conn.execute_core(update(registered_tables).values(mdm_mapping=False))
     await deploy_tree(db, "default", None, tree, ref="test")
     async with _store(control_plane, monkeypatch) as conn:
-        entity = await store.get_entity(conn, "party")
-        assert entity is not None
-        assert entity["crosswalks"] == held
-        assert _blocks(await store_model(conn)) == written
+        assert (await _marks(conn))["view_party_crosswalk"] is True

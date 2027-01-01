@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -231,10 +233,11 @@ class TestCreateExtensions:
         outcome = create_extensions(_T(), "u", "d", ["parquet_fdw", "pg_analytics", "pg_duckdb"])
         assert outcome == {"parquet_fdw": None, "pg_analytics": None, "pg_duckdb": None}
         assert statements == [
-            'CREATE EXTENSION IF NOT EXISTS "parquet_fdw"',
+            'CREATE EXTENSION IF NOT EXISTS "parquet_fdw"; ALTER EXTENSION "parquet_fdw" UPDATE',
             'CREATE SCHEMA IF NOT EXISTS "analytics"; '
-            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "analytics" CASCADE',
-            'CREATE EXTENSION IF NOT EXISTS "pg_duckdb"',
+            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "analytics" CASCADE; '
+            'ALTER EXTENSION "pg_analytics" UPDATE',
+            'CREATE EXTENSION IF NOT EXISTS "pg_duckdb"; ALTER EXTENSION "pg_duckdb" UPDATE',
         ]
 
     def test_no_own_schema_takes_the_reserved_pg_prefix(self):
@@ -243,3 +246,24 @@ class TestCreateExtensions:
         assert set(OWN_SCHEMA) == {"pg_analytics"}
         for schema in OWN_SCHEMA.values():
             assert not schema.startswith("pg_"), schema
+
+
+@pytest.mark.parametrize("extended", [True, False], ids=["first install", "newer version"])
+def test_the_command_asks_for_a_restart_before_create(monkeypatch, capsys, extended):
+    """The files are replaced under a server that keeps the pg_duckdb it started with, so a newer
+    version needs the restart as a first install does (REQ-1873)."""
+    import argparse
+
+    from provisa import cli
+    from provisa.pg_extensions import external_install
+
+    installed = SimpleNamespace(extensions=["pg_duckdb"], needs_preload=["pg_duckdb"])
+    monkeypatch.setitem(sys.modules, "provisa_pg_ext", SimpleNamespace(ext_root=lambda: Path("/")))
+    monkeypatch.setattr(external_install, "install", lambda *_a: installed)
+    monkeypatch.setattr(external_install, "apply_preload", lambda *_a: extended)
+    args = argparse.Namespace(docker="pg", create=False, user="u", database="d", json=False)
+    monkeypatch.setattr(cli, "_wants_json", lambda _args: False)
+    assert cli._cmd_pg_ext_install(args) == 0
+    said = capsys.readouterr().out
+    assert "restart it, then run again with --create" in said
+    assert ("was extended" in said) is extended

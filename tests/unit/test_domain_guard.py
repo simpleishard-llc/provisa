@@ -27,6 +27,7 @@ class _Identity:
 class _State:
     def __init__(self, roles):
         self.roles = roles
+        self.auth_middleware_active = False
 
 
 class _Request:

@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "Tabellenzuordnung: {{sourceType}}",
-    "close": "Schließen",
-    "tableName": "Tabellenname",
-    "tableNamePlaceholder": "z. B. user_sessions",
     "keyPattern": "Schlüsselmuster",
     "keyPatternPlaceholder": "z. B. user:*",
     "keyColumn": "Name der Schlüsselspalte",
@@ -13,31 +9,12 @@
     "valueTypeString": "String",
     "valueTypeZset": "Sorted Set",
     "valueTypeList": "List",
-    "collection": "Collection",
-    "collectionPlaceholder": "z. B. users",
-    "autoDiscoverSchema": "Schema automatisch erkennen",
     "indexPattern": "Indexmuster",
     "indexPatternPlaceholder": "z. B. nginx-access-*",
     "metricName": "Metrikname",
     "metricNamePlaceholder": "z. B. http_request_duration_seconds",
     "valueColumnName": "Name der Wertspalte",
     "defaultTimeRange": "Standard-Zeitbereich",
-    "defaultTimeRangePlaceholder": "z. B. 1h, 24h, 7d",
-    "labelsAsColumns": "Labels als Spalten",
-    "labelPlaceholder": "z. B. method",
-    "removeLabel": "Label {{label}} entfernen",
-    "addLabel": "Label hinzufügen",
-    "columns": "Spalten",
-    "addColumn": "Spalte",
-    "columnName": "Name",
-    "columnType": "Typ",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "Spalte {{index}} entfernen",
-    "fieldRedis": "Redis-Feld",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "Punktpfad",
-    "fieldDefault": "Feld"
+    "defaultTimeRangePlaceholder": "z. B. 1h, 24h, 7d"
   }
 }

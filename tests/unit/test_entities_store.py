@@ -27,8 +27,14 @@ from provisa.core.db import SEEDED_DOMAIN_IDS
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import domains
 from provisa.entities import groundings, store
-from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, EntityRefused
+from provisa.entities.model import (
+    DEFAULT_BLOCK_SIZE_LIMIT,
+    DEFAULT_HUB_SIZE_LIMIT,
+    ENTITIES_DOMAIN_ID,
+    EntityRefused,
+)
 from provisa.entities.normalize import UnknownRule
+from provisa.entities.plans import load_plans
 from provisa.security.rights import SYSTEM_DOMAINS
 
 
@@ -494,6 +500,53 @@ async def test_an_unknown_blocking_key_or_a_bad_limit_is_refused(control_plane):
             with pytest.raises(EntityRefused) as refused:
                 await store.create_entity(conn, term_id, block_size_limit=bad, by="steward")
             assert refused.value.code == "entity.bad_block_size_limit"
+
+
+@pytest.mark.asyncio
+async def test_the_hub_size_limit_is_stored_and_a_bad_one_refused(control_plane):
+    # REQ-2375: the design's until set.
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        for bad in (0, 1, True):
+            with pytest.raises(EntityRefused) as refused:
+                await store.create_entity(conn, term_id, hub_size_limit=bad, by="steward")
+            assert refused.value.code == "entity.bad_hub_size_limit"
+        await store.create_entity(conn, term_id, by="steward")
+        built = await store.entity_for_build(conn, "party")
+        assert built.hub_size_limit == DEFAULT_HUB_SIZE_LIMIT
+        await store.update_entity(conn, "party", hub_size_limit=25)
+        assert (await store.entity_for_build(conn, "party")).hub_size_limit == 25
+
+
+async def _table_node(row: dict) -> exp.Table:
+    return exp.table_(row["table_name"], db="src")
+
+
+@pytest.mark.asyncio
+async def test_a_held_hub_row_is_decided_and_the_choice_changed(control_plane):
+    # REQ-2375: a build is given the released ones; one kept apart is held as an undecided one is.
+    async with _conn(control_plane) as conn:
+        await store.create_entity(conn, await _entity_term(conn), by="steward")
+        assert await store.released(conn, "party") == ()
+        await store.decide_held(conn, "party", "k2", "release", by="ann")
+        await store.decide_held(conn, "party", "k1", "apart", by="ann")
+        assert await store.released(conn, "party") == ("k2",)
+        await store.decide_held(conn, "party", "k1", "release", by="bo")
+        await store.decide_held(conn, "party", "k2", "apart", by="bo")
+        assert await store.released(conn, "party") == ("k1",)
+        [plan] = await load_plans(conn, _table_node)
+        assert plan.released == ("k1",)
+        assert await store.held_decisions(conn) == {
+            ("party", "k1"): {"decision": "release", "decided_by": "bo"},
+            ("party", "k2"): {"decision": "apart", "decided_by": "bo"},
+        }
+        for name, decision, code in (
+            ("party", "merge", "entity.bad_held_decision"),
+            ("nobody", "release", "entity.not_found"),
+        ):
+            with pytest.raises(EntityRefused) as refused:
+                await store.decide_held(conn, name, "k1", decision, by="ann")
+            assert refused.value.code == code
 
 
 @pytest.mark.asyncio
@@ -1093,6 +1146,16 @@ async def test_a_narrower_terms_groundings_are_sources_of_the_broader_entity(con
             return exp.table_(c["table_name"])
 
         plans = {p.entity.name: p for p in await load_plans(conn, _ref)}
+
+        # The narrower term's column is a canonical source of the broader entity, kept on every read.
+        [theirs] = await groundings.term_groundings(conn, [customer])
+        listed = [{"table_id": theirs["table_id"], "column_name": "email"}]
+        await store.update_entity(conn, "party", canonical=listed)
+        held = await store.get_entity(conn, "party")
+        assert held is not None and held["canonical"] == listed
+        assert (await store.entity_for_build(conn, "party")).canonical == (
+            "customer_customers.email",
+        )
     # Each grounding keeps its role and names the term it grounds.
     assert fed == {
         "party": {("party_customers", party), ("customer_customers", customer)},
@@ -1121,3 +1184,43 @@ async def test_canonical_sources_are_name_or_identifier_sources_in_precedence(co
         built = await store.entity_for_build(conn, "party")
     assert built.canonical == ("party_customers.email",)
     assert built.closed is True
+
+
+@pytest.mark.asyncio
+async def test_a_canonical_source_lapses_with_its_role_and_returns_with_it(control_plane):
+    """REQ-2281: a column grounded to another term no longer feeds the entity, so it is none of its
+    canonical sources: the settings read without it are saved as they were read."""
+    async with _conn(control_plane) as conn:
+        term_id = await _entity_term(conn)
+        staff = await _table(
+            conn, "staff", (("id", "integer"), ("full_name", "varchar")), id="primary"
+        )
+        await _ground(conn, term_id, staff, "full_name")
+        await groundings.confirm_role(
+            conn, staff, "full_name", role="name", key_space=None, by="steward"
+        )
+        await store.create_entity(conn, term_id, by="steward")
+        [email] = [
+            {"table_id": g["table_id"], "column_name": "email"}
+            for g in await groundings.term_groundings(conn, [term_id])
+            if g["column_name"] == "email"
+        ]
+        listed = [{"table_id": staff, "column_name": "full_name"}, email]
+        await store.update_entity(conn, "party", canonical=listed, closed=True)
+
+        elsewhere = await _term(conn, "staff name")
+        await groundings.move_grounding(conn, staff, "full_name", elsewhere)
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["canonical"] == [email]
+        assert [e["canonical"] for e in await store.list_entities(conn)] == [[email]]
+        assert (await store.entity_for_build(conn, "party")).canonical == ("party_customers.email",)
+
+        await groundings.move_grounding(conn, staff, "full_name", term_id)
+        back = await store.get_entity(conn, "party")
+        assert back is not None and back["canonical"] == listed
+
+        await groundings.move_grounding(conn, staff, "full_name", elsewhere)
+        held = await store.get_entity(conn, "party")
+        assert held is not None
+        await store.update_entity(conn, "party", canonical=held["canonical"], closed=True)

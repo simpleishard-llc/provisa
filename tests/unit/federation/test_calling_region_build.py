@@ -398,3 +398,18 @@ async def test_a_calling_regions_replica_takes_no_rows_of_a_moved_source(
     assert connected == ([] if moved_as == "the build begins" else ["s1"])
     assert backend.read == (moved_as != "the build begins")
     assert watched.distrusted == [_US_KEY]
+
+
+async def test_a_calling_regions_replica_of_a_filtered_table_answers_that_table(wiring, node_in):
+    """REQ-2062: what the build records says the landing filter it was landed under, so the read
+    that judges the copy by it (``require_home_replica``) finds the copy fit."""
+    from provisa.federation.replica_converge import filter_digest, still_answers
+
+    node_in("eu")
+    table = _table()
+    table.landing_filter = "id > 1"
+    outcome = await replica_builds.build_replica(_state(_Backend(), table), _US_KEY, _noop)
+    columns = [(name, ir_type) for name, ir_type in outcome.built_columns]
+    built = (outcome.definition_hash, outcome.built_columns, columns)
+    assert still_answers(*built, filter_digest("id > 1"))
+    assert not still_answers(*built, None)

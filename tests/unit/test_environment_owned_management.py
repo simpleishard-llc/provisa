@@ -35,7 +35,7 @@ def plane(monkeypatch):
     async def _owns(_admin, _org, name, user_id):
         return owners.get(name) == user_id
 
-    async def _org_admin(_request, _org):
+    async def _org_admin(_request, _org, _env):
         raise _Refused("org_admin")
 
     async def _none(*_a, **_k):
@@ -53,9 +53,11 @@ def plane(monkeypatch):
 
     monkeypatch.setattr(router, "_is_member", _member)
     monkeypatch.setattr(router, "_caller_user_id", lambda request: request.user)
-    monkeypatch.setattr(
-        router, "_caller_capabilities", lambda request: held.get(request.user, set())
-    )
+
+    async def _assigned(request, _org, _env):
+        return held.get(request.user, set())
+
+    monkeypatch.setattr(router, "_assigned_in", _assigned)
 
     def request(user: str, *rights: str):
         held[user] = set(rights)

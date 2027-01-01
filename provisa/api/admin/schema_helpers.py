@@ -29,6 +29,7 @@ import httpx
 from sqlalchemy import func, or_, select
 
 from provisa.core.class_identifiers import projected_keys_of
+from provisa.core.derived_tags import derived_tags_for_table
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.rebuild_trace import passes_on
 from provisa.core.org_settings import graphql_remote_max_rows
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.mv.source_rules import copied_from
 from provisa.api.admin._table_reads import TableReads
 from provisa.api.admin.types import (
     ComputedColumnType,
@@ -62,6 +64,7 @@ from provisa.api.admin.types import (
 from provisa.compiler.aggregate_gen import (
     _classify_columns,
 )  # REQ-1360: reuse REQ-196 classification
+from provisa.compiler.computed_expand import types_of
 from provisa.compiler.introspect import ColumnMetadata
 
 from provisa.api.admin._row_mappers import (
@@ -83,7 +86,6 @@ async def _get_pool() -> "Database":
 async def _dynamic_openapi_columns(base_url: str, query) -> list[dict]:
     """Call a no-input GET endpoint and infer columns from the response keys."""
     import httpx
-    from provisa.openapi.register import _openapi_to_provisa_type
 
     from provisa.security import sandbox_egress
 
@@ -109,11 +111,19 @@ async def _dynamic_openapi_columns(base_url: str, query) -> list[dict]:
         return []
     if not isinstance(sample, dict):
         return []
+    value_type = map_value_type(query)
+    return [{"name": k, "type": value_type} for k in sample]
+
+
+def map_value_type(query) -> str:
+    """The type an operation's spec gives each value of the map it answers (its response's
+    ``additionalProperties``)."""
+    from provisa.openapi.register import _openapi_to_provisa_type
+
     additional_type = (query.response_schema or {}).get("additionalProperties", {})
-    value_type = _openapi_to_provisa_type(
+    return _openapi_to_provisa_type(
         additional_type.get("type") if isinstance(additional_type, dict) else None
     )
-    return [{"name": k, "type": value_type} for k in sample]
 
 
 def _query_template_for(source_id: str, table_name: str) -> str | None:  # REQ-1670
@@ -170,13 +180,23 @@ async def _ensure_openapi_spec(source_id: str) -> bool:
 
 
 @passes_on
-def _rebuild_schemas() -> Coroutine[Any, Any, bool]:
+def _rebuild_schemas(*, if_stale: bool = False) -> Coroutine[Any, Any, bool]:
     """The schema build (``app._rebuild_schemas``), for the mutations that import it from here.
     The build's recorded cause is the mutation calling this, not this pass-through (REQ-1914): a
-    plain function, so the caller's frame is under it when the build is called."""
+    plain function, so the caller's frame is under it when the build is called. ``if_stale`` is
+    the build's own: a model already built at the stored ``build`` stamp is not built again."""
     from provisa.api.app import _rebuild_schemas as rebuild
 
-    return rebuild()
+    return rebuild(if_stale=True) if if_stale else rebuild()
+
+
+def _generator_type(row: Any) -> Any:  # REQ-2281
+    """What generates the SQL of the registered table ``row``, None for any other table."""
+    from provisa.api.admin._generated_view import generator_of
+    from provisa.api.admin.types import ViewGeneratorType
+
+    by = generator_of(row)
+    return None if by is None else ViewGeneratorType(kind=by.kind, entity=by.name)
 
 
 def _compute_can_deploy_to_db(
@@ -419,6 +439,7 @@ async def _fetch_table_with_columns(
     if listing is None:
         listing = await table_listing(conn, [row])
     col_rows = listing.columns.get(row["id"], [])
+    computed_types = types_of(row["table_name"], row["computed_columns"], col_rows)  # REQ-2378
     from provisa.compiler.naming import apply_gql_name, apply_sql_name
 
     _pii = listing.pii.get(row["id"], {})
@@ -441,6 +462,8 @@ async def _fetch_table_with_columns(
             column_name=r["column_name"],
             visible_to=list(r["visible_to"]),
             masks=mask_entry_types(r["masks"]),
+            masks_copied_from=copied_from(r["rules_from"], "masks"),
+            readers_copied_from=copied_from(r["rules_from"], "readers"),
             alias=r.get("alias"),
             computed_sql_alias=r.get("alias") or apply_sql_name(r["column_name"]),
             computed_gql_alias=r.get("alias")
@@ -527,6 +550,7 @@ async def _fetch_table_with_columns(
         user_can_deploy
         and row["source_id"] == DERIVED_SOURCE_ID
         and view_sql
+        and _generator_type(row) is None  # REQ-2281: not deployed (deploy_refusal)
         and all_tables is not None
     ):
         can_deploy = _compute_can_deploy_to_db(view_sql, all_tables)
@@ -557,7 +581,12 @@ async def _fetch_table_with_columns(
         write_grants=write_grants,
         unique_constraints=unique_constraints,  # REQ-1093
         computed_columns=[
-            ComputedColumnType(name=c["name"], expression=c["expression"])
+            ComputedColumnType(
+                name=c["name"],
+                expression=c["expression"],
+                data_type=computed_types[c["name"]],
+                pii_term=_pii.get(c["name"]),
+            )
             for c in row["computed_columns"]
         ],  # REQ-2378
         api_endpoint=api_endpoint,
@@ -586,10 +615,13 @@ async def _fetch_table_with_columns(
         arguments=dict(row["arguments"] or {}),  # REQ-2061: NULL = none fixed
         landing_filter=row["landing_filter"],  # REQ-2062
         read_wait=row["read_wait"],  # REQ-2224
+        freshness_gate=row["freshness_gate"],  # REQ-860
         view_metrics=_view_metrics_type_from_row(row.get("view_metrics")),  # REQ-1318
+        generated_from=_generator_type(row),  # REQ-2281
         change_signal=row.get("change_signal"),
         probe_query=row.get("probe_query"),
         probe_type=row.get("probe_type"),
+        freshness_command=row["freshness_command"],  # REQ-858
         materialize=bool(row.get("materialize", False)),
         mv_refresh_interval=int(row.get("mv_refresh_interval") or 300),
         mv_debounce_quiet=float(row.get("mv_debounce_quiet") or 0.0),  # REQ-963
@@ -613,10 +645,12 @@ async def _fetch_table_with_columns(
         mv_business_day_grain=bool(row.get("mv_business_day_grain", False)),  # REQ-962
         modeling_role=row.get("modeling_role"),  # REQ-1320
         modeling_history=row.get("modeling_history"),  # REQ-1320
+        derived_tags=list(derived_tags_for_table(row, _source_type, col_rows)),  # REQ-1443
         stored_product_ids=listing.products.get(row["id"], []),  # REQ-1634
         enable_aggregates=bool(row.get("enable_aggregates", False)),
         enable_group_by=bool(row.get("enable_group_by", False)),
         approval_hook=row["approval_hook"],  # REQ-204
+        mdm_mapping=row["mdm_mapping"],  # REQ-2281
         can_deploy_to_db=can_deploy,
         live=_live_type_from_row(row.get("live")),
         delta=_delta_type_from_row(row.get("delta")),  # REQ-874

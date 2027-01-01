@@ -116,7 +116,10 @@ async def _relate(db: Database) -> None:
     ],
 )
 def test_whether_sql_names_a_column_of_a_table(sql, names):
-    assert integrity._names_column(sql, "orders", "amount") is names
+    orders = integrity.TableNames.of(
+        {"table_name": "orders", "alias": None, "domain_id": "sales", "schema_name": "public"}
+    )
+    assert integrity._names_column(sql, orders, {"amount"}) is names
 
 
 async def test_the_relationships_views_and_metrics_that_name_a_column(plane):

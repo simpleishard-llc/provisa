@@ -8,24 +8,24 @@
       "states": "From {{from}} to {{to}}:"
     },
     "instance": {
-      "entity": "Entity",
-      "entityPlaceholder": "Choose an entity",
       "record": "Find a record",
       "recordPlaceholder": "Name, alias or identifier",
       "recordMore": "More records match: type more of the name.",
       "searching": "Searching...",
       "noRecord": "No record matches.",
       "gone": "There is no such record, or you may not read it.",
-      "backToMap": "Back to map",
       "graphLabel": "{{name}} and its neighbours",
       "expand": "Expand",
       "collapse": "Collapse",
-      "showOnMap": "Show on map",
+      "showOnMap": "Show on ERD",
       "edges": "edges: {{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "More {{type}}",
       "moreEdges": "Show more",
       "hint": "Double-click a record to expand or collapse it",
+      "noRelationships": "{{entity}} has no relationships to other entities.",
+      "addRelationship": "Add one on the Relationships page.",
+      "noConnections": "{{name}} is not connected to any other record.",
       "pickHint": "Pick a record or a line to see its details.",
       "fromRelationship": "From relationship"
     }

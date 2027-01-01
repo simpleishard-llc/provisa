@@ -40,41 +40,29 @@ from provisa.core.inflection import singular
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Set as AbstractSet
 
-TERM_EDGE_TYPES = (
-    "KIND_OF",
-    "RELATED_TO",
-    "PART_OF",
-    "SYNONYM_OF",
-    "VALID_VALUE_OF",
-    "DERIVED_FROM",
-    "REPLACES",
-    "PREFERRED_TERM_FOR",
-    "TRANSLATION_OF",
-    "ANTONYM_OF",
-)
+#: What each term edge type says of its from term X and its to term Y. Every reader that chooses a
+#: type (the relationship assistant, Polly, the MCP server) is told these words, so none guesses a
+#: type or its direction.
+TERM_EDGE_MEANINGS: dict[str, str] = {
+    "KIND_OF": "every X is a Y",
+    "RELATED_TO": (
+        "two distinct topics that go together, neither a kind, a part nor a value of the other"
+    ),
+    "PART_OF": "a Y has an X",
+    "SYNONYM_OF": "interchangeable terms",
+    "VALID_VALUE_OF": "X is one of Y's allowed values",
+    "DERIVED_FROM": "X is computed or sourced from Y",
+    "REPLACES": "X supersedes the deprecated Y",
+    "PREFERRED_TERM_FOR": "X is the preferred term over the discouraged Y",
+    "TRANSLATION_OF": "X is a language or locale translation of Y",
+    "ANTONYM_OF": "X is the semantic opposite of Y",
+}
+TERM_EDGE_TYPES: tuple[str, ...] = tuple(TERM_EDGE_MEANINGS)
 
-#: REQ-2281 rule 3 (amended 2026-12-03): the term edge types that produce entity edges, and so the
-#: only ones that take an optional alias, the name their entity edges are served under.
-ALIASED_EDGE_TYPES = ("PART_OF", "RELATED_TO")
-#: REQ-2281 rule 3: a term edge's alias is a Cypher-convention relationship type, an upper snake
-#: case verb phrase read from its from term to its to term (WORKS_FOR).
-EDGE_ALIAS = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
-
-#: REQ-2281 rule 13: the entity edge type of a text mention, which comes from no term edge.
-RESERVED_EDGE_TYPE = "MENTIONS"
-
-
-def edge_alias_refusal(rel_type: str, alias: str | None) -> str | None:
-    """Why ``alias`` may not name a term edge of ``rel_type`` (None when it may, or is None)."""
-    if alias is None:
-        return None
-    if rel_type not in ALIASED_EDGE_TYPES:
-        return f"only a {' or '.join(ALIASED_EDGE_TYPES)} edge takes an alias, not {rel_type}"
-    if not EDGE_ALIAS.match(alias):
-        return f"an edge alias is upper snake case (WORKS_FOR), not {alias!r}"
-    if alias == RESERVED_EDGE_TYPE:
-        return f"{alias} is reserved for the mentions found in text"
-    return None
+#: REQ-2281 (amended 2026-12-23, TABLE RELATIONSHIPS ARE THE ENTITY EDGES): the term edge types that
+#: add meaning to the table relationships between two entities (PART_OF makes them hierarchical).
+#: They name none: an entity edge has its table relationship's name.
+ENTITY_MEANING_EDGE_TYPES = ("PART_OF", "RELATED_TO")
 
 
 # Fixed, curated expansion table for pervasive enterprise abbreviations. Deliberately
@@ -828,6 +816,11 @@ def agent_view(
     return AgentView(named=named, hops=hops, edges=seen_edges)
 
 
+def agent_down(view: AgentView) -> dict[int, set[int]]:
+    """Each term ``view`` lets an agent see, to its next terms down toward data (REQ-1387)."""
+    return _down(view.seen(), view.edges)
+
+
 def agent_paths(view: AgentView, rooted: "AbstractSet[int]", start: int) -> list[list[int]]:
     """``start``'s paths down to data over the terms ``view`` lets an agent see, each ending at the
     first term holding a binding (REQ-1387). A term holding one is its own path."""
@@ -836,7 +829,7 @@ def agent_paths(view: AgentView, rooted: "AbstractSet[int]", start: int) -> list
         return []
     if start in rooted:
         return [[start]]
-    down = _down(seen, view.edges)
+    down = agent_down(view)
     paths: list[list[int]] = []
 
     def walk(path: list[int]) -> None:

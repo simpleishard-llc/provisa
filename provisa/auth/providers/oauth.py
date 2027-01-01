@@ -53,6 +53,13 @@ class OAuthProvider(AuthProvider):  # REQ-120, REQ-123
             issuer=lambda: self._discovery()["issuer"],
         )
 
+    def sign_in_settings(self) -> dict[str, str | None]:  # REQ-1263
+        return {
+            "issuer": self._discovery_url,
+            "roles": self._role_claim,
+            "lists": self._entitlements_claim,
+        }
+
     def _discovery(self) -> dict:
         """The issuer's discovery document, fetched once."""
         if self._discovery_doc is None:

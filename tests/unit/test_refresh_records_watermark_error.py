@@ -151,7 +151,10 @@ def entity_refresh(monkeypatch):
     # and its alias lists' (``EntityPlan.signalled``).
     plan = SimpleNamespace(
         entity=SimpleNamespace(name="party"),
-        signalled=[SimpleNamespace(domain_id="d1"), SimpleNamespace(domain_id="d2")],
+        signalled=[
+            SimpleNamespace(domain_id="d1", source_id="crm-db", table_id=7),
+            SimpleNamespace(domain_id="d2", source_id="crm-db", table_id=8),
+        ],
         checks=(),
         broader=(),
         domains=set(),
@@ -159,7 +162,7 @@ def entity_refresh(monkeypatch):
     # The graph's own plan, so the tables whose change refreshes it are the ones it names
     # (``EdgePlan.signalled``: the declared ones and, REQ-2281 rule 13, the documents').
     edge_plan = plans.EdgePlan(
-        declared=[SimpleNamespace(domain_id="e1")],
+        declared=[SimpleNamespace(domain_id="e1", source_id="crm-db", table_id=9)],
         types=[],
         entities={},
         feeding={},

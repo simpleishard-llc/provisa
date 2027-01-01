@@ -24,6 +24,7 @@ import pytest
 
 from provisa.cypher.parser import parse_cypher
 from provisa.compiler.directives import NO_CACHE_HINT
+from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.params import entry_statement
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.compiler.sql_validator import GovernanceRefused
@@ -52,8 +53,8 @@ TIER = f"<{column_iri(BASE, 'shop', 'customers', 'tier')}>"
 class Masked(Model):
     """The shop model with customers.name under ``rule``; one of its two customers has no name."""
 
-    def __init__(self, rule: MaskingRule) -> None:
-        super().__init__(set(), keyed=True)
+    def __init__(self, rule: MaskingRule, tier: ColumnMetadata | None = None) -> None:
+        super().__init__(set(), keyed=True, tier=tier)
         self.gov.masking_rules = {(1, "name"): (rule, "varchar")}
         self.con.execute("INSERT INTO pg.public.customers VALUES (7002, NULL, 'silver')")
 

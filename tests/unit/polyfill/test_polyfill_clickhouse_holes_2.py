@@ -31,7 +31,7 @@ from typing import Any
 
 import pytest
 
-from provisa.core.pg_error import PostgresError, from_engine
+from provisa.core.pg_error import END, MARK, PostgresError, from_engine
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import grid, instants, ranges
@@ -344,8 +344,13 @@ class _Packet:
 
 
 def _text(data: bytes) -> bytes:
-    assert len(data) < 0x80  # one byte of varint
-    return bytes([len(data)]) + data
+    size = len(data)
+    varint = bytearray()
+    while size >= 0x80:
+        varint.append(size & 0x7F | 0x80)
+        size >>= 7
+    varint.append(size)
+    return bytes(varint) + data
 
 
 def _exception_packet(message: bytes) -> bytes:
@@ -360,7 +365,7 @@ def test_a_native_engine_message_beside_bytes_that_are_not_utf8_is_postgresql_s_
     backend = _NativeBackend(host="127.0.0.1", port=9000, username="u", password="p")
     connection = backend._client.connection
     message = (
-        b"postgresql-error 22011: negative substring length not allowed: while executing "
+        f"{MARK} 22011: negative substring length not allowed{END}".encode() + b": while executing "
         b"'overlay('\xff\xff'_String)'"
     )
     connection.fin = _Packet(_exception_packet(message))

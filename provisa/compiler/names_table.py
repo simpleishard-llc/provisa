@@ -436,6 +436,10 @@ def model_name_rows(  # REQ-194
     rows: list[NameRow] = []
     seen_sources: set[str] = set()
     by_type: dict[str, TableMeta] = {}
+    # By table, read once: a pass over the whole model for each table is one per table squared.
+    columns: dict[int, set[str]] = {}
+    for table_id, name in (*ctx.physical_to_sql, *ctx.physical_to_gql):
+        columns.setdefault(table_id, set()).add(name)
     for tm in sorted(
         {tm.table_id: tm for tm in ctx.tables.values()}.values(), key=lambda m: m.table_id
     ):
@@ -459,7 +463,7 @@ def model_name_rows(  # REQ-194
                 )
             )
         rows.extend(_table_rows(ctx, tm, t, sql_names.get(tm.table_id)))
-        rows.extend(_column_rows(ctx, tm, t))
+        rows.extend(_column_rows(ctx, tm, t, columns.get(tm.table_id, set())))
     rows.extend(_relationship_rows(ctx, by_type))
     rows.extend(_command_rows(commands))
     rows.extend(_enum_rows(enums or {}))
@@ -555,14 +559,13 @@ def _table_rows(
     return out
 
 
-def _column_rows(ctx: CompilationContext, tm: TableMeta, t: Mapping) -> list[NameRow]:
+def _column_rows(
+    ctx: CompilationContext, tm: TableMeta, t: Mapping, columns: set[str]
+) -> list[NameRow]:
     aliased = {c["column_name"] for c in t.get("columns", []) if c.get("alias")}
     out: list[NameRow] = []
-    columns = sorted(
-        {c for (tid, c) in (*ctx.physical_to_sql, *ctx.physical_to_gql) if tid == tm.table_id}
-    )
     metrics = {name for (tid, name) in ctx.metric_exprs if tid == tm.table_id}
-    for physical in columns:
+    for physical in sorted(columns):
         kind = "metric" if physical in metrics else "column"
         oid = f"{tm.table_id}:{physical}"
         label = f"{_table_label(tm)}.{physical}"

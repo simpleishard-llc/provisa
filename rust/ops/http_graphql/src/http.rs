@@ -1,6 +1,9 @@
 // A request's head: how long the request is, and whether the adapter may look at it.
 
 use crate::json;
+use crate::rest;
+use crate::sparql;
+use crate::whole;
 
 /// The most a request's body may hold for the adapter to read it.
 const MAX_BODY: u64 = 1024 * 1024;
@@ -13,20 +16,46 @@ pub enum Surface {
     GraphQl,
     /// SQL over HTTP: one statement and the values of its placeholders.
     Sql,
+    /// Cypher over HTTP: one statement and its parameters.
+    Cypher,
+    /// SPARQL over HTTP: one query, `GET` or `POST` as the SPARQL 1.1 Protocol sends it.
+    Sparql,
+    /// A table read over REST: a `GET`, whose path names the table.
+    Rest,
+    /// A table, or one resource of it, over JSON:API: a `GET`.
+    JsonApi,
+    /// An entity set, or a navigation from an entity, over OData: a `GET`.
+    OData,
 }
 
 impl Surface {
-    pub const ALL: [Self; 2] = [Self::GraphQl, Self::Sql];
-
-    pub fn path(self) -> &'static str {
-        match self {
-            Self::GraphQl => "/data/graphql",
-            Self::Sql => "/data/sql",
-        }
+    pub fn at(path: &str) -> Option<Self> {
+        Some(match path {
+            "/data/graphql" => Self::GraphQl,
+            "/data/sql" => Self::Sql,
+            "/data/cypher" => Self::Cypher,
+            "/data/sparql" => Self::Sparql,
+            path if rest::is_table(path) => Self::Rest,
+            path if whole::is_resource(path) => Self::JsonApi,
+            path if whole::is_entity_set(path) => Self::OData,
+            _ => return None,
+        })
     }
 
-    pub fn at(path: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|surface| surface.path() == path)
+    /// The front a request for `target` is of, when it is asked by `GET` (`by_get`) or by `POST`:
+    /// a SPARQL query is asked by either, in the query string of a `GET`.
+    fn asked(target: &str, by_get: bool) -> Option<Self> {
+        let (path, string) = match target.split_once('?') {
+            Some((path, _)) => (path, true),
+            None => (target, false),
+        };
+        let surface = Self::at(path)?;
+        let asked = match surface {
+            Self::Rest | Self::JsonApi | Self::OData => by_get,
+            Self::Sparql => by_get == string,
+            Self::GraphQl | Self::Sql | Self::Cypher => !by_get && !string,
+        };
+        asked.then_some(surface)
     }
 }
 
@@ -49,7 +78,7 @@ pub enum Next {
         head_only: bool,
         /// The client asked for the connection to be closed after the answer.
         close: bool,
-        /// Worth reading whole: a `POST` to a front's path with a body within `MAX_BODY`.
+        /// Worth reading whole: asked as a front's requests are, with a body within `MAX_BODY`.
         ask: bool,
     },
 }
@@ -151,11 +180,16 @@ pub fn next(read: &[u8]) -> Next {
     let Some(length) = (head.length as u64).checked_add(body.unwrap_or(0)) else {
         return Next::Forever;
     };
+    let ask = match head.method {
+        "GET" => body.unwrap_or(0) == 0 && Surface::asked(head.target, true).is_some(),
+        "POST" => body.is_some_and(|b| b <= MAX_BODY) && Surface::asked(head.target, false).is_some(),
+        _ => false,
+    };
     Next::Request {
         length,
         head_only: head.method == "HEAD",
         close,
-        ask: head.method == "POST" && Surface::at(head.target).is_some() && body.is_some_and(|b| b <= MAX_BODY),
+        ask,
     }
 }
 
@@ -171,13 +205,15 @@ pub struct Headers<'a> {
     pub agent: Option<&'a str>,
     /// The page of another origin the client is: the answer names it.
     pub origin: Option<&'a str>,
+    /// Whether the answer is to carry its query stats (`x-provisa-stats`), as it was sent.
+    stats: Option<&'a str>,
 }
 
 impl<'a> Headers<'a> {
     /// `headers` (names in any case), when none is one only Python knows; `accepts`: whether the
     /// front writes the answer an `Accept` asks for.
     pub fn of(headers: &[(&'a str, &'a str)], accepts: fn(&str) -> bool) -> Option<Self> {
-        let mut held = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: None };
+        let mut held = Self { host: None, org: None, roles: None, authorization: None, agent: None, origin: None, stats: None };
         for &(name, value) in headers {
             let name = name.to_ascii_lowercase();
             let once = |held: &mut Option<&'a str>| held.replace(value).is_none();
@@ -189,6 +225,7 @@ impl<'a> Headers<'a> {
                 "user-agent" => once(&mut held.agent),
                 "accept" => accepts(value),
                 "origin" => once(&mut held.origin),
+                "x-provisa-stats" => once(&mut held.stats),
                 // Response caching, and a client a proxy speaks for.
                 "cache-control" | "pragma" | "forwarded" => false,
                 // A trace this request is part of: its span has a parent only Python reads.
@@ -201,6 +238,11 @@ impl<'a> Headers<'a> {
         }
         Some(held)
     }
+
+    /// Whether the answer is to carry its query stats, as Python reads it.
+    pub fn stats(&self) -> bool {
+        self.stats.is_some_and(|said| said.eq_ignore_ascii_case("true"))
+    }
 }
 
 /// What a kept plan may answer: a plain read asked for as JSON, with nothing about it only Python
@@ -208,6 +250,10 @@ impl<'a> Headers<'a> {
 #[derive(Debug)]
 pub struct Ask<'a> {
     pub surface: Surface,
+    /// As it was sent, a `GET`'s query string with it.
+    pub target: &'a str,
+    /// Whether it is asked by `GET`; by `POST` otherwise.
+    pub got: bool,
     pub headers: Headers<'a>,
     pub body: json::Body<'a>,
 }
@@ -216,18 +262,74 @@ impl<'a> Ask<'a> {
     /// None when the request, head and body, is Python's.
     pub fn read(request: &'a [u8]) -> Option<Self> {
         let Parsed::Head(head) = parse(request) else { return None };
-        Self::of(Surface::at(head.target)?, &head.headers, &request[head.length..])
+        let body = &request[head.length..];
+        match head.method {
+            "GET" if body.is_empty() => Surface::asked(head.target, true)?,
+            "POST" => Surface::asked(head.target, false)?,
+            _ => return None,
+        };
+        Self::of(head.target, &head.headers, body)
     }
 
-    /// As `read`, from a request's headers (names in any case) and body apart.
-    pub fn of(surface: Surface, sent: &[(&'a str, &'a str)], body: &'a [u8]) -> Option<Self> {
+    /// It, as one the client sent over `scheme`, which an OData read is named by.
+    pub fn over(mut self, scheme: &str) -> Self {
+        if self.surface == Surface::OData {
+            self.body.query = format!("{scheme}://{}", self.body.query).into();
+        }
+        self
+    }
+
+    /// As `read`, from a request's target, its headers (names in any case) and its body apart: a
+    /// REST, JSON:API or OData read, and a target with a query string, is a `GET`'s, any other a `POST`'s.
+    pub fn of(target: &'a str, sent: &[(&'a str, &'a str)], body: &'a [u8]) -> Option<Self> {
+        let (path, query) = match target.split_once('?') {
+            Some((path, query)) => (path, Some(query)),
+            None => (target, None),
+        };
+        let surface = Surface::at(path)?;
+        if matches!(surface, Surface::Rest | Surface::JsonApi | Surface::OData) {
+            let accepts = match surface {
+                Surface::JsonApi => whole::accepts_jsonapi,
+                Surface::OData => |_: &str| true, // it writes one form, whatever is accepted
+                _ => plain_json,
+            };
+            let headers = Headers::of(sent, accepts)?;
+            // Its stats are Python's to collect.
+            if headers.stats.is_some() || !body.is_empty() {
+                return None;
+            }
+            let body = match surface {
+                Surface::JsonApi => {
+                    let refused = |(name, value): &(&str, &str)| name.eq_ignore_ascii_case("content-type") && whole::may_be_refused(value);
+                    if sent.iter().any(refused) {
+                        return None;
+                    }
+                    whole::jsonapi(target)?
+                }
+                Surface::OData => whole::odata(target, headers.host)?,
+                _ => rest::body(target)?,
+            };
+            return Some(Self { surface, target, got: true, headers, body });
+        }
+        if surface == Surface::Sparql {
+            let headers = Headers::of(sent, |_| true)?;
+            if headers.stats.is_some() {
+                return None; // its stats are Python's to collect
+            }
+            let body = sparql::body(query, sent, body)?;
+            return Some(Self { surface, target, got: query.is_some(), headers, body });
+        }
+        if query.is_some() {
+            return None;
+        }
         let headers = Headers::of(sent, plain_json)?;
         let body = match surface {
+            Surface::Sparql | Surface::Rest | Surface::JsonApi | Surface::OData => unreachable!("read above"),
             Surface::GraphQl => json::body(body)?,
+            // The stats of these are Python's to collect.
+            Surface::Sql | Surface::Cypher if !says_json(sent) || headers.stats.is_some() => return None,
+            Surface::Cypher => json::cypher(body)?,
             Surface::Sql => {
-                if !says_json(sent) {
-                    return None;
-                }
                 let (body, role) = json::sql(body)?;
                 // The body's role is the header's, in the header's words, or Python's to judge
                 // (api/acting_role.py).
@@ -237,7 +339,7 @@ impl<'a> Ask<'a> {
                 body
             }
         };
-        Some(Self { surface, headers, body })
+        Some(Self { surface, target, got: false, headers, body })
     }
 }
 
@@ -319,7 +421,8 @@ mod tests {
             ("Accept: application/graphql-response+json", false),
             ("Accept: text/csv, application/json", false),
             ("X-Provisa-Redirect: true", false),
-            ("X-Provisa-Stats: true", false),
+            ("X-Provisa-Stats: true", true),
+            ("X-Provisa-Stats: true\r\nX-Provisa-Stats: false", false),
             ("X-Provisa-Env: dev", false),
             ("X-Provisa-Anything: 1", false),
             (&format!("{FAILURE_HEADER}: 1"), false),
@@ -334,6 +437,72 @@ mod tests {
         ] {
             let given = request(&format!("{ASK}\r\n{header}"), body);
             assert_eq!(Ask::read(&given).is_some(), read, "{header}");
+        }
+    }
+
+    #[test]
+    fn query_stats_are_asked_for_in_pythons_words() {
+        let body = r#"{"query":"{ a }"}"#;
+        assert!(!Ask::read(&request(ASK, body)).unwrap().headers.stats());
+        for (said, asked) in [("true", true), ("True", true), ("false", false), ("1", false), ("", false)] {
+            let given = request(&format!("{ASK}\r\nX-Provisa-Stats: {said}"), body);
+            assert_eq!(Ask::read(&given).unwrap().headers.stats(), asked, "{said:?}");
+        }
+    }
+
+    #[test]
+    fn a_sparql_query_is_asked_by_get_or_by_post() {
+        let get = b"GET /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\nHost: a.example\r\n\r\n";
+        assert!(matches!(next(get), Next::Request { ask: true, .. }));
+        let ask = Ask::read(get).unwrap();
+        assert_eq!((ask.surface, &*ask.body.query), (Surface::Sparql, "ASK {}"));
+        for python in [
+            &b"GET /data/sparql?query=ASK+%7B%7D&domains=x HTTP/1.1\r\n\r\n"[..],
+            b"GET /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\nX-Provisa-Stats: true\r\n\r\n",
+            b"GET /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\nAccept: text/turtle\r\n\r\n",
+            b"POST /data/sparql?query=ASK+%7B%7D HTTP/1.1\r\ncontent-length: 0\r\n\r\n",
+            b"GET /data/cypher?query=x HTTP/1.1\r\n\r\n",
+        ] {
+            assert!(Ask::read(python).is_none(), "{}", String::from_utf8_lossy(python));
+        }
+        assert!(matches!(next(b"GET /data/graphql?query=x HTTP/1.1\r\n\r\n"), Next::Request { ask: false, .. }));
+        let post = request("POST /data/sparql HTTP/1.1\r\nContent-Type: application/sparql-query", "ASK {}");
+        assert!(matches!(next(&post), Next::Request { ask: true, .. }));
+        assert_eq!(&*Ask::read(&post).unwrap().body.query, "ASK {}");
+    }
+
+    #[test]
+    fn a_table_is_read_over_rest_by_get_alone() {
+        for target in ["/data/rest/s/orders", "/data/rest/s/orders?limit=2"] {
+            let get = format!("GET {target} HTTP/1.1\r\nHost: a.example\r\n\r\n");
+            assert!(matches!(next(get.as_bytes()), Next::Request { ask: true, .. }), "{target}");
+            let ask = Ask::read(get.as_bytes()).unwrap();
+            assert_eq!((ask.surface, ask.got, ask.target, &*ask.body.query), (Surface::Rest, true, target, target));
+            for python in [
+                format!("POST {target} HTTP/1.1\r\ncontent-length: 0\r\n\r\n"),
+                format!("HEAD {target} HTTP/1.1\r\n\r\n"),
+                format!("GET {target} HTTP/1.1\r\ncontent-length: 1\r\n\r\nx"),
+            ] {
+                assert!(matches!(next(python.as_bytes()), Next::Request { ask: false, .. }), "{python}");
+                assert!(Ask::read(python.as_bytes()).is_none(), "{python}");
+            }
+            for header in ["Accept: text/csv", "X-Provisa-Stats: true", "Cache-Control: max-age=5"] {
+                let python = format!("GET {target} HTTP/1.1\r\n{header}\r\n\r\n");
+                assert!(Ask::read(python.as_bytes()).is_none(), "{python}");
+            }
+        }
+        assert!(Ask::read(b"GET /data/graphql HTTP/1.1\r\n\r\n").is_none());
+    }
+
+    #[test]
+    fn an_odata_read_alone_is_named_by_its_scheme_too() {
+        let named = |target: &str, scheme: &str| {
+            let get = format!("GET {target} HTTP/1.1\r\nHost: a.example\r\n\r\n");
+            Ask::read(get.as_bytes()).unwrap().over(scheme).body.query.into_owned()
+        };
+        for scheme in ["http", "https"] {
+            assert_eq!(named("/data/odata/orders", scheme), format!("{scheme}://a.example\0/data/odata/orders"));
+            assert_eq!(named("/data/jsonapi/s/orders", scheme), "/data/jsonapi/s/orders");
         }
     }
 

@@ -1,6 +1,6 @@
 {
   "mcpServerTab": {
-    "intro": "Der Model-Context-Protocol-Server (MCP) stellt externen KI-Agenten verwaltete Katalogerkundung und SQL-Ausführung bereit. Jeder Aufruf wird über die Rolle des Aufrufers gesteuert, und der Server fällt nie auf admin zurück.",
+    "intro": "Der Model-Context-Protocol-Server (MCP) stellt KI-Clients verwaltete Katalogerkundung und SQL-Ausführung bereit. Jeder Aufruf wird über die Rolle des Aufrufers gesteuert, und der Server fällt nie auf admin zurück.",
     "loading": "Wird geladen…",
     "statusLabel": "Status",
     "statusEnabled": "Aktiviert",

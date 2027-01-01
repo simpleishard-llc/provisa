@@ -145,6 +145,25 @@ describe("REQ-062: extractElements correctly categorises nodes and edges from qu
     const { edges } = extractElements([{ r: e }]);
     expect(edges.get("e1")?.properties).toMatchObject({ since: "2024-01-01", rls_applied: true });
   });
+
+  it("REQ-2448: the path a gds procedure answers is drawn: its nodes and the steps between them", () => {
+    const [a, b, c] = ["a", "b", "c"].map((name, i) => makeNode(i + 1, "Stop", { name }));
+    // As the server sends them: a step that exists only in the answer has a negative id.
+    const step = (identity: number, from: GNode, to: GNode) => ({
+      ...makeEdge("", from, to, "PATH_0", { cost: 1 }),
+      identity,
+    });
+    const path = {
+      nodes: [a, b, c],
+      edges: [step(-4503599627370497, a, b), step(-4503599627370498, b, c)],
+    };
+    const { nodes, edges } = extractElements([{ totalCost: 2, path }]);
+    expect([...nodes.values()].map((n) => n.properties.name)).toEqual(["a", "b", "c"]);
+    expect([...edges.values()].map((e) => [e.start, e.end])).toEqual([
+      [1, 2],
+      [2, 3],
+    ]);
+  });
 });
 
 // ── REQ-063: Creation-request queue (module surface check) ────────────────────

@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 from collections import deque
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ from sqlalchemy import delete, func, insert, or_, select, update
 from provisa.core.schema_org import reference_collections as collections_t
 from provisa.core.schema_org import reference_documents as documents_t
 from provisa.reference_library import extract, library, readers, store
+from provisa.security.bounded_pattern import PatternRefused
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection, Database
@@ -101,6 +103,7 @@ class CollectionRow:
     depth: int = 0
     follow_schemes: tuple[str, ...] = ()
     follow_hosts: tuple[str, ...] = ()
+    follow_host_pattern: str | None = None
     sign_in: dict | None = None
     documents: int = 0
 
@@ -111,13 +114,20 @@ class CollectionRow:
 
     def follow(self, start: str) -> readers.Follow:
         """Which links the crawl follows, from ``start``, the address it reads: none set is the
-        scheme and the host of ``start`` (an ``s3a://`` one's scheme is ``s3``)."""
+        scheme and the host of ``start`` (an ``s3a://`` one's scheme is ``s3``). A crawl that follows
+        links and still holds a list of hosts is refused: read as an expression, a host's dots would
+        match any character, and read as none its links would go elsewhere than it was told."""
+        if self.depth > 0 and self.follow_hosts and self.follow_host_pattern is None:
+            raise library.LibraryRefused(
+                f"its allowed hosts are a list ({', '.join(self.follow_hosts)}), and are now one "
+                f"regular expression; remove it and add it again with one"
+            )
         scheme = readers.scheme_of(start)
         host = readers.host_of(start)
         return readers.Follow(
             self.depth,
             frozenset(self.follow_schemes or ["s3" if scheme == "s3a" else scheme]),
-            frozenset(self.follow_hosts or ([host] if host else [])),
+            self.follow_host_pattern or re.escape(host),
         )
 
 
@@ -142,6 +152,7 @@ _COLUMNS = (
     collections_t.c.depth,
     collections_t.c.follow_schemes,
     collections_t.c.follow_hosts,
+    collections_t.c.follow_host_pattern,
     collections_t.c.sign_in,
 )
 
@@ -219,16 +230,19 @@ def check_follow_schemes(raw: Any) -> list[str]:
     return schemes
 
 
-def check_follow_hosts(raw: Any) -> list[str]:
-    """``raw`` as the hosts a crawl's links are followed to; none given (``[]``) is the host of
-    the address it reads from (CollectionRow.follow)."""
+def check_follow_host_pattern(raw: Any) -> str | None:
+    """``raw`` as the regular expression a host must match whole for a crawl to follow links to it;
+    none given is the host of the address it reads from (CollectionRow.follow)."""
     if raw is None:
-        return []
-    if not isinstance(raw, list) or not all(
-        isinstance(x, str) and x.strip() and "/" not in x for x in raw
-    ):
-        raise library.LibraryRefused("the hosts a crawl follows are a list of host names")
-    return sorted({x.strip().lower() for x in raw})
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise library.LibraryRefused("the hosts a crawl follows are one regular expression")
+    pattern = raw.strip()
+    try:
+        readers.host_rule(pattern)
+    except PatternRefused as exc:
+        raise library.LibraryRefused(f"the allowed hosts {pattern!r}: {exc}") from exc
+    return pattern
 
 
 #: The fields of a crawl's sign-in: a files source's own (cloud_drive.drive_storage_options).
@@ -355,7 +369,7 @@ async def add(
     launch: str,
     depth: int = 0,
     follow_schemes: Sequence[str] = (),
-    follow_hosts: Sequence[str] = (),
+    follow_host_pattern: str | None = None,
     sign_in: Mapping[str, Any] | None = None,
 ) -> int:
     """A folder or repository that exists from now on, scanning in ``launch``; its id."""
@@ -375,7 +389,7 @@ async def add(
             added_by=added_by,
             depth=depth,
             follow_schemes=list(follow_schemes),
-            follow_hosts=list(follow_hosts),
+            follow_host_pattern=follow_host_pattern,
             sign_in=None if sign_in is None else dict(sign_in),
             scan_status=SCANNING,
             scan_launch=launch,

@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from provisa.core.command_bindings import NEO4J_COMMANDS
+from provisa.gql import virtual
 
 _CALL_HEAD_RE = re.compile(r"^\s*CALL\s+([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*\(", re.IGNORECASE)
 # A call without parentheses: the name, then the end, YIELD or RETURN.
@@ -263,6 +264,8 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
         lowered.startswith(_ANSWERED_ELSEWHERE) and lowered not in NEO4J_COMMANDS
     ) or lowered == _PROVISA_METRIC:
         return None
+    if lowered in virtual.PROCEDURES:
+        return None  # REQ-2168: compiled into its statement, never run as a command
     if implicit is not None:
         rest = text[implicit.end() :]
         # REQ-913: client-statement the client's Cypher CALL, read where it enters (Cypher, not SQL)

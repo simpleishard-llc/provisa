@@ -3,6 +3,14 @@
     "title": "转换为 API",
     "converting": "正在转换语句…",
     "open": "在 {{surface}} 中打开",
-    "noEquivalent": "{{surface}} 中没有等效查询。语句的这一部分没有等效项："
+    "noEquivalent": "{{surface}} 中没有等效查询。语句的这一部分没有等效项：",
+    "none": "{{surface}} 中没有等效查询。",
+    "firstPage": "此请求读取前 {{rows}} 行。其余行请依次访问每个响应中的 links.next。",
+    "firstPageOfLimit": "此请求读取前 {{rows}} 行。其余行请依次访问每个响应中的 links.next，读到语句的 LIMIT（{{limit}} 行）为止。",
+    "firstGroups": "此请求读取前 {{rows}} 行。每读下一页，将 page[number] 加一。",
+    "firstGroupsOfLimit": "此请求读取前 {{rows}} 行。每读下一页，将 page[number] 加一，读到语句的 LIMIT（{{limit}} 行）为止。",
+    "createRelationship_one": "创建关系",
+    "createRelationship_other": "创建 {{count}} 个关系",
+    "createStep": "第 {{step}} 个关系，共 {{total}} 个"
   }
 }

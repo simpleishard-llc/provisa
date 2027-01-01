@@ -62,6 +62,7 @@ def make():
             "gap_quiet_s": 0.05,
             "look_s": 0.02,
             "served": lambda _db: True,
+            "control_plane": lambda: None,
             **given,
         }
         made.append(AuditWriter(**options).start())
@@ -413,6 +414,73 @@ def test_a_call_to_a_server_that_stopped_answering_ends_when_its_time_is_up(wire
     wire.frozen = False
     with store_call(5.0, db):
         assert asyncio.run(log_schema_exists(db))
+
+
+def test_a_call_begun_while_another_thread_connects_leaves_that_connection_whole(control_plane):
+    """The first call to a store, on one thread, while another opens a connection to it: what the
+    engine runs on a new connection is not changed under the one opening it."""
+    import sqlalchemy as sa
+    from sqlalchemy import event
+
+    from provisa.audit.store_call import store_call
+    from provisa.core.database import Database
+
+    engine = control_plane.engine()
+    db = Database(engine, name="admin")
+
+    def one_call() -> None:
+        with store_call(5.0, db):
+            pass
+
+    def a_call_meanwhile(*_connected: Any) -> None:
+        caller = threading.Thread(target=one_call)
+        caller.start()
+        caller.join()
+
+    event.listen(engine, "connect", a_call_meanwhile)
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT 1")).scalar_one() == 1
+
+
+def test_a_call_to_a_store_whose_engine_provisa_did_not_build_is_refused(control_plane):
+    """Only an engine built by Provisa tells a call the connections it uses, so only such a store's
+    call can be ended."""
+    import sqlalchemy as sa
+
+    from provisa.audit.store_call import store_call
+    from provisa.core.database import Database
+
+    engine = sa.create_engine(control_plane.url)
+    db = Database(engine, name="admin")
+    try:
+        with pytest.raises(ValueError, match="not built by Provisa"), store_call(5.0, db):
+            pass
+    finally:
+        engine.dispose()
+
+
+def _listeners(engine: Any) -> dict[str, int]:
+    pool = engine.pool.dispatch
+    return {
+        "do_connect": len(engine.dialect.dispatch.do_connect),
+        "connect": len(pool.connect),
+        "checkout": len(pool.checkout),
+        "checkin": len(pool.checkin),
+    }
+
+
+def test_a_call_adds_no_listener_to_an_engine_other_threads_connect_through(control_plane):
+    """SQLAlchemy's listener lists are not safe to change while another thread runs them: an
+    engine is watched as it is built, and a call to it changes none of them."""
+    from provisa.audit.query_log import log_schema_exists
+    from provisa.audit.store_call import store_call
+    from provisa.core.database import Database
+
+    db = Database(control_plane.engine(), name="org", search_path=control_plane.org().search_path)
+    built = _listeners(db.engine)
+    with store_call(5.0, db):
+        assert asyncio.run(log_schema_exists(db))
+    assert _listeners(db.engine) == built
 
 
 def test_a_batch_cut_off_as_it_commits_is_in_the_log_once(wired, make, monkeypatch):

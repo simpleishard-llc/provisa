@@ -16,6 +16,7 @@
 from . import audit as audit
 from . import bind as bind
 from . import freshness as freshness
+from . import graph as graph
 from . import grpc as grpc
 from . import http_graphql as http_graphql
 from . import json as json
@@ -26,5 +27,6 @@ from . import pgwire as pgwire
 from . import plans as plans
 from . import redis as redis
 from . import runtime as runtime
+from . import sqliteexec as sqliteexec
 from . import token as token
 from . import trace as trace

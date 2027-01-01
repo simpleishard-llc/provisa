@@ -27,6 +27,7 @@ from provisa.api import _entity_tables
 from provisa.api._entity_admission import ALIASED, BLOCKED, NAMED, VETOED, WEIGHED, KeptReads
 from provisa.api.admin import entities_router, entity_alias_review_router
 from provisa.api.errors import ApiError
+from provisa.auth.models import AuthIdentity
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.entities.alias_review import COLUMN, FUZZY, MENTION, Evidence
 from provisa.entities import alias_review
@@ -164,22 +165,24 @@ async def test_every_table_feeding_an_entity_is_where_its_values_come_from():
                 # REQ-2281 (amended 2026-12-14): a source its rows name that no column is known
                 # for names no table.
                 "value_sources": [{"ref": "gone.name", "table_id": None, "column_name": None}],
-            }
+            },
+            {
+                # REQ-2282 (amended 2026-12-27): an entity with no grounding, its names found in
+                # a text scanned now and in one scanned no more.
+                "name": "company",
+                "term_id": 8,
+                "alias_lists": [],
+                "value_sources": [
+                    {"ref": "text:found", "table_id": 6, "column_name": "body"},
+                    {"ref": "text:found", "table_id": 9, "column_name": "body"},
+                ],
+            },
         ],
         [
             _source(1, "crm", "name"),
             _source(2, "crm", "alias"),
             _source(3, "billing", "attribute", {"table_id": 4}),
         ],
-        [
-            {
-                "name": "company",
-                "term_id": 8,
-                # A text scanned no more, that names of it were found in.
-                "value_sources": [{"ref": "text:found", "table_id": 9, "column_name": "body"}],
-            }
-        ],
-        [6],
         # REQ-2281 (amended 2026-12-01): each entity view by its registration's id.
         {
             (HUB, "party"): 101,
@@ -309,7 +312,17 @@ async def _explanation() -> dict:
     return await entities_router.name_explanation(_request("entity_steward"), "party", "a", "b")
 
 
-_LISTED = {"vetoes": _vetoes, "blocks": _blocks, "conflicts": _conflicts, "suggestions": _review}
+async def _held() -> dict:
+    return await entities_router.held_hub_rows(_request("entity_steward"))
+
+
+_LISTED = {
+    "vetoes": _vetoes,
+    "blocks": _blocks,
+    "held": _held,
+    "conflicts": _conflicts,
+    "suggestions": _review,
+}
 
 
 @pytest.fixture
@@ -334,6 +347,10 @@ async def steward(plane, monkeypatch):  # noqa: F811
     async def blocks(name, _domains):
         return [{"entity": name, "domain_id": "crm", "block_key": "first_token", "size": 12}]
 
+    async def held_hub_rows(name, _domains):
+        gathers = {"domains": [{"domain_id": "crm", "name": "Bob"}], "identifiers": []}
+        return [{"entity": name, "hub_key": "k1", "size": 12, "size_limit": 10, **gathers}]
+
     async def column_aliases(name, _domains):
         at = {"entity": name, "domain_id": "crm", "table_name": "customers"}
         return [
@@ -352,7 +369,7 @@ async def steward(plane, monkeypatch):  # noqa: F811
     async def name_weights(_name, domains, names):
         return {n: NameWeight(n, 1, 2, 0.5, 0.9, 0, 1.0, 0.5, True) for n in names if domains}
 
-    for read in (vetoes, blocks, column_aliases, alias_evidence, name_weights):
+    for read in (vetoes, blocks, held_hub_rows, column_aliases, alias_evidence, name_weights):
         monkeypatch.setattr(_entity_tables, read.__name__, read)
 
     async def found_texts(_conn):
@@ -506,6 +523,59 @@ async def test_a_meta_role_is_shown_hub_names_when_every_member_reads_every_sour
     assert not await shown("entity_steward")
     assert not await shown("auditor")
     assert not await shown()
+
+
+@pytest.fixture
+def acting(steward, monkeypatch):
+    """``await acting(whole, *roles)``: the review read as all of ``roles`` at once, those in
+    ``whole`` reading every source of the hub whole."""
+    reach = {"billing_steward": ["entities", "billing"], "second_steward": ["entities", "crm"]}
+    for role, domains in reach.items():
+        access = {"own_domain_access": domains, "domain_access": domains}
+        held = {"id": role, "capabilities": ["table_registration"], **access}
+        monkeypatch.setitem(appmod.state.roles, role, held)
+
+    async def read(whole: set[str], *roles: str) -> tuple[list[str], int]:
+        meta = "meta:" + "+".join(roles)
+        monkeypatch.setitem(appmod.state.meta_roles, meta, roles)
+        held = frozenset((role, steward.hub) for role in whole)
+        monkeypatch.setattr(appmod.state, "entity_held_whole", held)
+        request = _request(meta)
+        request.state.identity = AuthIdentity(
+            user_id=PERSON, email=None, display_name=None, roles=[*roles], acting_roles=[*roles]
+        )
+        out = await entity_alias_review_router.review(request)
+        return [s["alias"] for s in out["suggestions"]], out["hidden_count"]
+
+    return read
+
+
+@pytest.mark.parametrize("other", ["entity_reader", "second_steward", "billing_steward"])
+async def test_a_role_added_takes_no_suggestion_away(acting, other):
+    # REQ-2281 (amended 2026-12-30): one role that may be shown a suggestion alone is enough.
+    alone = await acting({"entity_steward"}, "entity_steward")
+    assert alone == (["A1", "A2", "A3"], 0)
+    assert await acting({"entity_steward"}, "entity_steward", other) == alone
+    assert await acting({"entity_steward"}, other, "entity_steward") == alone
+
+
+async def test_what_several_roles_read_is_not_put_together(acting):
+    # The reader of every source is no steward, so no suggestion is its to be shown.
+    seen = await acting({"entity_reader"}, "entity_steward", "entity_reader")
+    assert seen == (["A1"], 2)
+    # One steward reaches crm, the other reads the hub's names: neither alone is shown the crm
+    # name beside the hub's (A2); the second is shown the one found in text.
+    seen = await acting({"billing_steward"}, "entity_steward", "billing_steward")
+    assert seen == (["A1", "A3"], 1)
+
+
+async def test_the_hook_is_asked_as_the_role_a_suggestion_is_shown_to(steward, acting):
+    hook = steward.hooked(_Hook())
+    await acting({"entity_steward"}, "second_steward", "entity_steward")
+    assert {tuple(a.roles) for a in hook.asked} == {("second_steward",), ("entity_steward",)}
+    hook.asked.clear()
+    await acting({"entity_steward"}, "entity_reader", "entity_steward")
+    assert {tuple(a.roles) for a in hook.asked} == {("entity_steward",)}
 
 
 async def test_unmatched_rows_are_the_stewards_own_read(plane, monkeypatch):  # noqa: F811
@@ -682,7 +752,7 @@ async def test_a_veto_names_no_node_matched_through_an_alias_list_the_steward_do
     assert [p["joined_by"] for p in shown] == [None] and shown[0]["rows"]
 
 
-# --- REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): refused cross-reference rows
+# --- REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE): crosswalk rows that are not applied ---
 
 
 def _hook_on(monkeypatch, table_id: int, hook: _Hook) -> _Hook:
@@ -706,7 +776,7 @@ async def test_a_steward_shown_refused_crosswalk_rows_is_asked_for_their_table(
     serve_as(monkeypatch, refused_rows.ids)
     hook = _hook_on(monkeypatch, xref, _Hook())
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))
-    assert [r["key_text"] for r in out["refusals"]] == ["99"]
+    assert [r["master_id"] for r in out["refusals"]] == ["M-4"]
     [asked] = hook.asked
     assert str(xref) in asked.tables
     assert (asked.user, asked.roles, asked.operation) == (PERSON, ["entity_steward"], "query")
@@ -737,9 +807,9 @@ async def test_refused_crosswalk_rows_a_steward_does_not_read_as_they_are_are_co
     xref = refused_rows.ids["party_xref"]
     rules = _HELD_BACK[case](xref)
     if case == "a mask":
-        rules = {"masking_rules": {(xref, "pkey_src_object"): ("rule", "varchar")}}
+        rules = {"masking_rules": {(xref, "keys"): ("rule", "varchar")}}
     if case == "a column it is not served":
-        rules = {"visible_columns": {xref: frozenset({"rowid_object"})}}
+        rules = {"visible_columns": {xref: frozenset({"master_id"})}}
     serve_as(monkeypatch, refused_rows.ids, **rules)
     hook = _hook_on(monkeypatch, xref, _Hook())
     out = await entities_router.crosswalk_refusals(_request("entity_steward"))
@@ -760,6 +830,8 @@ _FOUND = {
     "rejected": False,
     "found_by": "model",
     "text_recorded": True,
+    "alias_of": None,
+    "resolved_to": [],
 }
 
 
@@ -809,7 +881,13 @@ async def test_found_names_of_a_text_the_steward_does_not_read_whole_are_counted
 
 async def test_found_names_are_counted_for_a_reader_who_is_no_steward(found_names):
     out = await _found("entity_reader")
-    assert out == {"can_decide": False, "values": [], "hidden_count": 1}
+    assert out == {
+        "can_decide": False,
+        "choices": {},
+        "undecided": [],
+        "values": [],
+        "hidden_count": 1,
+    }
 
 
 def _exclusion(raw: str | None) -> dict:
@@ -961,6 +1039,9 @@ async def _folding() -> list:
         read.append(sql)
         return []
 
+    async def built(_state, _kind) -> set[str]:
+        return {"party"}
+
     weighed: list[list[str]] = []
 
     async def name_weights(_name, _domains, names):
@@ -969,6 +1050,7 @@ async def _folding() -> list:
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(_entity_rows, "_governed", governed)
+        patched.setattr(entity_tools, "_built", built)
         await _entity_rows.find_rows(appmod.state.model_db, "party", "ober", "entity_steward")
         searched = read.copy()
         await _entity_rows.find_rows(appmod.state.model_db, "party", "nobody", "entity_steward")

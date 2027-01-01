@@ -17,6 +17,12 @@
     "lang_rest": "REST",
     "lang_mcp": "MCP",
     "lang_sparql": "SPARQL",
-    "section_columns": "Столбцы"
+    "section_columns": "Столбцы",
+    "template": "Шаблон результата",
+    "templateHint": "Один HTML-файл, в котором показывается результат команды: в чате Provisa и в любом MCP-клиенте с поддержкой MCP Apps. Он получает строки, возвращённые командой, и не может обращаться ни к каким адресам.",
+    "templateChoose": "Выбрать файл",
+    "templateRemove": "Удалить шаблон",
+    "templateColumns": "Необходимые выходные столбцы",
+    "templateNeeds": "Требуются: {{columns}}"
   }
 }

@@ -32,6 +32,28 @@ const METRIC = {
   domains: ["finance", "sales"],
   owners: ["ana"],
   public: true,
+  termId: null,
+  factTableId: null,
+  listedDomains: ["finance", "sales"],
+  expressionParts: [
+    {
+      __typename: "MetricExpressionPartType",
+      text: "SUM(orders.amount) - SUM(invoices.amount)",
+      tableId: null,
+      column: null,
+    },
+  ],
+  dimensionColumns: [
+    {
+      __typename: "MetricDimensionType",
+      name: "customers.region",
+      tableId: 1,
+      table: "customers",
+      column: "region",
+      path: [],
+    },
+  ],
+  dependentViews: [],
 };
 
 for (const width of [1280, 1900]) {
@@ -60,6 +82,19 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+    // Beside the open panel the list keeps its Description column inside its own width.
+    await expect(page.getByTestId("metrics-sort-description")).toBeInViewport();
+    await expect
+      .poll(
+        () =>
+          page
+            .getByTestId("metrics-table")
+            .evaluate(
+              (table) => table.parentElement!.scrollWidth - table.parentElement!.clientWidth,
+            ),
+        { message: "list wider than its room" },
+      )
+      .toBeLessThanOrEqual(0);
   });
 }
 

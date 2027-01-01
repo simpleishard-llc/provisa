@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   tagAssignments: [] as unknown[],
 }));
 const ground = vi.hoisted(() => vi.fn(async () => undefined));
+const retypeEdge = vi.hoisted(() => vi.fn(async () => undefined as void));
 const move = vi.hoisted(() => vi.fn(async () => ({ source_term_removed: false })));
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
@@ -37,6 +38,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   listClassTables: vi.fn(async () => api.classTables),
   groundTermTable: ground,
   moveGlossaryRef: move,
+  retypeGlossaryEdge: retypeEdge,
 }));
 vi.mock("../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/actions")>()),
@@ -67,6 +69,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "events",
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "event_id", isPrimaryKey: true }, { columnName: "churn_flag" }],
       },
       {
@@ -74,6 +77,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "alerts",
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "event_ref" }, { columnName: "note" }],
       },
       {
@@ -81,6 +85,10 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "pets",
         draft: false,
+        computedColumns: [
+          { name: "full_name", expression: "maker || name", dataType: null, piiTerm: null },
+          { name: "label", expression: "upper(name)", dataType: null, piiTerm: null },
+        ],
         columns: [
           { columnName: "id", isPrimaryKey: true },
           { columnName: "serial", isAlternateKey: true },
@@ -100,6 +108,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "visits",
         draft: false,
+        computedColumns: [],
         columns: [
           { columnName: "id", isPrimaryKey: true },
           { columnName: "pet_name" },
@@ -113,6 +122,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId: "sales",
         tableName: "dim_pet",
         draft: false,
+        computedColumns: [],
         viewSql: "SELECT id, name FROM pets",
         columns: [{ columnName: "id", isProjectedKey: true }, { columnName: "name" }],
       },
@@ -123,6 +133,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         tableName: "get_inventory",
         alias: "inventory",
         draft: false,
+        computedColumns: [],
         columns: [
           { columnName: "inv_id", isPrimaryKey: true },
           { columnName: "qty", alias: "quantity" },
@@ -134,6 +145,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         domainId,
         tableName: `${domainId}_docs`,
         draft: false,
+        computedColumns: [],
         columns: [{ columnName: "doc_id", isPrimaryKey: true }, { columnName: "title" }],
       })),
     ],
@@ -147,6 +159,15 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         targetTableId: 11,
         cardinality: "many-to-one",
         viaTableId: null,
+      },
+      // Made by the schema build (REQ-2281): it declares no key.
+      {
+        sourceTableId: 12,
+        sourceColumn: "note",
+        targetTableId: 11,
+        cardinality: "many-to-one",
+        viaTableId: null,
+        generated: true,
       },
     ],
     loading: false,
@@ -199,6 +220,8 @@ const term = (refs: GlossaryTermDetail["refs"]): GlossaryTermDetail => ({
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
+  table_relationships: [],
   edges_rejected: [],
   edges_out: [],
   edges_in: [],
@@ -214,7 +237,7 @@ const renderForm = (
       term={detail}
       otherTermOptions={others.options}
       classTermIds={new Set(others.classes)}
-      relTypeOptions={[]}
+      relTypeOptions={[{ value: "KIND_OF", label: "Kind of" }]}
       kindOptions={[]}
       memberOptions={[]}
       domainOptions={[]}
@@ -311,6 +334,17 @@ describe("Grounded in tables (REQ-2141)", () => {
     expect(within(listbox).queryByText("sales.get_inventory")).toBeNull();
     fireEvent.click(screen.getByTestId("glossary-claim-columns"));
     expect(await screen.findByText("sales.inventory.sku")).toBeInTheDocument();
+  });
+
+  it("offers to claim the column of a generated relationship: only a declared one makes it a key", async () => {
+    api.classTables = [keyed(11), keyed(12)];
+    renderForm(term([]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect("glossary-claim-columns");
+    const option = (label: string) =>
+      within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
+    expect(option("sales.alerts.note")).not.toHaveAttribute("data-combobox-disabled");
+    expect(option("sales.alerts.event_ref")).toHaveAttribute("data-combobox-disabled");
   });
 
   it("offers a table the server says a term's refs allow, though no loaded column marks them keys (#383)", async () => {
@@ -611,11 +645,73 @@ describe("Grounded in tables (REQ-2141)", () => {
       );
     });
 
+    it("offers a tagged computed column to claim, and no untagged one (REQ-2378)", async () => {
+      api.tagAssignments = [identifierTag(13, "full_name")];
+      move.mockClear();
+      renderForm(term([ref(13, "pets", "id")]), others);
+      await screen.findByTestId("glossary-claim-identifiers");
+      const listbox = await openSelect("glossary-claim-identifiers");
+      const options = [...listbox.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+      expect(options).toEqual([`sales.pets.full_name${t("glossaryTab.identifierColumn")}`]);
+      fireEvent.click(within(listbox).getByText("sales.pets.full_name"));
+      fireEvent.click(screen.getByTestId("glossary-edit-save"));
+      await waitFor(() =>
+        expect(move).toHaveBeenCalledWith({
+          table_id: 13,
+          column_name: "full_name",
+          to_term_id: 1,
+        }),
+      );
+    });
+
+    it("offers an untagged computed column to a property term (REQ-2378)", async () => {
+      api.termTables = [];
+      renderForm(term([]), others);
+      await screen.findByTestId("glossary-claim-columns");
+      const listbox = await openSelect("glossary-claim-columns");
+      expect(within(listbox).getByText("sales.pets.label")).toBeInTheDocument();
+    });
+
     it("offers no identifier to claim on a term that is no class", async () => {
       api.termTables = [];
       renderForm(term([]), others);
       await screen.findByTestId("glossary-claim-columns");
       expect(screen.queryByTestId("glossary-claim-identifiers")).toBeNull();
     });
+  });
+});
+
+// REQ-2367 (amended 2026-12-24): a term's relationships page, and a refused Save opens the page of
+// the relationship it was refused over, its edit still in it.
+describe("a Save refused over a relationship on another page", () => {
+  it("opens that relationship's page", async () => {
+    retypeEdge.mockRejectedValue(new Error("type refused"));
+    renderForm({
+      ...term([]),
+      edges_out: Array.from({ length: 150 }, (_, i) => ({
+        term_id: 100 + i,
+        rel_type: "PART_OF" as const,
+        status: "confirmed" as const,
+        name: `Term ${i}`,
+        domains: [],
+      })),
+    });
+    const page = async (n: number) =>
+      fireEvent.click(
+        within(await screen.findByTestId("glossary-relationships-pager")).getByRole("button", {
+          name: String(n),
+        }),
+      );
+    await page(3);
+    fireEvent.click(screen.getByTestId("glossary-edge-out-rel-220"));
+    fireEvent.click(within(await screen.findByRole("listbox")).getByText("Kind of"));
+    await page(1);
+    expect(screen.queryByTestId("glossary-edge-out-220-KIND_OF")).toBeNull();
+    fireEvent.click(screen.getByTestId("glossary-edit-save"));
+    expect(await screen.findByTestId("glossary-edge-out-220-KIND_OF")).toBeInTheDocument();
+    expect(retypeEdge).toHaveBeenCalledWith(1, 220, "PART_OF", "KIND_OF");
+    expect(screen.getByTestId("glossary-edit-refused-relationships")).toHaveTextContent(
+      "type refused",
+    );
   });
 });

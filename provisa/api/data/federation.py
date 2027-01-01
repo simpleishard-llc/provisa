@@ -114,19 +114,22 @@ class Federated:
     schema: GraphQLSchema
     sdl: str
     types: dict[str, EntityType]
+    #: The role's schema as the caller is served it (REQ-2478), which this was made from.
+    base: GraphQLSchema
 
 
 # (org, role) -> the federated form of that role's surface. A surface is replaced whole at each
-# build (role_surface.install_surface), so a kept form is reused only for the very surface it was
-# made from.
+# build (role_surface.install_surface), so a kept form is reused only for the very surface, and the
+# very schema of it the caller is served, it was made from.
 _federated: dict[tuple[str | None, str], Federated] = {}
 
 
-def federated(surface: Any, org_id: str | None, role_id: str) -> Federated:
+def federated(surface: Any, org_id: str | None, role_id: str, base: GraphQLSchema) -> Federated:
+    """The federated form of ``surface``, of ``role_id`` in ``org_id``, made from ``base``: the
+    role's schema as the caller is served it (``api.person_schema.served_schema``, REQ-2478)."""
     kept = _federated.get((org_id, role_id))
-    if kept is not None and kept.surface is surface:
+    if kept is not None and kept.surface is surface and kept.base is base:
         return kept
-    base = surface.schema
     types = entity_types(base, surface.context)
     tables = [{"id": i, "_type_name": t.type_name} for i, t in enumerate(types.values())]
     keys = {i: list(t.keys) for i, t in enumerate(types.values())}
@@ -135,6 +138,7 @@ def federated(surface: Any, org_id: str | None, role_id: str) -> Federated:
         build_federation_schema(base, tables, keys),
         generate_federation_sdl(base, {t.type_name: " ".join(t.keys) for t in types.values()}),
         types,
+        base,
     )
     _federated[(org_id, role_id)] = made
     return made

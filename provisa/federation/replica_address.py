@@ -35,6 +35,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
@@ -364,6 +365,12 @@ class ReplicaRoutes:
     def __bool__(self) -> bool:
         return bool(self.routes) or bool(self.ambiguous)
 
+    @cached_property
+    def by_target(self) -> Mapping[TableKey, ReplicaRoute]:
+        """Each route by where its replica is read; not a table read from a generated copy
+        (REQ-1939), which holds none of its rows."""
+        return {route.target: route for route in self.routes.values() if route.dataset is None}
+
 
 def off_source(routes: ReplicaRoutes, other: ReplicaRoutes) -> ReplicaRoutes:
     """``routes`` with each table that ``other`` takes off its source taken off it too: read from
@@ -431,7 +438,8 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
         tbl.set("catalog", exp.to_identifier(catalog, quoted=True) if catalog else None)
         changed = True
     if changed:
-        from provisa.compiler.cte_utils import table_read
+        from provisa.compiler.cte_utils import tables_read
+        from provisa.compiler.native_subtype import columns_given
         from provisa.transpiler.native_json import strip_native_json
         from provisa.transpiler.native_subtype import strip_reads
 
@@ -439,9 +447,11 @@ def addressed_replicas(tree: exp.Expr, routes: ReplicaRoutes) -> bool:
             # An unqualified column binds to the statement's tables; it is a replica's when
             # every one of them is. A name is its statement's own: each governed relation reads
             # its table by the same one (REQ-039).
-            if not isinstance(column, exp.Column) or not column.table:
+            columns = columns_given(column)
+            if not columns or not all(c.table for c in columns):
                 return live_tables == 0
-            return id(table_read(column)) in replicas
+            read = [table for c in columns for table in tables_read(c)]
+            return bool(read) and all(id(table) in replicas for table in read)
 
         strip_native_json(tree, _read_from_a_replica)
         strip_reads(tree, _read_from_a_replica)

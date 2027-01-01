@@ -71,6 +71,7 @@
     "failed": "Der Scan wurde beendet: {{error}}",
     "summary": "{{passages}} Passagen gelesen, {{mentions}} Erwähnungen, {{candidates}} Begriffskandidaten.",
     "leftOut": "Ausgelassen: {{count}} keine Ontologiekonzepte (etwa namentlich genannte Personen oder Unternehmen), {{misquoted}} nicht aus ihrer Passage zitiert, {{unresolved}} keinem Begriff zugeordnet.",
+    "leftOutEveryday": "Alltagswörter, verwendet, aber nicht erklärt: {{n}}.",
     "filterToReview": "Zu prüfen",
     "filterAll": "Alle",
     "selectAll": "Alle zu prüfenden Entwürfe auswählen",

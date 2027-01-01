@@ -49,6 +49,8 @@ body {
   display: flex;
   align-items: center;
   padding: 0.75rem 1.5rem;
+  /* Its last action ends where the page under it does. */
+  padding-inline-end: var(--page-gutter-side);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   gap: 1rem;
@@ -192,7 +194,7 @@ body {
 @media (max-width: 116em) {
   .navbar {
     gap: 0.5rem;
-    padding-inline: 1rem;
+    padding-inline-start: 1rem;
   }
   .navbar-links {
     gap: 0;
@@ -551,6 +553,10 @@ main {
 /* The page gutter: a page's padding, and the margin a dialog as wide as the window keeps. */
 :root {
   --page-gutter: 1.5rem;
+  /* Beside a page stand its own panel and table margins, and under it only the window's edge: less
+     is kept there than above it. */
+  --page-gutter-side: 0.5rem;
+  --page-gutter-bottom: 0.5rem;
   /* REQ-2277: the room Polly's open panel takes at the window's end; none while she is closed
      (components/modal/pollyLayer.ts sets it). */
   --polly-room: 0px;
@@ -571,7 +577,7 @@ main {
   --panel-gap-sections: 1.5rem;
 }
 .page {
-  padding: var(--page-gutter);
+  padding: var(--page-gutter) var(--page-gutter-side) var(--page-gutter-bottom);
   width: 100%;
   box-sizing: border-box;
 }
@@ -656,10 +662,17 @@ main {
 }
 .data-table th,
 .data-table td {
-  padding: 0.75rem 1rem;
+  padding: 0.75rem;
   text-align: left;
   border-bottom: 1px solid var(--border);
   font-size: 0.875rem;
+}
+/* A table in a detail panel stands inside the panel's own margin: its outer cells add less. */
+:where(.split-pane__body) .data-table tr > :first-child {
+  padding-inline-start: 0.5rem;
+}
+:where(.split-pane__body) .data-table tr > :last-child {
+  padding-inline-end: 0.5rem;
 }
 .data-table th {
   font-weight: 600;
@@ -807,7 +820,7 @@ main {
 .split-pane {
   display: flex;
   align-items: stretch;
-  gap: 0.75rem;
+  gap: 0.5rem;
   min-width: 0;
 }
 .split-pane__list {
@@ -859,6 +872,11 @@ main {
 .split-pane__list > .erd-view {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.schema-explorer-page > .erd-view {
+  height: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -1203,6 +1221,11 @@ main {
   z-index: 2;
   border-bottom: none;
   box-shadow: inset 0 -1px 0 var(--border);
+}
+/* REQ-2431: the grid's three commands float over its top-right corner (ResultsGrid); the last
+ * column's title keeps their width free, so its sort and group controls stay clear of them. */
+.results-grid-host .sql-results-table thead th:last-child .th-label {
+  padding-inline-end: calc(3 * var(--hover-bar-button) + 4 * var(--hover-bar-inset) + 8px);
 }
 .sql-results-table th:last-child,
 .sql-results-table td:last-child {
@@ -2757,13 +2780,6 @@ main {
   min-height: 0;
   display: flex;
 }
-/* The shell's last row (components/LicenseBadge.tsx): #root is a flex column, so this row takes its
-   height from .app-body and every page ends above it. Absent when there is nothing to show. */
-.app-status-bar {
-  flex: none;
-  display: flex;
-  padding: 0.25rem 0.5rem;
-}
 /* The one vertical menu (components/VerticalNav.tsx; a section's list, SectionNav.tsx, is the same over route links):
    items left-aligned down a column that scrolls on its own, the chosen one filled. */
 .vertical-nav {
@@ -2798,7 +2814,7 @@ main {
 /* A section's list (components/SectionNav.tsx): its pages scroll on their own, and the (?) and the
    width control stay at its foot. Narrow, each page is its icon with its short name under it. */
 .section-nav {
-  flex: 0 0 12.5rem;
+  flex: 0 0 12rem;
   min-height: 0;
   gap: 0;
   overflow: hidden;
@@ -2812,7 +2828,9 @@ main {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 0.75rem 0.5rem;
+  /* The items reach the menu's end edge: the page beside it keeps its own margin. */
+  padding: 0.75rem 0;
+  padding-inline-start: 0.5rem;
 }
 .section-nav__cluster {
   display: flex;
@@ -2835,6 +2853,8 @@ main {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 .section-nav a svg {
   flex: none;
@@ -2844,7 +2864,8 @@ main {
   overflow-wrap: break-word;
 }
 .section-nav[data-width="narrow"] .section-nav__pages {
-  padding: 0.375rem 0.125rem;
+  padding: 0.375rem 0;
+  padding-inline-start: 0.125rem;
   scrollbar-width: none;
 }
 .section-nav[data-width="narrow"] a {
@@ -3028,11 +3049,14 @@ main {
 .form-read > :not(.form-field, .form-read__heading) {
   display: none;
 }
-.form-read > .form-field {
+/* A value read (a dl), in a read view or among a form's fields. */
+.form-read > .form-field,
+.form-layout dl.form-field {
   margin: 0;
 }
 .form-read > .form-field > dd {
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .form-read__hint {
   margin: 0.15rem 0 0;
@@ -3215,6 +3239,10 @@ main {
 .form-field-group > .mantine-ActionIcon-root {
   flex: 0 0 auto;
   margin-top: var(--form-label-offset);
+}
+/* A field's copy button is as tall as the field's control, so its icon is on the control's centre. */
+.form-field-group > .field-copy {
+  height: 2.25rem;
 }
 /* An unlabelled control (a switch, a segmented choice) beside a labelled input: it starts where
  * the input's control starts, so the two share a centre line. */

@@ -71,14 +71,13 @@
     "failed": "Сканирование остановлено: {{error}}",
     "summary": "Прочитано фрагментов: {{passages}}, упоминаний: {{mentions}}, терминов-кандидатов: {{candidates}}.",
     "leftOut": "Не включено: {{count}} — не понятия онтологии (например, конкретные люди или компании), {{misquoted}} — не процитированы из своего фрагмента, {{unresolved}} — не сведены к термину.",
+    "leftOutEveryday": "Обиходные слова, использованные без объяснения: {{n}}.",
     "filterToReview": "К проверке",
     "filterAll": "Все",
     "selectAll": "Выбрать все черновики к проверке",
     "acceptSelected": "Принять выбранные",
     "acceptSelectedHint": "Каждый выбранный черновик решается так, как он предлагает: новый термин добавляется, совпадение объединяется с термином, которому оно соответствует.",
     "bulkDone_one": "Решено черновиков: {{count}}.",
-    "bulkDone_few": "Решено черновиков: {{count}}.",
-    "bulkDone_many": "Решено черновиков: {{count}}.",
     "bulkDone_other": "Решено черновиков: {{count}}.",
     "bulkRefused": "{{name}}: {{message}}",
     "proposeRelationships": "Предложить связи",
@@ -114,8 +113,6 @@
     "variantReference": "ссылка",
     "noSynonyms": "Не найдено.",
     "passages_one": "Исходных фрагментов: {{count}}",
-    "passages_few": "Исходных фрагментов: {{count}}",
-    "passages_many": "Исходных фрагментов: {{count}}",
     "passages_other": "Исходных фрагментов: {{count}}",
     "passageWhere": "{{document}}, {{where}}",
     "section": "раздел {{section}}",
@@ -137,6 +134,10 @@
     "name": "Название",
     "acceptDone": "{{name}} добавлен в онтологию.",
     "mergeDone": "{{name}} объединён.",
-    "rejectDone": "{{name}} отклонён."
+    "rejectDone": "{{name}} отклонён.",
+    "bulkDone_few": "Решено черновиков: {{count}}.",
+    "bulkDone_many": "Решено черновиков: {{count}}.",
+    "passages_few": "Исходных фрагментов: {{count}}",
+    "passages_many": "Исходных фрагментов: {{count}}"
   }
 }

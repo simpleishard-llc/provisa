@@ -39,6 +39,7 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
 vi.mock("../components/graph/Neo4jExportModal", () => ({ Neo4jExportModal: () => null }));
 
 import { GraphPage } from "../pages/GraphPage";
+import { nativeFilterClauses } from "../pages/graph-drop";
 
 const NODE = (table: string, nfc: { name: string; type: string }[]) => ({
   domain_label: null,
@@ -48,6 +49,30 @@ const NODE = (table: string, nfc: { name: string; type: string }[]) => ({
   properties: [],
   pk_columns: [],
   native_filter_columns: nfc,
+});
+
+// REQ-2518: a parameter is written by its plain name, the only one Cypher knows.
+describe("nativeFilterClauses", () => {
+  const COLUMNS = [
+    { name: "employeeId", type: "integer" },
+    { name: "active", type: "boolean" },
+    { name: "breedName", type: "varchar" },
+    { name: "since", type: "date" },
+  ];
+
+  it("gives each parameter its value by its plain name, as a literal of its type", () => {
+    const given = { employeeId: "3", active: "True", breedName: "O'Hara\\", since: "" };
+    expect(nativeFilterClauses("n", COLUMNS, given)).toEqual([
+      "n.employeeId = 3",
+      "n.active = true",
+      "n.breedName = 'O\\'Hara\\\\'",
+    ]);
+  });
+
+  it("leaves a boolean's other value a string, for the server to refuse", () => {
+    const given = { employeeId: "", active: "yes", breedName: "", since: "" };
+    expect(nativeFilterClauses("n", COLUMNS, given)).toEqual(["n.active = 'yes'"]);
+  });
 });
 
 describe("GraphPage — node chips", () => {

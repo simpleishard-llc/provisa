@@ -232,6 +232,9 @@ def _coro(value):
 
 class _FakeState:
     def __init__(self):
+        # Alpha and beta are tenant orgs beside the deployment's own.
+        self.multitenancy = True
+        self.org_id = "default"
         self.settings_overrides: dict = {}
         self.config = None
         self.deployment_cache_default_ttl = 300

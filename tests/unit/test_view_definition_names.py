@@ -284,8 +284,14 @@ def test_a_name_two_tables_have_is_refused(session, sql):
 def test_one_such_view_refuses_no_other_statement(session):
     from provisa.mv.view_read import _definitions
 
-    mv = SimpleNamespace(view="sales.v", semantic_sql="SELECT id FROM orders")
+    mv = SimpleNamespace(
+        view="sales.v",
+        semantic_sql="SELECT id FROM orders",
+        bitemporal=None,
+        read_sources=frozenset({"pg"}),
+    )
     state = SimpleNamespace(
+        federation_engine=SimpleNamespace(dialect="duckdb"),
         stored_view_reads={"sales.v"},
         mv_registry=SimpleNamespace(get=lambda _id: mv),
         view_context=_model((1, "pg", "east", "orders"), (2, "pg", "west", "orders")),

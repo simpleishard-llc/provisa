@@ -16,38 +16,55 @@ import { test, expect, type Page } from "./coverage";
 
 test.describe.configure({ timeout: 300_000 });
 
-const box = async (page: Page, selector: string) =>
-  (await page.locator(selector).first().boundingBox())!;
+// The bar takes a second row when what it holds arrives after the page (the Env picker, the Domains
+// picker), and the list moves down with it. So the bar, the list and the page are measured in one
+// read of one layout: a read for each compares the list before the second row with the bar after it.
+const layout = async (page: Page) => {
+  await expect(page.locator("main").first()).toBeVisible({ timeout: 90_000 });
+  return page.evaluate(() => {
+    const box = (selector: string) => {
+      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    return { at: box(".section-nav"), bar: box(".navbar"), main: box("main") };
+  });
+};
 
 for (const width of [768, 1280, 1900]) {
   test(`every section lists its pages at the left at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     for (const [route, section, listWidth, picker] of [
-      ["/tables", "data", 200, true],
-      ["/security/roles", "security", 200, true],
-      ["/context/health", "context", 200, true],
-      ["/admin/overview", "admin", 200, false],
+      ["/tables", "data", 192, true],
+      ["/security/roles", "security", 192, true],
+      ["/context/health", "context", 192, true],
+      ["/admin/overview", "admin", 192, false],
       ["/graph", "explore", 64, true],
       ["/sql", "explore", 64, true],
     ] as const) {
       await page.goto(route);
       const list = page.getByTestId("section-nav");
       await expect(list, route).toHaveAttribute("data-section", section, { timeout: 90_000 });
-      // The bar takes a second row when its Domains picker arrives after the page (the Context
-      // pages' picker waits for the server's technical domains), and the list moves down with it.
-      // So a page the picker narrows is read once the picker is in the bar.
+      // A page the Domains picker narrows is read once the picker is in the bar.
       if (picker) {
         await expect(page.getByTestId("navbar-domain-trigger"), route).toBeVisible({
           timeout: 90_000,
         });
       }
-      const at = await box(page, ".section-nav");
-      const bar = await box(page, ".navbar");
-      const main = await box(page, "main");
+      const { at, bar, main } = await layout(page);
       expect(Math.round(at.width), route).toBe(listWidth);
       expect(Math.round(at.x), route).toBe(0);
       expect(Math.round(at.y), `${route}: under the top bar`).toBe(Math.round(bar.y + bar.height));
       expect(Math.round(main.x), `${route}: the page beside the list`).toBe(listWidth);
+      if (route === "/tables") {
+        // The bar's last action ends where the page under it does (REQ-2277).
+        await expect(page.locator(".page").first()).toBeVisible({ timeout: 90_000 });
+        const ends = await page.evaluate(() =>
+          [".navbar", ".page"].map(
+            (selector) => getComputedStyle(document.querySelector(selector)!).paddingInlineEnd,
+          ),
+        );
+        expect(ends, `${route}: the bar and the page end together`).toEqual(["8px", "8px"]);
+      }
       // Each name stays inside the list.
       const outside = await list.evaluate((nav) => {
         const edge = nav.getBoundingClientRect().right;

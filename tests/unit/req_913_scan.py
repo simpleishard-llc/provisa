@@ -180,13 +180,13 @@ NON_SQL: tuple[NonSql, ...] = (
     ),
     NonSql(
         "provisa/sparql/pushdown.py",
-        "_filter",
+        "pushed_filter",
         "SPARQL",
         "writes one SPARQL FILTER expression (STR(?var), ?var IN (...)) sent to a SPARQL endpoint",
     ),
     NonSql(
         "provisa/sparql/pushdown.py",
-        "narrowed_query",
+        "wrapped",
         "SPARQL",
         "reads the endpoint's SPARQL query template's prologue and writes the narrowed SPARQL query "
         "(SELECT * WHERE { ... } FILTER(...) LIMIT n); a parse of SQL text in its scope "
@@ -226,6 +226,14 @@ NON_SQL: tuple[NonSql, ...] = (
         "_reads_apart",
         "Cypher",
         "writes each unrelated MATCH pattern's own Cypher read (MATCH ... WHERE ...) of a MERGE",
+    ),
+    NonSql(
+        "provisa/cypher/write_translator.py",
+        "WriteTranslator.matched_reads",
+        "Cypher",
+        "writes the RETURN items (v.p, or 1 AS row) of the Cypher read of a relationship CREATE's "
+        "leading MATCHes, run by the Cypher reader",
+        kinds=frozenset({"fstring"}),
     ),
     NonSql(
         "provisa/codehost/pgfront.py",

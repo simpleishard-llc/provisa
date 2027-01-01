@@ -367,7 +367,33 @@ async def test_the_worker_is_told_by_its_own_thread_and_leaves_when_it_stops(
     source_watch.stop()
     assert await _recorded(db) == {}
     assert not watch.in_force()
+    source_watch.reopen()  # a later start in this process (a lifespan run again)
     assert source_watch.watch(model, db).in_force()
+
+
+async def test_a_worker_that_has_stopped_watching_starts_no_watch_until_it_starts_again(
+    db, monkeypatch
+) -> None:
+    """REQ-1914, REQ-1316: a build still running after the stop (a config reload the background
+    work had not yet ended) started a polling thread that nothing stopped: it held a connection to
+    the control plane after the shutdown (integration run 52054923516)."""
+    monkeypatch.setattr(source_watch, "POLL_S", 0.05)
+    source_watch.stop()
+    try:
+        with pytest.raises(source_watch.WatchStopped):
+            source_watch.watch(_Model("crm", "erp"), db)
+        assert source_watch._watches == {} and source_watch._threads == {}
+        assert not [t for t in threading.enumerate() if t.name == "source-watch" and t.is_alive()]
+        assert await _recorded(db) == {}
+    finally:
+        source_watch.reopen()
+    watch = source_watch.watch(_Model("crm", "erp"), db)
+    assert watch.in_force()
+    # A start that reopens a watching not stopped leaves its thread stoppable.
+    source_watch.reopen()
+    source_watch.stop()
+    assert not watch.in_force()
+    assert not [t for t in threading.enumerate() if t.name == "source-watch" and t.is_alive()]
 
 
 async def test_a_deleted_orgs_environments_are_watched_no_more(

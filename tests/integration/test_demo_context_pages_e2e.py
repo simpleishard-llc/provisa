@@ -105,12 +105,14 @@ def _answer(inst: Instance, question: str, role: str) -> list[dict]:
 
 
 def _log(inst: Instance) -> str:
-    """The backend's log without its access lines and its waits on the materialize store's lock,
-    which fill the tail a failure shows."""
+    """The backend's log without its access lines, its waits on the materialize store's lock and
+    its lists of orphan tables, which fill the tail a failure shows."""
     lines = [
         line
         for line in inst.backend_log().splitlines()
-        if '" 200 OK' not in line and "materialize store lock" not in line
+        if '" 200 OK' not in line
+        and "materialize store lock" not in line
+        and "orphan tables" not in line
     ]
     return "\n".join(lines)[-8000:]
 
@@ -176,7 +178,7 @@ def test_the_entities_are_built(instance: Instance):
         lambda: {n: e["scan"]["state"] for n, e in _entities(instance).items()},
         lambda s: set(s.values()) == {"built"},
     )
-    assert set(found) == {"pet", "customer", "vet"}
+    assert set(found) == {"pet", "party"}
 
 
 def test_a_search_by_meaning_finds_rows_and_a_document_passage(instance: Instance):

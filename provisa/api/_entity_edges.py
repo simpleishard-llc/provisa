@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from sqlglot import exp
 
+from provisa.compiler.stated_edges import states_to
 from provisa.entities.graph import row_expr
 
 if TYPE_CHECKING:
@@ -41,9 +42,7 @@ def readable(reader: "DependentsReader", rows: Iterable[Mapping[str, Any]]) -> l
     """The declarations among ``rows`` (``mention_edges.stating`` rows) whose edges ``reader`` may
     read: those stated by a table it is served every stating column of, as the rows themselves are
     withheld (``governance.edge_inputs``)."""
-    return [
-        dict(r) for r in rows if all(reader.column(r["table_id"], c) for c in r["stated_columns"])
-    ]
+    return [dict(r) for r in rows if states_to(reader.column, r)]
 
 
 def attribute_columns(

@@ -44,12 +44,23 @@ def _table(*params: tuple[str, bool]) -> dict:
         "schema_name": "main",
         "table_name": "orders",
         "columns": [
-            {"column_name": "id", "data_type": "integer", "native_filter_type": None},
-            {"column_name": "region", "data_type": "text", "native_filter_type": None},
+            {
+                "column_name": "id",
+                "data_type": "integer",
+                "embedding": False,
+                "native_filter_type": None,
+            },
+            {
+                "column_name": "region",
+                "data_type": "text",
+                "embedding": False,
+                "native_filter_type": None,
+            },
             *(
                 {
                     "column_name": f"_nf_{name}",
                     "data_type": "integer" if name == "id" else "text",
+                    "embedding": False,
                     "path": name,
                     "native_filter_type": floor.COLUMN_VALUE,
                     "native_filter_required": False,

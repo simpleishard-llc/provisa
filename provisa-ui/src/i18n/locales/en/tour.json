@@ -129,7 +129,7 @@
       },
       "step12": {
         "title": "MCP (7 of 9 surfaces)",
-        "description": "🤖 The seventh surface lets an agent <strong>reason with your data</strong>. It drives the same governed tools (search the catalog, describe tables, run SQL, follow relationships) and <em>chains</em> them to answer questions no single query could, every call bound by <strong>your</strong> role's governance.<p>🔌 The same <strong>MCP server</strong> plugs into Claude Desktop, Claude Code or any MCP client, so agents explore and reason over your model the governed way.</p><p>🔑 Uses your own LLM key; this exchange is a canned example.</p><p>Two more read the same governed data from Python. →</p>"
+        "description": "🤖 The seventh surface lets AI <strong>reason with your data</strong>. It drives the same governed tools (search the catalog, describe tables, run SQL, follow relationships) and <em>chains</em> them to answer questions no single query could, every call bound by <strong>your</strong> role's governance.<p>🔌 The same <strong>MCP server</strong> plugs into Claude Desktop, Claude Code or any MCP client, so AI clients explore and reason over your model the governed way.</p><p>🔑 Uses your own LLM key; this exchange is a canned example.</p><p>Two more read the same governed data from Python. →</p>"
       },
       "stepPython": {
         "title": "Python (8 of 9 surfaces)",
@@ -141,7 +141,7 @@
       },
       "step13": {
         "title": "The surface that writes your queries",
-        "description": "💬 <em>\"how many pets per species\"</em><p><strong>Ask in plain English</strong> and Provisa compiles your question into all seven at once. Each panel below is that one sentence as SQL, GraphQL, Cypher, gRPC, JSON:API and REST.</p><p>It can't open Python or the Notebook directly, but you can always ask Polly to move a query into either one.</p><p>🔑 Live natural-language queries use your own LLM key; this one's a canned example.</p><p>✅ One model behind all <strong>nine surfaces</strong>, and plain English writes the queries for you.</p><div class='tour-tags'><span>Natural Language</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
+        "description": "💬 <em>\"how many pets per species\"</em><p><strong>Ask in plain English</strong> and Provisa compiles your question into all seven at once. The answer comes first, as a chart or a table, and each tab below it is that one sentence as SQL, GraphQL, Cypher, gRPC, JSON:API and REST.</p><p>It can't open Python or the Notebook directly, but you can always ask Polly to move a query into either one.</p><p>🔑 Live natural-language queries use your own LLM key; this one's a canned example.</p><p>✅ One model behind all <strong>nine surfaces</strong>, and plain English writes the queries for you.</p><div class='tour-tags'><span>Natural Language</span><span>SQL</span><span>GraphQL</span><span>Cypher</span><span>gRPC</span><span>JSON:API</span><span>REST</span><span>MCP</span><span>Python</span><span>Notebook</span></div>"
       },
       "step14": {
         "title": "That's the five-minute core",
@@ -241,7 +241,7 @@
       },
       "step20": {
         "title": "Build your delivery pipeline",
-        "description": "🔧 Compose your whole delivery pipeline right here, with no separate ETL tool:<ul><li>👁️ <strong>Views</strong>: over any table, ephemeral or materialized, and views over views.</li><li>⚡ <strong>Commands</strong>: governed, typed operations (an HTTP service, a Python model, a stored procedure) that serve as a step inside your pipeline <em>and</em> as an API that downstream apps and agents call to act on your data, from every surface, governed and traced.</li><li>⭐ <strong>Entities &amp; facts</strong>: declare a dimension or fact once and Provisa generates the warehouse, methodology-neutral: 3NF (Inmon), star schema (Kimball), or Data Vault.</li><li>📏 <strong>Metrics</strong>: governed aggregate definitions (&ldquo;net revenue&rdquo;) with grain bound at query time. Define once, and every surface (SQL, GraphQL, AI agents) computes the same number, and views built on a metric regenerate when its definition changes.</li></ul>"
+        "description": "🔧 Compose your whole delivery pipeline right here, with no separate ETL tool:<ul><li>👁️ <strong>Views</strong>: over any table, ephemeral or materialized, and views over views.</li><li>⚡ <strong>Commands</strong>: governed, typed operations (an HTTP service, a Python model, a stored procedure) that serve as a step inside your pipeline <em>and</em> as an API that downstream apps and AI clients call to act on your data, from every surface, governed and traced.</li><li>⭐ <strong>Entities &amp; facts</strong>: declare a dimension or fact once and Provisa generates the warehouse, methodology-neutral: 3NF (Inmon), star schema (Kimball), or Data Vault.</li><li>📏 <strong>Metrics</strong>: governed aggregate definitions (&ldquo;net revenue&rdquo;) with grain bound at query time. Define once, and every surface (SQL, GraphQL, AI clients) computes the same number, and views built on a metric regenerate when its definition changes.</li></ul>"
       },
       "step21": {
         "title": "Materialize into a live warehouse",
@@ -304,8 +304,8 @@
         "description": "📤 <strong>Publish it where your org already looks.</strong> Catalog entries (tables, columns, domains, stewards, approved relationships), data products and column-level lineage go out, and each target receives what it supports: <strong>DataHub, OpenMetadata, Collibra, {{atlan}} and Apache Atlas</strong> as catalogs, <strong>Snowflake Horizon</strong> and <strong>BigQuery Dataplex</strong> as data-product listings, and lineage over <strong>OpenLineage</strong>.<p>Each entry on the Syncing page says its direction: <strong>Export</strong> sends to the tool, <strong>Import</strong> brings the tool's changes into Provisa, or both.</p>"
       },
       "stepRelsAgents": {
-        "title": "Relationships and AI agents",
-        "description": "🤖 The model and its relationships are available to AI agents (Polly, and agents connecting over MCP), and they shape the queries those agents write.<p>An agent runs under a role, so the same rule applies to it as to a person. A query that joins outside the registered relationships <strong>fails</strong>.</p><p>To let an agent discover relationships, grant its role the <code>ignore_relationships</code> right; to keep it inside guardrails, leave the role without it. It is the same deliberate grant as for a trusted identity (never honored in high-security mode).</p>"
+        "title": "Relationships and AI",
+        "description": "🤖 The model and its relationships are available to AI (Polly, and AI clients connecting over MCP), and they shape the queries it writes.<p>AI runs under a role, so the same rule applies to it as to a person. A query that joins outside the registered relationships <strong>fails</strong>.</p><p>To let an AI client discover relationships, grant its role the <code>ignore_relationships</code> right; to keep it inside guardrails, leave the role without it. It is the same deliberate grant as for a trusted identity (never honored in high-security mode).</p>"
       },
       "weblogsSources": {
         "title": "What this demo is",
@@ -1190,8 +1190,8 @@
         "description": "An outfitter's storefront and support desk ran on Hasura v2 over this PostgreSQL database: customers, the catalog, orders and their lines, with roles for customers, support staff and analysts. The team moves the app to Provisa, and gains the sales team's Salesforce accounts beside the orders, under the same rules."
       },
       "hasuramigrationImport": {
-        "title": "One import, and it works",
-        "description": "Admin › Import read the app's Hasura metadata export and showed what it became before applying anything. <strong>Carried as it is</strong>: the tables, their custom names, every relationship, the select, insert, update and delete permissions as row rules, column restrictions and writes. <strong>Mapped to a better Provisa feature</strong>, each saying why: the inherited role, the action as a command, the event trigger as a trigger on the table's changes, the session variable and the claim that supplies it. <strong>Redo by hand</strong>, each saying what to do: the computed field and the trigger retries."
+        "title": "One migration, and it works",
+        "description": "Admin › Migrations read the app's Hasura metadata export and showed what it became before applying anything. <strong>Carried as it is</strong>: the tables, their custom names, every relationship, the select, insert, update and delete permissions as row rules, column restrictions and writes. <strong>Mapped to a better Provisa feature</strong>, each saying why: the inherited role, the action as a command, the event trigger as a trigger on the table's changes, the session variable and the claim that supplies it. <strong>Redo by hand</strong>, each saying what to do: the computed field and the trigger retries."
       },
       "hasuramigrationTables": {
         "title": "The tables, as the app knew them",
@@ -1199,11 +1199,11 @@
       },
       "hasuramigrationMyOrders": {
         "title": "The order history, unchanged",
-        "description": "Ana is a customer. Her token carried <strong>x-hasura-user-id: 1</strong>, and Provisa reads that claim as the session value <strong>hasura_user_id</strong>, which the imported row rules compare against. The role picker is now on <strong>ana</strong>. The storefront's order-history query runs exactly as the app sent it to Hasura: the root field <strong>orders</strong>, Hasura's column names, its order_by, and the relationships <strong>items</strong> and <strong>product</strong>. Run as Ana, it answers her four orders and no one else's."
+        "description": "Ana is a customer. Her token carried <strong>x-hasura-user-id: 1</strong>, and Provisa reads that claim as the session value <strong>hasura_user_id</strong>, which the migrated row rules compare against. The role picker is now on <strong>ana</strong>. The storefront's order-history query runs exactly as the app sent it to Hasura: the root field <strong>orders</strong>, Hasura's column names, its order_by, and the relationships <strong>items</strong> and <strong>product</strong>. Run as Ana, it answers her four orders and no one else's."
       },
       "hasuramigrationProfile": {
         "title": "A read by key",
-        "description": "Hasura's <strong>customers_by_pk</strong> runs as it did, with the custom names <strong>givenName</strong> and <strong>familyName</strong>. Only the <strong>full_name</strong> computed field is left out: it is the two names the screen puts together, and the import listed it as one to redo by hand. The row rule still limits Ana to her own row."
+        "description": "Hasura's <strong>customers_by_pk</strong> runs as it did, with the custom names <strong>givenName</strong> and <strong>familyName</strong>. Only the <strong>full_name</strong> computed field is left out: it is the two names the screen puts together, and the migration listed it as one to redo by hand. The row rule still limits Ana to her own row."
       },
       "hasuramigrationSalesforce": {
         "title": "Joining Salesforce",
@@ -1211,7 +1211,7 @@
       },
       "hasuramigrationAccount": {
         "title": "One more relationship",
-        "description": "<strong>BUYS_FOR</strong> joins a customer to their Salesforce account, approved like the relationships the import carried. From here the account is one field away from every customer, in every interface, under every role's rules."
+        "description": "<strong>BUYS_FOR</strong> joins a customer to their Salesforce account, approved like the relationships the migration carried. From here the account is one field away from every customer, in every interface, under every role's rules."
       },
       "hasuramigrationSupportScreen": {
         "title": "Orders with their accounts",
@@ -1219,11 +1219,11 @@
       },
       "hasuramigrationByIndustry": {
         "title": "Revenue by industry",
-        "description": "Analysts can read order totals and account links, but no names or emails, and never cancelled orders. Those are the row rule and column lists the import carried over. The SQL explorer now runs as <strong>analyst</strong>. One SQL statement over the store and Salesforce gives revenue by the industry of the account behind each order. The analyst's rules apply as they do in GraphQL: cancelled orders are left out, and no name or email is read."
+        "description": "Analysts can read order totals and account links, but no names or emails, and never cancelled orders. Those are the row rule and column lists the migration carried over. The SQL explorer now runs as <strong>analyst</strong>. One SQL statement over the store and Salesforce gives revenue by the industry of the account behind each order. The analyst's rules apply as they do in GraphQL: cancelled orders are left out, and no name or email is read."
       },
       "hasuramigrationRecap": {
         "title": "What you saw",
-        "description": "The Hasura app imported in one step and worked at once, with its tables, names, relationships, roles, row rules, write permissions, the action and the triggers. Its queries ran unchanged, and so did its rules. One relationship later, the app reads its Salesforce accounts beside its orders, with nothing to keep in sync."
+        "description": "The Hasura app migrated in one step and worked at once, with its tables, names, relationships, roles, row rules, write permissions, the action and the triggers. Its queries ran unchanged, and so did its rules. One relationship later, the app reads its Salesforce accounts beside its orders, with nothing to keep in sync."
       },
       "reproduceScenario": {
         "title": "What this demo is",
@@ -1647,7 +1647,7 @@
       },
       "bankingScenario": {
         "title": "End-of-day reporting, ledger left in place",
-        "description": "A bank reports its totals at every business day's 18:00 close, and restates a past day when a correction arrives later. The usual way first copies the ledger into the warehouse, and this demo does not. As you go, watch what the reporting costs to compute, how much data the warehouse holds and must govern, whether the dashboard, BI and an agent give the same answer, and what it costs to change the decision later."
+        "description": "A bank reports its totals at every business day's 18:00 close, and restates a past day when a correction arrives later. The usual way first copies the ledger into the warehouse, and this demo does not. As you go, watch what the reporting costs to compute, how much data the warehouse holds and must govern, whether the dashboard, BI and an AI client give the same answer, and what it costs to change the decision later."
       },
       "bankingJoin": {
         "title": "From a total to its postings",
@@ -1655,7 +1655,7 @@
       },
       "bankingRecap": {
         "title": "What you saw",
-        "description": "The end-of-day totals were computed at the ledger, and the warehouse paid only for what it keeps. The warehouse holds totals and never postings, so there is no second copy of the ledger to govern. The dashboard, BI and the agent read one declared relationship and gave the same numbers. If keeping the ledger home turns out wrong, a two-line placement change moves it while nothing that reads it changes."
+        "description": "The end-of-day totals were computed at the ledger, and the warehouse paid only for what it keeps. The warehouse holds totals and never postings, so there is no second copy of the ledger to govern. The dashboard, BI and Polly read one declared relationship and gave the same numbers. If keeping the ledger home turns out wrong, a two-line placement change moves it while nothing that reads it changes."
       },
       "bankingLedger": {
         "title": "The ledger stays home",
@@ -1698,12 +1698,12 @@
         "description": "London's corporate GBP postings for 1 October, read live from the ledger. The recalled payment appears as its latest version, reversed. Its counterparty is withheld, like every other, and a posting to a staff account would not appear. The ledger's rules apply to the drill-down wherever it is read from."
       },
       "bankingAgent": {
-        "title": "The agent's answer",
-        "description": "An agent connected over MCP reads the same model. Polly answers this question from the same end-of-day totals the dashboard and BI read, so it names the same branch."
+        "title": "Polly's answer",
+        "description": "An AI client connected over MCP reads the same model. Polly answers this question from the same end-of-day totals the dashboard and BI read, so it names the same branch."
       },
       "bankingChange": {
         "title": "Changing your mind costs two lines",
-        "description": "Suppose volumes outgrow the ledger's compute. Set this table's region to warehouse and its replicate setting to Always, and the ledger is replicated into the warehouse. That is a two-line placement change, and every query, dashboard, BI view and agent answers as before. Built by hand, the same move means new pipelines, a backfill, rewritten aggregation and versioning, repointed reports and a second set of access rules. Then come reconciliation testing, audit and lineage checks, architecture and security review, and a change board. Here the change is a two-line reviewed diff, and that diff is what testing, audit and architecture review."
+        "description": "Suppose volumes outgrow the ledger's compute. Set this table's region to warehouse and its replicate setting to Always, and the ledger is replicated into the warehouse. That is a two-line placement change, and every query, dashboard, BI view and AI client answers as before. Built by hand, the same move means new pipelines, a backfill, rewritten aggregation and versioning, repointed reports and a second set of access rules. Then come reconciliation testing, audit and lineage checks, architecture and security review, and a change board. Here the change is a two-line reviewed diff, and that diff is what testing, audit and architecture review."
       },
       "bankingAsAdmin": {
         "title": "Back as the administrator",
@@ -1754,8 +1754,8 @@
         "description": "A fictional bank's loan book and public linked data from Wikidata, joined by LEI in one governed model. Wikidata's ownership chains turn many small loans into a few large group exposures, and the answer is served in SQL, GraphQL and REST."
       },
       "agentdataScenario": {
-        "title": "Give an agent your data",
-        "description": "A retailer wants an AI agent on its order data, held to what the person it acts for may see. The agent reaches the data over Provisa's MCP server. The MCP explorer, coming up, shows exactly what such an outside agent sees. Polly, by contrast, is the assistant for working in Provisa itself. This is the retailer's order database, read live."
+        "title": "Give an AI client your data",
+        "description": "A retailer wants an AI client on its order data, held to what the person it acts for may see. The client reaches the data over Provisa's MCP server. The MCP explorer, coming up, shows exactly what such an outside client sees. Polly, by contrast, is the assistant for working in Provisa itself. This is the retailer's order database, read live."
       },
       "agentdataCustomers": {
         "title": "Who may see which customers",
@@ -1763,27 +1763,27 @@
       },
       "agentdataSupportAsks": {
         "title": "The support agent's question",
-        "description": "The agent acts as the role in the header, now the West support agent, so every tool call it makes runs as that role. The agent finds the tables, writes SQL and runs it through MCP tools, shown as they run. Only the West's customers come back, and their email addresses arrive masked, which is all the role is served."
+        "description": "The assistant acts as the role in the header, now the West support agent, so every tool call it makes runs as that role. The assistant finds the tables, writes SQL and runs it through MCP tools, shown as they run. Only the West's customers come back, and their email addresses arrive masked, which is all the role is served."
       },
       "agentdataExplain": {
         "title": "What ran",
-        "description": "Opening the agent's run_sql call shows the statement it sent, then the statement that ran for its role. Provisa added the West row filter and the email mask. The agent wrote neither, and is never told about them."
+        "description": "Opening the assistant's run_sql call shows the statement it sent, then the statement that ran for its role. Provisa added the West row filter and the email mask. The assistant wrote neither, and is never told about them."
       },
       "agentdataOutOfReach": {
         "title": "A question out of reach",
-        "description": "Asked what each customer's orders came to, the agent finds no prices among the tables its role can read, and says so. It cannot reach around the role, because the same rules hold on every tool call."
+        "description": "Asked what each customer's orders came to, the assistant finds no prices among the tables its role can read, and says so. It cannot reach around the role, because the same rules hold on every tool call."
       },
       "agentdataAnalystRole": {
         "title": "Now as the BI analyst",
-        "description": "Next switches the header to the BI analyst. The agent is the same; the role is different."
+        "description": "Next switches the header to the BI analyst. The assistant is the same; the role is different."
       },
       "agentdataAnalystAsks": {
         "title": "The same question, another role",
-        "description": "Asked as the analyst, every region comes back, there is no email column at all, and the revenue view is among its tables. Different tables, rows and columns, from the same agent and the same server."
+        "description": "Asked as the analyst, every region comes back, there is no email column at all, and the revenue view is among its tables. Different tables, rows and columns, from the same assistant and the same server."
       },
       "agentdataConnect": {
-        "title": "Your own agent, the same server",
-        "description": "This is the server the explorer's agent used. Paste this config into Claude Desktop, or point any MCP client at the URL, and your own agent gets the same governed tools, held to the same rules."
+        "title": "Your own AI client, the same server",
+        "description": "This is the server the explorer's assistant used. Paste this config into Claude Desktop, or point any MCP client at the URL, and your own AI client gets the same governed tools, held to the same rules."
       },
       "auditScenario": {
         "title": "What this demo is",
@@ -2052,11 +2052,11 @@
       },
       "affirmationExplore": {
         "title": "The same question, in Explore",
-        "description": "The explorer's agent answers live over Provisa's MCP server, as the header's role, and you can watch each query it runs."
+        "description": "The explorer's assistant answers live over Provisa's MCP server, as the header's role, and you can watch each query it runs."
       },
       "affirmationExplain": {
         "title": "The query it ran",
-        "description": "The statement the agent sent, next to the one Provisa ran for the role. The agent read the same governed views and tables you just did."
+        "description": "The statement the assistant sent, next to the one Provisa ran for the role. The assistant read the same governed views and tables you just did."
       },
       "affirmationRecap": {
         "title": "What you saw",
@@ -2297,7 +2297,7 @@
       },
       "hasuramigration": {
         "title": "Moving a Hasura app",
-        "summary": "A Hasura v2 storefront imported in one step, its queries running unchanged, then joined to the sales team's Salesforce accounts under the same rules."
+        "summary": "A Hasura v2 storefront migrated in one step, its queries running unchanged, then joined to the sales team's Salesforce accounts under the same rules."
       },
       "reproduce": {
         "title": "Reproduce a report",
@@ -2325,15 +2325,15 @@
       },
       "banking": {
         "title": "EOD reporting without copying the ledger",
-        "summary": "A bank's end-of-day totals, built at each close straight from a ledger that is never copied to the warehouse, read as reported and as restated, with the same answer over GraphQL, SQL and an agent."
+        "summary": "A bank's end-of-day totals, built at each close straight from a ledger that is never copied to the warehouse, read as reported and as restated, with the same answer over GraphQL, SQL and an AI client."
       },
       "groupexposure": {
         "title": "Group exposure through Wikidata",
         "summary": "Which corporate groups is a bank over its large-exposure limit to? Its loan book, joined by each borrower's owner's LEI to Wikidata's chains of parent organizations over SPARQL, rolls each borrower up to its group. The bank and its borrowers are fictional; the groups are real."
       },
       "agentdata": {
-        "title": "Give an agent your data",
-        "summary": "Can an AI agent be given a retailer's order data and held to what its user may see? The MCP explorer shows the agent as a support agent and as an analyst: different rows and columns, emails masked, and the governed SQL behind each answer."
+        "title": "Give an AI client your data",
+        "summary": "Can an AI client be given a retailer's order data and held to what its user may see? The MCP explorer shows its assistant as a support agent and as an analyst: different rows and columns, emails masked, and the governed SQL behind each answer."
       },
       "audit": {
         "title": "Single Audit readiness",

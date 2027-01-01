@@ -73,6 +73,27 @@ describe("the inspector's link", () => {
   });
 });
 
+describe("a virtual node or relationship (REQ-2168)", () => {
+  it("says an edge is virtual, and is no declared relationship's of its type", () => {
+    show({ kind: "edge", data: { ...edge, virtual: true } });
+    expect(screen.getByTestId("inspector-virtual")).toHaveTextContent(
+      "Virtual: made by this query, stored nowhere",
+    );
+    expect(screen.queryByTestId("inspector-open")).toBeNull();
+    expect(screen.queryByTestId("inspector-rel-type")).toBeNull();
+  });
+
+  it("says a node is virtual", () => {
+    show({ kind: "node", data: { ...to, virtual: true } });
+    expect(screen.getByTestId("inspector-virtual")).toBeInTheDocument();
+  });
+
+  it("says nothing of one the graph holds", () => {
+    show({ kind: "edge", data: edge });
+    expect(screen.queryByTestId("inspector-virtual")).toBeNull();
+  });
+});
+
 describe("a SPARQL node in the inspector", () => {
   it("names a property compactly, with its whole IRI on hover", () => {
     show({

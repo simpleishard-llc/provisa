@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { test, expect, BACKEND_URL } from "./coverage";
-import { withBody } from "./response-body";
+import { refusedStatements, withBody } from "./response-body";
 
 /**
  * REQ-1586: dragging a label onto a Cypher result expands it along the relationship types the
@@ -70,4 +70,5 @@ test("dropping a label expands along the server's types and is answered", async 
   expect(named.length, query).toBeGreaterThan(0);
   for (const type of named) expect(between.has(type), `${type} in ${query}`).toBe(true);
   expect(answered.response.status(), answered.text.slice(0, 400)).toBe(200);
+  expect(refusedStatements(answered.text), query).toEqual([]);
 });

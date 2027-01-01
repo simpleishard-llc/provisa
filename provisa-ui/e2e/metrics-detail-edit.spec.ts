@@ -109,6 +109,51 @@ test("REQ-1323: row click opens detail panel with source fact; edit lives inside
   await expect(page.getByTestId("metric-builder-agg")).toHaveValue("SUM");
 });
 
+test("REQ-1319, REQ-1929: the metric's REST link runs its call, and so does the same typed by hand", async ({
+  page,
+}) => {
+  test.setTimeout(180_000); // the docs of the whole model, rendered twice
+  const COMMAND = "/meta/commands/provisa.query_metric";
+  const isCall = (url: string) => new URL(url).pathname === `/data/rest${COMMAND}`;
+  const answer = () => page.waitForResponse((r) => isCall(r.url()), { timeout: 90000 });
+  // One row, the metric's grand total, from a request naming the metric and nothing it was not given.
+  const expectTotal = async (response: Awaited<ReturnType<typeof answer>>) => {
+    expect([...new URL(response.url()).searchParams]).toEqual([["metric", FACT_METRIC]]);
+    expect(response.status()).toBe(200);
+    const { data } = (await response.json()) as { data: Record<string, unknown>[] };
+    expect(data).toHaveLength(1);
+    expect(Number(Object.values(data[0])[0])).toBeGreaterThan(0);
+  };
+
+  await page.goto("/metrics");
+  await page.getByTestId(`metrics-row-${FACT_METRIC}`).click({ timeout: 15000 });
+  const links = page.getByTestId("metric-query-links");
+  await expect(links).toBeVisible({ timeout: 30000 });
+  const link = page.getByTestId("metric-query-rest");
+  if (!(await link.isVisible())) await page.getByTestId("metric-query-more").click();
+  const linked = answer();
+  await link.click();
+  await expectTotal(await linked);
+  await expect(page.locator(".openapi-page[data-answered]")).toBeAttached({ timeout: 30000 });
+
+  // The same by hand, on a docs page nothing was handed to: only the metric is typed in. The docs
+  // are the selected domains', and a system domain is one the reader selects.
+  await page.goto("/openapi");
+  await page.getByTestId("navbar-domain-trigger").click();
+  await page.locator('input[data-testid="navbar-domain-item-meta"]').check();
+  await page.keyboard.press("Escape");
+  const docs = page.frameLocator("iframe.openapi-frame");
+  await docs.locator('.opblock-tag[data-tag="meta"]').click({ timeout: 60000 });
+  const operation = docs.locator(".opblock", {
+    has: page.locator(`[data-path="${COMMAND}"]`),
+  });
+  await operation.locator(".opblock-summary-control").click();
+  await operation.locator('tr[data-param-name="metric"] input').pressSequentially(FACT_METRIC);
+  const typed = answer();
+  await operation.locator(".btn.execute").click();
+  await expectTotal(await typed);
+});
+
 test("REQ-1324: builder composes AGG(fact.column); delete lives inside detail", async ({
   page,
 }) => {

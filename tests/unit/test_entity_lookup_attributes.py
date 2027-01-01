@@ -29,8 +29,10 @@ from sqlglot import exp
 from provisa.core.schema_org import registered_tables, relationships, table_columns
 from provisa.entities import groundings, store, views
 from provisa.entities.attribute_checks import checked
+from provisa.entities.build import referring_ref
 from provisa.mv.view_inputs import table_refs
 from tests.unit.test_entity_attributes_from_term import _conn, _ref, _table, _term
+from tests.helpers import KEYRING
 
 PETS = (
     [
@@ -124,21 +126,51 @@ def _reader(con, log: list[str] | None = None):
     return read
 
 
-async def _attribute_values(con, plan) -> set[tuple]:
+async def _attribute_values(con, plan, role: str = "attribute") -> set[tuple]:
     from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
     from provisa.entities.served import values_table
     from tests.unit.test_entities_runner import FakeRuntime, Signals
 
     built = EngineStore(FakeRuntime(con), catalog=None, reason="test")
-    await refresh_plan(plan, built, book=ScanBook(), now="2026-12-12 09:00:00", signals=Signals())
+    await refresh_plan(
+        plan, built, book=ScanBook(), now="2026-12-12 09:00:00", signals=Signals(), keys=KEYRING
+    )
     served = values_table(plan.entity.name)
     table = built.table(served.schema_name, served.table_name).sql("duckdb")
     return {
         tuple(r)
         for r in con.execute(
-            f"SELECT key_space, value, source_ref FROM {table} WHERE role = 'attribute'"
+            f"SELECT key_space, value, source_ref FROM {table} WHERE role = '{role}'"
         ).fetchall()
     }
+
+
+@pytest.mark.asyncio
+async def test_a_record_names_its_source_tables_as_sql_serves_them(control_plane):
+    """REQ-2281 (amended 2026-12-28, THE GOLDEN RECORD NAMES ITS SOURCES): by the table's alias,
+    never the name it is registered by; a table only looked up in is no source."""
+    con = _db()
+    async with _conn(control_plane) as conn:
+        ids = await _model(conn)
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == ids["pets"])
+            .values(alias="animals")
+        )
+        plan = await _plan(conn)
+    kept = await _attribute_values(con, plan, role="source")
+    assert {name for _space, name, _ref in kept} == {"animals"}
+    # Told by a column of its own, never by the lookup table's: a reader of that table alone is
+    # not told what refers to it.
+    refs = {ref for _space, _name, ref in kept}
+    assert refs == {"pets.pet_name", referring_ref("pets.status_code"), "pets.changed_at"}
+    # Each is a column the entity is known to read: one that is not would withhold the names a
+    # steward's alias gives from every role.
+    async with _conn(control_plane) as conn:
+        await store.record_value_sources(conn, "pet", refs)
+        entity = await store.get_entity(conn, "pet")
+    assert entity is not None
+    assert [r for r in entity["value_sources"] if r["table_id"] is None] == []
 
 
 def _attributes(plan) -> set[str]:

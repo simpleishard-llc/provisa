@@ -38,6 +38,7 @@ from provisa.core.schema_org import (
     rls_rules,
     roles,
     sources,
+    table_columns,
     user_role_assignments,
 )
 
@@ -387,8 +388,22 @@ class TestMergeIdentityIsThePath:
 class TestScopedMerge:
     """REQ-1506: a merge scoped to part of a model carries the selection alone."""
 
+    @staticmethod
+    async def _add_amount(envs, table_name, env=None):
+        """Register the ``amount`` column the metrics here sum: a load refuses a metric over a
+        column its table does not have (REQ-2438)."""
+        (table_id,) = [
+            t["id"]
+            for t in await envs.rows(registered_tables, env)
+            if t["table_name"] == table_name
+        ]
+        await envs.insert(
+            table_columns, env, table_id=table_id, column_name="amount", data_type="numeric"
+        )
+
     @pytest.fixture(autouse=True)
     async def _created(self, seeded):
+        await self._add_amount(seeded, "orders")
         await copy_model(seeded.db, seeded.org_id, None, ENV, mode=REPLACE, landing="unbound")
 
     async def test_the_selected_object_arrives_and_none_of_the_other_changes(self, seeded):
@@ -416,6 +431,7 @@ class TestScopedMerge:
             schema_name="public",
             table_name="invoices",
         )
+        await self._add_amount(seeded, "invoices", ENV)
         await seeded.insert(metrics, ENV, name="billed", expression="SUM(invoices.amount)")
 
         report = await merge_model(

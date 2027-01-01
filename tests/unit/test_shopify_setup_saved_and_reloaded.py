@@ -29,6 +29,7 @@ from provisa.graphql_remote.brands import BRANDS, SHOPIFY_API_VERSION
 
 # A save records the source's built-in code with its credential held in the vault (REQ-2267):
 # the vault and the org's state as the save reads them, as the code-at-save tests set them up.
+from tests.unit.test_branded_code_at_save import _request
 from tests.unit.test_branded_code_at_save import a_master_key  # noqa: F401  (autouse)
 from tests.unit.test_branded_code_at_save import org as saving_org  # noqa: F401, F811
 from tests.bound_statements import held_remote
@@ -60,7 +61,7 @@ async def _save() -> None:
         setup={"store": "acme"},
         auth={"type": "bearer", "token": "shpat_x"},
     )
-    await _register_branded_source(None, body)  # type: ignore[arg-type]
+    await _register_branded_source(_request(), body)
 
 
 async def test_a_saved_shopify_source_loads_with_the_model(org):

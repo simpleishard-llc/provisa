@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 
 from provisa.api.admin import reference_library_router as router
 from provisa.api.admin import term_finding_router
@@ -111,16 +112,20 @@ def test_a_link_resolves_against_the_document_that_holds_it(base, link, address)
 
 
 def test_a_crawl_follows_only_its_schemes_and_hosts():
-    follow = readers.Follow(
-        1, frozenset({"s3", "https"}), frozenset({"bucket", "docs.example.com"})
-    )
+    follow = readers.Follow(1, frozenset({"s3", "https"}), r"bucket|docs\.example\.com")
     assert follow.allows("s3://bucket/x.md")
     assert not follow.allows("s3://other-bucket/x.md"), "a host outside the crawl's"
     assert follow.allows("https://docs.example.com/p")
     assert not follow.allows("https://evil.example.com/p")
     assert not follow.allows("http://docs.example.com/p"), "a scheme outside the crawl's"
     assert not follow.allows("file:///etc/x.md")
-    assert readers.Follow(1, frozenset({"file"}), frozenset()).allows("file:///anywhere/x.md")
+    assert readers.Follow(1, frozenset({"file"}), "").allows("file:///anywhere/x.md")
+    # The whole host is matched, in any case; | allows either side.
+    either = readers.Follow(1, frozenset({"https"}), r"(.*\.)?Example\.com|acme\.org")
+    for host in ("example.com", "docs.example.com", "ACME.org"):
+        assert either.allows(f"https://{host}/p"), host
+    for host in ("example.com.evil.net", "badexample.com", "docs.acme.org", "acme.org.uk"):
+        assert not either.allows(f"https://{host}/p"), host
     assert readers.host_of("sftp://reader@Files.Example.com:2222/x") == "files.example.com"
     assert readers.host_of("onedrive://ana@contoso.com/x") == "ana@contoso.com"
     assert readers.host_of("sharepoint://contoso.sharepoint.com/sites/hr/D") == (
@@ -215,7 +220,7 @@ def _crawl(
     *,
     glob: str = readers.DEFAULT_GLOB,
     schemes: set[str] | None = None,
-    hosts: set[str] | None = None,
+    hosts: str | None = None,
     storage: Any = None,
 ) -> _Recording:
     start = root if "://" in root else f"file://{root}"
@@ -224,7 +229,7 @@ def _crawl(
     follow = readers.Follow(
         depth,
         frozenset(schemes or {"s3" if scheme == "s3a" else scheme}),
-        frozenset(hosts or ({host} if host else set())),
+        hosts or re.escape(host),
     )
     opener = storage or (lambda address: None)
     return _Recording(
@@ -331,7 +336,7 @@ async def test_links_outside_the_crawl_s_schemes_and_hosts_are_not_followed(
     async with db.acquire() as conn:
         cid = await _new(conn, f"file://{tmp_path}", 1)
     crawl = _crawl(
-        str(tmp_path), 1, glob="*.md", schemes={"file", "https"}, hosts={"docs.example.com"}
+        str(tmp_path), 1, glob="*.md", schemes={"file", "https"}, hosts=r"docs\.example\.com"
     )
     done = await folders.scan(db, cid, crawl)
     assert done is not None and done.skipped == []
@@ -385,7 +390,7 @@ async def test_a_linked_file_the_egress_rule_refuses_is_reported_not_read(
     monkeypatch.setattr(sandbox_egress, "require_source_allowed", require)
     async with db.acquire() as conn:
         cid = await _new(conn, f"file://{tmp_path}", 1)
-    crawl = _crawl(str(tmp_path), 1, glob="*.md", schemes={"file", "s3"}, hosts={"private-bucket"})
+    crawl = _crawl(str(tmp_path), 1, glob="*.md", schemes={"file", "s3"}, hosts="private-bucket")
     done = await folders.scan(db, cid, crawl)
     assert done is not None and refused == ["s3://private-bucket/secret.md"]
     [skipped] = done.skipped
@@ -564,7 +569,11 @@ async def test_the_api_crawls_a_uri_with_no_files_source(api, tmp_path):
         2,
         f"file://{tmp_path}",
     )
-    assert (added["follow_schemes"], added["follow_hosts"], added["sign_in"]) == ([], [], None)
+    assert (added["follow_schemes"], added["follow_host_pattern"], added["sign_in"]) == (
+        [],
+        None,
+        None,
+    )
     await _ran()
     detail = await router.get_collection(added["id"], _request())
     assert detail["scan_status"] == "ready", detail["scan_error"]
@@ -573,6 +582,51 @@ async def test_the_api_crawls_a_uri_with_no_files_source(api, tmp_path):
         "more/b.md",
         "pages/a.md",
     ]
+
+
+async def test_a_crawl_is_read_back_with_the_expression_it_was_given(api, db, tmp_path):
+    pattern = r"wiki\.example\.com|acme\.org"
+    added = await router.add_collection(
+        {
+            "kind": "folder",
+            "uri": f"file://{tmp_path}",
+            "depth": 1,
+            "follow_host_pattern": pattern,
+            "domains": ["sales"],
+        },
+        _request(),
+    )
+    assert added["follow_host_pattern"] == pattern
+    async with db.acquire() as conn:
+        held = await folders.collection(conn, added["id"])
+    assert held.follow(f"file://{tmp_path}").hosts == pattern
+
+
+@pytest.mark.parametrize(("depth", "status"), [(1, "failed"), (0, "ready")])
+async def test_a_crawl_that_holds_a_list_of_hosts_says_to_add_it_again(
+    api, db, tmp_path, depth, status
+):
+    (tmp_path / "index.md").write_text("# Index\n")
+    added = await router.add_collection(
+        {"kind": "folder", "uri": f"file://{tmp_path}", "depth": depth, "domains": ["sales"]},
+        _request(),
+    )
+    await _ran()
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            update(folders.collections_t)
+            .where(folders.collections_t.c.id == added["id"])
+            .values(follow_hosts=["docs.acme.com", "acme.org"])
+        )
+    await router.rescan_collection(added["id"], _request())
+    await _ran()
+    detail = await router.get_collection(added["id"], _request())
+    assert detail["scan_status"] == status, detail["scan_error"]
+    if status == "failed":
+        assert "a list (docs.acme.com, acme.org)" in detail["scan_error"]
+        assert "add it again" in detail["scan_error"]
+    # What it had read stays.
+    assert [d["member_path"] for d in detail["document_list"]] == ["index.md"]
 
 
 async def test_a_crawl_s_drive_signs_in_with_its_own_secret_references(api, db, monkeypatch):
@@ -598,9 +652,7 @@ async def test_a_crawl_s_drive_signs_in_with_its_own_secret_references(api, db, 
         held = await folders.collection(conn, added["id"])
         crawl = await router._folder(conn, held, "default")
     assert isinstance(crawl, readers.Crawl) and crawl.storage_options == {"token": "t"}
-    assert crawl.follow == readers.Follow(
-        1, frozenset({"sharepoint"}), frozenset({"contoso.sharepoint.com"})
-    )
+    assert crawl.follow == readers.Follow(1, frozenset({"sharepoint"}), r"contoso\.sharepoint\.com")
     crawl.storage(f"{root}/../other/x.md")
     assert [s["path"] for s in signed] == [root, f"{root}/../other/x.md"]
     assert all(
@@ -616,7 +668,10 @@ async def test_a_crawl_s_drive_signs_in_with_its_own_secret_references(api, db, 
         ({"uri": "s3://bucket/docs", "depth": 11}, "from 0 (the matched files only) to 10"),
         ({"uri": "s3://bucket/docs", "depth": "2"}, "a whole number"),
         ({"uri": "s3://bucket/docs", "follow_schemes": ["gopher"]}, "does not follow links on"),
-        ({"uri": "s3://bucket/docs", "follow_hosts": ["a/b"]}, "list of host names"),
+        ({"uri": "s3://bucket/docs", "follow_host_pattern": ["a.com"]}, "one regular expression"),
+        ({"uri": "s3://bucket/docs", "follow_host_pattern": "(a"}, "does not compile"),
+        ({"uri": "s3://bucket/docs", "follow_host_pattern": "a)|(b"}, "does not compile"),
+        ({"uri": "s3://bucket/docs", "follow_host_pattern": "(a+)+"}, "backtrack"),
         ({"uri": "s3://bucket/docs", "root": "x"}, "'root' is not set here"),
         ({"uri": "onedrive://a@b.com/d", "sign_in": {"password": "plain"}}, "secret reference"),
         (

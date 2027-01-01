@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { PageLoading } from "../PageLoading";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Badge, Button, Code, Group, Stack, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
@@ -114,7 +115,7 @@ export function EncryptionTab() {
 
   if (forbidden) return <PlatformRequired />;
   if (error && !s) return <Alert color="red">{error}</Alert>;
-  if (!s) return <Text>{t("encryptionTab.loading")}</Text>;
+  if (!s) return <PageLoading message={t("encryptionTab.loading")} />;
 
   const providerData = s.providers.map((p) => ({
     value: p.key,
@@ -210,6 +211,7 @@ export function EncryptionTab() {
                   </Text>
                 ) : (
                   <Button
+                    data-changes="true"
                     variant="default"
                     onClick={generate}
                     loading={generating}

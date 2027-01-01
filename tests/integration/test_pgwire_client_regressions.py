@@ -91,8 +91,13 @@ def _make_mock_state(role: str = "admin", provider: str = "none") -> MagicMock:
         }
     }
     state.schema_build_cache = {"column_types": {}}
+    # As the real state: the org this deployment serves, which a sign-in without a credential's own
+    # org is served in and every request span names (REQ-1266). Left to the mock, the span recorder
+    # refuses it and the connection ends after its first answer.
+    state.org_id = "default"
     state.auth_config = {"provider": provider, "default_role": role, "role_mapping": []}
     state.auth_middleware_active = provider != "none"
+    state.admin_db = None  # no control plane: no other worker shares one
     state.multitenancy = False
     state.masking_rules = {}
     state.source_types = {}

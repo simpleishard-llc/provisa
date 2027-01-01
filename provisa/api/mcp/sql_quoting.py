@@ -19,6 +19,7 @@ stays as written: a command is called by its own name, which the generator would
 from __future__ import annotations
 
 import sqlglot
+from sqlglot import exp
 from sqlglot.errors import ParseError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
@@ -43,3 +44,19 @@ def quote_identifiers(sql: str) -> tuple[str, str | None]:
         ),
         None,
     )
+
+
+def is_sample(sql: str, total_rows: int) -> bool | None:
+    """REQ-2434: whether the rows of ``sql``'s last statement are a sample of what it reads: it
+    samples (TABLESAMPLE), or its outermost LIMIT was filled (``total_rows`` reached it). None when
+    the statement does not parse: what bounds it is then not known here."""
+    try:
+        statements = [s for s in sqlglot.parse(sql, read=_DIALECT) if s is not None]
+    except ParseError:
+        return None
+    last = statements[-1]
+    if last.find(exp.TableSample) is not None:
+        return True
+    own = last.args.get("limit") if isinstance(last, (exp.Select, exp.SetOperation)) else None
+    value = own.expression if own is not None else None
+    return isinstance(value, exp.Literal) and not value.is_string and total_rows >= int(value.name)

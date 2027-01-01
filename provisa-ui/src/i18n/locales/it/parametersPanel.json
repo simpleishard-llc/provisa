@@ -14,10 +14,10 @@
     "requiredBySource": "Richiesto dall'origine",
     "requiredAria": "{{name}} è obbligatorio",
     "description": "Descrizione",
-    "badge": "parametrizzata",
-    "badgeTitle": "Parametrizzata: una lettura può fornire {{parameters}}",
-    "needsBadge": "richiede parametri",
+    "badge": "parametri facoltativi",
+    "badgeTitle": "Parametri facoltativi: una lettura può fornire {{parameters}}",
     "needsBadgeTitle": "Richiede parametri: una lettura deve fornire {{parameters}}",
+    "needsBadgeTitleOptional": "Richiede parametri: una lettura deve fornire {{parameters}} e può fornire {{optional}}",
     "kind": {
       "path_param": "Parametro di percorso",
       "query_param": "Parametro di query",

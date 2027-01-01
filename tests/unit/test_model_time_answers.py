@@ -44,6 +44,7 @@ from tests.unit.test_load_window_residency_per_version import _source, _table
 from tests.unit.test_req_913_compiled_repeat_no_copy import planning  # noqa: F401
 from tests.unit.test_req_913_one_parse import CUSTOMERS, ORDERS, _graphql_compiled
 from tests.helpers import stand_in_plan
+from tests.hot_rows import ProcessMarks, hold
 
 SQL = "SELECT o.id, o.amount FROM sales.orders o ORDER BY o.id LIMIT 50"
 
@@ -239,14 +240,17 @@ async def test_a_registered_view_is_asked_about_by_the_next_request(lean):
 async def test_rows_held_hot_are_asked_about_by_the_next_request(lean, monkeypatch):
     state, calls = lean
     monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
-    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
     compiled = await _warm(state, calls)
     await _plan(state, compiled)
     assert calls == Counter(), dict(calls)  # a hot tier that holds nothing is asked nothing
-    state.hot_manager.hold(
+    hold(
+        state.hot_manager,
         HotTableEntry(
             ORDERS, "nothing_read", "sales_pg", "sales", "id", rows=[{"id": 1}], is_api=True
-        )
+        ),
     )
     await _plan(state, compiled)
     assert calls["would_materialize_optimize"] == 1

@@ -10,6 +10,8 @@ A minimal fake ``ExprContext`` resolves the scoped leaves (variables, properties
 to plain columns so the context-free lowering can be asserted as concrete SQL.
 """
 
+import contextlib
+
 import sqlglot.expressions as exp
 
 from provisa.gql.expr_ast import MapProjection, PatternComprehension, SubqueryExpr
@@ -27,8 +29,17 @@ class _FakeCtx:
         table = obj.this if isinstance(obj, exp.Column) else obj
         return exp.column(name, table=getattr(table, "name", None), quoted=True)
 
+    def key_is_text(self, obj):
+        return False
+
     def property_is_table_column(self, obj, name):
         return True  # every property here is a plain column of the variable's table
+
+    def over_items(self, var, written):
+        return contextlib.nullcontext()  # nor is a list's item
+
+    def reads_map(self, expr):
+        return False  # no variable here is a map
 
     def property_type(self, obj, name):
         return None  # no registered types: comparisons are not type-checked here
@@ -54,6 +65,9 @@ class _FakeCtx:
     def is_json_property(self, expr):
         return False
 
+    def is_session_json(self, expr):
+        return False  # no graph session here
+
     def graph_kind(self, name):
         return None  # no pattern variables in scope here
 
@@ -62,6 +76,9 @@ class _FakeCtx:
 
     def is_null(self, expr):
         return getattr(expr, "kind", None) == "null"
+
+    def walk_hops(self, name):
+        return None  # no walk in scope here
 
     def is_bound(self, name):
         return True  # every variable an expression here reads is bound

@@ -21,12 +21,17 @@ import socket
 import threading
 import time
 import urllib.parse
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import psutil
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_http_graphql_adapter import (
     _AUTH,
@@ -54,12 +59,15 @@ _KINDS_TABLE = """
 CREATE TABLE public.kinds (
     id integer PRIMARY KEY, small smallint, ratio real, whole double precision, price numeric,
     tags text[], counts integer[], costs numeric(10, 2)[], parts double precision[], fare numeric(10, 2), held interval, seen timestamptz,
-    code character(4), owner text, team integer, odd numeric DEFAULT 5);
+    code character(4), owner text, team integer, odd numeric DEFAULT 5, doc json);
 INSERT INTO public.kinds VALUES
     (1, 7, 0.1, 1e300, 12345678901234567890.10, '{a,"b c",NULL}', '{1,2}', '{1.50}', '{5,NaN,1e-7,0.00001}', 5.00, '1 mon 2 days', '2024-01-01 00:00:00.5+00', 'ab', 'alice', 7),
     (2, NULL, NULL, '-0', NULL, NULL, NULL, NULL, '{Infinity}', 'NaN', NULL, 'infinity', NULL, 'bob', 8),
     (3, -1, 'NaN', 5, 0, '{}', '{}', '{}', '{}', -0.10, '-3 days', '0044-03-15 12:00:00+00 BC', '', 'alice', 8);
-UPDATE public.kinds SET odd = 'NaN' WHERE id = 2
+UPDATE public.kinds SET odd = 'NaN' WHERE id = 2;
+UPDATE public.kinds SET doc = '{"ns": [1.10, 1e-7, 1E+3, -0, 12345678901234567890123], "é": "a\\u0001\\n\\u00e9", "n" : {"k": null, "k": 2.50}}' WHERE id = 1;
+UPDATE public.kinds SET doc = '"NaN"' WHERE id = 2;
+UPDATE public.kinds SET doc = '[ ]' WHERE id = 3
 """
 _KINDS_COLUMNS = {
     "id": "integer",
@@ -78,6 +86,7 @@ _KINDS_COLUMNS = {
     "owner": "varchar",
     "team": "integer",
     "odd": "integer",
+    "doc": "json",
 }
 _ROLES = ["org_admin", "analyst", "masked", "owner", "holder", "member", "limited", "brief"]
 #: The requests a second of the role whose requests are counted.
@@ -179,23 +188,25 @@ def _ask(
         return _send(sock, "POST", "/data/sql", _sent(sql, params, body or {}), sent)
 
 
-def _kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     """The adapter's answer to a request, once Python has answered one like it."""
     answer = None
     for _ in range(4):
         before = _state(boot)["served"]
-        answer = _ask(boot, *asked, **how)
+        answer = ask(boot, *asked, **how)
         if _state(boot)["served"] > before:
             return answer
     raise AssertionError(f"no read was kept: {_state(boot)}, {answer}")
 
 
-def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any) -> None:
+def _stays_kept(
+    boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, ask: Any = _ask, **how: Any
+) -> None:
     """Ask until the adapter alone has answered for two seconds."""
     since, deadline = None, time.monotonic() + 30
     while since is None or time.monotonic() - since < 2:
         served = _state(boot)["served"]
-        _ask(boot, *asked, **how)
+        ask(boot, *asked, **how)
         if _state(boot)["served"] == served:
             since = None
         elif since is None:
@@ -204,9 +215,9 @@ def _stays_kept(boot: WorkerBoot, *asked: Any, pause_s: float = 0.05, **how: Any
         time.sleep(pause_s)
 
 
-def _never_kept(boot: WorkerBoot, *asked: Any, **how: Any) -> Answer:
+def _never_kept(boot: WorkerBoot, *asked: Any, ask: Any = _ask, **how: Any) -> Answer:
     before = _state(boot)["served"]
-    answers = [_ask(boot, *asked, **how) for _ in range(4)]
+    answers = [ask(boot, *asked, **how) for _ in range(4)]
     assert _state(boot)["served"] == before, answers[-1]
     return answers[-1]
 
@@ -283,6 +294,19 @@ def test_a_float_or_decimal_that_is_no_number_is_its_text_and_never_null(server)
         assert first["parts"] == [5, "NaN", 1e-7, 0.00001]
         assert second == {"ratio": None, "parts": ["Infinity"], "fare": "NaN"}
         assert third["ratio"] == "NaN"
+
+
+def test_a_json_column_is_its_json_and_no_string_of_it(server):
+    """REQ-1965: by either path, a number in it with the digits it was stored with."""
+    sql = "SELECT id, doc FROM sales.kinds ORDER BY id"
+    for answer in (_ask(server, sql, **_PYTHONS), _kept(server, sql)):
+        docs = [row["doc"] for row in json.loads(answer.body)["data"]["sql"]]
+        assert docs == [
+            {"ns": [1.1, 1e-7, 1000, 0, 12345678901234567890123], "é": "a\x01\né", "n": {"k": 2.5}},
+            "NaN",
+            [],
+        ]
+        assert b'"ns":[1.10,1e-7,1E+3,0,12345678901234567890123]' in answer.body
 
 
 def test_a_nan_in_a_column_registered_as_an_integer_is_refused_as_python_refuses_it(server):
@@ -422,7 +446,6 @@ _ROWS = "SELECT id FROM sales.orders ORDER BY id"
         (f"{_ROWS}; {_ROWS}", None, {}),
         ("SELECT id, id FROM sales.orders ORDER BY id", None, {}),
         ("SELECT costs FROM sales.kinds ORDER BY id", None, {}),
-        ("SELECT now() AS at", None, {}),
         ("SELECT id FROM sales.orders WHERE id = $1", [1, 2], {}),
         ("SELECT nothing FROM sales.orders", None, {}),
         ("SELECT id FROM sales.nowhere", None, {}),
@@ -434,8 +457,27 @@ _ROWS = "SELECT id FROM sales.orders ORDER BY id"
 def test_what_only_python_answers_is_never_kept(server, sql, params, how):
     pythons = _ask(server, sql, params, **how, **_PYTHONS)
     answer = _never_kept(server, sql, params, **how)
-    if "now()" not in sql and "X-Provisa-Stats" not in how:
+    if "X-Provisa-Stats" not in how:
         assert answer == pythons
+
+
+def test_a_read_of_no_table_is_kept_and_run_for_each_request(server):
+    """The engine runs it, so it is kept (REQ-2404), and no request is given another's time."""
+    sql = "SELECT now() AS at"
+
+    def told(answer: Answer) -> tuple[datetime, dict[str, Any]]:
+        document = json.loads(answer.body)
+        [row] = document["data"].pop("sql")
+        assert answer.status == 200 and list(row) == ["at"]
+        return datetime.fromisoformat(row["at"]), document
+
+    before, pythons = told(_ask(server, sql, **_PYTHONS))
+    _kept(server, sql)
+    served = _state(server)["served"]
+    first, second = (told(_ask(server, sql)) for _ in range(2))
+    assert _state(server)["served"] == served + 2
+    assert before < first[0] < second[0]
+    assert first[1] == second[1] == pythons
 
 
 def test_a_body_that_names_the_role_it_is_sent_as_is_kept(server):
@@ -514,13 +556,12 @@ def test_a_kept_read_ends_at_the_requests_deadline_as_python_ends_it(server, rec
             start = time.monotonic()
             late = _ask(server, sql)
             assert 1.5 < time.monotonic() - start < 10
-            kept = records.rest()
-            records.settled()
+            kept = records.take(1)
             pythons = _ask(server, sql, **_PYTHONS)
             _until(lambda: waiting() == 0)
         assert late.status == 504
         assert late == pythons
-        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.rest()]
+        assert [r["status_code"] for r in kept] == [r["status_code"] for r in records.take(1)]
         assert _ask(server, sql).status == 200
     finally:
         _set(server, limits__request_timeout=None)
@@ -543,12 +584,100 @@ def test_a_client_that_leaves_ends_its_kept_reads_statement(server):
     assert _ask(server, sql).status == 200
 
 
-# -- callers who sign in --------------------------------------------------------------------------
+# -- the threshold over which a result is delivered elsewhere (REQ-1224) --------------------------
 
 
 def _ids(answer: Answer) -> list[int]:
     assert answer.status == 200, answer
     return [row["id"] for row in json.loads(answer.body)["data"]["sql"]]
+
+
+def test_a_result_within_the_threshold_is_kept_and_one_over_it_is_pythons(server):
+    sql = "SELECT id FROM sales.trips WHERE id > $1 ORDER BY id"
+    # Stored as an operator saves them: they outrank the launch's environment, and hold at once.
+    _set(server, redirect__enabled=True, redirect__threshold=2)
+    try:
+        assert _kept(server, sql, [1]) == _ask(server, sql, [1], **_PYTHONS)
+        served = _state(server)["served"]
+        over = _ask(server, sql, [0])
+        assert _state(server)["served"] == served
+        pythons = _ask(server, sql, [0], **_PYTHONS)
+        assert over.status == pythons.status
+        assert json.loads(over.body).keys() == json.loads(pythons.body).keys()
+        # A page its caller bounds is not measured against it.
+        paged = {"body": {"paged": True}}
+        whole = _kept(server, sql, [0], **paged)
+        assert _ids(whole) == [1, 2, 3]
+        assert whole == _ask(server, sql, [0], **paged, **_PYTHONS)
+    finally:
+        _set(server, redirect__enabled=None, redirect__threshold=None)
+
+
+# -- the processor's time and the GIL -------------------------------------------------------------
+
+
+def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
+    sql, _ = READS["every kind of value"]
+    _stays_kept(server, sql)
+    held_s, began = 4.0, tmp_path / "began"
+    ended: list[float] = []
+
+    def hold() -> None:
+        asked = urllib.parse.urlencode({"us": int(held_s * 1e6), "began": str(began)})
+        with _connect(server) as sock:
+            assert _send(sock, "GET", f"/test/hold?{asked}", b"", {}).status == 200
+        ended.append(time.monotonic())
+
+    expected = _ask(server, sql)
+    holder = threading.Thread(target=hold)
+    holder.start()
+    while not began.exists():
+        time.sleep(0.005)
+    time.sleep(0.2)
+    answers = [_ask(server, sql) for _ in range(20)]
+    assert not ended, "the GIL was let go before the requests were answered"
+    assert answers == [expected] * 20
+    holder.join()
+
+
+@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
+def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
+    """Requests a second and CPU a request, on one connection, by each path."""
+    sql, params = "SELECT id, region FROM sales.orders WHERE id = $1", [1]
+    _query_log(server, logged)
+    _stays_kept(server, sql, params)
+    body = _sent(sql, params, {})
+    worker = psutil.Process(server.worker_pids()[0])
+
+    def spent() -> float:
+        times = worker.cpu_times()
+        return times.user + times.system
+
+    def measured(sock: socket.socket, count: int, headers: dict[str, str]) -> tuple[float, float]:
+        sent = {"X-Provisa-Role": "analyst", **headers}
+        _send(sock, "POST", "/data/sql", body, sent)
+        before, start = spent(), time.monotonic()
+        for _ in range(count):
+            _send(sock, "POST", "/data/sql", body, sent)
+        took = time.monotonic() - start
+        time.sleep(1.0)  # what is left to settle is the requests' too
+        return (spent() - before) / count * 1000, count / took
+
+    with _connect(server) as sock:
+        before = measured(sock, 500, _PYTHONS)
+        served = _state(server)["served"]
+        after = measured(sock, 4000, {})
+    assert _state(server)["served"] == served + 4001
+    with capsys.disabled():
+        for path, (cpu, rate) in (("Python", before), ("kept", after)):
+            print(
+                f"\n/data/sql one row, query log {'on' if logged else 'off'}, {path}: "
+                f"{cpu:.3f} ms of CPU a request, {rate:.0f} requests a second"
+            )
+    assert after[0] < 1.0
+
+
+# -- callers who sign in --------------------------------------------------------------------------
 
 
 def test_one_callers_session_is_never_anothers(secured):
@@ -767,18 +896,113 @@ def test_a_roles_rate_limit_counts_both_paths_requests(secured):
     assert refused == _ask(secured, sql, role="limited", **who, **_PYTHONS)
 
 
+#: How the check of the sources' column types reads the scale of an unsized numeric column.
+_TYPE_CHECK = "SELECT MAX(SCALE("
+
+
+@contextmanager
+def _kinds_locked(boot: WorkerBoot) -> Iterator[Callable[[], tuple[list[str], list[str]]]]:
+    """Every read of ``kinds`` waits. Gives the texts of the requests' statements that do, and of
+    the column-type checks that do: a worker begins one every 15 minutes and after each build
+    (REQ-2320), and being no request's it has no time limit to end at. A sign-in after a write to
+    the model builds it again whatever the reload interval, so the tests of attributes start one
+    that may reach ``kinds`` while a later test holds it."""
+    engine = sa.create_engine(boot.url, isolation_level="AUTOCOMMIT")
+    with _locked(boot, "kinds"), engine.connect() as watcher:
+
+        def waiting() -> tuple[list[str], list[str]]:
+            texts = watcher.execute(
+                sa.text(
+                    "SELECT query FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                    "AND datname = current_database() AND query LIKE '%kinds%'"
+                )
+            ).scalars()
+            requests, checks = [], []
+            for text in texts:
+                (checks if text.startswith(_TYPE_CHECK) else requests).append(text)
+            return requests, checks
+
+        yield waiting
+    engine.dispose()
+
+
+def _ended(waiting: Callable[[], tuple[list[str], list[str]]]) -> None:
+    """Wait until no request's statement waits any more; one that still does is named."""
+    deadline = time.monotonic() + 20
+    while left := waiting()[0]:
+        assert time.monotonic() < deadline, left
+        time.sleep(0.05)
+
+
 def test_a_roles_own_time_limit_ends_a_kept_read_as_python_ends_it(secured):
     sql = "SELECT id FROM sales.kinds ORDER BY id"
     who = _signed_in(secured, "hurried", "brief")
     _stays_kept(secured, sql, role="brief", **who)
-    with _locked(secured, "kinds") as waiting:
+    with _kinds_locked(secured) as waiting:
         start = time.monotonic()
         late = _ask(secured, sql, role="brief", **who)
         assert 1.0 < time.monotonic() - start < 8
         pythons = _ask(secured, sql, role="brief", **who, **_PYTHONS)
-        _until(lambda: waiting() == 0)
+        _ended(waiting)
     assert late.status == 504
     assert late == pythons
+
+
+@pytest.mark.parametrize("sent", [{}, _PYTHONS], ids=["kept", "Python's"])
+def test_a_statement_its_source_reads_after_the_time_limit_is_ended_too(secured, sent):
+    """The source's sessions stand still, as on a machine with too much to do, until the request has
+    been answered: its cancel finds them idle, and PostgreSQL drops it. What they then begin waits
+    on a lock, and holds a connection of the source's for nobody."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    who = _signed_in(secured, f"hurried-{len(sent)}", "brief")
+    _stays_kept(secured, sql, role="brief", **who)
+    with _kinds_locked(secured) as waiting:
+        engine = sa.create_engine(secured.url)
+        with engine.connect() as conn:
+            sessions = conn.execute(
+                sa.text(
+                    "SELECT pid FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND usename = :source"
+                ),
+                {"source": source_login.USER},
+            ).scalars()
+            stopped = [psutil.Process(pid) for pid in sessions]
+        engine.dispose()
+        assert stopped
+        try:
+            for session in stopped:
+                session.suspend()
+            assert _ask(secured, sql, role="brief", **who, **sent).status == 504
+        finally:
+            for session in stopped:
+                session.resume()
+        time.sleep(0.5)  # what they were sent has begun
+        _ended(waiting)
+
+
+def test_the_check_of_the_sources_column_types_is_no_requests_statement(server):
+    """A worker reads the scale of each unsized numeric column every 15 minutes and after each build
+    (REQ-2320). Begun while the table is locked, that read is no request's and waits as long as the
+    lock is held; the statements of the requests beside it end at their time limit."""
+    sql = "SELECT id FROM sales.kinds ORDER BY id"
+    described = "UPDATE registered_tables SET description = {} WHERE table_name = 'kinds'"
+    _set(server, limits__request_timeout=2)
+    try:
+        with ThreadPoolExecutor(1) as caller, _kinds_locked(server) as waiting:
+            _write(server, described.format("'Built again.'"))
+            # It begins once the build's warm-up has ended. That builds every role's surface and holds
+            # at most a quarter of the loop (app_loaders._WARM_SHARE), so each takes four times what
+            # its build does: on a busy machine more than 20 s in all.
+            _until(lambda: len(waiting()[1]) == 1, within_s=120)
+            for sent in ({}, _PYTHONS):
+                late = caller.submit(_ask, server, sql, **sent)
+                _until(lambda: len(waiting()[0]) == 1)  # the request's own statement is counted
+                assert late.result().status == 504
+                _ended(waiting)
+            assert len(waiting()[1]) == 1
+    finally:
+        _write(server, described.format("NULL"))
+        _set(server, limits__request_timeout=None)
 
 
 def test_callers_at_once_each_read_their_own(secured):
@@ -811,35 +1035,7 @@ def test_callers_at_once_each_read_their_own(secured):
         _write(secured, "UPDATE public.kinds SET owner = left(owner, -2)")
 
 
-# -- the threshold over which a result is delivered elsewhere (REQ-1224) --------------------------
-
-
-@pytest.fixture(scope="module")
-def delivering(postgres):  # noqa: F811
-    env = {"PROVISA_REDIRECT_ENABLED": "true", "PROVISA_REDIRECT_THRESHOLD": "2"}
-    with _launched(
-        postgres, "provisa_kept_sql_delivering", setup=_SETUP, tables=_TABLES, env=env
-    ) as boot:
-        yield boot
-
-
-def test_a_result_within_the_threshold_is_kept_and_one_over_it_is_pythons(delivering):
-    sql = "SELECT id FROM sales.trips WHERE id > $1 ORDER BY id"
-    assert _kept(delivering, sql, [1]) == _ask(delivering, sql, [1], **_PYTHONS)
-    served = _state(delivering)["served"]
-    over = _ask(delivering, sql, [0])
-    assert _state(delivering)["served"] == served
-    pythons = _ask(delivering, sql, [0], **_PYTHONS)
-    assert over.status == pythons.status
-    assert json.loads(over.body).keys() == json.loads(pythons.body).keys()
-    # A page its caller bounds is not measured against it.
-    paged = {"body": {"paged": True}}
-    whole = _kept(delivering, sql, [0], **paged)
-    assert _ids(whole) == [1, 2, 3]
-    assert whole == _ask(delivering, sql, [0], **paged, **_PYTHONS)
-
-
-# -- spans, metrics, the processor's time and the GIL ---------------------------------------------
+# -- spans and metrics ----------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -878,64 +1074,3 @@ def test_a_kept_reads_span_and_metrics_are_pythons(traced):
     assert facts["db.row_count"] == pythons_facts["db.row_count"] > 0
     assert (span, counted) == (pythons_span, pythons_counted)
     assert span["org"] == "default"  # REQ-1349: shown to the org whose request it was
-
-
-def test_a_kept_read_is_answered_while_python_holds_the_gil(server, tmp_path):
-    sql, _ = READS["every kind of value"]
-    _stays_kept(server, sql)
-    held_s, began = 4.0, tmp_path / "began"
-    ended: list[float] = []
-
-    def hold() -> None:
-        asked = urllib.parse.urlencode({"us": int(held_s * 1e6), "began": str(began)})
-        with _connect(server) as sock:
-            assert _send(sock, "GET", f"/test/hold?{asked}", b"", {}).status == 200
-        ended.append(time.monotonic())
-
-    expected = _ask(server, sql)
-    holder = threading.Thread(target=hold)
-    holder.start()
-    while not began.exists():
-        time.sleep(0.005)
-    time.sleep(0.2)
-    answers = [_ask(server, sql) for _ in range(20)]
-    assert not ended, "the GIL was let go before the requests were answered"
-    assert answers == [expected] * 20
-    holder.join()
-
-
-@pytest.mark.parametrize("logged", [True, False], ids=["audited", "not audited"])
-def test_the_processors_time_a_kept_read_takes(server, logged, capsys):
-    """Requests a second and CPU a request, on one connection, by each path."""
-    sql, params = "SELECT id, region FROM sales.orders WHERE id = $1", [1]
-    _query_log(server, logged)
-    _stays_kept(server, sql, params)
-    body = _sent(sql, params, {})
-    worker = psutil.Process(server.worker_pids()[0])
-
-    def spent() -> float:
-        times = worker.cpu_times()
-        return times.user + times.system
-
-    def measured(sock: socket.socket, count: int, headers: dict[str, str]) -> tuple[float, float]:
-        sent = {"X-Provisa-Role": "analyst", **headers}
-        _send(sock, "POST", "/data/sql", body, sent)
-        before, start = spent(), time.monotonic()
-        for _ in range(count):
-            _send(sock, "POST", "/data/sql", body, sent)
-        took = time.monotonic() - start
-        time.sleep(1.0)  # what is left to settle is the requests' too
-        return (spent() - before) / count * 1000, count / took
-
-    with _connect(server) as sock:
-        before = measured(sock, 500, _PYTHONS)
-        served = _state(server)["served"]
-        after = measured(sock, 4000, {})
-    assert _state(server)["served"] == served + 4001
-    with capsys.disabled():
-        for path, (cpu, rate) in (("Python", before), ("kept", after)):
-            print(
-                f"\n/data/sql one row, query log {'on' if logged else 'off'}, {path}: "
-                f"{cpu:.3f} ms of CPU a request, {rate:.0f} requests a second"
-            )
-    assert after[0] < 1.0

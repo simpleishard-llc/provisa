@@ -44,6 +44,7 @@ from provisa.api.metadata_export.atlas import (
     PROVISA_TABLE_TYPE,
 )
 from provisa.api.metadata_export.purview import API_VERSION
+from provisa.security.next_address import same_server
 
 DOMAIN = "provisa-e2e-sales"
 TERM_NAMES = frozenset({"customer", "order"})
@@ -398,6 +399,9 @@ class HttpAccount:
             items.extend(page.get("value", []))
             if not page.get("nextLink"):
                 return items
+            # The client's token is on every request it makes.
+            if not same_server(url, page["nextLink"]):
+                raise PurviewError(f"{url} names its next page at another address")
             response = self._http.get(page["nextLink"])
 
     def _domain_id(self) -> str:

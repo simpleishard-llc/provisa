@@ -218,3 +218,29 @@
 .g3d-edge-label-term_edge {
   font-style: italic;
 }
+/* REQ-2450: a record's Related records, drawn in a detail panel as well as across a page. Where the
+   section itself is narrow, what was picked goes under the graph, as profile3d.css puts it on a
+   narrow window. */
+.g3d-related {
+  container-type: inline-size;
+}
+@container (max-width: 700px) {
+  .g3d-related > .p3d-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 420px auto;
+    height: auto;
+  }
+  .g3d-related > .p3d-body > .provisa-side-panel {
+    width: auto;
+  }
+  .g3d-related .p3d-detail {
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+  }
+  .g3d-related > .p3d-body > .provisa-side-panel .provisa-side-panel-handle {
+    inset-inline-start: auto;
+    inset-inline-end: 0;
+    top: -40px;
+    transform: none;
+  }
+}

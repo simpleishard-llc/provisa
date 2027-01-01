@@ -91,6 +91,7 @@ def server(request):
     try:
         boot.start()
         boot.wait_all_ready(timeout=300)
+        _await_settled_model(boot)
         yield boot
     finally:
         boot.cleanup()
@@ -163,6 +164,45 @@ def _position(boot) -> dict:
         engine.dispose()
 
 
+def _await_settled_model(boot, timeout: float = 120) -> None:
+    """Wait until the worker serves the model the environment stands at. The boot's own model is
+    followed by one more change: a detached check records the type the source gives each column of a
+    table loaded from a configuration (REQ-2320), commits it, and the worker reloads. A statement
+    run on the model in between is not proven to be of the commit the environment then stands at,
+    so its row names none."""
+    engine = sa.create_engine(boot.url)
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            with engine.connect() as conn:
+                unrecorded = conn.execute(
+                    sa.text(
+                        "SELECT count(*) FROM org_default.table_columns c "
+                        "JOIN org_default.registered_tables t ON t.id = c.table_id "
+                        "WHERE t.source_id = 'sales-pg' AND c.listed_type IS NULL"
+                    )
+                ).scalar_one()
+                drifted, committed_at = conn.execute(
+                    sa.text("SELECT drifted, deployed_stamp FROM environments WHERE name = 'prod'")
+                ).one()
+            health = boot.health()
+            model = health["config"]["model"] if health is not None else None
+            if (
+                unrecorded == 0
+                and not drifted
+                and model is not None
+                and model["loaded"] == model["stored"] == committed_at
+            ):
+                return
+            assert time.monotonic() < deadline, (
+                f"the model did not settle in {timeout}s: {unrecorded} column type(s) unrecorded, "
+                f"worker {model}, {_position(boot)}"
+            )
+            time.sleep(0.2)
+    finally:
+        engine.dispose()
+
+
 def test_a_read_a_cache_hit_and_a_write_record_their_provenance(server):
     _post(
         server,
@@ -196,9 +236,9 @@ def test_a_read_a_cache_hit_and_a_write_record_their_provenance(server):
     assert read["sources"] == ["sales-pg"]
     assert read["data_age"] is None  # read live
 
-    # The model the statement ran on is named by its commit: a fresh server's model is the one its
-    # boot committed, at the stamp it was built at. With the commit, the visible columns are left
-    # out of the row (the commit holds them).
+    # The model the statement ran on is named by its commit: the settled server's model is the one
+    # its environment stands at, at the stamp it was built at (_await_settled_model). With the
+    # commit, the visible columns are left out of the row (the commit holds them).
     assert read["model_commit"] is not None and len(read["model_commit"]) == 40, str(
         _position(server)
     )

@@ -129,6 +129,7 @@
     },
     "reachHeading": "Охват",
     "restrictedColumns": "Ограниченные столбцы",
+    "restrictedColumnsCount": "Ограниченные столбцы ({{count}})",
     "reachError": "Не удалось прочитать ограничения столбцов роли: {{reason}}",
     "restrictedColumn": "<column>{{column}}</column>, ограничен ролью <role>{{role}}</role>"
   }

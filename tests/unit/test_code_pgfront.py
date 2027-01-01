@@ -34,6 +34,7 @@ from provisa.codesource import remote
 from provisa.codesource.manifest import PYTHON_RULES, read_manifest
 from provisa.codesource.names import name_tables
 from provisa.python.source import HOST, READER
+from tests.launched_server import launch_server
 
 pytestmark = pytest.mark.unit
 
@@ -130,7 +131,7 @@ def _start_host(tmp_path: Path, frontlib: Path | None):
             "PROVISA_DISCOVERED": "{}",
             "PROVISA_FRONT_LIB": str(frontlib),
         }
-    process = subprocess.Popen(  # noqa: S603 -- the test's own interpreter and Provisa's front end
+    process = launch_server(
         [
             *python,
             front.__file__,
@@ -380,3 +381,15 @@ def test_in_a_code_images_layout_duckdb_reads_the_host_through_binary_copy(image
     assert db.execute(
         'SELECT id, "customerName" FROM shop.public.orders WHERE _nf_n = 3 ORDER BY id'
     ).fetchall() == [(0, "zeta"), (1, "acme"), (2, "zeta")]
+
+
+@pytest.mark.parametrize("prepare", [True, False])
+def test_parameters_beside_each_other_are_read_as_postgresql_reads_them(host, prepare):
+    """REQ-913: psycopg writes ``IN (%s,%s,%s)`` as ``IN ($1,$2,$3)``."""
+    with psycopg.connect(_dsn(*host), autocommit=True) as conn:
+        read = conn.execute(
+            "SELECT id FROM public.orders WHERE _nf_n = 5 AND id IN (%s,%s,%s) ORDER BY id",
+            (1, 2, 9),
+            prepare=prepare,
+        )
+        assert read.fetchall() == [(1,), (2,)]

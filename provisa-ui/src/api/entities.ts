@@ -13,6 +13,7 @@
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { selectedDomainsQuery } from "./selectedDomains";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -81,6 +82,23 @@ export interface EntitySource {
   separator: string | null;
 }
 
+/** REQ-2459: what each table the reader has is to an entity: its rows are it (``tables``), or it only
+ * refers to it (``references``). Nothing says there is another the reader may not see. */
+export interface EntityTableSet {
+  name: string;
+  definition: string | null;
+  /** Its hub's id; null where it has none registered, or the reader may not see it. */
+  hub_table_id: number | null;
+  tables: number[];
+  references: number[];
+}
+
+/** The entities the ERD draws, and the ids of the entity views, which it draws as no table. */
+export interface EntityTables {
+  entities: EntityTableSet[];
+  views: number[];
+}
+
 /** A role and its key space (an identifier's kind; none for a name, REQ-2281 amended
  * 2026-12-02). */
 export interface GroundingRoleChoice {
@@ -90,6 +108,19 @@ export interface GroundingRoleChoice {
    * one alias per value. */
   separator?: string | null;
 }
+
+/** REQ-2281 (amended 2026-12-27, ATTRIBUTE IS A CHOICE): the choice to keep a column's value and
+ * match it with nothing, which takes neither a key space nor a separator. */
+export interface AttributeChoice {
+  role: "attribute";
+  key_space: null;
+  separator: null;
+}
+
+/** What Make an entity sends for one column: a role confirmed, or Attribute. */
+export type GroundingDecision = { table_id: number; column_name: string } & (
+  GroundingRoleChoice | AttributeChoice
+);
 
 /** A grounding of a term (or a narrower term), as Make an entity and the entity panel list it. */
 export interface TermGrounding {
@@ -129,6 +160,9 @@ export interface TermGrounding {
   /** Why it is not a source: no role decided yet, a foreign key, or (REQ-2281 amended 2026-12-08)
    * withdrawn -- a person set it Not a source, so it is never an attribute and feeds no build. */
   not_a_source: "role_unconfirmed" | "foreign_key" | "withdrawn" | null;
+  /** REQ-2281 (amended 2026-12-27): the entity's Classes hold the column as an attribute: it is one
+   * unless a person decided otherwise, and Attribute is offered for it. */
+  attribute: boolean;
   /** REQ-2281 (amended 2026-12-02): a foreign key references its entity through its relationship
    * and takes no role; null for every other grounding. */
   references: GroundingReference | null;
@@ -196,6 +230,10 @@ export interface EntitySummary {
   hub_table_id: number;
   kind: EntityKind;
   definition: string | null;
+  /** REQ-2282: the type of name found in text (person, ...) whose names are records of it. */
+  text_type: string | null;
+  /** The definition is the one generated for that type, which no steward has edited. */
+  definition_generated: boolean;
   normalization: EntityNormalization;
   canonical: EntityCanonical[];
   /** Only the canonical sources mint hub rows. */
@@ -211,6 +249,8 @@ export interface EntitySummary {
   blocking_keys: string[] | null;
   /** REQ-2374: the most rows a block may hold and still be compared. */
   block_size_limit: number;
+  /** REQ-2375: the most rows a hub row may gather and still be merged. */
+  hub_size_limit: number;
   owner: string | null;
   created_at: string | null;
   /** REQ-2281 (amended 2026-12-04): its class term's domains, which the navbar Domains filter
@@ -261,82 +301,25 @@ export type EntityAliasListInput =
   | EntityAliasListStored
   | { canonical: string; alias: string; score: string | null; cutoff: number | null };
 
-/** REQ-2281 (amended 2026-12-20, THE MDM ADAPTER IS BACK IN SCOPE): one source-system (and
- * source-table) value of a cross-reference table mapped to a registered table, with the key
- * columns its key text decodes into, in order, and a composite key's separator. */
-export interface EntityCrosswalkMappingStored {
-  system: string;
-  source_table: string | null;
-  table_id: number;
-  separator: string | null;
-  columns: string[];
-}
-
-/** A cross-reference adapter as stored: an MDM hub's cross-reference table, its golden-id,
- * source-system, optional source-table and source-key columns, and its mappings. */
-export interface EntityCrosswalkStored {
-  table_id: number;
-  golden_column: string;
-  system_column: string;
-  source_table_column: string | null;
-  key_column: string;
-  mappings: EntityCrosswalkMappingStored[];
-}
-
-/** A mapping as an edit names it: its table by its domain.table address; no columns is the
- * table's one key column. */
-export interface EntityCrosswalkMappingInput {
-  system: string;
-  source_table: string | null;
-  table: string;
-  separator: string | null;
-  columns: string[] | null;
-}
-
-/** A new adapter as an edit names it: its tables by their domain.table addresses. */
-export interface EntityCrosswalkNew {
-  table: string;
-  golden_column: string;
-  system_column: string;
-  source_table_column: string | null;
-  key_column: string;
-  mappings: EntityCrosswalkMappingInput[];
-}
-
-/** An adapter's tables and columns as they are shown. */
-export type CrosswalkShown = Pick<
-  EntityCrosswalkNew,
-  "table" | "golden_column" | "system_column" | "key_column"
-> & { mappings: Pick<EntityCrosswalkMappingInput, "system" | "source_table" | "table">[] };
-
-/** An adapter as read: its tables' addresses where the reader reads every domain it names; one it
- * cannot read is ``hidden`` and unnamed. */
-export type EntityCrosswalk = EntityCrosswalkStored &
-  (
-    | { hidden: true }
-    | {
-        hidden: false;
-        table: string;
-        mappings: (EntityCrosswalkMappingStored & { table: string })[];
-        /** Its tables and columns as they are shown, by the names SQL serves them by. */
-        shown: CrosswalkShown;
-      }
-  );
-
-/** An adapter as an edit sends it: a held one unchanged, or a new one by its addresses. */
-export type EntityCrosswalkInput = EntityCrosswalkStored | EntityCrosswalkNew;
-
-/** REQ-2281 (amended 2026-12-20, Context Health): a cross-reference row an adapter refused, and
- * why. */
+/** REQ-2281 (amended 2026-12-24, ONE CANONICAL MDM TABLE; Context Health): a row of a table marked
+ * as an MDM mapping that is not applied, and why. */
 export interface CrosswalkRefusal {
-  entity: string;
+  /** The entity the row names, as written; null where it names none. */
+  entity: string | null;
   domain_id: string;
   table_name: string;
-  reason: "no_golden_id" | "unmapped_system" | "undecodable_key" | "no_source_row";
-  system: string | null;
-  source_table: string | null;
-  key_text: string | null;
-  golden_id: string | null;
+  reason:
+    | "unknown_entity"
+    | "no_master_id"
+    | "unknown_table"
+    | "unknown_columns"
+    | "bad_keys"
+    | "unknown_key"
+    | "several_rows"
+    | "mdms_disagree";
+  /** What the row names: its source, table, columns and keys. */
+  record: string;
+  master_id: string | null;
 }
 
 export interface EntityExclusion {
@@ -388,8 +371,6 @@ export interface EntityDetail extends EntitySummary {
   aliases: EntityAlias[];
   /** REQ-2281 (amended 2026-12-08). */
   alias_lists: EntityAliasList[];
-  /** REQ-2281 (amended 2026-12-20). */
-  crosswalks: EntityCrosswalk[];
   exclusions: EntityExclusion[];
 }
 
@@ -412,10 +393,14 @@ export interface EntityReferenceLink {
 /** An entity's references the caller may see, by domain, table and column; the rest a count. */
 export interface EntityReferences {
   references: Record<string, Record<string, Record<string, EntityReferenceLink[]>>>;
-  /** The names SQL serves those tables and columns by, under the same keys; null where none is set. */
+  /** The names SQL serves those tables and columns by, under the same keys; null where none is set.
+   * ``table_id``: the table; null once it is out of service. */
   names: Record<
     string,
-    Record<string, Record<string, { alias: string | null; column_alias: string | null }>>
+    Record<
+      string,
+      Record<string, { table_id: number | null; alias: string | null; column_alias: string | null }>
+    >
   >;
   hidden_count: number;
 }
@@ -440,9 +425,36 @@ export const fetchEntities = () =>
 export const fetchEntity = (name: string) =>
   call<EntityDetail>("fetchEntity", `/admin/entities/${encodeURIComponent(name)}`);
 
+/** REQ-2459: what each table is to the entities, for the ERD's Entities view. */
+export const fetchEntityTables = () =>
+  call<EntityTables>("fetchEntityTables", "/admin/entities/tables");
+
 /** The entity each tagged column feeds, by table id and column name. */
 export const fetchEntityColumns = () =>
   call<Record<string, Record<string, string[]>>>("fetchEntityColumns", "/admin/entities/columns");
+
+/** REQ-2281 (amended 2026-12-24): a glossary term as + Entity picks from, for the people Make an
+ * entity is shown to. */
+export interface EntityTerm {
+  term_id: number;
+  name: string;
+  definition: string | null;
+  domains: string[];
+  /** The tables it is grounded in that the caller is served, by the names SQL serves them by. */
+  tables: { table_id: number; name: string }[];
+  hidden_tables: number;
+  /** The entity in service that holds its name; null: none. */
+  entity: string | null;
+  /** Make an entity's refusal of it, whatever roles are confirmed; null: it can become one. */
+  refusal: { code: string; params: Record<string, unknown>; message: string } | null;
+}
+
+/** The terms of the domains in view: those that can become an entity first, then the others. */
+export const fetchEntityTerms = (domains: ReadonlySet<string> | null) =>
+  call<{ terms: EntityTerm[] }>(
+    "fetchEntityTerms",
+    `/admin/entities/terms${selectedDomainsQuery(domains)}`,
+  );
 
 /** REQ-2281 (amended 2026-12-01): a term's groundings and their roles, and whether it is an entity. */
 export const fetchTermGroundings = (termId: number) =>
@@ -459,6 +471,16 @@ export interface GoldenRecordView {
   made_at: string | null;
   /** Seconds between rebuilds. */
   refresh_interval: number;
+  /** REQ-2281 (amended 2026-12-25): the relationships made with it that the caller reads. */
+  relationships: GoldenRelationship[];
+}
+
+/** A generated relationship of an adopted view: its Cypher type and the tables it joins. */
+export interface GoldenRelationship {
+  id: string;
+  name: string;
+  source: string;
+  target: string;
 }
 
 /** An entity's golden records: the views the caller reaches, the rest a count, and the domains the
@@ -467,6 +489,10 @@ export interface GoldenRecords {
   views: GoldenRecordView[];
   hidden_count: number;
   domains: string[];
+  /** Those of `domains` where adopting them becomes a request (REQ-2516). */
+  request_domains: string[];
+  /** The entity has records to adopt: its stored ones, whatever this server has refreshed. */
+  built: boolean;
 }
 
 export const fetchGoldenRecords = (name: string) =>
@@ -476,10 +502,15 @@ export const adoptGoldenRecords = (
   name: string,
   body: { domain_id: string; table_name: string; refresh_interval: number },
 ) =>
-  call<{ entity: string; domain_id: string; table_name: string }>(
-    "adoptGoldenRecords",
-    `/admin/entities/${encodeURIComponent(name)}/golden`,
-    json(body),
+  changesTables(
+    call<{
+      entity: string;
+      domain_id: string;
+      table_name: string;
+      relationships: GoldenRelationship[];
+      /** What was asked for in its place, where the caller may not make it: nothing is made. */
+      request: { code: string; message: string; params: Record<string, unknown> } | null;
+    }>("adoptGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`, json(body)),
   );
 
 export const fetchEntityReferences = (name: string) =>
@@ -494,12 +525,12 @@ export const fetchEntityReferences = (name: string) =>
 export const createEntity = (body: {
   term_id: number;
   kind: EntityKind;
-  sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
+  sources: GroundingDecision[];
   /** REQ-2281 (amended 2026-12-08): the groundings set Not a source, recorded as withdrawn. */
   not_sources?: { table_id: number; column_name: string }[];
   /** REQ-2281: the rules of each identifier kind the requirement states none for. */
   normalization?: EntityNormalization;
-}) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
+}) => changesTables(call<{ name: string }>("createEntity", "/admin/entities", json(body)));
 
 export const updateEntity = (
   name: string,
@@ -514,40 +545,45 @@ export const updateEntity = (
     /** null blocks by the roles' defaults. */
     blocking_keys?: string[] | null;
     block_size_limit?: number;
+    hub_size_limit?: number;
     canonical?: EntityCanonical[];
     closed?: boolean;
     /** REQ-2281 (amended 2026-12-07): the rule per attribute name, replacing those chosen. */
     attribute_survivorship?: Record<string, EntitySurvivorship>;
     /** REQ-2281 (amended 2026-12-08): the alias lists, replacing the entity's. */
     alias_lists?: EntityAliasListInput[];
-    /** REQ-2281 (amended 2026-12-20): the cross-reference adapters, replacing the entity's. */
-    crosswalks?: EntityCrosswalkInput[];
   },
 ) =>
-  call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
-    method: "PATCH",
-    body: JSON.stringify(body),
-  });
+  changesTables(
+    call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  );
 
 /** Confirm a grounding's role: done at once ({entities}) by a steward of the column's domain, else
  * a request to them ({requested}). */
 export const confirmGroundingRole = (
   tableId: number,
   column: string,
-  choice: GroundingRoleChoice,
+  choice: GroundingRoleChoice | AttributeChoice,
 ) =>
-  call<{ entities?: string[]; requested?: number }>(
-    "confirmGroundingRole",
-    `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
-    { method: "PUT", body: JSON.stringify(choice) },
+  changesTables(
+    call<{ entities?: string[]; requested?: number }>(
+      "confirmGroundingRole",
+      `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
+      { method: "PUT", body: JSON.stringify(choice) },
+    ),
   );
 
 /** Withdraw a grounding's role: the column stays grounded and feeds nothing. */
 export const withdrawGroundingRole = (tableId: number, column: string) =>
-  call<{ entities: string[] }>(
-    "withdrawGroundingRole",
-    `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
-    { method: "DELETE" },
+  changesTables(
+    call<{ entities: string[] }>(
+      "withdrawGroundingRole",
+      `/admin/entities/groundings/${tableId}/${encodeURIComponent(column)}`,
+      { method: "DELETE" },
+    ),
   );
 
 export const addEntityAlias = (
@@ -614,10 +650,12 @@ export const declineAliases = (items: { entity: string; alias: string }[], reaso
 
 /** Refresh the entity's hub and links now. */
 export const refreshEntity = (name: string) =>
-  call<{ name: string; schema_rebuilt: boolean; scan: EntityScan }>(
-    "refreshEntity",
-    `/admin/entities/${encodeURIComponent(name)}/refresh`,
-    { method: "POST" },
+  changesTables(
+    call<{ name: string; schema_rebuilt: boolean; scan: EntityScan }>(
+      "refreshEntity",
+      `/admin/entities/${encodeURIComponent(name)}/refresh`,
+      { method: "POST" },
+    ),
   );
 
 export const reverseEntityExclusion = (id: number, reason: string) =>
@@ -672,12 +710,51 @@ export const fetchEntityVetoes = (domains: ReadonlySet<string> | null) =>
     `/admin/entities/vetoes${selectedDomainsQuery(domains)}`,
   );
 
-/** REQ-2281 (amended 2026-12-20, Context Health): every entity's refused cross-reference rows in
+/** REQ-2281 (amended 2026-12-24; Context Health): every row of an MDM crosswalk table not applied, in
  * the domains the caller reaches; the others are counted in ``hidden_count``. */
 export const fetchCrosswalkRefusals = (domains: ReadonlySet<string> | null) =>
   call<{ refusals: CrosswalkRefusal[]; hidden_count: number }>(
     "fetchCrosswalkRefusals",
     `/admin/entities/crosswalk-refusals${selectedDomainsQuery(domains)}`,
+  );
+
+/** REQ-2375: what a steward decided of a held hub row: merge it, or keep its rows apart. */
+export type HeldDecision = "release" | "apart";
+
+/** REQ-2375: a hub row held for a steward in place of being merged: the rows it would gather, the
+ * limit, the domains it gathers from with a name in each (null: none there), and the identifiers of
+ * one kind it gathers from one domain. ``decision`` is null while it waits. */
+export interface HeldHubRow {
+  entity: string;
+  hub_key: string;
+  size: number;
+  size_limit: number;
+  domains: { domain_id: string; name: string | null }[];
+  identifiers: {
+    domain_id: string;
+    key_space: string;
+    source_table: string;
+    source_column: string;
+    raw_value: string;
+  }[];
+  decision: HeldDecision | null;
+  decided_by: string | null;
+}
+
+/** REQ-2375 (Context Health): every held hub row the caller may be shown, decided or not; the others
+ * still waiting are counted in ``hidden_count``. */
+export const fetchHeldHubRows = (domains: ReadonlySet<string> | null) =>
+  call<{ held: HeldHubRow[]; hidden_count: number }>(
+    "fetchHeldHubRows",
+    `/admin/entities/held${selectedDomainsQuery(domains)}`,
+  );
+
+/** Release a held hub row or keep it apart, from the entity's next refresh on. */
+export const decideHeldHubRow = (name: string, hubKey: string, decision: HeldDecision) =>
+  call<{ entity: string; hub_key: string; decision: HeldDecision }>(
+    "decideHeldHubRow",
+    `/admin/entities/${encodeURIComponent(name)}/held/${encodeURIComponent(hubKey)}`,
+    { method: "PUT", body: JSON.stringify({ decision }) },
   );
 
 /** REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as

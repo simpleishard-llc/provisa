@@ -5,9 +5,11 @@
       "identifier": "Identificador",
       "attribute": "Atributo",
       "alias": "Alias",
-      "key": "Clave autoritativa"
+      "key": "Clave autoritativa",
+      "locator": "Relación de identidad"
     },
-    "none": "No es fuente",
+    "none": "Excluir",
+    "keepAttribute": "Atributo (se conserva el valor, sin cotejo)",
     "undecided": "Sin decidir",
     "columnOf": "Ancla {{term}} · {{type}} · sugerido: {{suggested}}",
     "typeUnknown": "tipo desconocido",

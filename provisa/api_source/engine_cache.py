@@ -42,6 +42,8 @@ from typing import Any
 import sqlglot
 import sqlglot.expressions as exp
 from provisa.core.org_forget import on_forget, schema_of_org
+from provisa.executor.session import write_table
+from provisa.security.source_errors import source_errors
 
 log = logging.getLogger(__name__)
 
@@ -119,12 +121,18 @@ def source_read_catalog(state: Any, source_id: str) -> str | None:  # REQ-1730, 
     """The catalog the bound engine reads ``source_id`` through, as ``cache_location`` takes it
     (``source_catalog``): ``state.source_catalogs``' -- unless the engine attaches the source's
     type through a code host (REQ-2267: an OpenAPI source's pgwire sidecar), a read-only catalog,
-    when it is the engine's materialization store, where the source's rows land."""
+    when it is the engine's materialization store, where the source's rows land. REQ-2491 (4): a
+    Neo4j or SPARQL source is attached only when it asks; one that does not is read through its
+    catalog."""
+    from provisa.codesource.languages import served_by_code
     from provisa.core.request_context import require_current_org
 
     source_type = (getattr(state, "source_types", None) or {}).get(source_id)
     engine = getattr(state.federation_engine, "engine", None)
-    if source_type in getattr(engine, "code_host_types", frozenset()):
+    # state.source_federation_hints holds a source's hints only when it has any (app_loaders).
+    hints = state.source_federation_hints.get(source_id)
+    hosted = getattr(engine, "code_host_types", frozenset())
+    if source_type is not None and source_type in hosted and served_by_code(source_type, hints):
         return state.federation_engine.materialize_store_target(require_current_org())[0]
     return (getattr(state, "source_catalogs", None) or {}).get(source_id)
 
@@ -151,23 +159,26 @@ def resolved_cache_catalog(engine: Any) -> str:  # REQ-318
 
 
 def _scope() -> str:
-    """The acting org, environment and loaded model: the scope every cache is kept under."""
+    """The acting org and environment, and the build its model is of: the scope a call's answer
+    is kept under."""
     from provisa.cache import tenancy
 
-    return tenancy.acting_scope()
+    return tenancy.acting_call_scope()
 
 
 def cache_table_name(  # REQ-318, REQ-309, REQ-327
     source_id: str, operation_id: str, native_args: dict
 ) -> str:
-    """Stable table name for a given API call signature, in the acting org, environment and
-    model.
+    """Stable table name for a given API call signature, in the acting org and environment and
+    the build its model is of.
 
     The scope is part of the name because the call alone does not say whose rows these are: a
     source id is an org's own, a branch may bind it to another host, and the endpoint's
     definition (path, response root, columns) is model that can change under the same
-    operation. An endpoint definition is a model row, so changing it advances the model stamp
-    and, with it, this name. Callers pass only the call; nothing else may name a cache table.
+    operation. An endpoint definition is a model row the build reads, so changing it advances
+    the ``build`` stamp and, with it, this name. A change no build reads advances only the
+    ``model`` stamp and leaves the name, so the answer kept is served for its TTL (REQ-318).
+    Callers pass only the call; nothing else may name a cache table.
     """
     key = json.dumps(
         {
@@ -184,12 +195,12 @@ def cache_table_name(  # REQ-318, REQ-309, REQ-327
 
 
 def _schema_ref(loc: CacheLocation, dialect: str) -> str:
-    """``catalog.schema`` in ``dialect``. A name that is not a plain identifier is quoted with
-    the dialect's own quoting; a plain one is left as written, so the engine folds its case as
-    it always has."""
-    return exp.Table(this=exp.to_identifier(loc.schema), db=exp.to_identifier(loc.catalog)).sql(
-        dialect=dialect
-    )
+    """``catalog.schema`` in ``dialect``, as CREATE SCHEMA names it: PostgreSQL's takes the schema
+    alone, made in the connection's own database. A name that is not a plain identifier is quoted
+    with the dialect's own quoting; a plain one is left as written, so the engine folds its case
+    as it always has."""
+    catalog = None if dialect == "postgres" else exp.to_identifier(loc.catalog)
+    return exp.Table(this=exp.to_identifier(loc.schema), db=catalog).sql(dialect=dialect)
 
 
 def _table_ref(
@@ -440,7 +451,8 @@ def _create_and_insert_directly_against_store(
     tbl = Table(table_name, md, *[Column(c.name, _column_type(c)) for c in columns])
     engine = sync_engine_from_url(dsn)
     try:
-        with engine.begin() as sa_conn:
+        # REQ-2087: told here, before its words are put in the error raised below.
+        with source_errors(of_a_role=True), engine.begin() as sa_conn:
             tbl.create(sa_conn, checkfirst=True)
             if rows:
                 col_names = [c.name for c in columns]
@@ -462,16 +474,22 @@ def _create_and_insert_directly_against_store(
     )
 
 
+# REQ-2087: the rows are not yet read by the role's rules, so an error of the store is told as a
+# role's. Around the whole of it: what is caught inside reads the store's own words.
+@source_errors(of_a_role=True)
 def create_and_insert(  # REQ-318, REQ-309, REQ-327, REQ-280
     conn, loc: CacheLocation, table_name: str, rows: list[dict], columns: list
 ) -> None:
     """Create cache table and INSERT API response rows."""
 
+    dialect = conn.dialect
+
     def _column_type(col) -> str:
         raw = col.type.value if hasattr(col.type, "value") else str(col.type)
-        return _API_TYPE_TO_IR.get(raw, "VARCHAR")
+        ir = _API_TYPE_TO_IR.get(raw, "VARCHAR")
+        # The one of these types a dialect spells its own way (PostgreSQL: DOUBLE PRECISION).
+        return exp.DataType.build(ir).sql(dialect=dialect) if ir == "DOUBLE" else ir
 
-    dialect = conn.dialect
     col_defs = ", ".join(
         f"{exp.to_identifier(c.name, quoted=True).sql(dialect=dialect)} {_column_type(c)}"
         for c in columns
@@ -490,8 +508,7 @@ def create_and_insert(  # REQ-318, REQ-309, REQ-327, REQ-280
     else:
         create_sql = f"CREATE TABLE IF NOT EXISTS {ref} ({col_defs})"
     try:
-        conn.execute(create_sql)
-        conn.fetchall()
+        write_table(conn, loc.schema, table_name, create_sql)
     except Exception as create_exc:
         if "NOT_SUPPORTED" not in str(create_exc):
             raise
@@ -522,24 +539,29 @@ def create_and_insert(  # REQ-318, REQ-309, REQ-327, REQ-280
                     "(" + ", ".join(_literal(_cell(r.get(c)), dialect) for c in col_names) + ")"
                     for r in batch
                 )
-                conn.execute(f"INSERT INTO {ref} ({col_list}) VALUES {vals}")
+                write_table(
+                    conn,
+                    loc.schema,
+                    table_name,
+                    f"INSERT INTO {ref} ({col_list}) VALUES {vals}",
+                )
             else:
                 row_marks = "(" + ", ".join([placeholder] * len(col_names)) + ")"
-                conn.execute(
+                write_table(
+                    conn,
+                    loc.schema,
+                    table_name,
                     f"INSERT INTO {ref} ({col_list}) VALUES " + ", ".join([row_marks] * len(batch)),
                     [_cell(r.get(c)) for r in batch for c in col_names],
                 )
-            conn.fetchall()
 
     try:
         _do_inserts()
     except Exception as exc:
         if "TYPE_MISMATCH" in str(exc):
             # Stale cache table has wrong schema — drop and recreate
-            conn.execute(f"DROP TABLE IF EXISTS {ref}")
-            conn.fetchall()
-            conn.execute(create_sql.replace("IF NOT EXISTS ", ""))
-            conn.fetchall()
+            write_table(conn, loc.schema, table_name, f"DROP TABLE IF EXISTS {ref}")
+            write_table(conn, loc.schema, table_name, create_sql.replace("IF NOT EXISTS ", ""))
             _do_inserts()
         else:
             raise
@@ -597,13 +619,15 @@ async def land_api_cache(  # REQ-318, REQ-848, REQ-932, REQ-989
             "Iceberg api-cache landing requires the pyiceberg write-face branch; "
             "the engine must not write the store"
         )
-    await engine.land_source_table(
-        schema=loc.schema,
-        table=table_name,
-        columns=_land_columns(columns),
-        rows=rows,
-    )
-    await analyze_cache_table(engine, loc, table_name)
+    # REQ-2087: the rows landed are not yet read by the role's rules, which the reader is told of.
+    with source_errors(of_a_role=True):
+        await engine.land_source_table(
+            schema=loc.schema,
+            table=table_name,
+            columns=_land_columns(columns),
+            rows=rows,
+        )
+        await analyze_cache_table(engine, loc, table_name)
     log.info(
         '[API CACHE] materialized %d rows → %s.%s."%s"',
         len(rows),
@@ -704,8 +728,12 @@ async def drop_cache_table(  # REQ-318, REQ-309, REQ-327
     _TABLE_EXISTS_CACHE.pop((loc.catalog, loc.schema, table_name), None)
     try:
         with engine.isolated_sync() as conn:
-            conn.execute(f"DROP TABLE IF EXISTS {_table_ref(loc, table_name, conn.dialect)}")
-            conn.fetchall()
+            write_table(
+                conn,
+                loc.schema,
+                table_name,
+                f"DROP TABLE IF EXISTS {_table_ref(loc, table_name, conn.dialect)}",
+            )
         log.info("[API CACHE] dropped %s after TTL=%ds", table_name, ttl)
     except Exception as exc:
         # Post-answer housekeeping on a background worker: the table's TTL has passed, no read

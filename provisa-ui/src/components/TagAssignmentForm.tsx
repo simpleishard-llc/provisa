@@ -22,6 +22,7 @@ import type { LibraryCitation, MutationResult, Tag, TagAssignment } from "../typ
 import { tagParam } from "../types/admin";
 import { citationKey, type CitationPlace } from "../hooks/useTagQueries";
 import { FormField, FormFooter, FormLayout, FormRead } from "./form/FormLayout";
+import { FormReadContext } from "./form/formRead";
 import { CitationLink, CitationState, TagCitations } from "./TagCitations";
 
 /** What one Save of the form sends: the assignment's fields and the whole set it cites. */
@@ -216,15 +217,18 @@ export function TagAssignmentForm({
       {readOnly ? (
         <FormRead testId={`tag-read-${tag.id}`}>{fields}</FormRead>
       ) : (
-        <FormLayout>
-          {fields}
-          <FormFooter
-            onSave={apply}
-            onCancel={onCancel}
-            saveProps={{ disabled: incomplete, "data-testid": `tag-apply-${tag.id}` }}
-            cancelProps={{ "data-testid": `tag-cancel-${tag.id}` }}
-          />
-        </FormLayout>
+        // Opened from an object's fields drawn read (a term's page), it is still a form to fill in.
+        <FormReadContext.Provider value={false}>
+          <FormLayout>
+            {fields}
+            <FormFooter
+              onSave={apply}
+              onCancel={onCancel}
+              saveProps={{ disabled: incomplete, "data-testid": `tag-apply-${tag.id}` }}
+              cancelProps={{ "data-testid": `tag-cancel-${tag.id}` }}
+            />
+          </FormLayout>
+        </FormReadContext.Provider>
       )}
     </Stack>
   );

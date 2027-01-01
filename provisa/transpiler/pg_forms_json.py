@@ -31,6 +31,7 @@ import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.row_fields import named_row
 
+from provisa.compiler.join_groups import joins_kept
 from provisa.core.pg_error import END, MARK, PostgresError, raising
 from provisa.transpiler import jsonb_equality
 from provisa.transpiler.form_templates import fill, template
@@ -375,6 +376,15 @@ def _table(table: exp.Table, dialect: str) -> exp.Expr:
 SAID = "provisa_said_json_type"
 
 
+def _of_json_items(to: exp.DataType) -> bool:
+    """Whether ``to`` is a list of a json type."""
+    return (
+        to.this == exp.DataType.Type.ARRAY
+        and len(to.expressions) == 1
+        and to.expressions[0].is_type("json", "jsonb")
+    )
+
+
 def _cast(node: exp.Cast, dialect: str) -> exp.Expr:
     """A cast to a json type as the engine reads one: Trino's cast of text is a json string, and
     ClickHouse holds json as its text."""
@@ -487,7 +497,7 @@ _TO_JSON = (
 #: What already is JSON, or holds a value that was written on its way in.
 _JSON_NODES = (exp.JSONObject, exp.JSONArray, exp.JSONArrayAgg)
 #: What _TO_JSON's typeof test can never find to be a timestamp.
-_NEVER_AN_INSTANT = (exp.Map, exp.Array)
+_NEVER_AN_INSTANT = (exp.Map, exp.Array, exp.Transform)
 _JSON_CALLS = frozenset(
     {
         "json_group_array",
@@ -519,9 +529,14 @@ def json_encoded(value: exp.Expr) -> exp.Expr:
 
 def json_member(value: exp.Expr) -> exp.Expr:
     """A value going into a JSON object or array on DuckDB. A literal has no timestamp to write,
-    and one holding JSON has had its own members written: wrapped again, a statement's text would
-    multiply at each level of nesting."""
+    nor has an object or a key's text a Cypher walk's rows hold, and one holding JSON has had its
+    own members written: wrapped again, a statement's text would multiply at each level of
+    nesting."""
+    from provisa.compiler.sql_selection import is_walk_json, is_walk_key
+
     if isinstance(value, (exp.Literal, exp.Null, exp.Boolean)):
+        return value
+    if is_walk_json(value) or is_walk_key(value):
         return value
     if value.find(*_JSON_NODES) or any(_is_json_call(n) for n in value.find_all(exp.Anonymous)):
         return value
@@ -1027,6 +1042,7 @@ def lowered(
             return exp.cast(udf, "JSON")
         return _udf(_DUCKDB[name], args, name, rewrite)
 
+    @joins_kept
     def rewrite(node: exp.Expr) -> exp.Expr:
         kind = type(node)
         if kind in (exp.JSONBExtract, exp.JSONBExtractScalar):
@@ -1069,6 +1085,11 @@ def lowered(
                     raise NoForm("jsonb_out")
             elif json_is_text and node.is_type("json", "jsonb"):
                 return _cast(node, dialect)
+            elif dialect in _OF[_T] and _of_json_items(node.to):
+                # A list of json values (a list of Cypher maps, gql.translator._answer_maps):
+                # Trino's json, item by item.
+                listed = exp.DataType.build("JSON", dialect=_T)
+                return exp.cast(node.this, exp.DataType.build("ARRAY", expressions=[listed]))
         if on_duckdb and isinstance(node, exp.Filter):
             answered = _filtered(node, rewrite)
             if answered is not None:

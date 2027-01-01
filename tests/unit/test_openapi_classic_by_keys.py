@@ -319,6 +319,16 @@ async def test_each_keys_fill_is_reused_within_the_ttl_and_fetched_again_after(
     assert singles == []
 
 
+@pytest.mark.parametrize("nth", ["first", "second"])
+async def test_a_table_one_test_landed_is_not_remembered_in_the_next(joined, remote, nth):
+    """Each test's store is its own. The second read finds the first's tables landed, and the
+    process remembers them; the next test, reading the same keys, was pointed at them in a store
+    that has none (xdist's worksteal runs a file's tests in any order)."""
+    _, read = joined
+    first = await read([1, 2])
+    assert await read([1, 2]) == first == {i: [(i, f"user {i}")] for i in (1, 2)}
+
+
 async def test_with_a_ttl_of_zero_each_statement_fetches_its_keys_in_batches(joined, remote):
     lookups, singles = remote
     _, read = joined

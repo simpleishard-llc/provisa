@@ -31,6 +31,7 @@ from provisa.core.sync_pool import SOURCE_POOL_MAX
 from provisa.transpiler.bind_style import CYPHER, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
+from provisa.neo4j.refusal import query_failed
 from provisa.neo4j.stop import cancellable
 
 
@@ -42,6 +43,17 @@ class Neo4jDriver(DirectDriver):
         self._base_url: str | None = None
         self._database: str = "neo4j"
         self._auth: tuple[str, str] | None = None
+        self._scheme: str = "http"
+        self._source_id: str = ""
+
+    def bind_source(self, source_id: str) -> None:
+        self._source_id = source_id
+
+    def configure(self, extra: dict[str, str]) -> None:  # REQ-295
+        """``use_https`` from federation_hints, as every other read of the source takes it."""
+        from provisa.neo4j.source import uses_https
+
+        self._scheme = "https" if uses_https(self._source_id, extra) else "http"
 
     async def connect(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
@@ -55,7 +67,7 @@ class Neo4jDriver(DirectDriver):
     ) -> None:
         # No persistent connection: each execute() opens its own short-lived HTTP request, same as
         # the materialize path's api_source caller — there is no native connection/pool to hold.
-        self._base_url = f"http://{host}:{port}"
+        self._base_url = f"{self._scheme}://{host}:{port}"
         self._database = database or "neo4j"
         self._auth = (user, password) if user else None
 
@@ -81,7 +93,7 @@ class Neo4jDriver(DirectDriver):
 
         errors = response.get("errors") or []
         if errors:
-            raise RuntimeError(f"neo4j query failed: {errors}")
+            raise RuntimeError(query_failed(errors))
 
         column_names: list[str] = []
         rows: list[tuple] = []

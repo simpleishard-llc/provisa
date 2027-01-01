@@ -40,7 +40,7 @@ import psycopg2.errors
 import psycopg2.extensions
 import psycopg2.pool
 
-from provisa.core import request_deadline
+from provisa.core import request_deadline, sync_pool
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
@@ -48,7 +48,9 @@ from provisa.core.sync_pool import POOL_IDLE_S
 from provisa.federation.attach_connection import (
     AttachedElsewhere,
     connection_mark,
+    connection_marked,
     is_prods,
+    mark_at,
     refuse_moved_on,
 )
 from provisa.federation.execution_auth import kept_write, write_held
@@ -68,6 +70,7 @@ from provisa.federation.pg_quoting import (
     pg_create_schema,
     pg_ident,
     pg_table,
+    server_analyze_sampling_ddl,
     server_fetch_size_ddl,
 )
 from provisa.federation.sql_nodes import (
@@ -86,10 +89,15 @@ from provisa.executor.result import (
     StreamingQueryResult,
 )
 from provisa.federation.engine import build_pg_engine
-from provisa.federation.psycopg2_reads import read_as_postgresql_writes
+from provisa.federation.psycopg2_reads import read_as_held
 from provisa.federation.replica_decimals import resized, sizes_checked
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
+from provisa.transpiler.server_functions import (
+    acts_on_its_server,
+    may_be_the_databases,
+    postgres_defines,
+)
 from provisa.transpiler.bind_style import PYFORMAT, Statement, factored_select
 from provisa.transpiler.transpile import Lowered, written
 
@@ -289,15 +297,18 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
     def getconn(self, key: Any = None) -> Any:
         # Taking a slot and its connection is one section the request's deadline does not
         # interrupt (REQ-1905): a raise between the two would lose the slot for good.
-        budget = request_deadline.remaining()
-        wait = _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
-            if not self._slots.acquire(timeout=wait):
-                raise psycopg2.pool.PoolError(
-                    f"no engine connection freed within {wait:.1f}s "
-                    f"(all {self.maxconn} checked out)"
+            if not self._slots.acquire(timeout=wait.s):
+                raise wait.ended(
+                    psycopg2.pool.PoolError(
+                        f"no engine connection freed within {wait.named_s:.1f}s "
+                        f"(all {self.maxconn} checked out)"
+                    )
                 )
             try:
                 con = super().getconn(key)
@@ -398,6 +409,22 @@ def _stated_bound(statement: BoundStatement) -> int | None:
     return None
 
 
+def _of_one_row(statement: BoundStatement) -> bool:
+    """Whether ``statement`` aggregates the whole of what it reads: an aggregate of its own in what
+    it selects, and no GROUP BY, which PostgreSQL answers with one row at most. (A function there
+    that returns a set may make more of it, which the lent read takes a batch at a time.)"""
+    tree = statement.lowered
+    if not isinstance(tree, exp.Select) or tree.args.get("group") is not None:
+        return False
+    # Neither a window's aggregate nor a subquery's makes one row of the rows read.
+    return any(
+        isinstance(node, exp.AggFunc)
+        for selected in tree.expressions
+        for node in selected.walk(prune=lambda n: isinstance(n, (exp.Window, exp.Query)))
+        if not isinstance(node, (exp.Window, exp.Query))
+    )
+
+
 def _csv_to_stdout(tree: exp.Expr) -> exp.Expr:
     """``COPY (tree) TO STDOUT WITH (FORMAT csv, HEADER)`` (REQ-1195)."""
     return exp.Copy(
@@ -482,17 +509,18 @@ _ADBC_FORMS: dict[int, str] = {
     23: "CAST({col} AS BIGINT)",  # int4
     26: "CAST({col} AS BIGINT)",  # oid
     700: "CAST(CAST({col} AS TEXT) AS DOUBLE PRECISION)",  # float4
-    # timetz, money and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives
-    # their wire bytes (a money its cents).
+    # timetz and the ranges are read by psycopg2 as PostgreSQL's text of them; ADBC gives their
+    # wire bytes.
     1266: "CAST({col} AS TEXT)",
-    790: "CAST({col} AS TEXT)",
+    # money: its number, a numeric's exact text here as 1700's; ADBC gives its cents.
+    790: "CAST({col} AS NUMERIC)",
 }
 #: Any type psycopg2 has no reader of is read by it as PostgreSQL's text: a uuid, an inet, an enum,
 #: a composite, an array of a type it does not read.
 # REQ-913: template, a constant cast read once with its column.
 _AS_TEXT = "CAST({col} AS TEXT)"
 #: The types psycopg2 reads into a value of their own beyond psycopg2's global readers
-#: (psycopg2_reads.read_as_postgresql_writes): the ranges as text, xml[], json[], jsonb[] and
+#: (psycopg2_reads.read_as_held): the ranges as text, xml[], json[], jsonb[] and
 #: interval[] as lists.
 _RANGE_OIDS = frozenset(oid for r in RANGE_TYPES.values() for oid in (r.oid, r.multirange_oid))
 _LISTS_READ_HERE = frozenset({143, 199, 3807, 1187})
@@ -524,9 +552,12 @@ def _adbc_form(oid: int) -> str | None | _AsRows:
 
 
 #: REQ-1867: the types whose value in the cast ADBC read is not the one psycopg2 reads of it, and
-#: what each is read as: a numeric ADBC's exact text of it, a timetz PostgreSQL's text.
-_DECIMAL_OID = 1700
+#: what each is read as: a numeric or a money ADBC's exact text of it, a timetz PostgreSQL's text.
+_DECIMAL_OIDS = frozenset({1700, 790})
+_TIME_OID = 1083
 _TIMETZ_OID = 1266
+#: ``24:00:00`` in microseconds, the last time PostgreSQL holds.
+_END_OF_DAY = 86_400_000_000
 _TIMESTAMPTZ_OID = 1184
 
 
@@ -541,20 +572,34 @@ def postgres_rows(data: Any, *, oids: list[int], zone: str) -> list[tuple]:  # n
     from provisa.core.ir_arrow import column_values
 
     columns = [
-        _read_as_psycopg2(column_values(column), oid, zone)
+        _times(column) if oid == _TIME_OID else _read_as_psycopg2(column_values(column), oid, zone)
         for column, oid in zip(data.columns, oids, strict=True)
     ]
     return list(zip(*columns, strict=True)) if columns else []
 
 
-def _psycopg2_time(text: str) -> time_of_day:
-    """A timetz's text as psycopg2 reads it: its offset a ``datetime.timezone``, and ``24:00:00``
-    midnight."""
-    return time_of_day.fromisoformat(f"00{text[2:]}" if text.startswith("24:") else text)
+def _times(column: Any) -> list[Any]:  # noqa: ANN401 — a pyarrow Array or ChunkedArray
+    """A time column's values as the rows read them: ``24:00:00``, which Arrow reads as midnight,
+    its text (``psycopg2_reads.read_as_held``)."""
+    import pyarrow as pa
+
+    from provisa.core.ir_arrow import column_values
+
+    stored = column.cast(pa.int64()).to_pylist()  # ADBC gives microseconds
+    return [
+        "24:00:00" if at == _END_OF_DAY else value
+        for value, at in zip(column_values(column), stored, strict=True)
+    ]
+
+
+def _psycopg2_time(text: str) -> time_of_day | str:
+    """A timetz's text as the rows read it (``psycopg2_reads.read_as_held``): its offset a
+    ``datetime.timezone``, and ``24:00:00``, which Python's time does not hold, its text."""
+    return text if text.startswith("24:") else time_of_day.fromisoformat(text)
 
 
 def _read_as_psycopg2(values: list[Any], oid: int, zone: str) -> list[Any]:
-    if oid == _DECIMAL_OID:
+    if oid in _DECIMAL_OIDS:
         return [None if v is None else Decimal(v) for v in values]
     if oid == _TIMETZ_OID:
         return [None if v is None else _psycopg2_time(v) for v in values]
@@ -694,10 +739,10 @@ class _AdbcConnectionPool(_IdleClosing):
         return True
 
     def getconn(self) -> Any:
-        budget = request_deadline.remaining()
-        deadline = time.monotonic() + (
-            _POOL_WAIT_S if budget is None else min(_POOL_WAIT_S, budget)
-        )
+        # A wait the request's deadline ended is the request's timeout, one the pool's own limit
+        # ended is the pool's error (REQ-1905): settled as it begins (sync_pool.Wait).
+        wait = sync_pool.waits(_POOL_WAIT_S)
+        deadline = time.monotonic() + wait.s
         # One section the request's deadline does not interrupt (REQ-1905): a raise after a
         # connection left the pool, or was counted, and before the caller held it would lose it.
         shield = request_deadline.shielded()
@@ -722,9 +767,11 @@ class _AdbcConnectionPool(_IdleClosing):
                             raise
                     remaining = deadline - time.monotonic()
                     if remaining <= 0 or not self._not_empty.wait(remaining):
-                        raise RuntimeError(
-                            f"no ADBC engine connection freed within {_POOL_WAIT_S:.0f}s "
-                            f"(all {self._maxconn} checked out)"
+                        raise wait.ended(
+                            RuntimeError(
+                                f"no ADBC engine connection freed within {wait.named_s:.0f}s "
+                                f"(all {self._maxconn} checked out)"
+                            )
                         )
 
     def putconn(self, con: Any) -> None:
@@ -907,11 +954,6 @@ def _advisory_lock(cur: Any, key: str) -> Iterator[None]:
 def _view_turn(schema: str, view: str) -> str:
     """The advisory lock the processes sharing the engine take turns on a live view by."""
     return f"provisa.live_view/{schema}.{view}"
-
-
-def _connection_marked(held: str) -> str:
-    """The connection's part of a server's mark, without where its server listens."""
-    return held.partition("@")[0]
 
 
 def _drop_server(cur: Any, server: str) -> None:
@@ -1106,7 +1148,11 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 # shared-loop fix moved it off the main thread (it stopped blocking OTHER
                 # concurrent requests, but this query's own call still paid the full re-ANALYZE
                 # cost every time).
-                cur.execute(_analyze(remote))
+                #
+                # A code host's foreign table is the exception (PgCodeHostConnector's
+                # never_analyzed): the host refuses the storage function ANALYZE asks it.
+                if not details.get("never_analyzed"):
+                    cur.execute(_analyze(remote))
         elif (
             "server_ddl" in details
         ):  # file_fdw (csv) — per-table foreign table from column metadata
@@ -1167,14 +1213,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         another source's. It is pointed here once in each process, not each time two that run
         together find each other's."""
         server, mark = details["server"], connection_mark(source)
-        at = f"@{details['endpoint']}" if "endpoint" in details else ""
+        marked = mark_at(mark, details.get("endpoint"))
         made = self._servers.setdefault((source.id, source.catalog), {})
         rows = pg_fdw_fetch_size()  # a refused value stops the attach before any change
         # REQ-1895: a server this process drops or points on is not moved under a governed write.
         with self._attach_gate.write(), _advisory_lock(cur, f"provisa.foreign_server/{server}"):
             refuse_moved_on(source.id)
             there, held = self._server_mark(cur, server)
-            ours = held is not None and _connection_marked(held) == mark
+            ours = held is not None and connection_marked(held) == mark
             if there and not ours:
                 if is_prods(source.catalog):
                     raise AttachedElsewhere(source.id)
@@ -1182,12 +1228,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             for statement in ddl:
                 cur.execute(statement)
             self._hold_fetch_size(cur, server, rows)
-            if ours and held != mark + at and server not in made:
+            if "analyze_sampling" in details:  # REQ-2488: a type that refuses TABLESAMPLE
+                self._hold_analyze_sampling(cur, server, details["analyze_sampling"])
+            if ours and held != marked and server not in made:
                 host, _, port = details["endpoint"].rpartition(":")
                 cur.execute(move_server_ddl(server, host, port))
                 held = None
             if held is None or not ours:
-                cur.execute(comment_on_server_ddl(server, mark + at))
+                cur.execute(comment_on_server_ddl(server, marked))
             made[server] = mark
 
     @contextlib.contextmanager
@@ -1217,6 +1265,28 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         if held.get("fetch_size") != str(rows):
             cur.execute(server_fetch_size_ddl(server, rows, "fetch_size" in held))
 
+    @staticmethod
+    def _hold_analyze_sampling(cur: Any, server: str, sampling: str) -> None:
+        """REQ-2488: a postgres_fdw server samples its remote tables for ANALYZE by ``sampling``,
+        which its connector asks for where the remote refuses TABLESAMPLE (YugabyteDB). Before
+        PostgreSQL 16 postgres_fdw has no such option and reads a foreign table whole to ANALYZE
+        it, never with TABLESAMPLE, so there is nothing to set."""
+        cur.execute("SELECT current_setting('server_version_num')::int")
+        row = cur.fetchone()
+        assert row is not None  # current_setting always answers
+        if row[0] < 160000:
+            return
+        cur.execute(
+            "SELECT w.fdwname, s.srvoptions FROM pg_foreign_server s "
+            "JOIN pg_foreign_data_wrapper w ON w.oid = s.srvfdw WHERE s.srvname = %s",
+            (server,),
+        )
+        found = cur.fetchone()
+        assert found is not None  # made just before, under the server's lock
+        held = dict(opt.split("=", 1) for opt in found[1] or ())
+        if held.get("analyze_sampling") != sampling:
+            cur.execute(server_analyze_sampling_ddl(server, sampling, "analyze_sampling" in held))
+
     def release_source(self, source_id: str, catalog: str) -> None:
         """REQ-1914: remove what this process attached for ``source_id`` under ``catalog``, whose
         connection has changed. A server another process has made again since, of the new
@@ -1235,7 +1305,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             for server, mark in self._servers.get(key, {}).items():
                 with _advisory_lock(cur, f"provisa.foreign_server/{server}"):
                     there, held = self._server_mark(cur, server)
-                    if there and held is not None and _connection_marked(held) == mark:
+                    if there and held is not None and connection_marked(held) == mark:
                         _drop_server(cur, server)
                     elif there:
                         made_again = True
@@ -2154,7 +2224,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             con.autocommit = True  # sends nothing; the pool's wipe turns it off again
             _tell_zone(con, sql, local=False)
             cur = con.cursor()
-            read_as_postgresql_writes(cur)
+            read_as_held(cur)
             # In autocommit the statement commits at execute: a governed write (``ask``,
             # :func:`kept_write`) is asked again there, the attach held still (REQ-1895).
             with self._write_held(ask), request_deadline.cancel_on_deadline(con.cancel):
@@ -2213,7 +2283,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             _tell_zone(read_con, sql)
             cur = read_con.cursor(name="provisa_stream")  # named ⇒ server-side portal
             cur.itersize = batch
-            read_as_postgresql_writes(cur)
+            read_as_held(cur)
             with self._write_held(ask), request_deadline.cancel_on_deadline(read_con.cancel):
                 cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
@@ -2448,18 +2518,32 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
 
     # -- reads lent a connection, as a direct PostgreSQL read is (REQ-2404) ----------------
 
-    def lends(self, statement: BoundStatement) -> bool:
+    def lends(self, statement: BoundStatement, *, streamed: bool = False) -> bool:
         """Whether ``statement`` is read through the pool that lends its connections to the
         compiled adapter too (:meth:`lent_read`): one statement whose tree states it returns at
-        most one batch (the read :meth:`run_sync` reads whole) and that names no in-place
+        most one batch (the read :meth:`run_sync` reads whole), by its LIMIT or as an aggregate of
+        everything it reads (:func:`_of_one_row`), that names no in-place
         Databricks view, which is pointed at its table's snapshot before each statement
-        (:meth:`refresh_live_relations`)."""
+        (:meth:`refresh_live_relations`), and that calls no function that acts on the server, nor
+        one of the database's own, which may. ``streamed``: its reader takes the rows as they come,
+        a batch at a time (``DirectResultStream``), so any number of them."""
         most = _stated_bound(statement)
-        if most is None or most > _STREAM_BATCH_ROWS:
+        if streamed:
+            if not isinstance(statement.lowered, exp.Query):
+                return False
+        elif (most is None or most > _STREAM_BATCH_ROWS) and not _of_one_row(statement):
+            return False
+        if acts_on_its_server(_lowered_tree(statement), postgres_defines):
             return False
         with self._dbx_lock:
             lowered = statement.text.lower()
             return not any(name.lower() in lowered for name in self._dbx_relations)
+
+    def names_its_databases(self, statement: BoundStatement) -> bool:
+        """Whether one of the calls of ``statement`` (one :meth:`lends`) may be of a function or an
+        operator the database defines under a name PostgreSQL ships. Asked of the database for each
+        statement: only it says which it has, now."""
+        return may_be_the_databases(_lowered_tree(statement), self.lent_pool().own_names())
 
     def lent_read(self, statement: BoundStatement) -> DirectResultStream:
         """``statement`` (one :meth:`lends`) read as a direct PostgreSQL source's read is
@@ -2486,7 +2570,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 for key, value in conninfo_to_dict(self._session_dsn).items()
                 if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
             }
-            driver = PostgreSQLDriver()
+            driver = PostgreSQLDriver(wipe=_WIPE)
             _done(
                 driver.connect(
                     info.host,

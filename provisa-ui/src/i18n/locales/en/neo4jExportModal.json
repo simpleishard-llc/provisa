@@ -17,6 +17,7 @@
     "statementsImported_one": "{{count}} statement imported.",
     "statementsImported_other": "{{count}} statements imported.",
     "errorsSuffix_one": " ({{count}} error: {{first}})",
-    "errorsSuffix_other": " ({{count}} errors: {{first}})"
+    "errorsSuffix_other": " ({{count}} errors: {{first}})",
+    "keptAsText": "Kept as text, since Neo4j has no type for them: {{names}}"
   }
 }

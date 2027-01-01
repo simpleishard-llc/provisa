@@ -164,6 +164,7 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
     plain, masked, faked or hidden. Only the columns the role is served are listed, so a listed
     column is hidden only where its governance refuses it."""
     from provisa.api.mcp.column_state import column_state
+    from provisa.compiler.stage2 import read_name
 
     tools.require_role(role, state)
     tables = await tools._catalog(state, role)
@@ -186,7 +187,7 @@ async def describe_table(state: Any, role: str, schema: str, table: str) -> dict
                 "name": c.name,
                 "type": c.data_type,
                 "description": c.description,
-                "state": column_state(gov, meta.table_id, c.name),
+                "state": column_state(gov, meta.table_id, read_name(gov, meta.table_id, c.name)),
             }
             for c in match.columns
         ],
@@ -357,7 +358,7 @@ def list_commands(state: Any, role: str) -> list[dict]:
     from provisa.api.data.action_exec import list_visible_commands
     from provisa.api.mcp.tool_commands import TOOL_OF
     from provisa.core.builtin_commands import shipped_kinds
-    from provisa.security.selected_domains import wildcard_admits
+    from provisa.security.selected_domains import admits, wildcard_admits
 
     tools.require_role(role, state)
     mcp = {c["command"]: c["name"] for c in list_visible_commands(state, role, "mcp")}
@@ -374,7 +375,8 @@ def list_commands(state: Any, role: str) -> list[dict]:
             "function": shipped.get(c["command"]) == "sql_expression",
         }
         for c in list_visible_commands(state, role, "sql")
-        if (c["command"] in mcp or c["command"] in shipped) and wildcard_admits(c["domain"])
+        if (c["command"] in shipped or (c["command"] in mcp and admits(c["domain"])))
+        and wildcard_admits(c["domain"])
     ]
 
 
@@ -416,7 +418,8 @@ def describe_role(state: Any, role: str, switchable: set[str]) -> dict:  # REQ-2
     members = described_members(state, role)
     if members is not None:
         out["members"] = members
-    out["can_do"] = can_do(state, acting_roles(state, role), session_owned_rights())
+    acting = acting_roles(state, role)
+    out["can_do"] = can_do(state, acting, session_owned_rights(state, role))
     out["can_switch_to"] = [described_role(state, r) for r in sorted(switchable)]
     return out
 
@@ -459,16 +462,28 @@ _COMMAND_LISTS = ("arguments",)
 
 async def list_commands_command(_args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.list_commands()``: one row per command the caller may invoke, its
-    arguments as JSON."""
-    return [
-        {k: (_json(v) if k in _COMMAND_LISTS else v) for k, v in c.items()}
-        for c in list_commands(state, role)
-    ]
+    arguments as JSON; what its author declared of it, null where nothing was; and what Provisa
+    knows of it from its calls (REQ-2478)."""
+    from provisa.core.command_hints import known, usages
+
+    usage = {} if state.model_db is None else await usages(state.model_db)
+    rows = []
+    for c in list_commands(state, role):
+        row = {k: (_json(v) if k in _COMMAND_LISTS else v) for k, v in c.items() if k != "hints"}
+        rows.append({**row, **c["hints"], **known(c["command"], c["type"] == "agent", usage)})
+    return rows
 
 
 def commands_from_rows(rows: list[dict]) -> list[dict]:
-    """``provisa.list_commands``'s rows back as the MCP tool answers them."""
-    return [{k: (json.loads(v) if k in _COMMAND_LISTS else v) for k, v in r.items()} for r in rows]
+    """``provisa.list_commands``'s rows back as the MCP tool answers them: a hint that is not
+    declared, or not known yet, is left out."""
+    from provisa.core.command_hints import HINTS
+
+    unsaid = {*HINTS, "usual_seconds", "usual_cost_usd"}
+    said: list[dict[str, Any]] = [
+        {k: v for k, v in r.items() if v is not None or k not in unsaid} for r in rows
+    ]
+    return [{k: (json.loads(v) if k in _COMMAND_LISTS else v) for k, v in r.items()} for r in said]
 
 
 _ROLE_PARTS = ("role", "members", "can_do", "can_switch_to")

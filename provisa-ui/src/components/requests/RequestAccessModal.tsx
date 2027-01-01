@@ -196,7 +196,12 @@ function RequestAccessForm({
         onCancel={onClose}
         problem={error}
         action={
-          <Button onClick={submit} loading={sending} data-testid="request-access-send">
+          <Button
+            onClick={submit}
+            loading={sending}
+            data-changes="true"
+            data-testid="request-access-send"
+          >
             {t("accessRequests.send")}
           </Button>
         }

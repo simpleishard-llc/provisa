@@ -10,6 +10,7 @@
 
 import { requestFailed } from "../i18n/serverMessage";
 import type { ProseReason, TextProposal } from "./admin";
+import { changesTables } from "./servedTables";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -19,7 +20,9 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 // conversion produced, apply loads the YAML the administrator approved. The server keeps nothing
 // between them — what apply receives is exactly what was reviewed, including any hand edits.
 
-export type ImportFlavor = "auto" | "hasura_v2" | "ddn";
+/** The products a project can be migrated from (REQ-1483); a later one is one more entry. */
+export const MIGRATION_TYPES = ["hasura_v2", "ddn"] as const;
+export type MigrationType = (typeof MIGRATION_TYPES)[number];
 
 export interface ImportSummary {
   sources: number;
@@ -82,7 +85,7 @@ export interface ImportPreview {
 export interface ImportPreviewRequest {
   filename: string;
   content_b64: string;
-  flavor: ImportFlavor;
+  flavor: MigrationType;
   domain_map: Record<string, string>;
   source_overrides: Record<string, unknown>;
 }
@@ -147,11 +150,13 @@ export interface ImportApplied {
 /** An import is always a merge into what the organization already has (REQ-1919): what the
  *  imported model does not mention is not the import's to remove. */
 export async function applyImport(configYaml: string): Promise<ImportApplied> {
-  const resp = await fetch(`${API_BASE}/admin/import/hasura/apply`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ config_yaml: configYaml }),
-  });
+  const resp = await changesTables(
+    fetch(`${API_BASE}/admin/import/hasura/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ config_yaml: configYaml }),
+    }),
+  );
   if (!resp.ok) throw new Error(requestFailed("Import apply", resp.status));
   return resp.json();
 }

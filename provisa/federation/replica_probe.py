@@ -28,15 +28,20 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from provisa.core.read_refusal import FreshnessUnknown
+
 log = logging.getLogger(__name__)
 
 #: The change signals whose freshness predicate asks a probe (``source_gate.source_strategy``).
 PROBE_SIGNALS = frozenset({"probe", "ttl_probe"})
 
 
-def gated_by_probe(source: Any) -> bool:
-    """Whether ``source``'s reads are gated on its probe (REQ-860)."""
-    return bool(source.freshness_gate) and source.change_signal in PROBE_SIGNALS
+def gated_by_probe(source: Any, table: Any) -> bool:
+    """Whether reads of ``table`` are gated on its probe (REQ-860)."""
+    from provisa.freshness.source_gate import reads_gated
+
+    signal = table.change_signal if table.change_signal is not None else source.change_signal
+    return signal in PROBE_SIGNALS and reads_gated(source, table)
 
 
 async def source_token(state: Any, source: Any, table: Any, sources: list[Any]) -> str | None:
@@ -44,7 +49,8 @@ async def source_token(state: Any, source: Any, table: Any, sources: list[Any]) 
     when the table is not probed, or its probe gave no token; a probe that fails gives none
     (REQ-857, REQ-982: the source cannot produce a token this call, and its reads degrade to the
     TTL), which is logged with its cause. ``sources`` are the org's registered sources, whose
-    vault a source's own adapter is asked under."""
+    vault a source's own adapter is asked under. Raises FreshnessUnknown where the command that
+    answers for the table could not (REQ-858): that is no reason to ask for a build."""
     from provisa.events.app_wiring import (
         build_adapter_loaders,
         make_probe_scalar,
@@ -68,6 +74,8 @@ async def source_token(state: Any, source: Any, table: Any, sources: list[Any]) 
     )()
     try:
         return await probe()
+    except FreshnessUnknown:
+        raise
     except Exception as failed:  # allow-ble: REQ-857: a probe that fails is one with no token, whatever its transport raised; logged with its cause, and the read asks for a build
         log.warning(
             "freshness probe of %s.%s.%s failed, so it gives no token: %s",

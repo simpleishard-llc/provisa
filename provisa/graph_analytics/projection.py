@@ -23,19 +23,26 @@ them, is refused by name: it may be another node's id.
 
 from __future__ import annotations
 
+import asyncio
 import re
+from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
-import networkx as nx
+import numpy as np
+import pyarrow as pa
 
+from provisa._encoders import graph as compiled
 from provisa.api.errors import ApiError
 from provisa.graph_analytics.catalog import ALL_NODES, ALL_RELATIONSHIPS, Projection
+from provisa.gql.label_map import SESSION_CATALOG
+from provisa.graph_analytics import columnar
+from provisa.graph_analytics.arrays import Column, column_of
 from provisa.graph_analytics.node_numbers import ElementId, NodeId
 
 _PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
-_ORIENTATIONS = ("NATURAL", "REVERSE", "UNDIRECTED")
+ORIENTATIONS = ("NATURAL", "REVERSE", "UNDIRECTED")
 
 #: The configuration keys each projection reads, with their defaults. A key that only tunes how
 #: Neo4j does the work (its threads, its job id, its progress log) changes no answer here.
@@ -94,13 +101,57 @@ def quoted(value: str) -> str:
 
 
 async def read(state: Any, role: str, cypher: str, params: dict) -> list[dict[str, Any]]:
-    """The rows ``cypher`` answers, run as ``role`` through the pipeline every Cypher read takes."""
-    from provisa.bolt import session
-
-    columns, rows, _redirect = await session._execute_cypher(  # pyright: ignore[reportPrivateUsage]
-        cypher, params, role, roles=[role]
-    )
+    """The rows ``cypher`` answers, run as ``role`` through the pipeline every Cypher read takes, and
+    held to :func:`_read_whole`."""
+    columns, rows = await _read_whole(role, cypher, params)
     return [dict(zip(columns, row)) for row in rows]
+
+
+async def read_columns(
+    role: str, cypher: str, params: dict, reading: columnar.Reading
+) -> columnar.Columns:
+    """As :func:`read`, by column; ``reading``: what the projection's reads share."""
+    columns, found = await _read_whole(role, cypher, params, columnar=reading)
+    if isinstance(found, columnar.Columns):
+        return found
+    return await asyncio.to_thread(columnar.of_rows, columns, found)
+
+
+async def _read_whole(
+    role: str, cypher: str, params: dict, **answered_as: Any
+) -> tuple[list[str], Any]:
+    """The answer of ``cypher``, as ``session._execute_cypher`` gives it.
+
+    A projection holds every row the role may read, or none: a read the role's row cap cut, or
+    one that fills it where whether it was cut could not be checked (REQ-1949), is refused by
+    name, as a command's relation argument is (REQ-1159), never projected from its first rows."""
+    from provisa.bolt import session
+    from provisa.core.statement_warnings import collecting_apart, tell
+
+    # The read's own warnings, apart from the request's, so a cut is seen even where the request
+    # already holds the same warning; each is then the request's too.
+    with collecting_apart() as found:
+        columns, rows, _redirect = await session._execute_cypher(  # pyright: ignore[reportPrivateUsage]
+            cypher, params, role, roles=[role], **answered_as
+        )
+    for warning in found:
+        tell(warning, [])
+    cut = next((w for w in found if w.code in _CUT), None)
+    if cut is not None:
+        raise ApiError(
+            400,
+            "gds.projection_over_row_cap",
+            f"A projection is read whole, and its read {cypher!r} is held to "
+            f"{cut.params['limit']} rows: {cut.message} Narrow the projection or raise the cap.",
+            query=cypher,
+            cap=cut.params["limit"],
+            outcome="cut" if cut.code == "statement.rows_cut" else "unchecked",
+        )
+    return columns, rows
+
+
+#: The warnings of a read its row limit cut, or may have (compiler/row_limit).
+_CUT = frozenset({"statement.rows_cut", "statement.rows_cut_unchecked"})
 
 
 def caller_graph(state: Any, role: str) -> Any:
@@ -108,6 +159,15 @@ def caller_graph(state: Any, role: str) -> Any:
     from provisa.bolt.session import _bolt_label_map  # pyright: ignore[reportPrivateUsage]
 
     return _bolt_label_map(state.contexts[role], role, True, state)
+
+
+def caller_graph_now(state: Any, role: str) -> Any:
+    """The caller's graph as it is now: :func:`caller_graph` with the labels and relationship
+    types the caller's graph session holds, each a label or type like any other (REQ-2174)."""
+    from provisa.compiler import temp_tables
+    from provisa.ephemeral import seam
+
+    return seam.label_map(caller_graph(state, role), temp_tables.current())
 
 
 def _plain(value: Any) -> Any:
@@ -201,11 +261,11 @@ def _relationship_projection(spec: Any, held: set[str]) -> dict[str, tuple[str, 
                     procedure, f"relationship projection {projected!r}'s aggregation"
                 )
             orientation = str(entry.get("orientation", "NATURAL")).upper()
-            if orientation not in _ORIENTATIONS:
+            if orientation not in ORIENTATIONS:
                 raise ApiError(
                     400,
                     "gds.invalid_orientation",
-                    f"{procedure}: orientation is one of {', '.join(_ORIENTATIONS)}, "
+                    f"{procedure}: orientation is one of {', '.join(ORIENTATIONS)}, "
                     f"not {orientation!r}",
                     orientation=orientation,
                 )
@@ -228,14 +288,33 @@ def _relationship_projection(spec: Any, held: set[str]) -> dict[str, tuple[str, 
     return out
 
 
-def _connect(graph: nx.MultiDiGraph, source: int, target: int, kind: str, orientation: str) -> None:
-    """One relationship of the projection, as its orientation keeps it: an undirected one is
-    held both ways."""
-    if orientation == "REVERSE":
-        source, target = target, source
-    graph.add_edge(source, target, type=kind)
-    if orientation == "UNDIRECTED":
-        graph.add_edge(target, source, type=kind)
+#: A node of the caller's graph session with no label: the label the session's map holds it under.
+_UNLABELED = ""
+
+
+def _nodes_read(label: str) -> str:
+    """The statement that reads the id of each node of ``label``; of the session's nodes with no
+    label, for the wildcard's."""
+    if label == _UNLABELED:
+        return "MATCH (n) WHERE size(labels(n)) = 0 RETURN id(n) AS id"
+    return f"MATCH (n:{quoted(label)}) RETURN id(n) AS id"
+
+
+def _end(label: str) -> str:
+    return f":{quoted(label)}" if label != _UNLABELED else ""
+
+
+def _reaches(caller: Any, end: str, labels: dict[str, str]) -> bool:
+    """Whether a node read under the type ``end`` may be a node of a projected label: one of its
+    own, or one of a label the caller's graph session gives a node of it too (REQ-2176)."""
+    node = caller.nodes[end]
+    if node.label in labels:
+        return True
+    shared = caller.shared_labels
+    projected = {caller.nodes[k].type_name for k in caller.nodes if caller.nodes[k].label in labels}
+    return bool(shared.get(node.type_name, frozenset()) & projected) or any(
+        node.type_name in shared.get(t, frozenset()) for t in projected
+    )
 
 
 async def project(
@@ -247,59 +326,91 @@ async def project(
     configuration: Any,
 ) -> Projection:
     """``gds.graph.project``: every node of the projected labels and every relationship of the
-    projected types between two of them, each read as the caller."""
+    projected types between two of them, each read as the caller. A label or type of the caller's
+    graph session is one like any other (REQ-2174)."""
     procedure = "gds.graph.project"
     config = configured(procedure, configuration, PROJECT_CONFIG)
     if config["nodeProperties"]:
         raise _unprojected(procedure, "nodeProperties")
     if config["relationshipProperties"]:
         raise _unprojected(procedure, "relationshipProperties")
-    caller = caller_graph(state, role)
-    by_label = {n.label: n for n in caller.nodes.values()}
-    labels = _node_projection(node_projection, list(by_label))
+    caller = caller_graph_now(state, role)
+    known = list(dict.fromkeys(n.label for n in caller.nodes.values()))
+    if node_projection == "*":
+        labels = _node_projection(node_projection, known)
+    else:
+        # A node with no label is the wildcard's alone: no name names it.
+        labels = _node_projection(node_projection, [k for k in known if k != _UNLABELED])
     types = _relationship_projection(
         relationship_projection, {rm.rel_type for rm in caller.relationships.values()}
     )
-    held: dict[int, tuple[str, ...]] = {}
+    building, reading = compiled.Builder(), columnar.Reading()
     for label, projected in labels.items():
-        for row in await read(state, role, f"MATCH (n:{quoted(label)}) RETURN id(n) AS id", {}):
-            if projected not in held.setdefault(row["id"], ()):
-                held[row["id"]] = (*held[row["id"]], projected)
-    graph = nx.MultiDiGraph()
-    graph.add_nodes_from(
-        (node, {"labels": carried, "properties": {}}) for node, carried in held.items()
-    )
+        found = await read_columns(role, _nodes_read(label), {}, reading)
+        await asyncio.to_thread(building.label, _ids(found, "id"), projected)
     orientations: dict[str, str] = {}
+    # Each (start label, type, end label) is read once, and which of the model and the caller's
+    # graph session map it: one read answers both.
+    reads: dict[tuple[str, str, str], tuple[bool, bool]] = {}
     for rm in caller.relationships.values():
         if rm.rel_type not in types:
             continue
-        # A relationship names its ends by their node types; the projection holds nodes by label,
-        # which for a domain's table is two ("Shop:Orders").
-        source_label = caller.nodes[rm.source_label].label
-        target_label = caller.nodes[rm.target_label].label
-        if source_label not in labels or target_label not in labels:
+        if not (
+            _reaches(caller, rm.source_label, labels) and _reaches(caller, rm.target_label, labels)
+        ):
             continue
-        kind, orientation = types[rm.rel_type]
+        # A relationship names its ends by their node types; a read names a node by its label,
+        # which for a domain's table is two ("Shop:Orders").
+        ends = (
+            caller.nodes[rm.source_label].label,
+            rm.rel_type,
+            caller.nodes[rm.target_label].label,
+        )
+        own = rm.via is not None and rm.via.catalog_name == SESSION_CATALOG
+        model, session = reads.get(ends, (False, False))
+        reads[ends] = (model or not own, session or own)
+    seen: set[int] = set()
+    for (source_label, rel_type, target_label), (model, own) in reads.items():
+        kind, orientation = types[rel_type]
         orientations[kind] = orientation
         cypher = (
-            f"MATCH (a:{quoted(source_label)})-[:{quoted(rm.rel_type)}]->"
-            f"(b:{quoted(target_label)}) RETURN id(a) AS source, id(b) AS target"
+            f"MATCH (a{_end(source_label)})-[{'r' if own else ''}:{quoted(rel_type)}]->"
+            f"(b{_end(target_label)}) RETURN id(a) AS source, id(b) AS target"
+            + (", r" if own else "")
         )
-        for row in await read(state, role, cypher, {}):
-            if row["source"] in held and row["target"] in held:
-                _connect(graph, row["source"], row["target"], kind, orientation)
+        found = await read_columns(role, cypher, {}, reading)
+        sources, targets = _ids(found, "source"), _ids(found, "target")
+        if own:
+            # A relationship of the session (its id negative) is read under each label of a node
+            # of several, and held once. A read only the session maps answers the model's
+            # relationships too (an end of no label, a label the session gave model nodes): each
+            # is held where the model maps it.
+            kept: list[int] = []
+            for row, r in enumerate(found.values("r")):
+                rel_id = r["identity"]
+                if (model and rel_id >= 0) or (rel_id < 0 and rel_id not in seen):
+                    kept.append(row)
+                    if rel_id < 0:
+                        seen.add(rel_id)
+            sources, targets = sources[kept], targets[kept]
+        # One whose end is not of a projected label is left out.
+        await asyncio.to_thread(building.relate, sources, targets, [kind], None, orientation)
     for kind, _orientation in types.values():
         orientations.setdefault(kind, _orientation)
     return Projection(
         name=name,
-        graph=graph,
+        graph=await asyncio.to_thread(building.finish, []),
         projected={
             "nodeProjection": {
-                projected: {"label": label, "properties": {}} for label, projected in labels.items()
+                projected: {
+                    "label": "*" if projected == ALL_NODES else label,
+                    "properties": {},
+                }
+                for label, projected in labels.items()
             },
             "relationshipProjection": {
                 kind: {
-                    "type": source_type,
+                    "type": "*" if kind == ALL_RELATIONSHIPS else source_type,
                     "orientation": orientation,
                     "aggregation": "DEFAULT",
                     "properties": {},
@@ -315,11 +426,20 @@ async def project(
 # --- gds.graph.project.cypher ------------------------------------------------------------------
 
 
-def _node_ids(procedure: str, query: str, column: str, answered: list[Any]) -> list[int]:
+def _ids(found: columnar.Columns, name: str) -> np.ndarray:
+    """The node ids of a column a statement of :func:`project` answers them in."""
+    held = found.held[name]
+    return held if isinstance(held, np.ndarray) else np.array(found.values(name), dtype=np.int64)
+
+
+def _node_ids(procedure: str, query: str, column: str, found: columnar.Columns) -> np.ndarray:
     """The id of each node ``query`` answers as ``column``: ``id(n)``, or the node itself. Any
     other integer is refused, a key that may be another node's id."""
+    held = found.held[column]
+    if isinstance(held, np.ndarray):
+        return held
     ids: list[int] = []
-    for value in answered:
+    for value in found.values(column):
         if isinstance(value, dict) and "id" in value and "label" in value:
             value = value["id"]
         elif isinstance(value, ElementId):
@@ -341,7 +461,7 @@ def _node_ids(procedure: str, query: str, column: str, answered: list[Any]) -> l
                 column=column,
             )
         ids.append(value)
-    return ids
+    return np.array(ids, dtype=np.int64)
 
 
 def _labels_of(value: Any) -> tuple[str, ...]:
@@ -350,6 +470,41 @@ def _labels_of(value: Any) -> tuple[str, ...]:
     if isinstance(value, list):
         return tuple(str(v) for v in value) or (ALL_NODES,)
     return (str(value),)
+
+
+def _numbers(values: Sequence[Any]) -> tuple[list[Any], np.ndarray]:
+    """The distinct ones of ``values``, in the order they are met, and which each is."""
+    known: dict[Any, int] = {}
+    of = [known.setdefault(value, len(known)) for value in values]
+    return list(known), np.array(of, dtype=np.uint32)
+
+
+def _property(found: columnar.Columns, name: str, last: np.ndarray) -> Column:
+    """The values of a column at the rows ``last``, as the catalog keeps them."""
+    held = found.held[name]
+    if not isinstance(held, (np.ndarray, columnar.Texts, list)):
+        there = np.asarray(held.is_valid())[last]
+        state = np.where(there, compiled.VALUE, compiled.NULL).astype(np.uint8)
+        whole = not pa.types.is_floating(held.type)
+        numbers = held.fill_null(0).cast(pa.int64() if whole else pa.float64())
+        return Column(
+            "whole" if whole else "real",
+            None if there.all() else state,
+            np.ascontiguousarray(np.asarray(numbers)[last]),
+        )
+    values = found.values(name)
+    return column_of([_plain(values[row]) for row in last.tolist()])
+
+
+def _types(found: columnar.Columns) -> tuple[list[str], np.ndarray]:
+    """The relationship types a relationship query answers, and which each row's is."""
+    if "type" not in found.held:
+        return [ALL_RELATIONSHIPS], np.zeros(found.count, dtype=np.uint32)
+    held = found.held["type"]
+    if isinstance(held, columnar.Texts):
+        of = np.where(held.of == columnar.NO_TEXT, len(held.distinct), held.of)
+        return [*held.distinct, ALL_RELATIONSHIPS], of.astype(np.uint32)
+    return _numbers([ALL_RELATIONSHIPS if v is None else str(v) for v in found.values("type")])
 
 
 async def project_cypher(
@@ -368,35 +523,44 @@ async def project_cypher(
     procedure = "gds.graph.project.cypher"
     config = configured(procedure, configuration, PROJECT_CYPHER_CONFIG)
     params = dict(config["parameters"] or {})
-    graph = nx.MultiDiGraph()
-    found = await read(state, role, node_query, params)
-    if found and "id" not in found[0]:
+    building, reading = compiled.Builder(), columnar.Reading()
+    found = await read_columns(role, node_query, params, reading)
+    if found.count and "id" not in found.held:
         raise ApiError(
             400,
             "gds.node_query_without_id",
             f"{procedure}: the node query answers an `id` column",
         )
-    for node, row in zip(
-        _node_ids(procedure, "node query", "id", [r["id"] for r in found]), found, strict=True
-    ):
-        properties = {k: _plain(v) for k, v in row.items() if k not in ("id", "labels")}
-        graph.add_node(node, labels=_labels_of(row.get("labels")), properties=properties)
-    orientations: dict[str, str] = {}
-    joined = await read(state, role, relationship_query, params)
-    if joined and not {"source", "target"} <= set(joined[0]):
+
+    def nodes() -> list[tuple[str, Column]]:
+        if not found.count:
+            return []
+        ids = _node_ids(procedure, "node query", "id", found)
+        labels = found.values("labels") if "labels" in found.held else [None] * found.count
+        sets, set_of = _numbers([_labels_of(value) for value in labels])
+        # A node of several rows is what its last says of it.
+        last = np.frombuffer(building.rows(ids, sets, set_of), dtype=np.uint32)
+        named = [name for name in found.names if name not in ("id", "labels")]
+        return [(name, _property(found, name, last)) for name in named]
+
+    properties = await asyncio.to_thread(nodes)
+    joined = await read_columns(role, relationship_query, params, reading)
+    if joined.count and not {"source", "target"} <= set(joined.held):
         raise ApiError(
             400,
             "gds.relationship_query_without_ends",
             f"{procedure}: the relationship query answers `source` and `target` columns",
         )
-    ends = "relationship query"
-    sources = _node_ids(procedure, ends, "source", [r["source"] for r in joined])
-    targets = _node_ids(procedure, ends, "target", [r["target"] for r in joined])
-    for source, target, row in zip(sources, targets, joined, strict=True):
-        for end, node in (("source", source), ("target", target)):
-            if node not in graph:
-                if not config["validateRelationships"]:
-                    break
+
+    def relationships() -> compiled.Graph:
+        if joined.count:
+            ends = "relationship query"
+            sources = _node_ids(procedure, ends, "source", joined)
+            targets = _node_ids(procedure, ends, "target", joined)
+            missing = building.first_missing(sources, targets)
+            if missing is not None and config["validateRelationships"]:
+                row, end = missing
+                node = int((sources if end == "source" else targets)[row])
                 raise ApiError(
                     400,
                     "gds.relationship_end_not_projected",
@@ -406,10 +570,11 @@ async def project_cypher(
                     end=end,
                     id=node,
                 )
-        else:
-            kind = str(row["type"]) if row.get("type") is not None else ALL_RELATIONSHIPS
-            orientations[kind] = "NATURAL"
-            _connect(graph, source, target, kind, "NATURAL")
+            building.relate(sources, targets, *_types(joined), "NATURAL")
+        return building.finish(properties)
+
+    graph = await asyncio.to_thread(relationships)
+    orientations = dict.fromkeys(graph.types(), "NATURAL")
     return Projection(
         name=name,
         graph=graph,

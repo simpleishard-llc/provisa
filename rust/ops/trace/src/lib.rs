@@ -12,6 +12,7 @@
 // always kept).
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -25,8 +26,11 @@ use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use arrow::error::ArrowError;
 use arrow::record_batch::RecordBatch;
 
+pub mod export;
+pub mod otlp;
 #[cfg(feature = "python")]
 pub mod python;
+mod tls;
 
 /// The attribute a span records its org under (provisa.otel_compat.ORG_ATTRIBUTE).
 pub const ORG_ATTRIBUTE: &str = "provisa.tenant";
@@ -56,6 +60,16 @@ impl AsRef<Value> for Value {
     }
 }
 
+/// Something that happened during a span.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Event {
+    pub name: String,
+    pub time_ns: i64,
+    pub attributes: Vec<(String, Value)>,
+    /// How many of its attributes had a value OpenTelemetry allows none of, and are not among them.
+    pub dropped_attributes: u32,
+}
+
 /// One ended span, as the request held it.
 pub struct Span {
     pub name: String,
@@ -71,7 +85,11 @@ pub struct Span {
     pub status_code: i32,
     pub status_message: Option<String>,
     pub attributes: Vec<(String, Value)>,
-    /// What the caller keeps with the span and is handed back untouched (its events).
+    pub events: Vec<Event>,
+    /// The org whose recent spans show it, where that is not the one it was started for.
+    pub shown_to: Option<String>,
+    /// What the caller handed in with the span and reads off the request path (its events, as
+    /// the request kept them).
     pub extra: Option<Box<dyn Any + Send + Sync>>,
 }
 
@@ -82,6 +100,27 @@ impl Span {
             Value::Str(s) if k == ORG_ATTRIBUTE => Some(s.as_str()),
             _ => None,
         })
+    }
+
+    /// The attributes a channel is given: without those `dropped` names, and with each string
+    /// `changed` names (its org, attribute and value) replaced. Most channels filter nothing.
+    fn kept(&self, dropped: &HashSet<String>, changed: &HashMap<Key, String>) -> Vec<(&str, Cow<'_, Value>)> {
+        let org = if changed.is_empty() {
+            None
+        } else {
+            self.org().map(str::to_owned)
+        };
+        self.attributes
+            .iter()
+            .filter(|(k, _)| dropped.is_empty() || !dropped.contains(k))
+            .map(|(k, v)| {
+                let mut v = Cow::Borrowed(v);
+                if !changed.is_empty() {
+                    replace_in(v.to_mut(), &org, k, changed);
+                }
+                (k.as_str(), v)
+            })
+            .collect()
     }
 }
 
@@ -218,12 +257,15 @@ fn strings_of<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
+/// `text` replaced by what `changed` maps it to, under `org` and the attribute `name`.
+fn replace_text(text: &mut String, org: &Option<String>, name: Option<&str>, changed: &HashMap<Key, String>) {
+    let key = (org.clone(), name.map(str::to_owned), std::mem::take(text));
+    *text = changed.get(&key).cloned().unwrap_or(key.2);
+}
+
 fn replace_in(value: &mut Value, org: &Option<String>, name: &str, changed: &HashMap<Key, String>) {
     match value {
-        Value::Str(s) => {
-            let key = (org.clone(), Some(name.to_owned()), std::mem::take(s));
-            *s = changed.get(&key).cloned().unwrap_or(key.2);
-        }
+        Value::Str(s) => replace_text(s, org, Some(name), changed),
         Value::List(items) => items.iter_mut().for_each(|v| replace_in(v, org, name, changed)),
         _ => {}
     }
@@ -237,13 +279,17 @@ impl Batch {
         let mut out = Vec::new();
         for span in &self.spans {
             let org = span.org();
-            // The span's name and its status message stand under no attribute.
-            for s in std::iter::once(&span.name).chain(span.status_message.as_ref()) {
+            // The span's name, its status message and its events' names stand under no attribute.
+            let events = span.events.iter();
+            for s in std::iter::once(&span.name)
+                .chain(span.status_message.as_ref())
+                .chain(events.clone().map(|e| &e.name))
+            {
                 if seen.insert((org, None, s)) {
                     out.push((org.map(str::to_owned), None, s.clone()));
                 }
             }
-            for (name, value) in &span.attributes {
+            for (name, value) in span.attributes.iter().chain(events.flat_map(|e| &e.attributes)) {
                 let mut found = Vec::new();
                 strings_of(value, &mut found);
                 for s in found {
@@ -264,14 +310,18 @@ impl Batch {
         }
         for span in &mut self.spans {
             let org = span.org().map(str::to_owned);
-            let key = (org.clone(), None, std::mem::take(&mut span.name));
-            span.name = changed.get(&key).cloned().unwrap_or(key.2);
-            if let Some(message) = span.status_message.take() {
-                let key = (org.clone(), None, message);
-                span.status_message = Some(changed.get(&key).cloned().unwrap_or(key.2));
+            replace_text(&mut span.name, &org, None, changed);
+            if let Some(message) = &mut span.status_message {
+                replace_text(message, &org, None, changed);
             }
             for (name, value) in &mut span.attributes {
                 replace_in(value, &org, name, changed);
+            }
+            for event in &mut span.events {
+                replace_text(&mut event.name, &org, None, changed);
+                for (name, value) in &mut event.attributes {
+                    replace_in(value, &org, name, changed);
+                }
             }
         }
     }
@@ -324,28 +374,7 @@ impl Batch {
         let mut date = Date32Builder::with_capacity(n);
         for &at in rows {
             let span = &self.spans[at];
-            let org = span.org().map(str::to_owned);
-            // A string is replaced only for the native lane's filter, which most batches have none of.
-            let replaced = |key: &str, value: &Value| -> Option<Value> {
-                if changed.is_empty() {
-                    return None;
-                }
-                let mut v = value.clone();
-                replace_in(&mut v, &org, key, changed);
-                (v != *value).then_some(v)
-            };
-            let kept: Vec<(&str, std::borrow::Cow<'_, Value>)> = span
-                .attributes
-                .iter()
-                .filter(|(k, _)| dropped.is_empty() || !dropped.contains(k))
-                .map(|(k, v)| {
-                    let v = match replaced(k, v) {
-                        Some(r) => std::borrow::Cow::Owned(r),
-                        None => std::borrow::Cow::Borrowed(v),
-                    };
-                    (k.as_str(), v)
-                })
-                .collect();
+            let kept = span.kept(dropped, changed);
             trace_id.append_value(format!("{:032x}", span.trace_id));
             span_id.append_value(format!("{:016x}", span.span_id));
             parent.append_option(span.parent_span_id.map(|p| format!("{p:016x}")));
@@ -550,6 +579,8 @@ mod tests {
             status_code: 0,
             status_message: None,
             attributes,
+            events: Vec::new(),
+            shown_to: None,
             extra: None,
         }
     }

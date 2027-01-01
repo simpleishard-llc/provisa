@@ -18,11 +18,12 @@ pipeline (compiler/stage2) ANDs each table's filter into every SELECT that reads
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 import functools
-from typing import Any
+from itertools import takewhile
+from typing import Any, NoReturn
 
 import sqlglot
 from sqlglot import exp
@@ -31,18 +32,27 @@ from provisa.compiler.cte_utils import (
     RULE_NAME_AS_JUDGED,
     RULE_ROW_NAME,
     ColumnsOf,
+    _own,
+    _query_gives,
     folded_identifier,
     registered_spelling,
     relation_gives,
     relation_name,
-    relation_named,
     names_a_cte_in_scope,
     relations_around,
+    relations_given,
+    relations_of,
+    shown_to,
     table_read,
     unregistered,
 )
+from provisa.compiler.join_groups import is_join_group, open_columns
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
+
+#: The stored columns the model registers for a table of a rule, in registered order; None where
+#: it registers no such table.
+InOrder = Callable[[exp.Table], Sequence[str] | None]
 
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
 Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __all__
@@ -86,11 +96,16 @@ AS_WRITTEN = trusted_mark("provisa_rule_table_as_written")  # REQ-039: keyed
 #: of the relation governance reads the row under (REQ-266).
 SAID = trusted_mark("provisa_rule_column_said")  # REQ-039: keyed
 
-#: The mark on a relation of a rule's own that governance reads under another name (the write
-#: route's ``write_admission._own_relations_reserved``): the name its author read it by, which a
-#: refusal quotes and its advice writes (:func:`relation_said`) -- never the reserved name, which
-#: no rule may carry (REQ-266).
+#: The mark on a relation of a rule's own that governance reads under another name
+#: (:func:`own_relations_reserved`): the name its author read it by, which a refusal quotes and
+#: its advice writes (:func:`relation_said`) -- never the reserved name, which no rule may carry
+#: (REQ-266).
 RELATION_SAID = trusted_mark("provisa_rule_relation_said")  # REQ-039: keyed
+
+#: REQ-039: what each relation of a rule's own is read by, numbered
+#: (:func:`own_relations_reserved`). It begins with the reserved prefix, which no statement's text
+#: and no rule's may carry (REQ-266), so nothing a client or an author writes takes it.
+RULE_RELATION = "_provisa_rule"
 
 #: The mark on a table of a rule's own its author read with no alias, which governance gives one
 #: as it names the table as registered (:func:`name_tables_as_registered`): the name its author
@@ -192,8 +207,8 @@ def server_call_problem(said: str) -> str:  # REQ-1366
     )
 
 
-def _within(node: exp.Expr, items: Mapping[int, str]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """Whether ``node`` is, or stands in, one of the FROM items ``items`` holds."""
+def _within(node: exp.Expr, items: Collection[int]) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether ``node`` is, or stands in, one of the FROM items whose ids ``items`` holds."""
     holder: exp.Expr | None = node  # pyright: ignore[reportPrivateImportUsage]
     while holder is not None:
         if id(holder) in items:
@@ -207,9 +222,8 @@ def _function_problem(said: str) -> str:
 
 
 def reshaped(rule: Rule) -> list[str]:  # REQ-1366
-    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. Written for postgres
-    one is dropped, and the rule would read the rows it reshapes as they are: refused by name,
-    never dropped."""
+    """Each PIVOT or UNPIVOT in a FROM of ``rule``, written out as a problem. PostgreSQL has
+    neither, and a rule is applied where it cannot be written: refused by name."""
     return [
         f"reads {item.sql(dialect='snowflake')!r}, a "
         f"{'UNPIVOT' if pivot.args.get('unpivot') else 'PIVOT'}, which a rule cannot read"
@@ -420,6 +434,11 @@ def relation_said(item: exp.Expr) -> str:
     return _written(said) if isinstance(said, exp.Identifier) else item.alias_or_name
 
 
+def _name_said(item: exp.Expr) -> exp.Expr:
+    """The name :func:`relation_said` gives ``item``, as the identifier its author wrote."""
+    return exp.parse_identifier(relation_said(item), dialect="postgres")
+
+
 def _relation_of_said(column: exp.Column) -> str:
     """The qualifier of ``column`` as its author wrote it: the name of the relation of the rule's
     own it names, as :func:`relation_said` gives it."""
@@ -527,7 +546,7 @@ def unanswered(
             continue
         given = relation_gives(relation, column, columns_of)
         if given is False or (
-            given is None and columns_of is not unregistered and goes_by(column.args["table"], own)
+            given is None and columns_of is not unregistered and goes_by(_name_said(relation), own)
         ):
             why = f"{_said(column)!r} names a relation the rule reads that has no such column"
             stored = _stored_answer(column, answers_of)
@@ -558,7 +577,7 @@ def _rival(column: exp.Column, columns_of: ColumnsOf, answers_of: ColumnsOf) -> 
     """A relation of the rule around the bare ``column`` that answers its name by a name it does
     not store exactly as written -- a published name the lowering would rename, a letter-case
     variant an engine binds case-insensitively (DuckDB) -- or None (REQ-263)."""
-    for item in relations_around(column):
+    for item in relations_shown(column):
         if relation_gives(item, column, columns_of) is True:
             continue
         if relation_gives(item, column, answers_of, any_case=True) is True:
@@ -685,6 +704,7 @@ def _refuse_open_names(
     answers_of: ColumnsOf = unregistered,
     names: Collection[str] = (),
     served: Collection[str] | None = None,
+    in_order: InOrder = unregistered,
 ) -> None:  # REQ-039, REQ-1676, REQ-263
     """The last guard of a rule about to stand in a statement, however the rule got in (a save, a
     configuration, a deploy, a table that joined its domain later): refused
@@ -738,19 +758,15 @@ def _refuse_open_names(
                 "for the row's own column"
             )
         name = _folded_name(column)
-        if any(relation_name(item) == name for item in relations_around(column)):
-            if any(
-                relation_gives(item, column, columns_of) is True
-                for item in relations_around(column)
-            ):
-                continue
+        holders = [i for i in relations_shown(column) if relation_gives(i, column, columns_of)]
+        if not holders and any(relation_name(item) == name for item in relations_shown(column)):
             _refuse_whole_row(column)
         rival = _rival(column, columns_of, answers_of)
         if rival is not None:
             _refuse_rival(column, rival, answers_of, row)
-        if any(
-            relation_gives(item, column, columns_of) is True for item in relations_around(column)
-        ):
+        if holders:
+            _refuse_held_twice(column, holders, columns_of)
+            _name_the_holder(column, holders, columns_of, in_order)
             continue
         # REQ-263: the name as the engine reads it (quoted as written, so exact) must be a physical
         # column of the row; a served name or a case variant is read of the relations around.
@@ -776,6 +792,115 @@ def _refuse_open_names(
             f"is read of (for example z.{_said(column)} for FROM ... z), or write a column one of "
             "them holds, by its stored name"
         )
+
+
+def _refuse_held_twice(
+    column: exp.Column, holders: list[exp.Expr], columns_of: ColumnsOf
+) -> None:  # REQ-039
+    """Refuse the bare ``column`` where two of ``holders``, the relations it may read that hold its
+    name, are of the nearest query, as PostgreSQL does: not where a USING or a NATURAL join makes
+    them one, nor where the name is an output of its query's, which an ORDER BY reads first."""
+    query = holders[0].find_ancestor(exp.Select)
+    beside = [item for item in holders[1:] if item.find_ancestor(exp.Select) is query]
+    if all(_merged_by_its_join(item, column, columns_of) for item in beside):
+        return
+    if _may_read_an_output(column, columns_of):
+        return
+    raise RuleNameUnanswered(
+        f"Row rule: {_said(column)!r} is a column of {relation_said(holders[0])!r} and of "
+        f"{relation_said(beside[0])!r}, relations of the same FROM. Qualify it with the name of "
+        "the one it is read of"
+    )
+
+
+def _merged_by_its_join(item: exp.Expr, column: exp.Column, columns_of: ColumnsOf) -> bool:
+    """Whether a join ``item`` stands in makes its column of ``column``'s name one with that of a
+    relation before it: the nearest whose other side holds the name too. A join ``column`` itself
+    stands in, and so every one around that, merges nothing for it."""
+    name = folded_identifier(column.this)
+    join = item.find_ancestor(exp.Join, exp.Select)
+    while isinstance(join, exp.Join) and not _within(column, {id(join)}):
+        if name in [folded_identifier(each) for each in join.args.get("using") or []]:
+            return True
+        if _held_before(join, column, columns_of):
+            return (join.args.get("method") or "").upper() == "NATURAL"
+        join = join.find_ancestor(exp.Join, exp.Select)
+    return False
+
+
+def _held_before(join: exp.Join, column: exp.Column, columns_of: ColumnsOf) -> bool:
+    """Whether a relation ``join`` joins its item to holds ``column``'s name."""
+    node = join.parent
+    assert node is not None  # a JOIN is always one of its FROM item's or its query's
+    joined = {id(relation) for relation in relations_given(join.this)}
+    return any(
+        relation_gives(relation, column, columns_of)
+        for relation in _shown_to_a_join(node, join, in_its_item=False, lateral=False)
+        if id(relation) not in joined
+    )
+
+
+def _may_read_an_output(column: exp.Column, columns_of: ColumnsOf) -> bool:
+    """Whether the bare ``column`` is a term of an ORDER BY or a DISTINCT ON whose query may have
+    an output of its name. A set operation's reads nothing else."""
+    from provisa.compiler.rule_column_lists import _sql92_term
+
+    term = _sql92_term(column)
+    if term is None or term[0] == "group":
+        return False
+    query = term[1]
+    if not isinstance(query, exp.Select):
+        return True
+    return _query_gives(query, folded_identifier(column.this), columns_of, frozenset()) is not False
+
+
+def _lacks_after_its_list(item: exp.Expr, column: exp.Column, in_order: InOrder) -> bool:
+    """Whether ``item`` is a registered table read through a column alias list that has no column
+    of ``column``'s name after those listed, ``in_order`` its columns."""
+    if not isinstance(item, exp.Table) or names_a_cte_in_scope(item):
+        return False
+    listed = len(item.alias_column_names)
+    stored = in_order(item) if listed else None
+    return stored is not None and folded_identifier(column.this) not in stored[listed:]
+
+
+def _name_the_holder(
+    column: exp.Column, holders: list[exp.Expr], columns_of: ColumnsOf, in_order: InOrder
+) -> None:  # REQ-039
+    """Qualify the bare ``column``, which PostgreSQL reads of the first of ``holders``, by that
+    relation's name, where a relation it does not let the name read (:func:`relations_shown`)
+    stands no further out and may hold the name too: an engine that reads that one (DuckDB) would
+    take it. Left bare where two of the nearest query's hold it: one name of a join that merges
+    them, or an output's (:func:`_refuse_held_twice`). Left bare too in a rule with a column alias
+    list, where a relation it may read before that one is not known to lack the name (``t(a)``
+    leaves the later columns their own names): ``rule_column_lists.read_by_place`` counts the
+    columns, and qualifies the name by the relation that gives it."""
+    from provisa.compiler.rule_column_lists import _by_place
+
+    first = holders[0]
+    nearer = takewhile(lambda item: item is not first, relations_shown(column))
+    if _by_place(column.root()) and any(
+        relation_gives(item, column, columns_of) is None
+        and not _lacks_after_its_list(item, column, in_order)
+        for item in nearer
+    ):
+        return
+    query = first.find_ancestor(exp.Select)
+    if len(holders) > 1 and holders[1].find_ancestor(exp.Select) is query:
+        return
+    shown = {id(item) for item in relations_shown(column)}
+    reached = False
+    for item in relations_around(column):
+        beside = item.find_ancestor(exp.Select) is query
+        if reached and not beside:
+            return  # further out than the holder
+        reached = reached or beside
+        if (
+            id(item) not in shown
+            and relation_gives(item, column, columns_of, any_case=True) is not False
+        ):
+            column.set("table", exp.to_identifier(relation_name(first), quoted=True))
+            return
 
 
 def read_rule(text: str) -> Rule:  # REQ-913, REQ-266
@@ -1083,15 +1208,157 @@ def names_the_table(column: exp.Column, names: Collection[str]) -> bool:  # REQ-
     )
 
 
+def relations_shown(column: exp.Column) -> Iterator[exp.Expr]:  # REQ-039, REQ-1676
+    """Each relation of the rule PostgreSQL lets ``column`` read, those of the nearest query
+    first. ``cte_utils.relations_around`` gives more, those an engine may let it read besides
+    (DuckDB): here an item of a FROM reads none of the items beside it unless it is LATERAL, and
+    an ON reads the relations its own join joins, none before a comma or outside its
+    parentheses."""
+    lateral = False
+    below: exp.Expr = column
+    within: exp.Expr = column
+    node = column.parent
+    while node is not None:
+        if isinstance(below, exp.Join) and below.parent is node:
+            shown = _shown_to_a_join(node, below, within is below.this, lateral)
+        elif isinstance(below, (exp.With, exp.From)):
+            shown = []
+        else:
+            shown = relations_of(node)
+        yield from (item for item in shown if shown_to(item, column))
+        if isinstance(node, exp.Lateral):
+            lateral = True
+        elif isinstance(node, (exp.Select, exp.SetOperation)):
+            lateral = False
+        within, below, node = below, node, node.parent
+
+
+def _shown_to_a_join(
+    node: exp.Expr, join: exp.Join, in_its_item: bool, lateral: bool
+) -> list[exp.Expr]:
+    """What :func:`relations_shown` gives of ``node``'s FROM list to a name in ``join``, one of
+    its JOINs: in the item joined, or in the condition."""
+    joins = node.args["joins"]
+    at = next(i for i, each in enumerate(joins) if each is join)
+    first = relations_given(node.args["from_"].this) if isinstance(node, exp.Select) else _own(node)
+    items = [first, *(relations_given(each.this) for each in joins[: at + 1])]
+    if in_its_item:
+        return [relation for item in items[:-1] for relation in item] if lateral else []
+    # A comma is a JOIN that states nothing but the relation it joins.
+    commas = [
+        i + 1
+        for i, each in enumerate(joins[: at + 1])
+        if {key for key, value in each.args.items() if value} == {"this"}
+    ]
+    return [relation for item in items[commas[-1] if commas else 0 :] for relation in item]
+
+
+def _refuse_shared_names(rule: Rule) -> None:  # REQ-039, REQ-1676
+    """Refuse ``rule`` where PostgreSQL does for a name of two relations: two of one FROM, or of one
+    join group under an alias, that go by it, unless each is a table read with no alias and they are
+    two tables (``s.trips, t.trips``); and a column that names two such tables without a schema."""
+    froms = [relations_of(select) for select in rule.find_all(exp.Select)]
+    froms += [
+        relations_given(group.this)
+        for group in rule.find_all(exp.Subquery)
+        if group.args.get("alias") and is_join_group(group)
+    ]
+    for relations in froms:
+        named = [item for item in relations if relation_name(item)]
+        for at, item in enumerate(named):
+            for other in named[:at]:
+                if relation_name(other) == relation_name(item) and not _two_tables(other, item):
+                    _refuse_shared(relation_said(item), "Give each an alias of its own")
+    for column in rule.find_all(exp.Column):
+        qualifier = column.args.get("table")
+        if qualifier is None or column.args.get("db") is not None:
+            continue
+        name = folded_identifier(qualifier)
+        answering = [item for item in relations_shown(column) if relation_name(item) == name][:2]
+        if len({id(item.find_ancestor(exp.Select)) for item in answering}) < len(answering):
+            _refuse_shared(_written(qualifier), "Give each an alias, or name its schema too")
+
+
+def _refuse_shared(name: str, instead: str) -> NoReturn:
+    raise RuleNameUnanswered(
+        f"Row rule: {name!r} names more than one relation of the same FROM. {instead}"
+    )
+
+
+def _two_tables(one: exp.Expr, other: exp.Expr) -> bool:
+    """Whether ``one`` and ``other`` are two registered tables, each read with no alias."""
+    return all(
+        isinstance(item, exp.Table)
+        and not names_a_cte_in_scope(item)
+        and (WRITTEN_UNALIASED in item.meta or item.args.get("alias") is None)
+        for item in (one, other)
+    ) and (one.meta[RESOLVED_NAMES] != other.meta[RESOLVED_NAMES])
+
+
+def own_relations_reserved(rule: Rule) -> Rule:  # REQ-039, REQ-1676
+    """A copy of ``rule`` with every relation of its own -- each FROM and JOIN item of a query
+    in it -- read under a reserved name of its own (:data:`RULE_RELATION`), and each column that
+    names one (:func:`relation_of`) requalified to it. No relation of the rule then answers to a
+    name another of its columns reads, whatever schema or letter case tells them apart, nor to
+    one a statement gives the row: a read (stage2 ``_own_rule``), a write
+    (``write_admission.over_target``) and a save (``rls_validate``) bind a rule's names alike.
+    The members of a join group the rule gives an alias keep their own names, except one whose
+    column another relation around it would answer: that one is reserved too. ``rule``'s tables
+    are resolved by now (:func:`mark_resolved`), which :func:`relation_of` takes. Refused first
+    (:class:`RuleNameUnanswered`): a name that is of two relations (:func:`_refuse_shared_names`),
+    which the reserved ones would tell apart."""
+    refuse_unresolved_tables(rule)
+    _refuse_shared_names(rule)
+    rule = rule.copy()
+    columns = [(column, relation_of(column)) for column in rule.find_all(exp.Column)]
+    own = [item for query in rule.find_all(exp.Select) for item in relations_of(query)]
+    kept = {id(item) for item in own}
+    own += [
+        relation
+        for column, relation in columns
+        if relation is not None
+        and id(relation) not in kept
+        and any(
+            other is not relation
+            and id(other) not in kept
+            and relation_name(other).lower() == relation_name(relation).lower()
+            for other in relations_around(column)
+        )
+    ]
+    reserved: dict[int, str] = {}
+    for item in own:
+        if id(item) in reserved:
+            continue
+        name = f"{RULE_RELATION}_{len(reserved)}"
+        reserved[id(item)] = name
+        # A refusal quotes the relation as its author named it (REQ-266).
+        item.meta[RELATION_SAID] = relation_said(item)
+        alias = item.args.get("alias")
+        if isinstance(alias, exp.TableAlias):
+            alias.set("this", exp.to_identifier(name, quoted=True))
+        else:
+            item.set("alias", exp.TableAlias(this=exp.to_identifier(name, quoted=True)))
+    for column, relation in columns:
+        if relation is not None and id(relation) in reserved:
+            column.meta.setdefault(SAID, _said(column))
+            column.set("table", exp.to_identifier(reserved[id(relation)], quoted=True))
+            column.set("db", None)
+            column.set("catalog", None)
+    return rule
+
+
 def relation_of(column: exp.Column) -> exp.Expr | None:  # REQ-039, REQ-1676
-    """The relation of the rule ``column`` names (``cte_utils.relation_named``), as PostgreSQL
-    reads a qualifier with a schema: only a table read by its own name, with no alias, whose name
+    """The relation of the rule ``column`` names, the nearest it may read
+    (:func:`relations_shown`) by the name its qualifier folds to; and, as PostgreSQL reads a
+    qualifier with a schema: only a table read by its own name, with no alias, whose name
     as written ends in the qualifier, each part folded (``s.trips.id`` is not of ``s.zones AS
     trips``). None where no relation of the rule's answers to it."""
-    if column.args.get("db") is None:
-        return relation_named(column)
     said = [folded_identifier(part) for part in _qualifier_of(column)]
-    for item in relations_around(column):
+    if not said:
+        return None
+    if column.args.get("db") is None:
+        return next((i for i in relations_shown(column) if relation_name(i) == said[0]), None)
+    for item in relations_shown(column):
         if not isinstance(item, exp.Table) or names_a_cte_in_scope(item):
             continue
         if WRITTEN_UNALIASED in item.meta:
@@ -1197,6 +1464,7 @@ def _qualified_predicate(
                 col.set("catalog", None)
             if _reads_own_table(col, names) if col.table else col.find_ancestor(exp.Query) is None:
                 col.meta[SAID] = _said(col)
+                refuse_row_shadowed(col, alias)
                 col.set("table", exp.to_identifier(alias, quoted=True))
                 col.set("db", None)
                 col.set("catalog", None)
@@ -1219,6 +1487,34 @@ def _qualified_predicate(
     return pred
 
 
+def _refuse_listed_groups(rule: Rule) -> None:  # REQ-039, REQ-263
+    """Refused (:class:`RuleNameUnanswered`): a column alias list on a join group. It names the
+    group's columns by their places in the physical tables, which may hold columns the model does
+    not register."""
+    for item in rule.find_all(exp.Subquery):
+        if item.alias_column_names and is_join_group(item):
+            raise RuleNameUnanswered(
+                f"Row rule: {relation_said(item)!r} gives a parenthesised join a list of column names, "
+                "which a rule cannot read. Give each table an alias instead, and name its columns "
+                "by it"
+            )
+
+
+def _refuse_open_groups(pred: Rule) -> None:  # REQ-039, REQ-263
+    """Refused (:class:`RuleNameUnanswered`): a condition in a join group that reads a column by
+    none of the group's relations it joins. A relation beside the group could answer the name in
+    the row's place, and the rule would admit rows it excludes."""
+    for item in pred.find_all(exp.Subquery):
+        around = open_columns(item) if is_join_group(item) else []
+        if around:
+            raise RuleNameUnanswered(
+                f"Row rule: {_said(around[0])!r}, in an ON of a parenthesised join, is qualified by "
+                "none of the tables that ON joins, so a table beside the parentheses could answer "
+                "it. Qualify a column of theirs by its table, and move a condition on any other "
+                "column to the WHERE"
+            )
+
+
 def qualified_filter(
     rule: Rule,
     alias: str,
@@ -1229,6 +1525,7 @@ def qualified_filter(
     model_only: Mapping[str, str] | None = None,
     answers_of: ColumnsOf = unregistered,
     served: Collection[str] | None = None,
+    in_order: InOrder = unregistered,
 ) -> Rule:  # REQ-913
     """A copy of ``rule`` -- an administrator's rule, read once where it entered -- with its bare
     columns qualified by ``alias``, and so each column it qualifies by one of ``names``, the names
@@ -1245,11 +1542,19 @@ def qualified_filter(
     :class:`AnyCaseNames`). Both judge the rule as it will
     be written: every identifier quoted as written, and each column of a subquery of the rule
     marked (:data:`RULE_NAME_AS_JUDGED`) so the published-name lowering leaves it as judged.
+    A table read through a column alias list is read by its stored columns, ``in_order`` those
+    the model registers for each table (:func:`rule_column_lists.read_by_place`), and each name of
+    such a rule is read as PostgreSQL folds it (:func:`rule_column_lists.names_written_out`).
     A save judges a rule here too (``rls_validate.validate_rls_predicate``), so a rule that
     saves applies (REQ-1676).
     """
+    from provisa.compiler.rule_column_lists import names_written_out, read_by_place
+
     refuse_unresolved_tables(rule)
+    _refuse_listed_groups(rule)
+    rule = names_written_out(rule)
     pred = _qualified_predicate(rule, alias, names, list(column_types or ()))
+    _refuse_open_groups(pred)
     problem = unanswered(pred, names, columns_of, answers_of)
     if problem is not None:
         # REQ-263: a registered table the relation reaches holds only its stored names.
@@ -1260,8 +1565,11 @@ def qualified_filter(
             "its stored letter case"
         )
         raise RuleNameUnanswered(f"Row rule: {problem}{advice}")
-    _refuse_open_names(pred, alias, row, columns_of, model_only, answers_of, names, served)
+    _refuse_open_names(
+        pred, alias, row, columns_of, model_only, answers_of, names, served, in_order
+    )
     _qualify_row_names(pred, alias)
+    read_by_place(pred, in_order)
     for column in pred.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None:
             column.meta[RULE_NAME_AS_JUDGED] = True
@@ -1280,17 +1588,24 @@ def _qualify_row_names(pred: Rule, alias: str) -> None:  # REQ-039, REQ-263, REQ
     the engine, and nothing else is read in its place. Refused (:class:`RuleNameUnanswered`) where
     a relation of the rule around the name goes by ``alias`` itself, in any letter case: there
     ``alias`` names that relation, not the row, on an engine that matches relation names without
-    case (DuckDB, Trino), quoted or not."""
+    case (DuckDB, Trino), quoted or not (:func:`refuse_row_shadowed`)."""
     for column in pred.find_all(exp.Column):
         if not column.meta.get(RULE_ROW_NAME):
             continue
-        if any(relation_name(item).lower() == alias.lower() for item in relations_around(column)):
-            raise RuleNameUnanswered(
-                f"Row rule: {_said(column)!r} is the row's column, but a relation the rule reads "
-                f"goes by {alias!r}, the name the row is read under, so the row cannot be named "
-                "inside it. Read the table under another alias"
-            )
+        refuse_row_shadowed(column, alias)
         column.set("table", exp.to_identifier(alias, quoted=True))
+
+
+def refuse_row_shadowed(column: exp.Column, alias: str) -> None:  # REQ-039, REQ-263
+    """Refuse (:class:`RuleNameUnanswered`) ``column``, the row's, bare or qualified by a name the
+    rule's table goes by, where a relation of the rule around it goes by ``alias``, the name the
+    row is read under, in any letter case: qualified by ``alias`` it would name that relation."""
+    if any(relation_name(item).lower() == alias.lower() for item in relations_around(column)):
+        raise RuleNameUnanswered(
+            f"Row rule: {_said(column)!r} is the row's column, but a relation the rule reads "
+            f"goes by {alias!r}, the name the row is read under, so the row cannot be named "
+            "inside it. Read the table under another alias"
+        )
 
 
 def _qualify_filter(

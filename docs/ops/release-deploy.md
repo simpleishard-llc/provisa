@@ -16,6 +16,7 @@ Run any of these commands only with the maintainer's go. They change the one clo
 | Command | What it does |
 |---|---|
 | `scripts/deploy-cloud.sh release <tag>` | Deploys the tag, for example `v0.1.0-alpha.519`, from preflight through the rollback window to the deletion of the old pair. Run again, it goes on from the phase that stopped it. |
+| `scripts/deploy-cloud.sh release-check <ref>` | Checks a release branch or a full commit sha before it is tagged, and names every reason its deploy would be refused. Read-only. |
 | `scripts/deploy-cloud.sh release-rollback` | Ends the release in flight. Inside the window it moves the disks back and switches the proxy back to the old pair. |
 | `scripts/deploy-cloud.sh release-finish` | Deletes the inactive pair and reads it back gone: the old pair after the window, or the new pair after a rollback. |
 
@@ -37,6 +38,11 @@ not applied. Every variable the module declares without a default needs a value 
 in a `*.auto.tfvars` file or as `TF_VAR_<name>`. The 519 release first stopped on `tls_domain`,
 `acme_email` and `askamerica_api_key` after its test copies were made; the preflight now names each
 missing variable before anything is created.
+
+V1 has no migrations. When the kept control database needs its rows changed for the release, set
+`CONTROL_DB_CONVERSION` to a file of SQL: one transaction, `BEGIN` to `COMMIT`, safe to run twice.
+The release runs it on the new pair's test copy, and on the real database just before the proxy
+closes. Unset, nothing runs. The preflight refuses a file that is missing or empty.
 
 The script writes `blue-green.auto.tfvars.json` in that directory. It holds `coordinator_slots` and
 `active_slot`, and only the script edits it.
@@ -61,6 +67,36 @@ the Secret Manager secret `provisa-encryption-key` must be the key whose fingerp
 control plane records. A mismatch stops the release with both fingerprints and creates nothing. A
 control plane that records no key yet passes, and the new slot's first stored secret records the key
 it was given.
+
+## Before a release is published
+
+`scripts/deploy-cloud.sh release-check <ref>` runs the preflight on a branch or a full commit sha
+that has no tag yet. It starts no VM and writes nothing to the deployment. Set the same `TF_VAR_*`
+values as for the release itself, since the commit's own terraform module is checked against them.
+
+Three checks differ from the preflight, and the output says so:
+
+- The published GitHub release is not checked, because the cut makes it.
+- The demo and Zaychik images are checked by a green `build-dmg.yml` dry run on that exact commit.
+  The engine image is not checked, because only the publishing run builds it.
+- The key in Secret Manager must be a 32-byte key. Its fingerprint is not compared with the control
+  plane's, which needs the coordinator awake. The release makes that comparison before it creates
+  anything.
+
+`scripts/release_cut_gate.py` starts the "Release: cut" workflow, and only for a commit that passes:
+
+```bash
+python scripts/release_cut_gate.py --version v0.1.0-alpha.522 --sha <commit> \
+  --blockers <blocker list> --queue <job queue>
+```
+
+It refuses in any of these cases, and names each one:
+
+- The commit is not the tip of the release branch.
+- A fix marked for the version in the blocker list is missing from the release branch. The commits
+  the branch lacks are listed.
+- `release-check` fails, run with the commit's own copy of the script. A commit whose script has no
+  `release-check` is refused too.
 
 ## The deployment's encryption key
 
@@ -144,13 +180,19 @@ same tag, skips every phase it has reached.
 | `closed` | The proxy is stopped. The site is down from here to `switched`. | `release-rollback`. |
 | `switched` | The disks are on the new coordinator, it answers on its private address, and the proxy points at the new pair. | `release-rollback`, or run `release <tag>` again once the cause is fixed. |
 | `live` | The site, the API and every demo pass through the proxy, on the real disks. | As above. |
-| `recorded` | `active_slot` names the new slot, and terraform has applied the proxy VM's metadata so its next boot keeps the switch. | As above. |
+| `recorded` | `active_slot` names the new slot, and terraform has applied the proxy VM's metadata so its next boot keeps the switch. The proxy VM's startup script has run again from that metadata: the tag's `proxy.py` is read back on it and the restarted proxy answers. | As above. |
 | `finished` | The old pair, its boot disks and its private addresses are deleted and read back gone. | Nothing left to answer. |
-| `rolled-back` | `release-rollback` has ended the release. | `release-finish` deletes the new pair. |
+| `back-closed` | `release-rollback` has stopped the proxy. The site is down from here to `back-switched`. | `release-rollback` again: it moves whatever disk is not yet back. |
+| `back-switched` | The disks are on the old coordinator, it answers on its private address, and the proxy points at the old pair. | `release-rollback` again: the proxy stays as it is. |
+| `back-live` | The site and the API pass through the proxy on the old pair. | `release-rollback` again. |
+| `rolled-back` | `release-rollback` has ended the release: `active_slot` names the old slot, and terraform has applied the proxy VM's metadata. | `release-finish` deletes the new pair. |
 
 Before each walk of the published demos, the release resets the demo tier on the new sandbox VM: the
 demo templates and the regions tier's two orgs are removed, and the tier imports them again from its
 image. Visitors' sandboxes stay. The reset runs once on the test copy and once on the real disks.
+
+The walk opens one demo at a time, for up to an hour. `DEMO_WALK_AT_ONCE` opens that many beside one
+another, and `DEMO_WALK_DEADLINE_S` changes the limit in seconds.
 
 Until `closed`, users see nothing of the release. The old pair serves as before. The script holds
 the old coordinator awake while it works, since the cost guard scales every engine to zero once the
@@ -218,7 +260,9 @@ both disks back to the old coordinator, starts the old pair, switches the proxy 
 site. The disks go back with every write the new coordinator made since the cutover. The outage is
 the same few minutes as the cutover. Afterwards `active_slot` names the old slot again, the release
 is `rolled-back`, and the new pair stays stopped for a look until `release-finish` deletes it with
-its test copies.
+its test copies. A rollback records `back-closed`, `back-switched` and `back-live` on the way, so a
+rollback that stops at any step is answered by running `release-rollback` again. While one of
+these phases is recorded, `release <tag>` and `release-finish` refuse.
 
 Before `closed`, a rollback moves nothing. It only marks the release `rolled-back`, and
 `release-finish` then deletes the new pair. After `finished` there is no old pair to go back to; a

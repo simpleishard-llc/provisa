@@ -113,6 +113,7 @@ export function useSaveTag() {
     citations?: CitationPlace[],
     // The domains whose objects the tag is offered on (none: every domain); left out, they stay.
     allowedDomains?: string[],
+    sensitive?: boolean, // REQ-1943; left out, it stays
   ) => ({
     citations: citations === undefined ? null : citations.map(citationInput),
     input: {
@@ -125,6 +126,7 @@ export function useSaveTag() {
       requiresCitation,
       required,
       allowedDomains: allowedDomains ?? null,
+      sensitive: sensitive ?? null,
     },
   });
   return {
@@ -241,6 +243,7 @@ function toAssignmentInput(input: TagAssignment) {
     rlsRuleId: input.rlsRuleId ?? null,
     roleId: input.roleId ?? null,
     metricName: input.metricName ?? null,
+    agentName: input.agentName ?? null,
     domainId: input.domainId ?? null,
     alsoTerm: input.alsoTerm ?? false,
     reason: input.reason ?? null,

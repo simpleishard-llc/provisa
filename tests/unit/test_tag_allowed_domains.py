@@ -62,10 +62,7 @@ async def model(plane, monkeypatch):  # noqa: F811
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _nothing)
 
-    async def _pool():
-        return plane
-
-    monkeypatch.setattr(schema_query, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", plane, raising=False)
     async with plane.acquire() as conn:
         await conn.execute_core(insert(roles).values(id="teller"))
     return plane

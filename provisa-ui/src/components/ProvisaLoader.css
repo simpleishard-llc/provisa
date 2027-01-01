@@ -1,0 +1,60 @@
+/* REQ-1430: the Provisa spinner. Size and colour come from Mantine's Loader root class
+   (--loader-size, --loader-color). The bowl's ring is a faint track with a bright arc running
+   round it; under prefers-reduced-motion the whole mark pulses instead. */
+.provisa-loader {
+  display: inline-block;
+  width: var(--loader-size);
+  height: var(--loader-size);
+  line-height: 0;
+}
+.provisa-loader svg {
+  display: block;
+  overflow: visible;
+}
+.provisa-loader .pl-stem,
+.provisa-loader .pl-dot {
+  fill: var(--loader-color);
+}
+.provisa-loader .pl-track,
+.provisa-loader .pl-arc {
+  fill: none;
+  stroke: var(--loader-color);
+  stroke-width: 11.5;
+}
+.provisa-loader .pl-track {
+  opacity: 0.3;
+}
+.provisa-loader .pl-arc {
+  stroke-linecap: round;
+  /* 45% of the ring (162deg): the stem covers about 130deg of the bowl's left side in the same
+     colour, so a shorter arc vanished into it once a turn. */
+  stroke-dasharray: 45 55;
+  transform-box: view-box;
+  transform-origin: 52px 35px;
+}
+.provisa-loader[data-motion="spin"] .pl-arc {
+  animation: provisa-loader-spin 0.9s linear infinite;
+}
+.provisa-loader[data-motion="pulse"] .pl-track {
+  opacity: 1;
+}
+.provisa-loader[data-motion="pulse"] .pl-arc {
+  display: none;
+}
+.provisa-loader[data-motion="pulse"] svg {
+  animation: provisa-loader-pulse 1.6s ease-in-out infinite alternate;
+}
+
+@keyframes provisa-loader-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes provisa-loader-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.4;
+  }
+}

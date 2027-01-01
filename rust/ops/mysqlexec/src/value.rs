@@ -33,7 +33,8 @@ pub enum Value<'a> {
     Bytes(&'a [u8]),
 }
 
-/// Why a cell cannot be read: what PyMySQL would raise for it.
+/// Why a cell cannot be read, in words that never hold the value: they reach a client and the log
+/// (REQ-2087).
 pub type Refusal = String;
 
 fn ascii(raw: &[u8]) -> Result<&str, Refusal> {
@@ -128,7 +129,7 @@ fn date<'a>(text: &'a str) -> Result<Value<'a>, Refusal> {
     let Some(ints) = ints else { return Ok(Value::Text(text)) };
     if ints.len() != 3 {
         // date() given fewer than three numbers raises TypeError, which PyMySQL does not catch.
-        return Err(format!("a date of {} parts: {text:?}", ints.len()));
+        return Err(format!("a date of {} parts", ints.len()));
     }
     Ok(match valid_date(ints[0], ints[1], ints[2]) {
         Some((y, m, d)) => Value::Date(y, m, d),
@@ -193,17 +194,17 @@ pub fn read(rule: Rule, raw: Option<&[u8]>) -> Result<Value<'_>, Refusal> {
         Rule::Ascii => Value::Text(ascii(raw)?),
         Rule::Int => {
             let t = ascii(raw)?;
-            Value::Int(python_int(t).ok_or_else(|| format!("invalid literal for int() with base 10: {t:?}"))?)
+            Value::Int(python_int(t).ok_or("not an integer")?)
         }
         Rule::Float => {
             let t = ascii(raw)?;
             let trimmed = t.trim_matches(|c: char| c.is_ascii_whitespace());
-            Value::Float(trimmed.parse::<f64>().map_err(|_| format!("could not convert string to float: {t:?}"))?)
+            Value::Float(trimmed.parse::<f64>().map_err(|_| "not a float")?)
         }
         Rule::Decimal => {
             let t = ascii(raw)?;
             if decimal_parts(t).is_none() {
-                return Err(format!("[<class 'decimal.ConversionSyntax'>] {t:?}"));
+                return Err("not a decimal".into());
             }
             Value::Decimal(t)
         }

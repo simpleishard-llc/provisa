@@ -14,13 +14,18 @@ through Provisa against the same statements replayed, and the plans compared."""
 
 from __future__ import annotations
 
+import argparse
+import random
 import sys
+from datetime import datetime
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))
 
 import nested_bench as nb  # noqa: E402
+import nested_forms as nf  # noqa: E402
+import pytest  # noqa: E402
 import statements as st  # noqa: E402
 
 _PLAN = """Nested Loop Left Join  (cost=64661.92..64668.27 rows=1 width=84) (actual time=202.734..202.751 rows=1 loops=1)
@@ -76,3 +81,65 @@ def test_execute_spells_each_value_as_a_literal() -> None:
 def test_the_part_sent_is_asked_for_by_name() -> None:
     assert "sent" in nb.PARTS
     assert "sent" in nb.ASKED_FOR
+
+
+_ZONES = (
+    nf.ZoneKey(1, 0, 0),
+    nf.ZoneKey(2, 3, 4),
+    nf.ZoneKey(3, 300, 400),
+    nf.ZoneKey(4, 3_000, 4_000),
+    nf.ZoneKey(5, 0, 40),  # nothing began there
+    nf.ZoneKey(6, 90_000, 80_000),
+)
+
+
+def _keys(*zones: nf.ZoneKey) -> nf.Keys:
+    return nf.Keys(zones, 3_000_000, datetime(2024, 1, 1), 31, sparse=True)
+
+
+@pytest.mark.parametrize(
+    ("size", "sparse"), [(2, {1}), (100, {2}), (1_000, {2, 3}), (10_000, {2, 3, 4})]
+)
+def test_a_sparse_zone_has_fewer_trips_than_the_limit(size: int, sparse: set[int]) -> None:
+    cell = nf.Cell("two_lists", size)
+    keys = _keys(*_ZONES)
+    drawn = [nf.alone(cell, keys, "sparse", 1, seed)[0].values for seed in range(100)]
+    assert {v["zone"] for v in drawn} == sparse
+    assert {v["n"] for v in drawn} == {size // 2}
+
+
+def test_no_sparse_zone_stops_the_run() -> None:
+    with pytest.raises(ValueError, match="fewer than 1 trips"):
+        nf.alone(nf.Cell("two_lists", 2), _keys(_ZONES[1]), "sparse", 1)
+
+
+def test_the_part_sent_draws_the_zone_of_the_published_runs() -> None:
+    """The first zone ``random.Random("2396/two_lists_100/sparse")`` chooses, as before the draw
+    was of every part: results/nested-hasura/2026-12-24-sent-sparse is drawn again as it was."""
+    zones = [nf.ZoneKey(n, 3, 4) for n in range(1, 21)]
+    (asked,) = nf.alone(nf.Cell("two_lists", 100), _keys(*zones), "sparse", 1)
+    chosen = random.Random("2396/two_lists_100/sparse").choice([z.id for z in zones])
+    assert asked.values == {"zone": chosen, "n": 50}
+
+
+def test_a_sparse_zone_is_of_the_ordered_forms_and_the_parts_that_play_the_runs_cells() -> None:
+    with pytest.raises(ValueError, match="zone_trips, two_lists"):
+        nf.sparse_zones(nf.Cell("three_levels", 100), _keys(*_ZONES))
+    asked = argparse.Namespace(
+        sparse_zone=True, parts=["sent"], forms=["two_lists"], limits=None, largest=None
+    )
+    assert nb.draw_refusal(asked) is None
+    asked.forms = None
+    assert nb.draw_refusal(asked) is not None
+    asked.forms, asked.parts = ["two_lists", "zone_trips"], ["sent", "lean", "plans"]
+    assert "--limits of 2 or more" in str(nb.draw_refusal(asked))
+    asked.limits = [1, 10]
+    assert "--limits of 2 or more" in str(nb.draw_refusal(asked))
+    asked.limits = [10, 50]
+    assert nb.draw_refusal(asked) is None
+    asked.largest = 100
+    assert "one or the other" in str(nb.draw_refusal(asked))
+    asked.largest, asked.parts = None, ["lean", "scaling"]
+    assert "of the parts" in str(nb.draw_refusal(asked))
+    asked.sparse_zone, asked.limits = False, None
+    assert nb.draw_refusal(asked) is None

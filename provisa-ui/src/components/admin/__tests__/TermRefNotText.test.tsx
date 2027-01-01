@@ -56,6 +56,7 @@ const term: GlossaryTermDetail = {
   refs: [],
   edges_in: [],
   uncovered: [],
+  table_relationships: [],
   edges_rejected: [],
   edges_out: [],
   experts: [],
@@ -67,6 +68,7 @@ const term: GlossaryTermDetail = {
   iri: null,
   entity: null,
   can_make_entity: false,
+  definition_generated: false,
 };
 
 const ref = (table_id: number, column_name: string, text: boolean): GlossaryRef => ({

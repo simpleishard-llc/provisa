@@ -60,6 +60,22 @@ Hintergrundarbeit wird Job für Job beansprucht. Der Aufbau von Replikaten verwe
 
 ---
 
+## Ein beschäftigter Worker-Prozess {: #a-busy-worker-process }
+
+Ein Knoten kann mehrere Worker-Prozesse auf denselben Ports ausführen. Ein Supervisor fragt jeden etwa zweimal pro Sekunde, ob er antwortet. Einen Worker, der nicht rechtzeitig antwortet, beendet und ersetzt er, und alle Verbindungen dieses Workers gehen verloren.
+
+Provisas eigene Starts warten 120 Sekunden: der Container aus `docker-compose.app.yml` und `start-ui-install.sh` mit gesetztem `PROVISA_WORKERS`. Der uvicorn-Standard von 5 Sekunden ist zu kurz, weil ein Worker nicht antworten kann, solange ein einzelner langer Schritt den Python-Interpreter belegt. Mit einer Graphprojektion von 3.000.000 Beziehungen im Speicher dauerte eine Garbage Collection 5,2 Sekunden.
+
+Wenn Sie uvicorn selbst mit `--workers` starten, geben Sie dasselbe Limit an:
+
+```bash
+uvicorn main:app --workers 8 --timeout-worker-healthcheck 120
+```
+
+Ein hängender Worker wird weiterhin ersetzt, nach 120 Sekunden. Bis dahin warten seine Clients, und der Supervisor prüft keinen anderen Worker.
+
+---
+
 ## Verbindungen zu einer Quelle {: #connections-to-a-source }
 
 Jeder Worker-Prozess hält für jede Quelle einen eigenen Connection-Pool. Ein Pool öffnet höchstens `pool_max` Verbindungen, standardmäßig 10. Sind alle belegt, wartet die nächste Anfrage auf eine freie.

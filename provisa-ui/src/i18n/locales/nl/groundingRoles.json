@@ -5,9 +5,11 @@
       "identifier": "Identificatie",
       "attribute": "Attribuut",
       "alias": "Alias",
-      "key": "Gezaghebbende sleutel"
+      "key": "Gezaghebbende sleutel",
+      "locator": "Identiteitsrelatie"
     },
-    "none": "Geen bron",
+    "none": "Weglaten",
+    "keepAttribute": "Attribuut (waarde behouden, niet gematcht)",
     "undecided": "Niet besloten",
     "columnOf": "Verankert {{term}} · {{type}} · voorgesteld: {{suggested}}",
     "typeUnknown": "type onbekend",

@@ -27,7 +27,7 @@ from provisa.executor.drivers.base import DirectDriver
 BOOLEAN_FACTS = {
     "lake": frozenset({"delta_lake", "hive", "hive_s3", "iceberg"}),
     "time_travel": frozenset({"delta_lake", "iceberg"}),
-    "live_only": frozenset({"qdrant"}),
+    "live_only": frozenset({"qdrant", "traces"}),
     "direct_block_sample": frozenset({"duckdb", "postgresql"}),
     "direct_key_range": frozenset(
         {
@@ -59,6 +59,7 @@ BOOLEAN_FACTS = {
             "node",
             "odata",
             "openapi",
+            "powerbi",
             "prometheus",
             "python",
             "quickbooks",
@@ -99,6 +100,7 @@ BOOLEAN_FACTS = {
             "node",
             "odata",
             "openapi",
+            "powerbi",
             "pinot",
             "prometheus",
             "python",
@@ -129,6 +131,13 @@ BOOLEAN_FACTS = {
     "takes_arguments": frozenset({"graphql_remote", "jira", "openapi"}),
 }
 VALUED_FACTS = {
+    "write_row_bounds": {
+        "cockroachdb": {"limit", "order"},
+        "mariadb": {"limit", "order"},
+        "mysql": {"limit", "order"},
+        "singlestore": {"limit"},
+        "tidb": {"limit", "order"},
+    },
     "dialect": {
         "athena": "athena",
         "bigquery": "bigquery",
@@ -149,6 +158,7 @@ VALUED_FACTS = {
         "mysql": "mysql",
         "node": "duckdb",
         "odata": "duckdb",
+        "powerbi": "duckdb",
         "oracle": "oracle",
         "postgresql": "postgres",
         "python": "duckdb",
@@ -247,6 +257,7 @@ VALUED_FACTS = {
         "node": "resolved",
         "odata": "resolved",
         "openapi": "resolved",
+        "powerbi": "resolved",
         "oracle": "extracted",
         "parquet": "extracted",
         "pinot": "extracted",

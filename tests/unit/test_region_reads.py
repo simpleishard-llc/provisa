@@ -36,9 +36,34 @@ from provisa.federation.query_residency import require_home_replica
 _KEY = ("crm", "public", "orders")
 #: The replica the calling region us reads of the table homed in eu (REQ-1921).
 _US_KEY = replica_records.replica_key("crm", "public", "orders", for_region="us")
-_TABLE = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders", read_wait=None)
+
+
+def _table(*columns: str, read_wait: int | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=7,
+        source_id="crm",
+        schema_name="public",
+        table_name="orders",
+        read_wait=read_wait,
+        freshness_gate=None,
+        probe_type=None,
+        landing_filter=None,
+        columns=[
+            SimpleNamespace(
+                name=name,
+                data_type="bigint",
+                is_primary_key=False,
+                native_filter_type=None,
+                embedding=False,
+            )
+            for name in columns
+        ],
+    )
+
+
+_TABLE = _table("id")
 #: The table with a read wait of its own of none: its read answers at once (REQ-2224).
-_NO_WAIT = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders", read_wait=0)
+_NO_WAIT = _table("id", read_wait=0)
 _PLATFORM = {
     "regions": [
         {"id": r, "description": f"The {r} region", "purposes": ["residency"]}
@@ -62,14 +87,30 @@ def launched():
     restore_launch(was)
 
 
+@pytest.fixture(autouse=True)
+def served(monkeypatch) -> dict[int, frozenset[str]]:
+    """The columns the organisation administrator is served, by table id; every one of a table
+    that is not listed."""
+    from provisa.federation import calling_region_build
+
+    visible: dict[int, frozenset[str]] = {}
+    monkeypatch.setattr(
+        calling_region_build,
+        "admin_governance",
+        lambda _state: SimpleNamespace(visible_columns=visible),
+    )
+    return visible
+
+
 @pytest.fixture
 def eu_state(control_plane, launched) -> Database:
     launched("us")  # the reads below are a calling region's: us reads tables homed in eu
     return control_plane.org(holds="state")
 
 
-def _state(eu: Database) -> SimpleNamespace:
+def _state(eu: Database, stamp: int | None = None) -> SimpleNamespace:
     return SimpleNamespace(
+        model_stamp=stamp,
         foreign_regions={
             "eu": ForeignRegion(
                 "eu",
@@ -79,13 +120,20 @@ def _state(eu: Database) -> SimpleNamespace:
                 "postgresql://eu-replicas/db",
                 "replicas",
             )
-        }
+        },
     )
 
 
-async def _built(db: Database, key: replica_records.ReplicaKey = _US_KEY) -> None:
+async def _built(
+    db: Database,
+    key: replica_records.ReplicaKey = _US_KEY,
+    columns: tuple[str, ...] = ("id",),
+    stamp: int | None = None,
+) -> None:
     async with db.acquire() as conn:
-        await replica_records.request_build(conn, key, replica_records.REASON_MODEL)
+        await replica_records.request_build(
+            conn, key, replica_records.REASON_MODEL, model_stamp=stamp
+        )
         await replica_records.record_completed(
             conn,
             key,
@@ -93,6 +141,7 @@ async def _built(db: Database, key: replica_records.ReplicaKey = _US_KEY) -> Non
             method="stream_batches",
             content_hash=None,
             store="eu-store",
+            built_columns=[(name, "bigint") for name in columns],
             next_refresh_at=None,
             now=datetime.now(UTC),
             kept_for_good=False,
@@ -102,6 +151,44 @@ async def _built(db: Database, key: replica_records.ReplicaKey = _US_KEY) -> Non
 async def test_a_read_of_a_table_whose_home_replica_is_built_goes_ahead(eu_state):
     await _built(eu_state)
     await require_home_replica(_state(eu_state), _TABLE, "eu")
+
+
+async def test_a_home_replica_that_lacks_a_column_of_the_model_is_asked_for_again_once(eu_state):
+    """Read as it stood, the read failed in eu's store on the column it lacks, on every node."""
+    await _built(eu_state, stamp=1)
+    wider = _table("id", "added", read_wait=0)
+    for _read in range(2):
+        with pytest.raises(replica_records.ReplicaBuilding):
+            await require_home_replica(_state(eu_state, stamp=2), wider, "eu")
+    async with eu_state.acquire() as conn:
+        record = await replica_records.read(conn, _US_KEY)
+    assert (record.build_state, record.model_stamp) == (replica_records.REQUESTED, 2)
+    await _built(eu_state, columns=("id", "added"), stamp=2)
+    assert (await require_home_replica(_state(eu_state, stamp=2), wider, "eu")).exists
+
+
+async def test_a_home_replica_landed_under_another_filter_is_asked_for_again(eu_state):
+    """REQ-2062: it holds other rows than the table now has."""
+    await _built(eu_state, stamp=1)
+    filtered = _table("id", read_wait=0)
+    filtered.landing_filter = "id > 1"
+    with pytest.raises(replica_records.ReplicaBuilding):
+        await require_home_replica(_state(eu_state, stamp=2), filtered, "eu")
+
+
+async def test_a_home_replica_without_a_column_hidden_from_the_region_or_removed_answers(
+    eu_state, served
+):
+    served[7] = frozenset({"id"})
+    await _built(eu_state, columns=("id", "removed"), stamp=1)
+    state, table = _state(eu_state, stamp=2), _table("id", "hidden", read_wait=0)
+    assert (await require_home_replica(state, table, "eu")).build_state == replica_records.IDLE
+
+
+async def test_a_home_replica_of_a_newer_model_is_not_asked_for_by_a_node_behind(eu_state):
+    await _built(eu_state, stamp=3)
+    state, table = _state(eu_state, stamp=2), _table("id", "removed_since", read_wait=0)
+    assert (await require_home_replica(state, table, "eu")).build_state == replica_records.IDLE
 
 
 async def test_a_read_of_an_unbuilt_home_replica_requests_it_in_the_home_store_and_waits(eu_state):
@@ -730,10 +817,12 @@ async def test_a_read_of_a_built_home_replica_attaches_it_and_an_unreachable_one
 
 
 async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
-    eu_state, control_plane, launched
+    eu_state, control_plane, launched, monkeypatch
 ):
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
+    import provisa.api.app as app_mod
+    from provisa.api.org_runtime import OrgRegistry, OrgRuntime
     from provisa.core.request_context import current_org
     from provisa.events.app_wiring import RegistryMarking
     from provisa.federation.query_residency import read_home_view
@@ -756,6 +845,11 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
         sql="SELECT 1 AS x",
         region="eu",
     )
+    # acme's runtime is built, as before its event loop runs (``state.model_db`` is bound with the
+    # runtime): a build's start reads the versions of its sources from it (REQ-1914).
+    registry = OrgRegistry()
+    registry.set("acme", OrgRuntime(org_id="acme"))
+    monkeypatch.setattr(app_mod.state, "org_registry", registry)
     token = current_org.set("acme")
     try:
         with pytest.raises(HomeRegionUnavailable, match="is not built"):

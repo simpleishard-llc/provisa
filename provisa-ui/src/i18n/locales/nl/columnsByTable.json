@@ -1,0 +1,14 @@
+{
+  "columnsByTable": {
+    "search": "Tabellen en kolommen zoeken",
+    "searchWithRole": "Tabellen, kolommen en rollen zoeken",
+    "noMatch": "Geen kolom komt overeen.",
+    "open": "Kolommen van {{table}} tonen",
+    "close": "Kolommen van {{table}} verbergen",
+    "restrictedTo": "beperkt tot <roles></roles>",
+    "count_one": "{{count}} kolom",
+    "count_other": "{{count}} kolommen",
+    "countFound_one": "{{found}} van {{count}} kolom",
+    "countFound_other": "{{found}} van {{count}} kolommen"
+  }
+}

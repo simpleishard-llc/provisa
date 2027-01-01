@@ -325,7 +325,7 @@ async def test_a_restored_terminal_gets_its_kafka_catalogs_back_as_the_deploymen
     monkeypatch.setattr(
         app_loaders,
         "catalog_name_for_source",
-        lambda state, kind, sid: f"org_{current_org.get()}__{sid}",
+        lambda state, kind, sid, hints: f"org_{current_org.get()}__{sid}",
     )
     state = SimpleNamespace(
         org_id="default",

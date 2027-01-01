@@ -300,9 +300,13 @@ describe("every create button reads + <Thing> through CreateButton", () => {
     expect(offenders).toEqual([]);
   });
 
+  // It makes no object: it clears the one under way. REQ-2465 names the button so.
+  const NAMED_BY_REQUIREMENT = new Set(["agents.newConversation"]);
+
   it("no button reads New <thing>", () => {
     const offenders = files.flatMap(({ file, source }) =>
       buttonLabels(source)
+        .filter((key) => !NAMED_BY_REQUIREMENT.has(key))
         .filter((key) => en.get(key)?.startsWith("New "))
         .map((key) => `${file}: ${key} = ${en.get(key)}`),
     );

@@ -280,6 +280,12 @@ class RemoteWorker(Worker):
     def where(self) -> str:
         return f"{self.address}:{self.port}"
 
+    def _read_context(self, export: str, context: dict | None) -> dict | None:
+        """A remote host serves its source's own code, never a built-in whose reads Provisa's
+        query compiler writes (REQ-2486, HostCommand.reads): it is given the read context as the
+        call gives it. It has no host command (__init__)."""
+        return context
+
     def start(self, timeout: float = START_TIMEOUT_S) -> None:
         conns: list[ssl.SSLSocket] = []
         hello: dict = {}

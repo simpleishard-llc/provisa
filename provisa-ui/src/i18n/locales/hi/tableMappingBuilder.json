@@ -1,9 +1,5 @@
 {
   "tableMappingBuilder": {
-    "title": "टेबल मैपिंग: {{sourceType}}",
-    "close": "बंद करें",
-    "tableName": "टेबल नाम",
-    "tableNamePlaceholder": "जैसे user_sessions",
     "keyPattern": "कुंजी पैटर्न",
     "keyPatternPlaceholder": "जैसे user:*",
     "keyColumn": "कुंजी कॉलम नाम",
@@ -13,31 +9,12 @@
     "valueTypeString": "स्ट्रिंग",
     "valueTypeZset": "सॉर्टेड सेट",
     "valueTypeList": "सूची",
-    "collection": "कलेक्शन",
-    "collectionPlaceholder": "जैसे users",
-    "autoDiscoverSchema": "स्कीमा स्वतः खोजें",
     "indexPattern": "इंडेक्स पैटर्न",
     "indexPatternPlaceholder": "जैसे nginx-access-*",
     "metricName": "मेट्रिक नाम",
     "metricNamePlaceholder": "जैसे http_request_duration_seconds",
     "valueColumnName": "मान कॉलम नाम",
     "defaultTimeRange": "डिफ़ॉल्ट समय सीमा",
-    "defaultTimeRangePlaceholder": "जैसे 1h, 24h, 7d",
-    "labelsAsColumns": "लेबल कॉलम के रूप में",
-    "labelPlaceholder": "जैसे method",
-    "removeLabel": "लेबल {{label}} हटाएँ",
-    "addLabel": "लेबल जोड़ें",
-    "columns": "कॉलम",
-    "addColumn": "कॉलम",
-    "columnName": "नाम",
-    "columnType": "प्रकार",
-    "columnNamePlaceholder": "column_name",
-    "fieldPlaceholderMongo": "$.path.to.field",
-    "fieldPlaceholderDefault": "field_name",
-    "removeColumn": "कॉलम {{index}} हटाएँ",
-    "fieldRedis": "Redis फ़ील्ड",
-    "fieldMongo": "JSONPath",
-    "fieldElasticsearch": "डॉट-पाथ",
-    "fieldDefault": "फ़ील्ड"
+    "defaultTimeRangePlaceholder": "जैसे 1h, 24h, 7d"
   }
 }

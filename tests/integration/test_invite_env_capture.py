@@ -42,6 +42,7 @@ from provisa.api.admin.invites_router import router as invites_router
 from provisa.api.env_routing import EnvironmentRightError, EnvironmentSelectionError
 from provisa.auth.middleware import AuthMiddleware
 from provisa.core.database import Database, create_engine_from_url
+from provisa.core.environments import org_schema
 from provisa.core.schema_admin import REGISTRY_TABLES
 from provisa.core.schema_admin import metadata as admin_metadata
 from provisa.core.schema_admin import environments, org_invites, orgs, user_org_memberships
@@ -60,7 +61,10 @@ _SYNC_URL = f"postgresql+psycopg://provisa:provisa@{_PG_HOST}:{_PG_PORT}/provisa
 _ASYNC_URL = f"postgresql+psycopg://provisa:provisa@{_PG_HOST}:{_PG_PORT}/provisa"
 
 _ADMIN_SCHEMA = "test_req1602_admin"
-_TENANT_SCHEMA = "test_req1602_tenant"
+_ORG = "req1602_acme"
+# An invitation asks what its author holds over the organization, which is prod's to say whichever
+# environment serves the request (REQ-1539, env_rights.org_rights): read by name from this schema.
+_TENANT_SCHEMA = org_schema(_ORG)
 _ROOT_ORG = "root"
 
 # org_admin here additionally carries environment_switch, unlike test_invite_role_authz.py's
@@ -90,15 +94,15 @@ def _prepare_sync():
 
         conn.execute(text(f"SET search_path TO {_ADMIN_SCHEMA}"))
         admin_metadata.create_all(conn, tables=REGISTRY_TABLES)
-        conn.execute(insert(orgs).values(id="acme", name="Acme", created_by="alice"))
+        conn.execute(insert(orgs).values(id=_ORG, name="Acme", created_by="alice"))
         conn.execute(insert(orgs).values(id=_ROOT_ORG, name="Root", created_by="bob"))
-        conn.execute(insert(user_org_memberships).values(user_id="alice", org_id="acme"))
+        conn.execute(insert(user_org_memberships).values(user_id="alice", org_id=_ORG))
         # REQ-1487/REQ-1602: the branch alice is looking at when she mints the invite.
         # REQ-1942: every environment but prod records the one it was created from.
-        conn.execute(insert(environments).values(org_id="acme", name="prod", created_by="alice"))
+        conn.execute(insert(environments).values(org_id=_ORG, name="prod", created_by="alice"))
         conn.execute(
             insert(environments).values(
-                org_id="acme", name="qa", created_by="alice", parent="prod", data_mode="unbound"
+                org_id=_ORG, name="qa", created_by="alice", parent="prod", data_mode="unbound"
             )
         )
 
@@ -139,17 +143,17 @@ def planes(monkeypatch):
         ),
     )
     registry.set(
-        "acme",
+        _ORG,
         org_runtime_with(
-            {"roles": dict(loaded_roles)}, org_id="acme", model_db=tenant_db, tenant_db=tenant_db
+            {"roles": dict(loaded_roles)}, org_id=_ORG, model_db=tenant_db, tenant_db=tenant_db
         ),
     )
     # REQ-1529: "qa" is a separate runtime slot, keyed by runtime_key -- _active_runtime() refuses
     # to serve a branch out of the base org's runtime, so the fixture must register this slot too.
     registry.set(
-        runtime_key("acme", "qa"),
+        runtime_key(_ORG, "qa"),
         org_runtime_with(
-            {"roles": dict(loaded_roles)}, org_id="acme", model_db=tenant_db, tenant_db=tenant_db
+            {"roles": dict(loaded_roles)}, org_id=_ORG, model_db=tenant_db, tenant_db=tenant_db
         ),
     )
     monkeypatch.setattr(app_state, "org_registry", registry, raising=False)
@@ -267,7 +271,7 @@ def _make_app(admin_db: Database, tenant_db: Database) -> FastAPI:
 
 def _create(client, token: str, body: dict, env: str | None = None):
     # REQ-1235: the request names its org; alice, the only caller here, belongs to acme.
-    headers = {"Authorization": f"Bearer {token}", "x-org-provisa": "acme"}
+    headers = {"Authorization": f"Bearer {token}", "x-org-provisa": _ORG}
     if env is not None:
         headers["x-provisa-env"] = env
     return client.post("/admin/invites/", json=body, headers=headers)
@@ -285,7 +289,7 @@ def test_a_per_visitor_invite_captures_the_branch_the_inviter_is_on(planes):
         resp = _create(
             client,
             "tok-alice",
-            {"org_id": "acme", "env_policy": "per_visitor", "env_ttl_seconds": 3600},
+            {"org_id": _ORG, "env_policy": "per_visitor", "env_ttl_seconds": 3600},
             env="qa",
         )
     assert resp.status_code == 200, resp.text
@@ -299,7 +303,7 @@ def test_a_per_visitor_invite_minted_from_prod_captures_prod(planes):
         resp = _create(
             client,
             "tok-alice",
-            {"org_id": "acme", "env_policy": "per_visitor", "env_ttl_seconds": 3600},
+            {"org_id": _ORG, "env_policy": "per_visitor", "env_ttl_seconds": 3600},
         )
     assert resp.status_code == 200, resp.text
     assert resp.json()["env_name"] == "prod"
@@ -315,7 +319,7 @@ def test_a_client_supplied_env_name_is_ignored_for_per_visitor(planes):
             client,
             "tok-alice",
             {
-                "org_id": "acme",
+                "org_id": _ORG,
                 "env_policy": "per_visitor",
                 "env_ttl_seconds": 3600,
                 "env_name": "some-other-branch",

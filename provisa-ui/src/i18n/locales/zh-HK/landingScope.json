@@ -15,6 +15,11 @@
     "readWaitTimed": "等待至設定時間",
     "readWaitNoRows": "傳回零列並啟動落地",
     "readWaitSeconds": "等待（秒）",
-    "readWaitUpTo": "最多等待 {{seconds}} 秒"
+    "readWaitUpTo": "最多等待 {{seconds}} 秒",
+    "guaranteeHelp": "當此資料表的副本已過時效時，讀取如何處理。保證：讀取等待重新整理完成。不保證：以現有副本回應，重新整理在背景執行。預設情況下，資料表沿用其數據來源的設定。",
+    "guaranteeOn": "保證",
+    "guaranteeOff": "不保證",
+    "guaranteeSourceOn": "沿用數據來源：保證",
+    "guaranteeSourceOff": "沿用數據來源：不保證"
   }
 }

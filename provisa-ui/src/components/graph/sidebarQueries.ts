@@ -91,6 +91,29 @@ export function relTypeQuery(
     .join(UNION);
 }
 
+/** A type name as a query writes it: in backticks where it is not a plain name, since a session's
+ * types are named as their statement named them. */
+function typeName(type: string): string {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(type) ? type : `\`${type.replaceAll("`", "``")}\``;
+}
+
+/** A session relationship type's pill (REQ-2176): its relationships with both ends, whatever the
+ * ends are -- the session's nodes, which may carry no label a pattern could name, or model rows.
+ * A session's relationships are reached under any domain filter; the model's rows of a type both
+ * hold are those of the selected domains, as the sidebar draws them. A type the model holds too (``rels``: the model's, of every domain) is read as
+ * two branches, the model's relationships and the session's, so neither fills the other's rows.
+ * Both branches leave the ends open: a union's branches answer the same columns. */
+export function sessionRelTypeQuery(type: string, rels: readonly SchemaRel[]): string {
+  const match = `MATCH (a)-[r:${typeName(type)}]->(b)`;
+  const answer = `RETURN a, r, b LIMIT ${LIMIT}`;
+  const ends = relEnds(rels, new Set(), type);
+  if (ends.length === 0) return `${match} ${answer}`;
+  const ofModel = ends.map((r) => `(a:${r.source} AND b:${r.target})`).join(" OR ");
+  return [`(${ofModel})`, `NOT (${ofModel})`]
+    .map((where) => `${match} WHERE ${where} ${answer}`)
+    .join(UNION);
+}
+
 /** A property key's chip: the key's values on each label and each relationship the view draws that
  * holds it, each its own MATCH. Null when no label or relationship a chip may read holds it. */
 export function propertyKeyQuery(

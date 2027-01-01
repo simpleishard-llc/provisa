@@ -184,7 +184,8 @@ def with_lists_told(
         return None
 
     def wrap(tree: exp.Expr) -> exp.Expr:
-        for node in list(tree.walk()):
+        # The innermost first: an answer copies the value it compares, as that is written.
+        for node in reversed(list(tree.walk())):
             number, every = node.meta_get(_OF_PARAMETER) or (None, False)
             if number in lists:
                 answer = told(node, lists[number], every)

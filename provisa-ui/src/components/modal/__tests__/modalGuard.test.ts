@@ -130,9 +130,6 @@ const BUTTON_EXCEPTIONS: Readonly<Record<string, { marker: string; reason: strin
     },
   ],
   "pages/sql/ResultsGrid.tsx": [
-    { marker: "download-csv-btn", reason: "the result grid's own toolbar" },
-    { marker: "download-xlsx-btn", reason: "the result grid's own toolbar" },
-    { marker: "copy-results-btn", reason: "the result grid's own toolbar" },
     { marker: "clear-filters-btn", reason: "the result grid's own toolbar" },
   ],
   "pages/tables/CalendarCreateModal.tsx": [

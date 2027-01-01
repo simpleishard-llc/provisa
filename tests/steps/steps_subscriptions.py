@@ -52,9 +52,10 @@ import logging
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 import os
+import sys
 import uuid
 from datetime import datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from graphql import parse as gql_parse
@@ -977,7 +978,8 @@ def when_row_changed_in_mysql(shared_data: dict) -> None:
             events.append(event)
         return events
 
-    with patch.dict("sys.modules", {"aiokafka": fake_aiokafka}):
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, "aiokafka", fake_aiokafka)
         events = asyncio.run(_collect())
 
     shared_data["events"] = events

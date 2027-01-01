@@ -66,16 +66,26 @@ import { advisoryOnly, consequencesOf } from "../lib/saveConsequences";
 import type { RegisteredTable, ColumnDependentsResult } from "../types/admin";
 import { DERIVED_SOURCE_ID } from "../types/admin";
 import { FilterInput } from "../components/admin/FilterInput";
+import { rememberFilter } from "../components/admin/rememberedFilter";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { useAuth } from "../context/AuthContext";
 import { diffEditedColumns } from "./tables/columnDiff";
 import { namingConventionLabel } from "../hooks/useNamingConventions";
-import { buildTableUpdateInput, refusedAsStale } from "./tables/helpers";
+import { buildTableUpdateInput, refusedAsStale, refusedColumnOf } from "./tables/helpers";
 import { RegisterTableForm } from "./tables/RegisterTableForm";
 import { ListedNamesBlock } from "./tables/ListedNamesBlock";
 import { SuggestionsBadge, TableSuggestionsModal } from "./tables/TableSuggestions";
 import { useDialogParam } from "../components/modal/useDialogParam";
 import { ParameterizedBadge } from "./tables/ParameterizedBadge";
+import { DerivedTagFilter } from "./tables/DerivedTagFilter";
+import {
+  generatedTagsOf,
+  PARAMETERIZED_TAG,
+  requiresParameters,
+  tagReader,
+  tagText,
+} from "./tables/derivedTags";
+import { useTagAssignments, useTechnicalScope } from "../hooks/useTagQueries";
 import {
   countOf,
   SUGGESTIONS_PARAM,
@@ -102,6 +112,8 @@ import { previewSql, requiredParamColumns } from "../components/nativeParams";
 import { TagControl } from "../components/TagControl";
 import { TableEditForm } from "./tables/TableEditForm";
 import { draftFromRegistration, duplicateOfTable, type Registration } from "./tables/draftTable";
+import { notifySuccess } from "../lib/notifySuccess";
+import { REQUEST_QUEUED } from "../hooks/useMaterializeBecomesRequest";
 import { useCreateTable } from "./tables/useCreateTable";
 import { registeredOf, type Registered } from "./tables/useManyTables";
 import { YourDataStep } from "./tables/YourDataStep";
@@ -226,6 +238,13 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   const [panelOpen, setPanelOpen] = useState(false);
   // One request for every row; asked for often only while a build runs or a detail is open.
   const { replicaBuilds } = useReplicaBuilds({ watching: panelOpen });
+  // REQ-1443: every tag a row carries, derived and assigned, each found by tag:NAME.
+  const { tagAssignments } = useTagAssignments();
+  const { technicalScope } = useTechnicalScope();
+  const tagsOf = useMemo(
+    () => tagReader(tagAssignments, technicalScope),
+    [tagAssignments, technicalScope],
+  );
   // Every text a table's row shows, which the filter searches; the row below draws the same.
   const tableRowTexts = (t: RegisteredTable) => {
     const checker = sources.find((s) => s.id === t.sourceId)?.type;
@@ -236,6 +255,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       t.tableName,
       t.withdrawn || t.sourceWithdrawn ? translate("tablesPage.withdrawn") : "",
       t.modelingRole ? translate(`tablesPage.modelingRole.${t.modelingRole}`) : "",
+      ...generatedTagsOf(t).map((tag) => translate(`tablesPage.tagName.${tag}`)),
+      requiresParameters(t) ? translate(`tablesPage.tagName.${PARAMETERIZED_TAG}`) : "",
+      ...tagsOf(t).map(tagText),
       t.businessKey.length > 0 ? translate("tablesPage.history.badge") : "",
       checker === "soda" || checker === "great_expectations"
         ? translate(`tablesPage.checker.${checker}`)
@@ -283,6 +305,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       (t) => `${t.sourceId}.${t.tableName}`,
       erd.on ? [] : [...tableNarrowings, statusNarrowed],
     ),
+    // REQ-2425: a favorite opens with its own panel, or none.
+    { reopen: erd.favorite === null },
   );
   const section: TableSection =
     detail.tab !== null && (TABLE_SECTIONS as string[]).includes(detail.tab)
@@ -351,6 +375,8 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
   const [showViewForm, setShowViewForm] = useState(false);
   const [editingViewDef, setEditingViewDef] = useState<RegisteredTable | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // REQ-2367: the column the last Save was refused over; its page of the columns opens.
+  const [refusedColumn, setRefusedColumn] = useState<{ column: string } | null>(null);
   // REQ-2180 (amended 2026-11-24): each table's suggestion count, seen by its domain's stewards
   // and owners, and the table whose suggestions are open.
   const suggestionCounts = useSuggestionCounts(setError);
@@ -750,8 +776,11 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       const outcome = await createTable(editingTable, newRegistration, cacheTtl);
       if (outcome.refused) {
         setError(serverMessage(outcome.refused, outcome.refused.message));
+        setRefusedColumn(refusedColumnOf(outcome.refused));
         return;
       }
+      if (outcome.requested)
+        notifySuccess(serverMessage(outcome.requested, outcome.requested.message));
       // A table registered into a domain the filter has not seen (one with no tables until now)
       // would otherwise stay hidden from the list until a reload.
       ensureDomainChecked(editingTable.domainId);
@@ -918,6 +947,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
       }
       if (!result.success) {
         setError(serverMessage(result, result.message));
+        setRefusedColumn(refusedColumnOf(result));
         if (refusedAsStale(result)) {
           // REQ-2307: the form shows the table as it is now, under what changed, for the edit to be
           // made again on top of it.
@@ -938,6 +968,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
           [editingTable.id]: { ...prev[editingTable.id], dirty: false, saving: false },
         }));
       }
+      if (result.code === REQUEST_QUEUED) notifySuccess(serverMessage(result, result.message));
       // Await the reload before clearing the form. The refetches are otherwise fire-and-forget, so
       // the read view (and any editor re-opened from it) would render off the pre-save cache entry
       // and show the values as they were before this save until the refetch happens to land.
@@ -1024,6 +1055,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         cancelEditing={cancelEditing}
         handleSaveEdit={saved === null ? handleCreate : handleSaveEdit}
         problem={error}
+        refusedColumn={refusedColumn}
         // What the create step chose is lost on leaving, so a form creating a table is changed.
         dirty={
           saved === null ||
@@ -1278,19 +1310,33 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
           }
           counts={
             !erd.on && (
-              <CountStrip
-                items={countedTables}
-                status={{
-                  of: tableStatusOf,
-                  values: [
-                    { value: "active", label: translate("tablesPage.active") },
-                    { value: "withdrawn", label: translate("tablesPage.withdrawn"), color: "gray" },
-                  ],
-                  active: tableStatus,
-                  onSelect: setTableStatus,
-                }}
-                testId="tables-counts"
-              />
+              <>
+                <CountStrip
+                  items={countedTables}
+                  status={{
+                    of: tableStatusOf,
+                    values: [
+                      { value: "active", label: translate("tablesPage.active") },
+                      {
+                        value: "withdrawn",
+                        label: translate("tablesPage.withdrawn"),
+                        color: "gray",
+                      },
+                    ],
+                    active: tableStatus,
+                    onSelect: setTableStatus,
+                  }}
+                  testId="tables-counts"
+                />
+                <DerivedTagFilter
+                  tags={listableTables.map(tagsOf)}
+                  search={tableSearch}
+                  onSearch={(search) => {
+                    setTableSearch(search);
+                    rememberFilter(search);
+                  }}
+                />
+              </>
             )
           }
         />
@@ -1595,9 +1641,9 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                             >
                               <Group gap="0.35rem">
                                 {t.alias || t.tableName}
-                                {/* REQ-1986: a parameterized table, and whether a read must give
-                                any of its parameters. */}
-                                <ParameterizedBadge tableName={t.tableName} columns={t.columns} />
+                                {/* REQ-1986, REQ-1443: a table with parameters, by its derived tag
+                                where a read must give any of them. */}
+                                <ParameterizedBadge table={t} />
                                 <SuggestionsBadge
                                   count={countOf(suggestionCounts, t)}
                                   table={t}
@@ -1639,6 +1685,19 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                     {translate(`tablesPage.modelingRole.${t.modelingRole}`)}
                                   </Badge>
                                 )}
+                                {/* REQ-1443: a view Provisa generated for its domain. */}
+                                {generatedTagsOf(t).map((tag) => (
+                                  <Badge
+                                    key={tag}
+                                    size="xs"
+                                    variant="light"
+                                    color="gray"
+                                    title={translate(`tablesPage.generatedTitle.${tag}`)}
+                                    data-testid={`tables-derived-tag-${t.tableName}`}
+                                  >
+                                    {translate(`tablesPage.tagName.${tag}`)}
+                                  </Badge>
+                                ))}
                                 {/* REQ-2109: a table or view that keeps its versions. */}
                                 {t.businessKey.length > 0 && (
                                   <Badge
@@ -1727,6 +1786,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                                 setRegenReason("");
                                                 setRegenTable(t);
                                               }}
+                                              data-changes="false"
                                               data-testid={`tables-run-now-${t.tableName}`}
                                             >
                                               {translate("tablesPage.runNow")}
@@ -1790,6 +1850,7 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
               <Button
                 onClick={handleForceRegen}
                 disabled={regenReason.trim() === "" || regenning}
+                data-changes="true"
                 data-testid="run-now-submit"
               >
                 {regenning

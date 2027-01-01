@@ -14,12 +14,13 @@ import asyncio
 import uuid
 from datetime import time, timedelta, timezone
 
+import duckdb
 import pyarrow as pa
 import pytest
 from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import infinity_of
-from provisa.core.pg_error import PostgresError
+from provisa.core.pg_error import END, MARK, PostgresError
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.result import ArrowResult
 from provisa.transpiler.bind_style import DOLLAR
@@ -106,17 +107,27 @@ def test_a_stream_reads_past_one_arrow_batch(driver):
     assert last == (n - 1,)
 
 
-def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
+@pytest.mark.parametrize(
+    ("message", "told"),
+    [
+        ("integer out of range", "integer out of range"),
+        ("value ' || range || ' is out of range", "numeric value out of range (SQLSTATE 22003)"),
+    ],
+    ids=["a constant of the statement", "a value of the row"],
+)
+def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver, message, told):
     """DuckDB's reader meets the engine's error only as it produces the batch that holds it: it is
-    raised as PostgreSQL's own error (duckdb_arrow.answered_batches), and the driver goes on."""
+    raised as PostgreSQL's own error (duckdb_arrow.answered_batches), and the driver goes on. It is
+    told as one met in the first batch is: in its words where the statement writes them whole, and
+    by its condition where they hold a row's value (REQ-2087, REQ-2167, amended 2026-12-26)."""
     from provisa.executor.drivers.cursor_stream import FETCH_CHUNK_ROWS
 
     # Far enough that the first batches are read before it: DuckDB's threads run ahead of the
     # reader, so at 400,000 rows about one read in thirteen under load met it before the first.
     late = 2_000_000
     sql = (
-        f"SELECT CASE WHEN range = {late} THEN error('postgresql-error 22003: integer out of "
-        f"range<end of postgresql-error>') ELSE range END AS id FROM range({late + 1})"
+        f"SELECT CASE WHEN range = {late} THEN error('{MARK} 22003: {message}{END}') "
+        f"ELSE range END AS id FROM range({late + 1})"
     )
 
     async def run():
@@ -130,5 +141,45 @@ def test_a_stream_raises_postgresqls_error_met_in_a_later_batch(driver):
 
     first, error, after = asyncio.run(run())
     assert len(first) == FETCH_CHUNK_ROWS
-    assert (error.sqlstate, str(error)) == ("22003", "integer out of range")
+    assert (error.sqlstate, str(error)) == ("22003", told)
     assert after.rows == [(42,)]
+
+
+@pytest.mark.parametrize("database", ["memory", "file"])
+def test_a_write_reports_how_many_rows_it_changed_and_one_with_returning_its_rows(
+    tmp_path, database
+):
+    """DuckDB answers a write with a one-row ``Count`` result; the driver reports a role's write
+    (one with its tree) as the count of rows changed, as every other driver does, and a write with
+    RETURNING as its rows."""
+    path = ":memory:" if database == "memory" else str(tmp_path / "shop.duckdb")
+    if database == "file":
+        duckdb.connect(path).close()
+    d = DuckDBDriver()
+
+    async def run():
+        await d.connect("", 0, path, "", "")
+        try:
+            await d.execute(
+                authored("CREATE TABLE orders AS SELECT range AS id FROM range(5)", "duckdb")
+            )
+            changed = await d.execute(
+                bound("UPDATE orders SET id = id + 10 WHERE id < 3", style=DOLLAR, dialect="duckdb")
+            )
+            returned = await d.execute(
+                bound(
+                    "DELETE FROM orders WHERE id >= 10 RETURNING id", style=DOLLAR, dialect="duckdb"
+                )
+            )
+            added = await d.execute(
+                bound("INSERT INTO orders VALUES (1), (2)", style=DOLLAR, dialect="duckdb")
+            )
+            return changed, returned, added
+        finally:
+            await d.close()
+
+    changed, returned, added = asyncio.run(run())
+    assert (changed.rowcount, changed.rows, changed.column_names) == (3, [], [])
+    assert returned.rowcount is None
+    assert sorted(returned.rows) == [(10,), (11,), (12,)]
+    assert (added.rowcount, added.rows) == (2, [])

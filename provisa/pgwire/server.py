@@ -70,6 +70,7 @@ from provisa.core import request_deadline
 from provisa.core.egress import CountingWriter
 from provisa.core.environments import PROD
 from provisa.core.pg_error import (
+    END,
     MARK,
     PostgresError,
     driver_sqlstate,
@@ -479,14 +480,16 @@ _CANNOT_CONNECT_NOW = "57P03"
 
 
 class _ResultEnded(Exception):
-    """A portal or cursor whose rows were read as roles the connection no longer acts as
-    (REQ-2404): it is told so, and never starts again from its first row."""
+    """A portal or cursor whose rows were read as roles the connection no longer acts as, or under
+    entitlement lists or attributes that are others now (REQ-2404, REQ-2219, REQ-1382): it is told
+    so, and never starts again from its first row."""
 
     sqlstate = "55000"  # object_not_in_prerequisite_state
 
     def __init__(self, kind: str, name: str) -> None:
         super().__init__(
-            f'{kind} "{name}" ended when the roles this connection acts as changed; '
+            f'{kind} "{name}" ended when the roles, lists or attributes this connection acts under '
+            "changed; "
             "run its statement again"
         )
 
@@ -501,9 +504,10 @@ def _acting(
     """What a session whose startup named ``named`` acts as, holding ``holds``: the role, the held
     roles it stands for and the derived roles it is qualified by (``ProvisaSession.act_as``). The
     connection may name any role, or set of roles, its identity holds; a set acts as its
-    meta-role, built in the session's org."""
+    meta-role, built in the session's org. Whether that is every role held is settled on
+    ``identity`` (REQ-1528)."""
     from provisa.auth.derived_roles import principal_of
-    from provisa.auth.held_assignments import default_request
+    from provisa.auth.held_assignments import default_request, settle_acting
     from provisa.core.request_context import reset_serving, set_serving
     from provisa.security.meta_role import acting_roles, resolve_requested_role
 
@@ -516,6 +520,7 @@ def _acting(
         role = resolve_requested_role(
             state_, set(holds.may_name), requested, lambda: principal_of(state_, identity)[1]
         )
+        settle_acting(state_, identity, role, named, holds.held)
         return role, acting_roles(state_, role), tuple(state_.meta_qualifiers.get(role, ()))
     finally:
         if org_token is not None:
@@ -533,9 +538,47 @@ _COPY_RE = re.compile(r"^\s*COPY\b", re.IGNORECASE)
 _DECLARE_CURSOR_RE = re.compile(
     r"^\s*DECLARE\s+(?P<name>\"[^\"]+\"|[A-Za-z_][\w$]*)\s+"
     r"(?:BINARY\s+|INSENSITIVE\s+|ASENSITIVE\s+|(?P<scroll>NO\s+SCROLL|SCROLL)\s+)*"
-    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR\s+(?P<sql>.+?)\s*;?\s*$",
+    # An empty body is still a DECLARE, answered as PostgreSQL answers it (_cursor_body_refusal).
+    r"CURSOR\s*(?:(?:WITH|WITHOUT)\s+HOLD\s*)?FOR(?:\s+(?P<sql>.+?))?\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+
+#: What PostgreSQL's grammar reads as a statement of its own that DECLARE takes no cursor over: a
+#: data write or a definition. A statement Provisa serves nowhere (CALL, EXPLAIN) is refused as not
+#: served, as on every surface (REQ-264).
+_NO_CURSOR_KINDS = frozenset(
+    {"INSERT", "UPDATE", "DELETE", "MERGE_INTO", "CREATE", "CREATE_FUNC", "ALTER", "DROP"}
+)
+
+
+def _near_first_word(body: str) -> str:
+    """PostgreSQL's words for a cursor body that opens with no query: its error is at the first
+    word, the one its DECLARE grammar does not take."""
+    return f'syntax error at or near "{body.split()[0]}"'
+
+
+def _cursor_body_refusal(body: str) -> str | None:
+    """PostgreSQL's words when its DECLARE does not take ``body``, the one query a cursor is
+    declared over, answered 42601 as PostgreSQL answers it, before anything runs: an empty body,
+    several statements, or a data write or definition. None for any other body: it is run as
+    any statement is, and refused as it is anywhere (a definition DuckDB's parser does not read,
+    ``create table ssc ()``, is answered as one by the handler)."""
+    from provisa.federation.duckdb_backend import statement_kinds
+
+    kinds = statement_kinds(body)
+    if kinds is None:
+        # DuckDB's parser decides nothing here: PostgreSQL reads queries it does not
+        # (``SELECT ... FOR UPDATE``), so the body goes to the pipeline like any statement.
+        return None
+    if not kinds:
+        return "syntax error at end of input"
+    if len(kinds) > 1:
+        return "cannot insert multiple commands into a prepared statement"
+    if kinds[0] in _NO_CURSOR_KINDS:
+        return _near_first_word(body)
+    return None
+
+
 _FETCH_RE = re.compile(r"^\s*FETCH\b", re.IGNORECASE)
 _MOVE_RE = re.compile(r"^\s*MOVE\b", re.IGNORECASE)
 _CLOSE_CURSOR_RE = re.compile(
@@ -632,6 +675,11 @@ def _substitute_params(statement: ClientStatement, params: list | None) -> Clien
 def trust_mode(state: Any) -> bool:
     """Explicit unsecured mode (provider: none / no auth section): a sign-in's user names the
     roles it acts as, and there is no password to check."""
+    if state.auth_config is None:
+        from provisa.auth import sign_in_turned_on
+
+        # REQ-120: another worker's setup may have turned it on.
+        sign_in_turned_on.confirm_off(state)
     auth_config = state.auth_config
     if auth_config is None:
         if getattr(state, "auth_middleware_active", False):
@@ -1408,11 +1456,13 @@ def _current_query_said(statement: ClientStatement, client_sql: str) -> ClientSt
 
 def _null_alone(value: Any) -> Any:  # REQ-2171
     """A column of no engine type holds NULL alone, which a coercer is not called with."""
-    raise TypeError(f"a value of no type the statement says: {value!r}")
+    # REQ-2087: named by its type, never the value, as the encoder's own coercer says it
+    raise TypeError(f"a value of no type the statement says: a {type(value).__name__}")
 
 
 #: What an engine calls a column of a bare NULL, which has no type of its own to compare: Trino's
-#: ``unknown``, and the binary a ClickHouse Nothing reaches Arrow as.
+#: ``unknown``, which an Arrow null is named too (a ClickHouse Nothing from 26.11), and the binary
+#: an older ClickHouse writes a Nothing to Arrow as.
 _UNTYPED_RESULTS = frozenset({"UNKNOWN", "BLOB"})
 
 
@@ -1509,6 +1559,34 @@ def _describe_typed_array(
     if types[i] != described:
         coerce.append((i, _to_list))
     types[i], oids[i] = described, None
+
+
+def _registered_json(declared: str) -> bool:  # REQ-1965
+    """Whether a result column is a registered column the wire describes as json: a JSON column
+    that does not record the subtype jsonb (REQ-2171)."""
+    from provisa.compiler.result_shape import RegisteredType
+
+    return isinstance(declared, RegisteredType) and _sql_type_to_bvtype(declared) is BVType.JSON
+
+
+def _describe_json(
+    i: int, declared: str, types: list[BVType], oids: list[int | None]
+) -> None:  # REQ-1965
+    """A result column that is a registered JSON column is described as JSON, as Describe says it,
+    whatever reads it: DuckDB returns a PostgreSQL source's jsonb as varchar, the source itself as
+    jsonb, and a copy that holds it as JSON as that."""
+    if types[i] in (BVType.TEXT, BVType.JSONB) and _registered_json(declared):
+        types[i], oids[i] = BVType.JSON, None
+
+
+def _json_sent_in_binary(formats: Sequence[int], read_shape: list[tuple[str, str]] | None) -> bool:
+    """Whether a registered JSON column of an undescribed read is asked for in binary (REQ-1965).
+    It is told to the client as json, and a source's jsonb has another binary form (a version byte
+    first), so the source's own bytes are not forwarded."""
+    if read_shape is None or not any(formats):
+        return False
+    each = formats if len(formats) > 1 else [formats[0]] * len(read_shape)
+    return any(f and _registered_json(declared) for f, (_name, declared) in zip(each, read_shape))
 
 
 def _duckdb_inet(value: Any) -> Any:  # REQ-2167
@@ -1777,6 +1855,9 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
         for i, oid in enumerate(getattr(engine_result, "column_type_oids", None) or ()):
             if oid is not None:
                 self._type_oids[i] = oid
+        # After the OID the engine names: a PostgreSQL engine names the source's jsonb.
+        for i, (_name, declared) in enumerate(read_shape or ()):
+            _describe_json(i, declared, self._types, self._type_oids)
 
     def has_results(self) -> bool:
         return len(self._cols) > 0
@@ -2206,7 +2287,7 @@ class _SessionReads:  # REQ-2167
     def _cursor(self, name: str) -> "_CursorState":
         found = self._session.cursors.get(name)
         if found is None:
-            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist')
+            raise ValueError(f'{MARK} 34000: cursor "{name}" does not exist{END}')
         return found
 
     def cursor_rows(self, name: str, count: int) -> tuple[list[xml_mapping.Column], list[Any]]:
@@ -2291,9 +2372,13 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         self.held_roles: tuple[str, ...] = ()
         # REQ-1862: named SQL cursors DECLAREd on this connection, keyed by normalized name.
         self.cursors: dict[str, _CursorState] = {}
+        # REQ-2219: the lists and attributes its person acted under at its last admitted message.
+        from provisa.auth.standing import ReachInForce
+
+        self.reach = ReachInForce()
         # REQ-2404: the portals bound, described or fetched from in the protocol cycle in flight,
         # whose rows are that one request's; and the portals and cursors whose result ended when
-        # the roles acted as changed, until their name is bound, declared or closed again.
+        # the roles or reach acted under changed, until their name is bound, declared or closed again.
         self.cycle_portals: set[str] = set()
         self.ended_portals: set[str] = set()
         self.ended_cursors: set[str] = set()
@@ -2486,7 +2571,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         if written is tree:
             return statement
         # What reads the statement next is handed its text, and the tree it was written from.
-        return ClientStatement(written.sql(dialect="postgres"), written)
+        return statement.written(written)
 
     def _registered_native(self, table: Any, name: str) -> str | None:
         """The type the source gives a column of the table a statement names, read as governance
@@ -2527,7 +2612,8 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             # no reads: the result is not held for that Execute.
             if placeholder_count(statement):
                 undescribed = xml_mapping.undescribed(stripped)
-                return self._execute_sql_bound(ClientStatement(undescribed), None, None, said=said)
+                example = ClientStatement(undescribed, written_from=statement)
+                return self._execute_sql_bound(example, None, None, said=said)
             return self._execute_sql_bound(statement, params, None, said=said)
         advisory = _advisory_call(statement)
         if advisory is not None and placeholder_count(statement):
@@ -2688,7 +2774,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             )
             holder = fn.parent if isinstance(fn.parent, exp.Dot) else fn
             holder.replace(written)
-        return ClientStatement(tree.sql(dialect="postgres"), tree)
+        return statement.written(tree)
 
     def _server_function(self, function: _ServerFunctionCall) -> Any:  # REQ-2167
         """pg_backend_pid(), pg_cancel_backend(pid) or pg_terminate_backend(pid[, timeout]), on
@@ -2879,7 +2965,10 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             reads = _SessionReads(self)
             folded = xml_mapping.fold(stripped, reads, params)
             result = self._execute_sql_bound(
-                ClientStatement(folded.strip()), None, result_fmt, said=said
+                ClientStatement(folded.strip(), written_from=statement),
+                None,
+                result_fmt,
+                said=said,
             )
             result.warnings = (*result.warnings, *reads.warnings)
             return result
@@ -3045,6 +3134,12 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         # The type OIDs the client was told at Describe (None when the statement was not described)
         # — a raw-DataRow passthrough forwards the source's bytes only where they have that layout.
         described_oids = [_described_oid(t) for _, t in shape] if shape is not None else None
+        if (
+            result_fmt
+            and isinstance(governed, _Plan)
+            and _json_sent_in_binary(result_fmt, _undescribed_read_shape(governed, shape))
+        ):
+            result_fmt = None  # decoded, and encoded as json
 
         from provisa.pgwire._pipeline import serve_stream_through_cache
 
@@ -3147,6 +3242,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                                     engine_plan.physical_sql,
                                     engine_plan.exec_params,
                                     result_fmt,
+                                    tree=engine_plan.physical_tree,
                                     described_oids=described_oids,
                                     authorization=plan_authorization(engine_plan),
                                 ),
@@ -3240,7 +3336,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             else:
                 result = governed  # registered-function call: bounded, already materialized
         except PermissionError as exc:
-            self._finalize_audit(governed, 500)
+            self._finalize_audit(governed, 403)  # REQ-1386: refused while it ran
             raise PermissionError(str(exc)) from exc
         except Exception as exc:
             self._finalize_audit(governed, 500)
@@ -3504,6 +3600,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         try:
             if not session.standing.holds():
                 self._sign_in_again(ctx, session)
+            self._hold_to_reach(ctx, session)
             self._admit_in_env(session)
         except (Unconfirmed, TimeoutError) as exc:
             # REQ-1905: a control plane slower than the request's timeout refuses it as one that
@@ -3519,6 +3616,33 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             self._send_pg_error("FATAL", exc.sqlstate, str(exc))
             raise _SignedOut from exc
         return True
+
+    def _hold_to_reach(self, ctx: BVContext, session: "ProvisaSession") -> None:
+        """Let go of what the session holds open once a list its person acts under, or an attribute
+        of theirs, is another (REQ-2219, REQ-1382): it was read under the one before."""
+        from provisa.core.request_context import serving
+
+        served = session.serving()
+        if served is None or session.acting is None or session.identity is None:
+            return  # not signed in yet, or a minted call's: no person's lists are read for it
+        _role, members, qualifiers = session.acting
+        with serving(*served):
+            moved = session.reach.moved(
+                self._app_state(), session.identity, (*members, *qualifiers)
+            )
+        if moved:
+            self._let_go(ctx, session)
+
+    @staticmethod
+    def _let_go(ctx: BVContext, session: "ProvisaSession") -> None:
+        """End what the session described and opened: a portal or cursor with rows still to send
+        is refused by name from now on (:class:`_ResultEnded`)."""
+        session.ended_portals.update(ctx.result_cache)
+        session.ended_cursors.update(session.cursors)
+        ctx.release_results()
+        for cursor in session.cursors.values():
+            cursor.query_result.close()
+        session.cursors.clear()
 
     def _admit_in_env(self, session: "ProvisaSession") -> None:
         """Admit the statement in the environment the session is served by, as HTTP admits a
@@ -3571,12 +3695,7 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             raise standing.SignInEnded from gone
         session.held_roles = tuple(now.sign_in.may_name)
         if acting != session.acting:
-            session.ended_portals.update(ctx.result_cache)
-            session.ended_cursors.update(session.cursors)
-            ctx.release_results()
-            for cursor in session.cursors.values():
-                cursor.query_result.close()
-            session.cursors.clear()
+            self._let_go(ctx, session)
             session.act_as(*acting)
         session.identity = now.identity
         session.standing = now.standing
@@ -3958,7 +4077,14 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             except RedirectSettingInvalid as exc:
                 self._send_pg_error("FATAL", "22023", str(exc))
                 return None
-            if self._trust_mode():
+            from provisa.auth.access_watch import Unconfirmed
+
+            try:
+                trusted = self._trust_mode()
+            except Unconfirmed as exc:
+                self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
+                return None
+            if trusted:
                 # As PostgreSQL's trust: no password is asked for, so a client holding none (a
                 # checker scanning through this endpoint, libpq with an empty password) connects.
                 return ctx if self._authenticate_trusted(ctx, params.get("user", "")) else None
@@ -4046,16 +4172,17 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
     def handle_md5_password(self, ctx: BVContext, payload: bytes) -> None:
         session = cast(ProvisaSession, ctx.session)
-        if session.standing is None and not self._trust_mode():
-            # REQ-2404: before anything of the credential is read. A SASL exchange keeps the one
-            # its first message took.
-            from provisa.auth import access_watch, standing
+        from provisa.auth import access_watch, standing
 
-            try:
+        try:
+            trusted = self._trust_mode()
+            if session.standing is None and not trusted:
+                # REQ-2404: before anything of the credential is read. A SASL exchange keeps the
+                # one its first message took.
                 session.standing = standing.begin(self._app_state())
-            except access_watch.Unconfirmed as exc:
-                self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
-                return
+        except access_watch.Unconfirmed as exc:
+            self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, str(exc))
+            return
         if self._sasl_offered:
             # REQ-1394: every SASL message arrives as a PASSWORD_MESSAGE, so the negotiation is
             # dispatched from here rather than from the vendored pre-auth loop.
@@ -4066,13 +4193,14 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
 
         _state = self._app_state()
 
-        if self._trust_mode():
+        if trusted:
             self._authenticate_trusted(ctx, username)
             return
         auth_config = _state.auth_config
         assert auth_config is not None  # not trust mode ⇒ a provider is configured
         provider = auth_config["provider"]
 
+        from provisa.auth.models import DIRECTORY_NOT_ASKED, DirectoryUnreachable, OwnerListsUnread
         from provisa.auth.throttle import LockedOut
 
         try:
@@ -4093,6 +4221,12 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             # REQ-1393: a distinct answer from a wrong password. 28000 is invalid_authorization_
             # specification — the attempt was refused before the credential was examined at all.
             self._send_pg_error("FATAL", "28000", str(locked))
+            return
+        except OwnerListsUnread as unread:  # REQ-1263
+            self._send_pg_error("FATAL", "28000", str(unread))
+            return
+        except DirectoryUnreachable:
+            self._send_pg_error("FATAL", _CANNOT_CONNECT_NOW, DIRECTORY_NOT_ASKED)  # REQ-2440
             return
         if identity is None:
             self._send_pg_error(
@@ -4643,11 +4777,18 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal
         governed pipeline (``ctx.execute_sql``, same as any SELECT), and stores its lazy row
         generator on the session for FETCH/MOVE/CLOSE to consume."""
+        from provisa.compiler.definitions import DefinitionNotAvailable, definition_refusal
+
         # REQ-913: client-utility -- a cursor command (DECLARE, FETCH, MOVE, CLOSE) read once as text
         m = _DECLARE_CURSOR_RE.match(stmt)
         assert m is not None  # caller only dispatches here on a match
         name = _normalize_cursor_name(m.group("name"))
-        inner_sql = m.group("sql")
+        inner_sql = m.group("sql") or ""
+        refused = _cursor_body_refusal(inner_sql)
+        if refused is not None:
+            self._send_pg_error("ERROR", "42601", refused)
+            ctx.mark_error()
+            return
         # PostgreSQL cursors are NO SCROLL (forward-only) unless SCROLL is given explicitly —
         # thread that through so _cursor_move can bound memory for the (overwhelmingly common)
         # forward-only case instead of buffering every row forever (REQ-1862 amendment 2026-09-25).
@@ -4684,7 +4825,14 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             self._send_pg_error("ERROR", "42501", str(exc))
             ctx.mark_error()
         except Exception as exc:
-            self._send_pg_error("ERROR", "42601", str(exc))
+            refusal = definition_refusal(exc)
+            if isinstance(refusal, DefinitionNotAvailable):
+                # PostgreSQL's DECLARE takes a query: a definition there is a syntax error.
+                self._send_pg_error("ERROR", "42601", _near_first_word(inner_sql))
+            elif refusal is not None:
+                self._send_pg_error("ERROR", "0A000", str(refusal))
+            else:
+                self._send_pg_error("ERROR", "42601", str(exc))
             ctx.mark_error()
 
     def _handle_fetch_move(self, ctx: BVContext, stmt: str) -> None:  # REQ-1862

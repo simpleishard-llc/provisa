@@ -24,6 +24,7 @@ vi.mock("../../../context/AuthContext", () => ({
 vi.mock("../../../api/favorites", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/favorites")>()),
   createFavorite: vi.fn(),
+  fetchFavorites: vi.fn(async () => ({ favorites: [] as unknown[] })),
 }));
 const createFavorite = vi.mocked(favoritesApi.createFavorite);
 
@@ -102,6 +103,7 @@ describe("keeping in SQL Explorer", () => {
       target: null,
     });
     renderWithProviders(<SqlEditorPanel {...props} sqlText="select 1" />);
+    await waitFor(() => expect(screen.getByTestId("sql-favorite")).toBeEnabled());
     fireEvent.click(screen.getByTestId("sql-favorite"));
     await waitFor(() =>
       expect(createFavorite).toHaveBeenCalledWith("Orders by region", {
@@ -125,6 +127,7 @@ describe("keeping in SQL Explorer", () => {
       target: null,
     });
     renderWithProviders(<SqlEditorPanel {...props} sqlText="select region from sales.orders" />);
+    await waitFor(() => expect(screen.getByTestId("sql-favorite")).toBeEnabled());
     fireEvent.click(screen.getByTestId("sql-favorite"));
     await waitFor(() =>
       expect(createFavorite).toHaveBeenCalledWith("Orders by region", {
@@ -135,8 +138,14 @@ describe("keeping in SQL Explorer", () => {
     );
   });
 
-  it("is idle with no statement", () => {
+  it("checks an empty statement on the press: marks the editor, focuses it, keeps nothing", () => {
     renderWithProviders(<SqlEditorPanel {...props} sqlText="  " />);
-    expect(screen.getByTestId("sql-favorite")).toBeDisabled();
+    const star = screen.getByTestId("sql-favorite");
+    expect(star).toBeEnabled();
+    expect(screen.queryByText("Required")).toBeNull();
+    fireEvent.click(star);
+    expect(createFavorite).not.toHaveBeenCalled();
+    expect(screen.getByText("Required")).toBeInTheDocument();
+    expect(document.querySelector(".sql-editor-input .cm-content")).toHaveFocus();
   });
 });

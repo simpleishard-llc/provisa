@@ -364,3 +364,10 @@ def test_a_failed_source_login_service_prints_its_logs_and_stops_the_start() -> 
     block = TEXT.split("wait postgres-source-login; then", 1)[1].split("\nfi\n", 1)[0]
     assert "logs postgres-source-login" in block
     assert "exit 1" in block
+
+
+def test_a_demo_start_leaves_behind_the_setting_that_names_the_wiped_models_entities() -> None:
+    """REQ-2282: the org's settings cross the wipe, less the one naming entities it removed."""
+    dump = TEXT[TEXT.index("control_plane_pg dump-table") :].split(">/dev/null", 1)[0]
+    assert "--table org_settings" in dump
+    assert "--without text_scan" in dump

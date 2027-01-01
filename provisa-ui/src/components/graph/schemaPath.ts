@@ -18,7 +18,7 @@
 /** The furthest a drop walks; a class further off has no short path. */
 export const MAX_SCHEMA_HOPS = 4;
 
-/** The tied paths a drop adds; the rest are said to be left out. */
+/** The paths a drop adds; the rest are said to be left out. */
 export const MAX_SCHEMA_PATHS = 5;
 
 export interface SchemaEdge {
@@ -67,7 +67,7 @@ export function shortestSchemaPaths<E extends SchemaEdge>(
     if (edge.source !== edge.target) add(edge.source, edge, edge.target);
   }
   const distance = new Map(from.map((label) => [label, 0]));
-  for (let frontier = [...from]; frontier.length > 0; ) {
+  for (let frontier = [...from]; frontier.length > 0;) {
     const next: string[] = [];
     for (const label of frontier)
       for (const { other } of ends.get(label) ?? [])

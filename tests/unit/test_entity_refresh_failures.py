@@ -69,7 +69,7 @@ def tables(monkeypatch):
     plan = SimpleNamespace(
         entity=SimpleNamespace(name="party"),
         grounded=[SimpleNamespace(domain_id="d1")],
-        signalled=[SimpleNamespace(domain_id="d1")],
+        signalled=[SimpleNamespace(domain_id="d1", source_id="crm-db", table_id=7)],
         checks=(),
         broader=(),
         domains=set(),
@@ -160,8 +160,8 @@ async def test_a_failure_before_the_build_records_this_refresh_not_an_earlier_on
 
 
 async def test_a_build_failure_is_raised_by_the_entitys_name(tables, monkeypatch):
-    async def refresh_plan(plan, _store, *, book, now, signals):
-        del signals
+    async def refresh_plan(plan, _store, *, book, now, signals, keys, scanned):
+        del signals, keys, scanned
         book.statuses[plan.entity.name] = ScanStatus("failed", now, (), "no such table", None)
         raise RuntimeError("no such table")
 
@@ -218,3 +218,125 @@ async def test_a_link_build_failure_is_raised_by_the_entitys_name_not_its_domain
     )
     assert str(failed.value).startswith("refresh of entity 'party' failed: ")
     assert tables.book.status("party").error == "Table with name cows does not exist"
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_a_drivers_failure_is_told_by_its_kind_everywhere(
+    tables, monkeypatch, caplog, wrapped
+):
+    """REQ-2394: a driver's text may hold the row it failed on, so neither the scan status, the
+    view's error, what is raised nor the log repeats it."""
+    import traceback
+
+    import duckdb
+
+    value = "one" + " value"  # joined here, as a traceback shows this file's own lines
+
+    async def refresh_plan(*_a, **_k):
+        try:
+            duckdb.sql("SELECT CAST($v AS INTEGER)", params={"v": value}).fetchall()
+        except duckdb.Error as exc:
+            if wrapped:
+                raise RuntimeError(f"the rows cannot be read: {exc}") from exc
+            raise
+
+    monkeypatch.setattr(tables.runner, "refresh_plan", refresh_plan)
+    with pytest.raises(EntityRefreshFailed) as failed:
+        await tables.tables.refresh_entities({"party"}, edges=False)
+    status = tables.book.status("party")
+    kind = "ConversionException"
+    told = f"entity 'party': RuntimeError: {kind}" if wrapped else f"entity 'party': {kind}"
+    assert (failed.value.entity_name, failed.value.error, status.error) == ("party", told, told)
+    assert all(value not in str(mv.last_error) for mv in tables.registry.all())
+    assert value not in "".join(traceback.format_exception(failed.value))
+    assert "refresh_plan" in caplog.text and value not in caplog.text
+
+
+def _with_every_view(tables) -> None:
+    """Register the link view of d1 and its edge view beside the hub."""
+    from provisa.entities import served
+    from provisa.mv.models import MVDefinition
+
+    for view in (served.link_table("d1"), served.edge_table("d1")):
+        tables.registry.register(
+            MVDefinition(
+                id=view.mv_id,
+                source_tables=[],
+                target_catalog="store",
+                target_schema="views",
+                target_table=f"store_{view.table_name}",
+                sql="SELECT 1",
+                entity_view=(view.kind, view.key),
+            )
+        )
+    tables.plan.domains = {"d1"}
+
+
+async def test_every_build_asks_for_the_copies_it_reads_before_it_reads_any(tables, monkeypatch):
+    """A build that read a source's copy never asked for it, so one the store did not hold failed
+    each refresh and nothing built it again (cloud, 2026-12-31). It asks as a read does."""
+    from provisa.core import request_deadline
+    from provisa.federation import query_residency
+
+    _with_every_view(tables)
+    did: list[object] = []
+
+    async def ensure_resident(_state, source_ids, *, reader_role, table_ids):
+        # Bounded, outside a request too: the entity's lock is held while it waits.
+        assert request_deadline.remaining() is not None
+        did.append((set(source_ids), reader_role, set(table_ids)))
+        return query_residency.Residency()
+
+    async def signal(_state, _domain_id, _tagged):
+        did.append("signal")
+        return "v1"
+
+    def built(name):
+        async def build(*_a, **_k):
+            did.append(name)
+
+        return build
+
+    async def load_edge_plan(_conn, _ref):
+        declared = SimpleNamespace(domain_id="d1", source_id="crm-db", table_id=9)
+        return SimpleNamespace(signalled=[declared])
+
+    monkeypatch.setattr(query_residency, "ensure_resident", ensure_resident)
+    monkeypatch.setattr(tables.tables, "_signal", signal)
+    monkeypatch.setattr(tables.plans, "load_edge_plan", load_edge_plan)
+    for name in ("refresh_observations", "refresh_plan", "refresh_edges"):
+        monkeypatch.setattr(tables.runner, name, built(name))
+
+    async def held_sources(_store, _name):
+        return set()
+
+    monkeypatch.setattr(tables.runner, "held_sources", held_sources)
+    from provisa.api.app import state
+    from provisa.entities import views
+
+    did.clear()
+    for kind, key in (("links", "d1"), ("hub", "party"), ("edges", "d1")):
+        await views.build(state, kind, key)
+    grounded = ({"crm-db"}, None, {7})
+    assert did == [
+        *(grounded, "signal", "refresh_observations"),
+        *(grounded, "signal", "refresh_plan"),
+        *(({"crm-db"}, None, {9}), "signal", "refresh_edges"),
+    ]
+
+
+async def test_a_refresh_never_reads_a_table_not_landed_yet_as_empty(tables, monkeypatch):
+    """REQ-2224: a table's setting to answer no rows while nothing of it has landed is for its
+    readers. Resolved from no rows, an entity would retire every hub row it has."""
+    from provisa.federation import query_residency
+
+    async def ensure_resident(*_a, **_k):
+        return query_residency.Residency(
+            no_rows=query_residency.NoRows("trino", {"crm-db__public__customers": [("id", "int")]})
+        )
+
+    monkeypatch.setattr(query_residency, "ensure_resident", ensure_resident)
+    with pytest.raises(EntityRefreshFailed, match="crm-db__public__customers"):
+        await tables.tables.refresh_entities({"party"}, edges=False)
+    status = tables.book.status("party")
+    assert status.state == "failed" and "crm-db__public__customers" in status.error

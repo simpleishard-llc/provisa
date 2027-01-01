@@ -180,7 +180,7 @@ def test_a_query_and_a_table_argument_are_read_as_tagged_and_typed(reader, toolc
         pub fn totals(sales: TableRef<Sale>, top: Option<i64>) -> Vec<Sale> { vec![] }
         """,
     )
-    document = read_document(reader, code, toolchain.version)
+    document = read_document(reader, code, toolchain.version, code)
     (totals,) = document["exports"]
     assert totals["tags"] == ["query"]
     assert totals["description"] == "Totals by region."

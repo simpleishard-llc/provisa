@@ -78,7 +78,7 @@ A fake or rule written by hand can fall short. Provisa runs three checks on each
 - **Kind mismatch.** The fake's kind against what the column's latest profile run says it plausibly holds. A column the profile reads as email addresses, faked with `city()`, fails.
 - **Copies real values.** A fake or synthetic rule that names a sensitive column with no fake reads that column's real value, and fails.
 
-Only Provisa reads the real values, as the profiler does. A check's result is a share or a flag with its reason, never a value. Each run is stored with its time, and the view shows the latest run of each check. A column with a failed check is `inadequate`; the checks refuse nothing.
+Only Provisa reads the real values, as the profiler does. A check's result is a share or a flag with its reason, so no real value appears. Each run is stored with its time, and the view shows the latest run of each check. A column with a failed check is `inadequate`; the checks refuse nothing.
 
 ### Mutation handling
 
@@ -108,7 +108,7 @@ A synthetic environment calls no source API:
 
 Generating changes each source in the environment: its type becomes the synthetic store's and its connection becomes the store. The parent's sources are untouched. An environment created from a generated one copies those connections like any other and reads the same generated data. Dropping the generated model, or leaving Test (synthetic), binds each source again to the type and connection it had before. A source you edit on the Sources page after generating is yours from then on and is left as you made it. A restored source takes the type the model gives it now, so a type a merge changed in the meantime is kept.
 
-Some rules measure the real table when the profile records nothing of a column: a `categories()` with no recorded frequencies is one. Generating again measures those from the parent environment, where the rows are still real, never from the rows the previous generation wrote. If a source was bound to a database of the environment's own before generating, generating again is refused, naming the source. Drop the generated model, which binds the source as it was, and generate.
+Some rules measure the real table when the profile records nothing of a column: a `categories()` with no recorded frequencies is one. Generating again measures those from the parent environment, where the rows are still real. If a source was bound to a database of the environment's own before generating, generating again is refused, naming the source. Drop the generated model, which binds the source as it was, and generate.
 
 A developer can restore them by hand, for example by standing up their own instance of the API that reads the synthetic tables and editing the source on the Sources page to point at it.
 
@@ -215,13 +215,13 @@ The profiler records drift and does not raise exceptions. A data-quality checker
 2. Point a Soda or Great Expectations checker source at it, with checks such as "no drifting measure in the latest run" or "a column's population stability index under 0.2".
 3. The checker source's own schedule, history and notifications apply.
 
-In **View Profile Runs**, **Create drift check** adds "the latest run has no drifting measure" to a checker source already scanning the registered drift table. It is refused by name where none does.
+In **View Profile Runs**, **Create drift check** adds "the latest run has no drifting measure" to a checker source already scanning the registered drift table. It is refused where none does.
 
 ### Constraints
 
 A profile proposes constraints its evidence supports: a column never null, a column unique, a column holding only its recorded values, a number within its observed range, one date never before another. Each shows its evidence and the share of rows it held for. Nothing is applied by proposing it. In the table editor you accept, edit or dismiss each one.
 
-An accepted constraint becomes a check on the table's data quality, flagged when a later run or load breaks it, and it binds synthetic generation. Every run records, for each accepted constraint, the share of rows that met it and the number that broke it. You can export an accepted constraint as a check of a data-quality checker source that scans the table, so it runs on that source's schedule. Export is refused by name where no such source exists.
+An accepted constraint becomes a check on the table's data quality, flagged when a later run or load breaks it, and it binds synthetic generation. Every run records, for each accepted constraint, the share of rows that met it and the number that broke it. You can export an accepted constraint as a check of a data-quality checker source that scans the table, so it runs on that source's schedule. Export is refused where no such source exists.
 
 ### Declared profiles
 
@@ -255,7 +255,7 @@ Declare a profile with `POST /admin/tables/{id}/declared-profiles` in the enviro
 | `fanouts` | Children per parent of each one-to-many relationship, as a range or 101 quantiles |
 | `dependence` | Optional: a run's own correlation, dependency and joint-count rows |
 
-A column the profile leaves out takes its fake or its synthetic rule. A key, or a column a relationship generates, takes its relationship's values. A column with none of these is refused by name.
+A column the profile leaves out takes its fake or its synthetic rule. A key, or a column a relationship generates, takes its relationship's values. A column with none of these is refused.
 
 To start from a run, read it with `GET /admin/tables/{id}/profile-runs/{run}/declared`, change what you need, and declare the result. The copy holds only what the run shows you: a column you see by its shape only is left out, so it generates by its fake or rule.
 
@@ -273,7 +273,7 @@ A run's measures can be checked against expectations produced outside Provisa: b
 | `low`, `expected`, `high` | The band |
 | `source` | Who produced it |
 
-**Create expectation check** takes a registered table of that shape and adds, to a checker source already scanning the registered profile results, a check that the latest run's measures lie within `low` and `high` of the expectation whose period holds the run. It is refused by name where no such checker source exists or the table is not of the shape.
+**Create expectation check** takes a registered table of that shape and adds, to a checker source already scanning the registered profile results, a check that the latest run's measures lie within `low` and `high` of the expectation whose period holds the run. It is refused where no such checker source exists or the table is not of the shape.
 
 ## Declare fakes
 
@@ -309,13 +309,13 @@ A synthetic dataset draws a faked column's generated values from the same declar
 
 **Columns your row rules read.** If a row-level security rule reads a column, either leave that column unfaked or give it a fake whose values still match the rule, such as `categories()`, which keeps the column's real values. Otherwise users in a Test (fake) environment, or on synthetic data, may see no rows, or rows that contradict the rule. The choice is the operator's. Provisa does not enforce it.
 
-**Comparisons, ranges and sorts on faked columns.** They run over the faked values, which define their own order. A faked `customers.name` sorts as the fakes sort, not as the real names did. Where results must be the same on every engine and in every region, declare the fake stable. Where a column must compare or sort like production, leave it unfaked. The choice is the operator's.
+**Comparisons, ranges and sorts on faked columns.** They run over the faked values, which define their own order. A faked `customers.name` sorts as the fakes sort. Where results must be the same on every engine and in every region, declare the fake stable. Where a column must compare or sort like production, leave it unfaked. The choice is the operator's.
 
 ### Fill fakes from a profile
 
 **Fill from profile** in the column dialog fills one column. The same action on the column list fills every column at once, each still editable before you save. It proposes fakes only for identifying columns: those tagged `pii`, and those whose plausible type in the profile is a person's name, an email, a phone number, an address, a government identifier or an account number. Each gets its own method. A code-like identifier gets the `pattern` kind.
 
-For the other columns it may propose synthetic rules (see below), not fakes. `categories`, listing the recorded values, is proposed only where the profile shows real repetition: few distinct values, each held by many rows. In a small table, where the evidence is thin, it proposes nothing and you decide. A `pii` column with no confident match is left undeclared and marked.
+For the other columns it may propose synthetic rules (see below). `categories`, listing the recorded values, is proposed only where the profile shows real repetition: few distinct values, each held by many rows. In a small table, where the evidence is thin, it proposes nothing and you decide. A `pii` column with no confident match is left undeclared and marked.
 
 Columns already declared are left as they are. Nothing is saved by the action, because the filled fields are the form's, which you tune and save as any edit.
 
@@ -408,7 +408,7 @@ Nothing the noise could not hide reaches the generated rows. A distribution's ra
 - `categories()` must name its values;
 - `pattern()` cannot be used, because its shapes come from real values.
 
-Any of these is refused by name when the dataset is generated. Faked reads are unaffected. A dataset not declared private carries no privacy guarantee, and its report says so.
+Any of these is refused when the dataset is generated. Faked reads are unaffected. A dataset not declared private carries no privacy guarantee, and its report says so.
 
 #### Choosing ε
 

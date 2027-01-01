@@ -62,18 +62,14 @@ async def plane(monkeypatch, control_plane) -> Database:
         await conn.execute_core(insert(domains).values(id="pet-store"))
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
 
-    async def _pool():
-        return db
-
     async def _rebuild() -> None:
         return None
 
     async def _invalidate(_state, _table_ids) -> int:
         return 0
 
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
-    monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     monkeypatch.setattr(schema_helpers, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr("provisa.cache.tenancy.invalidate_tables", _invalidate)
     monkeypatch.setattr("provisa.dq.scan.reschedule_org_checkers", _rebuild)

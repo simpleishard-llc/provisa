@@ -53,6 +53,8 @@ INTERNAL: dict[str, str] = {
     "provisa/api/_catalog_descriptions.py": "the meta column's description text",
     "provisa/api/_entity_text.py": "docstring naming domain_tables.view_sql",
     "provisa/api/_meta_views.py": "registered_tables_meta selects it; masked per row by stage2",
+    "provisa/api/admin/_generated_view.py": "save: whether a generated view's SQL was changed; "
+    "answers no definition",
     "provisa/api/admin/_left_out.py": "save input: keeps a left-out definition as stored",
     "provisa/api/admin/_live_mappers.py": "save input mapping",
     "provisa/api/admin/_metric_views.py": "regenerates a metric view's stored SQL",
@@ -63,6 +65,10 @@ INTERNAL: dict[str, str] = {
     "provisa/api/admin/discovery_dimension.py": "builds a dimension view's SQL to register it",
     "provisa/api/admin/domain_guard.py": "save: the domains a definition reads",
     "provisa/api/admin/entity_golden_router.py": "builds a golden-record view's SQL to register it",
+    "provisa/api/admin/materialize_right.py": "save: whether a materialized view's definition changed, and "
+    "the domains it reads",
+    "provisa/api/admin/mdm_mapping.py": "writes a new view's SQL; a marked view's own is read only "
+    "for the tables it names",
     "provisa/api/admin/modeling_register.py": "builds a modeling view's SQL to register it",
     "provisa/api/admin/schema_common.py": "save: MV registration and checks",
     "provisa/api/admin/schema_helpers.py": "builds RegisteredTableType; trimmed by _trim_table",

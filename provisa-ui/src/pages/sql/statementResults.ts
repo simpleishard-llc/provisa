@@ -13,7 +13,8 @@
 
 import type { StatementAnswer } from "../../api/admin";
 import type { ResultRedirect } from "../../types/resultRedirect";
-import { resultIsPartial } from "./sqlHelpers";
+import type { ScreenSample } from "../../mcp/screenState";
+import { resultIsPartial, statementHasOwnLimit, type SampleMode } from "./sqlHelpers";
 
 export interface StatementResult {
   /** The statement as sent (the sampler's LIMIT included). */
@@ -26,9 +27,26 @@ export interface StatementResult {
   redirect: ResultRedirect | null;
   /** REQ-1937: the rows held are part of a longer answer. */
   partial: boolean;
+  /** REQ-2430: the rows held are the sample the run took of a longer answer; null when the
+   * statement was run as written (its own LIMIT) or the sample held the whole answer. */
+  sample: ScreenSample | null;
 }
 
-export function toStatementResult(a: StatementAnswer): StatementResult {
+/** REQ-2430: the sample a run takes of `statement` (as wrapSampledSql wraps it), read when it is
+ * sent: the Sample control may change before its answer is looked at. */
+export function sampleTaken(
+  statement: string,
+  mode: SampleMode,
+  size: number,
+): ScreenSample | null {
+  return statementHasOwnLimit(statement) ? null : { mode, rows: size };
+}
+
+export function toStatementResult(
+  a: StatementAnswer,
+  sampled: ScreenSample | null,
+): StatementResult {
+  const partial = a.error ? false : resultIsPartial(a.statement, a.rows.length, a.warnings);
   return {
     statement: a.statement,
     columns: a.columns,
@@ -36,7 +54,8 @@ export function toStatementResult(a: StatementAnswer): StatementResult {
     rows: a.rows,
     error: a.error ?? "",
     redirect: a.redirect ?? null,
-    partial: a.error ? false : resultIsPartial(a.statement, a.rows.length, a.warnings),
+    partial,
+    sample: partial ? sampled : null,
   };
 }
 

@@ -25,7 +25,7 @@ test("sqlite lists its one physical schema, 'main', not PG internal schemas", as
   // absent, and the tables are listed from it.
   await schemasLoaded(page);
   await expect(page.getByTestId("register-table-schema-select")).toHaveCount(0);
-  // Both of the file's tables are registered by the install config, so none is offered.
+  // Each of the file's tables is registered by the install config, so none is offered.
   await expect(page.getByTestId("register-tables-field")).toContainText(
     "All tables already registered",
     { timeout: 30000 },
@@ -37,7 +37,7 @@ test("sqlite tables are read from the physical file", async ({ page }) => {
   await page.getByTestId("register-table-source-select").selectOption("inquiries-sqlite");
   await page.getByTestId("register-table-domain-select").selectOption("pet-store");
 
-  // The list is read from the file (inquiries, users) and both are registered: the field says so,
+  // The list is read from the file (adoptions, inquiries, users) and each is registered: the field says so,
   // not "This schema has no tables." and not still listing.
   await schemasLoaded(page);
   const field = page.getByTestId("register-tables-field");

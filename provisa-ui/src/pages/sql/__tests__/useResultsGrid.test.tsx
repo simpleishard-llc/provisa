@@ -15,7 +15,7 @@ import { describe, it, expect } from "vitest";
 import type React from "react";
 import { renderHook, act } from "@testing-library/react";
 import { useResultsGrid } from "../useResultsGrid";
-import type { GridItem } from "../useResultsGrid";
+import type { GridItem } from "../sortGroup";
 
 const ROWS = [
   { domain: "ops", table: "a", n: 1 },
@@ -43,6 +43,18 @@ describe("useResultsGrid", () => {
     act(() => result.current.handleSort("n")); // asc -> desc
     const first = result.current.pagedItems[0];
     expect(first.type === "row" && first.row.n).toBe(4);
+  });
+
+  it("sorts exact decimals, which arrive as text, by their value", () => {
+    const rows = ["80.00", "120.50", null, "9.00"].map((price) => ({ price }));
+    const { result } = renderHook(() => useResultsGrid(rows, ["price"]));
+    act(() => result.current.handleSort("price"));
+    expect(result.current.displayRows.map((r) => r.price)).toEqual([
+      "9.00",
+      "80.00",
+      "120.50",
+      null,
+    ]);
   });
 
   it("filters rows by substring", () => {

@@ -198,10 +198,12 @@ def governed_table_scan_stream(
                 ),
                 plan.warnings,
             )
-    except Exception:
+    except Exception as exc:
         if permits is not None:
             permits.release()
-        _finalize_scan_audit(plan, 500, state)
+        from provisa.audit.pipeline import failed_status
+
+        _finalize_scan_audit(plan, failed_status(exc), state)  # REQ-1386: a refusal is a 403
         raise
     raise ValueError(f"Route {plan.route!r} is not supported for the airport service")
 

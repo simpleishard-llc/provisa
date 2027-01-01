@@ -12,6 +12,7 @@
 // that does it; the Context group's read-only page sends a viewer who may add metrics to the page
 // that adds them, and tells one who may not which right does.
 
+import { noMetricLinks } from "../../test-utils/metricLinks";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router-dom";
@@ -63,6 +64,7 @@ const REVENUE: Metric = {
   domains: [],
   owners: [],
   public: true,
+  ...noMetricLinks("SUM(orders.amount)"),
 };
 
 beforeEach(() => {

@@ -83,9 +83,6 @@ async def plane(monkeypatch, control_plane) -> Database:
                 )
             )
 
-    async def _pool():
-        return db
-
     rebuilds: list[int] = []
 
     async def _rebuild():
@@ -100,10 +97,15 @@ async def plane(monkeypatch, control_plane) -> Database:
     monkeypatch.setattr(
         appmod.state,
         "role_build_inputs",
-        {"naming_rules": [], "domain_prefix": False, "domains": []},
+        {
+            "naming_rules": [],
+            "domain_prefix": False,
+            "domains": [],
+            "columns_outside_relation": set(),
+        },
         raising=False,
     )
-    monkeypatch.setattr(schema_mutation, "_get_pool", _pool)
+    monkeypatch.setattr(appmod.state, "model_db", db, raising=False)
     monkeypatch.setattr(schema_mutation, "_rebuild_schemas", _rebuild)
     monkeypatch.setattr(schema_mutation, "_refresh_config_tags", _noop)
     db.rebuilds = rebuilds  # type: ignore[attr-defined]

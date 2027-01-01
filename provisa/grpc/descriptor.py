@@ -90,16 +90,22 @@ def bound_descriptor(state: Any) -> OrgDescriptor | None:
 
 
 def role_descriptor(state: Any, role_id: str) -> OrgDescriptor | None:
-    """The compiled service ``role_id`` is served in the organisation ``state`` is bound to —
-    from the role's own proto, the text its clients download (``proto_files``) — or None for a
+    """The compiled service ``role_id`` is served in the organisation ``state`` is bound to, as the
+    bound person is served it -- from the role's own proto, the text its clients download
+    (``proto_files``), less any agent the person is not entitled to -- or None for a
     role with none (no data surface, or not a role of this organisation). Compiled when first
     asked for and again when the role's proto has changed: a rebuilt role, a meta-role whose
     members changed."""
+    from provisa.api.person_schema import served_proto, withheld_agents
+
     proto = state.proto_files.get(role_id)
     if not proto:
         return None
+    # REQ-2478: as the bound person is served it, kept for each set of agents withheld with the
+    # role's proto it was made from.
+    key = (role_id, withheld_agents(state, role_id))
     kept = state.grpc_role_descriptors
-    held = kept.get(role_id)
-    if held is None or held.proto != proto:
-        held = kept[role_id] = OrgDescriptor(proto)
-    return held
+    held = kept.get(key)
+    if held is None or held[0] != proto:
+        held = kept[key] = (proto, OrgDescriptor(served_proto(state, role_id, proto)))
+    return held[1]

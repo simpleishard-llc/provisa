@@ -37,8 +37,9 @@ import grpc
 
 from provisa.audit.context import AuditIdentity, set_audit_identity
 from provisa.auth import bearer
+from provisa.auth.access_watch import Unconfirmed
 from provisa.auth.bearer import authorize_role_or_probe
-from provisa.auth.models import AuthIdentity
+from provisa.auth.models import DIRECTORY_NOT_ASKED, AuthIdentity, DirectoryUnreachable
 from provisa.core.request_context import reset_serving, set_serving
 from provisa.security.high_security import high_security_wire_reject, kms_key_in_pairs
 
@@ -164,6 +165,8 @@ class AuthInterceptor(grpc.ServerInterceptor):
 
         try:
             active = auth_active(self._state)
+        except Unconfirmed as exc:
+            return _abort_handler(grpc.StatusCode.UNAVAILABLE, str(exc))
         except RuntimeError as exc:
             return _abort_handler(grpc.StatusCode.INTERNAL, str(exc))
         if not active:
@@ -213,6 +216,9 @@ def _authenticate(
     except bearer.CREDENTIAL_ERRORS as exc:
         context.abort(grpc.StatusCode.UNAUTHENTICATED, bearer.credential_refusal(exc))
         raise  # abort ends the RPC by raising; should it return, the rejection still propagates
+    except DirectoryUnreachable:  # REQ-2440: what the caller holds is unknown
+        context.abort(grpc.StatusCode.UNAVAILABLE, DIRECTORY_NOT_ASKED)
+        raise  # as above
     try:
         org_id, env = rpc.run(_bind_principal_org(state, identity, requested_org))
     except (OrgResolutionError, EnvironmentRefused) as exc:

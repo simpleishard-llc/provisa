@@ -87,6 +87,17 @@ describe("SourceTypePicker", () => {
     expect(screen.getByTestId("source-logo-sqlserver").textContent).toBe("SS");
   });
 
+  it("scrolls the list alone, with the search box, the chips and the legend pinned above it", async () => {
+    open();
+    const list = await screen.findByTestId("source-type-picker-body");
+    // The dialog's own content does not scroll as a whole.
+    expect(list.closest("[data-modal-scroll]")).toHaveClass("modal-layout__scroll--fill");
+    expect(list).toHaveStyle({ overflowY: "auto", minHeight: "0" });
+    expect(list).toContainElement(screen.getByTestId("source-type-option-kafka"));
+    for (const pinned of ["search", "cat-all", "cat-Streaming", "legend"])
+      expect(list).not.toContainElement(screen.getByTestId(`source-type-picker-${pinned}`));
+  });
+
   it("filters by name and by alias", async () => {
     open();
     fireEvent.change(await screen.findByTestId("source-type-picker-search"), {
@@ -244,6 +255,31 @@ describe("SourceTypePicker", () => {
     });
   });
 
+  it("counts on the All chip every type All lists, as the category chips count theirs", async () => {
+    render(
+      <SourceTypePicker
+        opened
+        onClose={vi.fn()}
+        // Kafka stands in two categories, so All lists it twice.
+        groups={[...GROUPS, { group: "NoSQL", items: [{ value: "kafka", label: "Kafka" }] }]}
+        value=""
+        onPick={vi.fn()}
+      />,
+    );
+    const list = await screen.findByTestId("source-type-picker-body");
+    expect(list.querySelectorAll("[data-picker-row]")).toHaveLength(5);
+    // The chip's test id is on its input; the label beside it is what shows.
+    expect(screen.getByText("All (5)")).toBeInTheDocument();
+    expect(screen.getByText("Streaming (1)")).toBeInTheDocument();
+    // A search or a chosen category changes neither count.
+    fireEvent.change(screen.getByTestId("source-type-picker-search"), {
+      target: { value: "mssql" },
+    });
+    fireEvent.click(screen.getByTestId("source-type-picker-cat-Streaming"));
+    expect(screen.getByText("All (5)")).toBeInTheDocument();
+    expect(screen.getByText("Streaming (1)")).toBeInTheDocument();
+  });
+
   it("a category chip shows only that category", async () => {
     open();
     fireEvent.click(await screen.findByTestId("source-type-picker-cat-Streaming"));
@@ -341,5 +377,57 @@ describe("SourceTypePicker", () => {
       "Live in dev mode; built sources need the engine identity directory",
     );
     expect(screen.getByTestId("source-type-picker-legend-liveDevIdentity")).toBeInTheDocument();
+  });
+
+  // REQ-2492: each type shows its reach as LIVE, PUSH or PULL, each with its legend entry.
+  it("shows a pushed type as PUSH and a copied type as PULL, each in the legend", async () => {
+    render(
+      <SourceTypePicker
+        opened
+        onClose={vi.fn()}
+        groups={[
+          {
+            group: "Streaming",
+            items: [
+              {
+                value: "kafka",
+                label: "Kafka · PUSH",
+                name: "Kafka",
+                reach: { tag: "push", liveEngines: [] },
+              },
+            ],
+          },
+          {
+            group: "RDBMS",
+            items: [
+              {
+                value: "oracle",
+                label: "Oracle · PULL",
+                name: "Oracle",
+                reach: { tag: "pull", liveEngines: ["Trino"] },
+              },
+            ],
+          },
+        ]}
+        value=""
+        onPick={vi.fn()}
+      />,
+    );
+    const kafka = await screen.findByTestId("source-type-option-kafka");
+    expect(kafka).not.toBeDisabled();
+    expect(kafka.textContent).not.toContain("PUSH");
+    expect(screen.getByTestId("source-reach-push")).toHaveAttribute(
+      "aria-label",
+      "Push (written by its own process)",
+    );
+    expect(screen.getByTestId("source-reach-pull")).toHaveAttribute(
+      "aria-label",
+      "Pull (a copy Provisa refreshes)",
+    );
+    const legend = screen.getByTestId("source-type-picker-legend");
+    expect(legend).toHaveTextContent("Live (read in place, always current)");
+    expect(legend).toHaveTextContent("Push (written by its own process)");
+    expect(legend).toHaveTextContent("Pull (a copy Provisa refreshes)");
+    expect(legend).not.toHaveTextContent("Replica");
   });
 });

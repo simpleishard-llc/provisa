@@ -6,4 +6,4 @@ Feature: REQ-783 — Graph Explorer
     Given the Favorites panel with at least one visible favorite
     When the user hovers over a favorite and clicks the delete button
     Then the favorite is removed from the panel immediately
-    And the removal persists in localStorage (empty panel shows placeholder)
+    And the removal is kept on the server for that user (empty panel shows placeholder)

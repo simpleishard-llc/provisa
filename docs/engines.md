@@ -42,6 +42,10 @@ there. It restarts nothing. The `--create` run creates each extension and report
 extension whose system library is missing on the server (`sqlite_fdw` needs libsqlite3,
 `mysql_fdw` needs the MySQL client library) is reported by name with the reason.
 
+To move to a newer `provisa-pg-ext`, run the same three steps. The running server keeps the
+`pg_duckdb` it started with until the restart, and the `--create` run then updates each extension
+the database already has. Run it once for each database that uses the extensions (`--database`).
+
 The bundles are built for **PostgreSQL 16 only**, on linux-x64 and darwin-arm64. Any other major
 or platform is refused before anything is written, and the message lists the bundles that exist.
 A managed service without filesystem access (Amazon RDS, Cloud SQL) cannot take them; use the
@@ -86,7 +90,7 @@ The 32 keys are the complete set, but two other places name a subset on purpose,
 the same list:
 
 - **The install wizard** offers 5 options: `duckdb`, `pg_duckdb`, `postgres_fdw`, `trino`,
-  `sqlalchemy`. These are provisioning choices, not builder keys. `pg_duckdb` and `postgres_fdw`
+  `sqlalchemy`. These are choices you make when you provision the engine. `pg_duckdb` and `postgres_fdw`
   are two ways to provision the one `pg` engine. A wizard option must declare its platforms,
   provisioning route and startup cost, and the demo preset may only use bundled instant ones.
 
@@ -108,7 +112,7 @@ copy, where join indexes do not help. See [Replicas](replicas.md).
 
 ## Known anomalies: functions an engine cannot write
 
-The functions Provisa ships for Cypher tools (the APOC set, see [Commands](commands.md#the-apoc-set-provisa-ships)) are SQL templates written in each engine's dialect. Where an engine's dialect has no equivalent, a call is refused by name when the statement is compiled, before anything is sent to the engine. A statement that would go directly to a source whose dialect cannot write the function goes to the engine instead. This table is generated from the templates.
+The functions Provisa ships for Cypher tools (the APOC set, see [Commands](commands.md#the-apoc-set-provisa-ships)) are SQL templates written in each engine's dialect. Where an engine's dialect has no equivalent, a call is refused when the statement is compiled, before anything is sent to the engine. A statement that would go directly to a source whose dialect cannot write the function goes to the engine instead. This table is generated from the templates.
 
 <!-- engine-function-anomalies:begin -->
 | Engine | Function not available |

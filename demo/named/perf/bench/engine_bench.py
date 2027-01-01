@@ -1764,6 +1764,8 @@ def server_worker_env(workers: int, http_port: int, supervisor: Path) -> dict[st
 
     return {
         "UVICORN_WORKERS": str(workers),
+        # As the shipped launch waits on a busy worker (docker-compose.app.yml says why).
+        "UVICORN_TIMEOUT_WORKER_HEALTHCHECK": "120",
         "UVICORN_UDS": str(supervisor),
         "PROVISA_WORKERS": str(workers),
         "PROVISA_HTTP_LISTEN": f"127.0.0.1:{http_port}",

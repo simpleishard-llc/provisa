@@ -25,7 +25,7 @@ The sequence, and where each step can stop:
 3. Copy the files into a staging directory on the target, then move them into place.
 4. pg_duckdb must be preloaded: the caller extends ``shared_preload_libraries`` (never replacing
    it) and the operator restarts the server. Nothing is restarted here.
-5. ``create_extensions`` runs CREATE EXTENSION per extension (pg_analytics into its own schema,
+5. ``create_extensions`` runs CREATE EXTENSION, and ALTER EXTENSION ... UPDATE, per extension (pg_analytics into its own schema,
    see OWN_SCHEMA) and reports each outcome.
 """
 
@@ -251,14 +251,17 @@ def apply_preload(target: Target, user: str, database: str, libraries: list[str]
 
 
 def create_sql(name: str) -> str:
-    """The CREATE EXTENSION for ``name``: into its own schema when it is in OWN_SCHEMA."""
+    """The CREATE EXTENSION for ``name``: into its own schema when it is in OWN_SCHEMA. A database
+    that has it from an earlier bundle is brought to this one's version, which pg_duckdb needs when
+    its library is replaced."""
+    update = f'; ALTER EXTENSION "{name}" UPDATE'
     if name in OWN_SCHEMA:
         schema = OWN_SCHEMA[name]
         return (
             f'CREATE SCHEMA IF NOT EXISTS "{schema}"; '
-            f'CREATE EXTENSION IF NOT EXISTS "{name}" SCHEMA "{schema}" CASCADE'
+            f'CREATE EXTENSION IF NOT EXISTS "{name}" SCHEMA "{schema}" CASCADE' + update
         )
-    return f'CREATE EXTENSION IF NOT EXISTS "{name}"'
+    return f'CREATE EXTENSION IF NOT EXISTS "{name}"' + update
 
 
 def create_extensions(

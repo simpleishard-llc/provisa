@@ -7,7 +7,7 @@
     "semanticsNoKey": "语义：不可用。没有任何 AI 供应商设置了密钥。请在管理 > AI 模型中设置。",
     "keyValues": "键值重叠",
     "threshold": "勾选起点",
-    "thresholdHint": "得分达到此值或更高的建议默认勾选。模型会被告知此值。",
+    "thresholdHint": "得分达到此值或更高的建议会用其数据进行检查，通过的默认勾选。模型会被告知此值。",
     "samplesPerColumn": "每列样本值",
     "samplesPerColumnHint": "向模型展示的每个比较列的不同值个数。",
     "cutoff": "测量起点",

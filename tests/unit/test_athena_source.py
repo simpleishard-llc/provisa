@@ -279,7 +279,7 @@ def test_register_table_records_the_format_as_update_table_does():
     from provisa.api.admin import schema_mutation, schema_mutation_ops
 
     assert "record_table_format" in inspect.getsource(schema_mutation_ops.register_table)
-    assert "record_table_format" in inspect.getsource(schema_mutation.Mutation.update_table)
+    assert "record_table_format" in inspect.getsource(schema_mutation.Mutation._update_table)
 
 
 def test_a_hive_tables_merge_is_refused_naming_merge_not_update():

@@ -307,6 +307,7 @@ export function EntryPanel({
           <Group gap="xs">
             {isCatalog && (
               <Button
+                data-changes="false"
                 loading={busy === "test"}
                 data-testid="syncing-test"
                 onClick={() =>
@@ -327,6 +328,7 @@ export function EntryPanel({
             {/* A direction that is off never runs: Publish now is offered only while it exports. */}
             {exporting && entitled && (
               <Button
+                data-changes="true"
                 loading={busy === "publish"}
                 data-testid="syncing-publish"
                 onClick={() =>
@@ -343,6 +345,7 @@ export function EntryPanel({
             {importing && (
               <Button
                 loading={busy === "import"}
+                data-changes="true"
                 data-testid="syncing-run-import"
                 onClick={() => act("import", onRunImport)}
               >

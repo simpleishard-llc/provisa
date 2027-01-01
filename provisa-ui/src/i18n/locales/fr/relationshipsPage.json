@@ -32,7 +32,7 @@
     "lastPage": "Dernière page",
     "pageOf": "Page {{page}} / {{totalPages}}",
     "purposeTitle": "À quoi servent les relations",
-    "purposeBody": "Une relation déclare comment deux tables se joignent, y compris entre sources différentes. Une fois déclarée, une requête, un agent ou le diagramme ER peut passer d'une table à l'autre sans deviner de jointure. Les jointures sont gouvernées : un rôle ne parcourt que les relations sur lesquelles il a des droits.",
+    "purposeBody": "Une relation déclare comment deux tables se joignent, y compris entre sources différentes. Une fois déclarée, une requête, l'IA ou le diagramme ER peut passer d'une table à l'autre sans deviner de jointure. Les jointures sont gouvernées : un rôle ne parcourt que les relations sur lesquelles il a des droits.",
     "purposeAdd": "Déclarez-la à la main si vous connaissez les clés, ou utilisez Suggérer avec l'IA pour proposer des candidates et accepter ou rejeter chacune.",
     "purposeAria": "À propos des relations",
     "erdHelpTitle": "Diagramme entité-association",

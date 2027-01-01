@@ -335,7 +335,7 @@ async def entity_views_unbuilt(org_id: str) -> list[str]:
     from provisa.api.demo_template_views import _unbuilt
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.core.view_builds import view_build_id
-    from provisa.entities.served import VIEW_SCHEMA
+    from provisa.entities.served import VIEW_SCHEMA, stored_view_of
     from provisa.entities.views import registered
 
     declared = demo_entities(template_seed(org_id))
@@ -344,7 +344,11 @@ async def entity_views_unbuilt(org_id: str) -> list[str]:
         assert state.model_db is not None, "a template's model store is bound with its runtime"
         async with state.model_db.acquire() as conn:
             held = await registered(conn)
-        ids = {view_build_id(VIEW_SCHEMA, name) for name, row in held.items() if not row["retired"]}
+        ids = {
+            view_build_id(VIEW_SCHEMA, name)
+            for name, row in held.items()
+            if not row["retired"] and stored_view_of(row) is not None
+        }
         if declared and not ids:
             return [f"no view is registered of its entities: {', '.join(declared)}"]
         return await _unbuilt(state, ids, {})
@@ -364,7 +368,7 @@ async def build_entities(config: Any, org_id: str) -> list[str]:
     entity views are left out of its event loop (app_wiring._views_built_here), and a sandbox
     opened before they stood refused every read of one as no registered table. Its declared
     entities' views and every edge view are refreshed through the materialized view machinery,
-    then each other entity view that does not stand yet (a built-in text entity's, a link
+    then each other entity view that does not stand yet (a link
     view of a domain only its documents reach) is built once.
     Returns the entities not built, each with why; empty when every one is or the demo declares
     none."""

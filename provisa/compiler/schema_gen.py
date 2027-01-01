@@ -36,6 +36,7 @@ from graphql import (
     specified_directives,
 )
 
+from provisa.compiler.stated_edges import junction_read
 from provisa.compiler.aggregate_gen import (
     build_agg_fields_type,
     build_aggregate_types,
@@ -66,7 +67,7 @@ from provisa.compiler.naming import (
     unprefixed_field_name,
 )
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.metric_expand import metric_reference_tables
+from provisa.compiler.metric_dimensions import metrics_by_table
 from provisa.compiler.sql_types import extracts_paths
 from provisa.compiler.ontology_classes import served_class_columns
 from provisa.core.modeling_tags import append_modeling_tag
@@ -84,6 +85,7 @@ from provisa.security.rights import (
     acts_in_domain,
     reaches_domain,
     served_across_domains,
+    with_served_fields,
 )
 from provisa.compiler.actions_schema import (
     CommandFieldTaken,
@@ -124,18 +126,14 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
     # (rights.reaches_domain).
     # A COLUMN's visible_to below reads the same way: an empty list is no role (REQ-2154).
 
-    # REQ-1319: role-visible metrics keyed by the single semantic table their expression
-    # references. The aggregate compiler selects from exactly one table (no join builder),
+    # REQ-1319: role-visible metrics by the single table their expression references, by any
+    # name it may give that table. The aggregate compiler selects from exactly one table (no join builder),
     # so only single-table metrics project into a metrics block; a multi-table metric stays
     # reachable through the raw-SQL `metrics.<name>` expansion (REQ-1317).
-    metrics_by_table: dict[str, list[dict]] = {}
-    for m in si.metrics:
-        # REQ-1317: a metric is read by the roles it names; none named is no role.
-        if role["id"] not in (m.get("visible_to") or ()):
-            continue
-        refs = metric_reference_tables(m["name"], m["expression"])
-        if len(refs) == 1:
-            metrics_by_table.setdefault(refs[0], []).append(m)
+    # REQ-1317: a metric is read by the roles it names; none named is no role.
+    table_metrics = metrics_by_table(
+        [m for m in si.metrics if role["id"] in (m.get("visible_to") or ())], si.tables
+    )
 
     def _reaches(table: dict) -> bool:
         # The role reaches the table's domain: one it lists, "*", or a system domain it holds.
@@ -201,6 +199,9 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
             )
             and not c.get("native_filter_type")
             and not (_hide_meta_gov and c["column_name"] in GOVERNANCE_META_COLUMNS)
+        ]
+        visible_cols = [
+            served for c in visible_cols if (served := with_served_fields(role, c)) is not None
         ]
         # Native filter cols are API parameters (path/query params), not data columns, so they
         # carry no visible_to gate of their own: a role that can read the endpoint's rows may
@@ -293,11 +294,7 @@ def _build_visible_tables(  # REQ-008, REQ-039, REQ-363
                 modeling_history=table.get("modeling_history"),  # REQ-1320
                 # REQ-1319: a metric reads its semantic table. A Class table (REQ-2163) takes its
                 # term's name, often the name of the table it is bound to, and carries no metric.
-                metrics=(
-                    []
-                    if class_served is not None
-                    else metrics_by_table.get(table["table_name"], [])
-                ),
+                metrics=table_metrics.get(table["id"], []),
                 deprecation_reason=table.get("deprecation_reason"),  # REQ-1375
                 tags=list(table.get("tags") or ()),  # REQ-1415
             )
@@ -610,8 +607,8 @@ def _type_description(t: _TableInfo) -> str | None:
     return append_modeling_tag(description, t.modeling_role, t.modeling_history, t.tags)
 
 
-def _can_see_relationship(rel: dict, table_lookup: dict[int, _TableInfo]) -> bool:
-    """Whether both sides of a relationship are visible to the role. A computed relationship's
+def _can_see_relationship(rel: dict, table_lookup: dict[int, _TableInfo], si: SchemaInput) -> bool:
+    """Whether both sides of a relationship are visible to ``si``'s role. A computed relationship's
     source column is the function's argument and must be visible; a table relationship's join
     columns need not be."""
     src_id = rel["source_table_id"]
@@ -628,7 +625,7 @@ def _can_see_relationship(rel: dict, table_lookup: dict[int, _TableInfo]) -> boo
         return False
     # REQ-1586: a junction-backed edge reaches its rows through its junction, so the role must
     # see the junction too; the join emitter reads it as the edge's second hop.
-    if rel.get("via_table_id") and rel["via_table_id"] not in table_lookup:
+    if not junction_read(rel, table_lookup, si.tables, si.role["id"]):
         return False
     # Both tables are visible: the relationship is offered. Its join columns are read by the
     # engine to join, never returned, so the role need not be able to select them (governance
@@ -1553,7 +1550,7 @@ def generate_schema(
         )
 
     table_lookup: dict[int, _TableInfo] = {t.table_id: t for t in tables}
-    visible_rels = [r for r in si.relationships if _can_see_relationship(r, table_lookup)]
+    visible_rels = [r for r in si.relationships if _can_see_relationship(r, table_lookup, si)]
     gql_types: dict[int, GraphQLObjectType] = {}
 
     _meta_rt = next(

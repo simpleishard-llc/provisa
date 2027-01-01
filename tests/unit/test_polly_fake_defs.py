@@ -197,7 +197,7 @@ async def test_propose_fakes_on_an_unprofiled_demo_table_is_refused_by_name(demo
 
 
 async def test_a_json_column_refuses_a_method_fake_and_its_family_says_so_first(demo):
-    """employee.contact is jsonb (phone, email, ssn fields): its family is other, which no fake
+    """employee.contact is jsonb (phone and email fields): its family is other, which no fake
     method fits; set_column_fake is refused naming the column, and a field of it is no column."""
     [employee] = await _tool(demo, "find_table_id", {"domain": "shelter", "table": "employee"})
     fakes = await _tool(demo, "get_table_fakes", {"table_id": employee["id"]})
@@ -293,9 +293,9 @@ async def test_the_whole_request_saves_four_fakes_and_states_the_two_refusals(de
             )
         ]
     results = [(e["name"], e["is_error"]) for e in events if e["type"] == "tool_result"]
-    assert results == [
-        *[("find_table_id", False)] * 4,
-        ("list_fake_kinds", False),
+    # REQ-2470: the lookups run at the same time, so they end in any order; the saves keep theirs.
+    assert sorted(results[:5]) == [*[("find_table_id", False)] * 4, ("list_fake_kinds", False)]
+    assert results[5:] == [
         *[("set_column_fake", False)] * 4,
         *[("set_column_fake", True)] * 2,
     ]

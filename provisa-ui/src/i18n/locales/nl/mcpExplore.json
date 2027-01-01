@@ -1,6 +1,6 @@
 {
   "mcpExplore": {
-    "intro": "Chat met een AI-assistent die de catalogus verkent en SQL uitvoert via dezelfde beheerde MCP-tools die externe agents gebruiken.",
+    "intro": "Chat met een AI-assistent die de catalogus verkent en SQL uitvoert via dezelfde beheerde MCP-tools die AI-clients gebruiken.",
     "roleNote": "Actief als rol: {{role}}",
     "noRole": "(geen rol)",
     "thinking": "Assistent is bezig…",
@@ -14,8 +14,8 @@
     "toolErrorTooltip": "{{name}} is mislukt. De assistent heeft de fout ontvangen en probeert het mogelijk opnieuw met andere argumenten.",
     "roleNoteHelpTitle": "De rol waaronder deze sessie draait",
     "toolExplainTooltip": "{{name}} is klaar. Klik om de verstuurde en de uitgevoerde opdracht te zien.",
-    "explainTitle": "Wat de query van de agent uitvoerde",
-    "explainSent": "De opdracht die de agent stuurde",
+    "explainTitle": "Wat de query van de assistent uitvoerde",
+    "explainSent": "De opdracht die de assistent stuurde",
     "explainRan": "De uitgevoerde opdracht, beheerd voor {{role}}"
   }
 }

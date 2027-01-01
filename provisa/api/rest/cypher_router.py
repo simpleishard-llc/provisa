@@ -81,7 +81,7 @@ from provisa.api.rest.cypher_exec import (
     _build_label_map,
     _resolve_role_id,
 )
-from provisa.api.rest.cypher_plan import record_unserved_hop
+from provisa.api.rest.cypher_plan import CypherTranslation, record_unserved_hop
 from provisa.compiler.complexity import ComplexityLimitExceeded
 from provisa.gql.mistakes import UnservedHopRefused
 from provisa.graph_analytics import node_numbers
@@ -148,8 +148,31 @@ def mistake_error(exc: "CypherMistake") -> JSONResponse:
     return cypher_error(400, exc.code, str(exc), **exc.params)
 
 
-def _exec_error(status: int, exc: Exception, sql: str) -> JSONResponse:
-    """Neutral execution-error response (scrubbed message + the physical SQL)."""
+def sql_shown_to(state: Any, role_id: str) -> bool:
+    """Whether the role may read the SQL its statement compiled to: it holds query_development,
+    as the physical SQL of every other surface asks (REQ-2155). The SQL holds the role's row rules
+    and its masks."""
+    from provisa.security.rights import Capability, has_capability
+
+    role = state.roles.get(role_id)
+    return role is not None and has_capability(role, Capability.QUERY_DEVELOPMENT)
+
+
+def refuse_sql_unshown(state: Any, role_id: str) -> None:
+    """Refuse (403) the stats of a statement to a role that may not read its SQL
+    (:func:`sql_shown_to`): they show the physical SQL (REQ-2155). Asked before it runs."""
+    from fastapi import HTTPException
+
+    from provisa.security.rights import Capability, InsufficientRightsError
+
+    if not sql_shown_to(state, role_id):
+        said = InsufficientRightsError(role_id, Capability.QUERY_DEVELOPMENT)
+        raise HTTPException(status_code=403, detail=str(said))
+
+
+def _exec_error(status: int, exc: Exception, sql: str | None) -> JSONResponse:
+    """Neutral execution-error response (scrubbed message, and the physical SQL where the role may
+    read it)."""
     error = _federation_error(exc)
     return cypher_error(
         status, "cypher.execution_failed", f"Execution failed: {error}", sql=sql, error=error
@@ -215,7 +238,7 @@ async def _call_block(
     if refusal is not None:
         return refusal
     plan = await _governed_plan(
-        entry_statement(semantic, values),
+        entry_statement(semantic, values, cypher=True),
         role_id,
         # A CALL block is one fragment of a composed result, never a cache entry of its own.
         cache_hint=NO_CACHE_HINT,
@@ -223,13 +246,35 @@ async def _call_block(
     )
     if isinstance(plan, Response):
         return plan
-    result = await _run_plan(plan, state)
+    result = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
     if isinstance(result, Response):
         return result
     # REQ-2171: a money column is its number, typed by the statement's result shape.
     rows = await money_rows(result, plan.result_shape)
     texts = await number_texts(result, plan.result_shape, label_map, surface.context.column_types)
     return rows, graph_vars, texts, put.columns
+
+
+def _independent_blocks(ast: Any) -> list:
+    """The CALL { } blocks of a statement that is nothing but independent blocks, each read as
+    the statement it is on its own; empty for any other. Its RETURN, where it has one, names what
+    several blocks return, as they return it: one that reads, orders, limits or matches on it is
+    one statement over them (REQ-2168)."""
+    from provisa.gql.expr_ast import Variable
+
+    blocks = ast.call_subqueries
+    if ast.pipeline or any(b.imported_vars for b in blocks):
+        return []
+    returned = ast.return_clause
+    if returned is None:
+        return blocks
+    as_they_are = (
+        len(blocks) > 1
+        and not (returned.distinct or ast.order_by or ast.skip or ast.limit)
+        and all(isinstance(i.expression, Variable) and not i.alias for i in returned.items)
+        and [i.expression.name for i in returned.items] == [n for b in blocks for n in b.returned]
+    )
+    return blocks if as_they_are else []
 
 
 async def _execute_multi_call(
@@ -262,7 +307,8 @@ async def _execute_multi_call(
             return block
         rows_i, gvars_i, texts_i, ids_i = block
         node_id_columns |= ids_i
-        all_rows.append(rows_i)
+        # Each block says for itself whether a walk of it was cut: joined, one would hide another's.
+        all_rows.append(take_overrun(rows_i))
         # Its nodes and relationships are the one label map's, whichever block they are of.
         texts = replace(texts_i, columns=texts.columns | texts_i.columns)
         merged_graph_vars.update(gvars_i)
@@ -270,7 +316,6 @@ async def _execute_multi_call(
     combined: list[dict] = [{}]
     for rs in all_rows:
         combined = [{**a, **b} for a in combined for b in (rs or [{}])]
-    combined = take_overrun(combined)
 
     from provisa.executor.money_typing import (
         number_attributes,
@@ -394,12 +439,13 @@ async def _governed_plan(statement: Any, role_id: str, **route: Any) -> Any:
         )
 
 
-async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
+async def _run_plan(plan: Any, state: AppState, *, sql_shown: bool) -> QueryResult | Response:
     """Execute a governed Cypher plan through the one pipeline terminal (``_execute_plan``), under
     this transport's request timeout (REQ-1905). The terminal lands what the plan reads, holds its
     live-read permits, reads and writes the response cache, runs the statement on its route and
     audits it; this answers its failure the way Cypher over HTTP always has: the timeout as 504, a
-    lost connection as 503, a query error as 400, anything else as 500, each naming the SQL."""
+    lost connection as 503, a query error as 400, anything else as 500, each naming the SQL when
+    ``sql_shown`` (:func:`sql_shown_to`)."""
     import asyncio as _asyncio
 
     from provisa.core.limits import request_timeout_for, request_timeout_setting
@@ -407,6 +453,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
 
     require_governed_plan(plan)  # REQ-1176: verify at the last moment, before the engine executes
     physical_sql = plan.physical_sql or plan.exec_sql or ""
+    answered_sql = physical_sql if sql_shown else None
     _timeout = request_timeout_for("cypher_http")  # REQ-1905: this transport's own
     log.info("Cypher final SQL: %s", physical_sql)
     try:
@@ -422,16 +469,16 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
             504,
             "data.query_timeout",
             f"cypher_http request timed out after {_timeout:g}s ({setting})",
-            sql=physical_sql,
+            sql=answered_sql,
             timeout_s=f"{_timeout:g}",
             transport="cypher_http",
             setting=setting,
         )
-    except OSError as exc:
-        log.warning("Cypher execution: network error: %s", exc)
-        return _exec_error(503, exc, physical_sql)
     except (PermissionError, ReadRefused, ApiError):
         raise  # a refusal is answered by its own handler, not as an execution failure
+    except OSError as exc:
+        log.warning("Cypher execution: network error: %s", exc)
+        return _exec_error(503, exc, answered_sql)
     except Exception as exc:
         # Engine driver errors are classified through the seam (no engine-specific exception
         # import): connection loss → 503, query error → 400. Then HTTP-transport failures → 503,
@@ -442,7 +489,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
         kind = state.federation_engine.classify_error(exc)
         if kind == "connection":
             log.warning("Cypher execution: engine connection failed: %s", exc)
-            return _exec_error(503, exc, physical_sql)
+            return _exec_error(503, exc, answered_sql)
         if kind == "query":
             log.warning("Cypher execution: engine query error: %s", exc)
             # REQ-778: a statement the engine refused, after the translation took it: the
@@ -452,7 +499,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
                 400,
                 "cypher.engine_refused",
                 f"The engine refused the query: {error}",
-                sql=physical_sql,
+                sql=answered_sql,
                 error=error,
             )
 
@@ -469,9 +516,9 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
             ),
         ):
             log.warning("Cypher execution: HTTP network error: %s", exc)
-            return _exec_error(503, exc, physical_sql)
+            return _exec_error(503, exc, answered_sql)
         log.exception("Cypher execution failed: %s", physical_sql)
-        return _exec_error(500, exc, physical_sql)
+        return _exec_error(500, exc, answered_sql)
 
 
 def access_violations(semantic: exp.Expr, surface: Any, view: ModelView) -> Response | None:
@@ -639,7 +686,10 @@ async def _each_statement(
     statement that fails is its entry's error, with the status and body the app answers it with,
     and the statements after it still run."""
 
+    from provisa.api import graph_session
+    from provisa.api.app import state
     from provisa.api.error_answer import error_answer
+    from provisa.api.rest import cypher_session
     from provisa.cypher.parser import split_cypher_statements
 
     from provisa.cypher.counters import counting_apart
@@ -647,13 +697,21 @@ async def _each_statement(
     results: list[dict[str, Any]] = []
     for statement in split_cypher_statements(body.query):
         one = CypherRequest(query=statement, params=body.params)
+        graph_session.begin()
         try:
             with counting_apart():
-                answered = await _answer(one, request, x_provisa_stats)
+                answered = await cypher_session.settled(
+                    await _answer(one, request, x_provisa_stats), state
+                )
         except (
             Exception
         ) as exc:  # allow-ble: answered as this statement's error, by the app's own handler for it
-            results.append({"statement": statement, **await error_answer(request, exc)})
+            await graph_session.undo(state)
+            failed = await error_answer(request, exc)
+            if graph_session.MODEL_PART_KEPT in str(exc):
+                # Beside the text: a client that words the error by its code says this too.
+                failed["body"]["model_part_kept"] = True
+            results.append({"statement": statement, **failed})
             continue
         results.append(
             {
@@ -680,9 +738,12 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
     statement's wildcards -- a node no label names, a hop no type names, a walk of no type --
     reach only those domains and the system domains (REQ-2376); what it names is governed by the
     role alone. A request sending none is narrowed by nothing."""
+    from provisa.api import http_cypher
+    from provisa.api.app import state
     from provisa.api.rest import cypher_session
     from provisa.security.selected_domains import wildcards_within
 
+    observed = await http_cypher.observe(request)  # REQ-2404
     if query_id:
         return cypher_error(
             410,
@@ -691,10 +752,27 @@ async def cypher_query(  # REQ-345, REQ-346, REQ-347, REQ-349, REQ-350, REQ-351,
             "directly — access is governed by table/view and relationship rights",
         )
 
+    from provisa.cypher.parser import writes_in
+
     with wildcards_within(None if domains is None else frozenset(domains)):
-        async with cypher_session.statement(request, body.query) as held:
-            response = await _answer(body, request, x_provisa_stats)
-    return cypher_session.answered(response, held)
+        if writes_in(body.query):
+            async with cypher_session.statement(request, body.query) as held:
+                response = await _answer(body, request, x_provisa_stats)
+                if body.results != "each":
+                    await cypher_session.settled(response, state)
+            # Written back as the binding ends: only then does it say it wrote.
+            response = cypher_session.answered(response, held)
+        else:
+            # A read refused on this worker's copy of the session is read again when another
+            # worker's write had moved past it (REQ-2176); a read never changes the session.
+            response = await cypher_session.read(
+                request,
+                lambda _held: _answer(body, request, x_provisa_stats),
+                lambda answer: answer.status_code >= 400,
+            )
+    if observed is not None:
+        await observed.keep(request, state, body, response)
+    return response
 
 
 class _SessionReadRefused(Exception):
@@ -711,9 +789,13 @@ async def _session_write(
     """REQ-2176: a statement of the principal's graph session the governing rule does not make wholly the
     governed write is done by the ephemeral layer (its governed parts through this route's own
     governed write); None for every other statement."""
+    from provisa.api import graph_session
+    from provisa.api.rest import cypher_session
     from provisa.compiler import temp_tables
+    from provisa.cypher.counters import counting, standing
     from provisa.cypher.parser import CypherParseError
     from provisa.ephemeral import seam
+    from provisa.ephemeral.judge import judging
 
     temp = temp_tables.current()
     if temp is None:
@@ -746,21 +828,26 @@ async def _session_write(
 
     async def run_read(statement: str, values: dict) -> list[dict]:
         content = await run(statement, values)
-        reads.append(content)
+        if not judging():  # a read only judged answers nothing
+            reads.append(content)
         return [
             dict(zip(content["columns"], r)) if not isinstance(r, dict) else r
             for r in content["rows"]
         ]
 
-    async def run_write(statement: str, values: dict) -> None:
-        await run(statement, values)
+    #: Whether model data was written, which stays written if the statement then fails.
+    model_written = False
 
-    from provisa.cypher.counters import counting
+    async def run_write(statement: str, values: dict) -> None:
+        nonlocal model_written
+        before = standing()
+        await run(statement, values)
+        model_written = model_written or (not judging() and standing() != before)
 
     model_map = _build_label_map(surface.context, role_id, state, body.query)
     try:
         with counting() as counted:
-            made = await seam.write(
+            made = await graph_session.write(
                 body.query,
                 body.params,
                 model_map,
@@ -770,17 +857,13 @@ async def _session_write(
                 run_write,
             )
     except _SessionReadRefused as refused:
+        if model_written:
+            return cypher_session.model_part_said(refused.response)
         return refused.response
     except CypherParseError as exc:
         return cypher_error(400, "cypher.refused", str(exc), reason=str(exc))
     if made is None:
         return None
-    if any(seam.counters(made).values()):
-        from provisa.api import graph_session
-
-        held = graph_session.bound()
-        assert held is not None, "an ephemeral write is made in the principal's graph session"
-        held.wrote = True
     # A write followed by reads answers with the rest's rows (REQ-2176), as a read answers them:
     # each row keyed by the names returned, and the columns drawn as the rest's read draws them.
     columns, rows = await seam.rows_of(made, state, temp, model_map)
@@ -789,18 +872,21 @@ async def _session_write(
             "type": "cypher",
             "columns": columns,
             "rows": [dict(zip(columns, row, strict=True)) for row in rows],
-            **_drawn_of(columns, reads),
+            **_drawn_of(body.query, columns, reads),
             **_counters(counted, body.query),
         }
     )
 
 
-def _drawn_of(columns: list[str], reads: list[dict]) -> dict[str, Any]:
+def _drawn_of(statement: str, columns: list[str], reads: list[dict]) -> dict[str, Any]:
     """The ``graph_columns`` of a session write's answer of ``columns``: none drawn for a write
-    that answers no columns; else its rest's, the last read the write made (ephemeral.then), as
+    that answers no columns, nor for an index ``statement``, whose listing (SHOW INDEXES) reads
+    no node or relationship; else its rest's, the last read the write made (ephemeral.then), as
     that read answers them -- a read whose answer names none (a CALL's) draws nothing, and the
     write's answer names none either."""
-    if not columns:
+    from provisa.ephemeral.indexes import is_index_statement
+
+    if not columns or is_index_statement(statement):
         return {"graph_columns": {}}
     assert reads, "a session write answering columns answers its rest's read"
     rest = reads[-1]
@@ -836,6 +922,9 @@ async def _answer(
     is a statement the ephemeral layer makes of its own: done as the governed statement it is,
     and its nodes keep their graph identities. ``written_by``: as on :func:`planned_read`."""
     from provisa.api.app import state
+
+    if (x_provisa_stats or "").lower() == "true":
+        refuse_sql_unshown(state, _resolve_role_id(request, state))
 
     if body.results == "each":
         return await _each_statement(body, request, x_provisa_stats)
@@ -906,7 +995,13 @@ async def _answer(
     if isinstance(planned, Response):
         return planned
     return await _answered_read(
-        planned, body, x_provisa_stats, state, internal=internal, for_write=written_by is not None
+        planned,
+        body,
+        x_provisa_stats,
+        state,
+        internal=internal,
+        for_write=written_by is not None,
+        sql_shown=sql_shown_to(state, _resolve_role_id(request, state)),
     )
 
 
@@ -940,6 +1035,9 @@ class PlannedRead:
     #: REQ-778: the role's registered columns' types (CompilationContext.column_types), by which a
     #: number JSON cannot carry is told from a text inside a returned node.
     column_types: Mapping[tuple[int, str], str] = field(kw_only=True)
+    #: REQ-2404: the translation, when every request like it is given the same one; None for one
+    #: made for this request alone, whose read the compiled adapter is not given.
+    shared: CypherTranslation | None = None
 
 
 async def planned_read(  # REQ-345, REQ-2222
@@ -991,7 +1089,7 @@ async def planned_read(  # REQ-345, REQ-2222
 
     temp = temp_tables.current()
     involved = ephemeral_read.involved(temp)
-    from provisa.api.rest.cypher_plan import CypherTranslation, GraphModel, TranslationRequest
+    from provisa.api.rest.cypher_plan import GraphModel, TranslationRequest
 
     # The role as this request reads it, taken once: one removed later is read nowhere else.
     view = GraphModel(state, role_id, ctx, sent, surface)
@@ -1026,6 +1124,8 @@ async def planned_read(  # REQ-345, REQ-2222
         sent=sent,
     )
 
+    shared = not involved  # one found kept is, and translate() says of the one it makes
+
     # REQ-2404: the translation and whether it is one to keep, or what answers in its place: a
     # refusal, or the independent CALL blocks to run.
     async def translate(
@@ -1048,12 +1148,12 @@ async def planned_read(  # REQ-345, REQ-2222
         except CypherParamError as exc:
             return cypher_error(400, "cypher.refused", str(exc), reason=str(exc)), False
 
-        # Multi-CALL pattern: independent (non-correlated) CALL blocks with no outer MATCH.
-        _non_corr_calls = [cs for cs in ast.call_subqueries if not cs.imported_vars]
-        if _non_corr_calls and not ast.match_clauses:
+        # Multi-CALL pattern: independent (non-correlated) CALL blocks and nothing else.
+        blocks = _independent_blocks(ast)
+        if blocks:
             if explain is not None:
                 return _not_explainable("independent CALL blocks run one statement each"), False
-            return _non_corr_calls, False
+            return blocks, False
 
         # Stages 1-2: Translate + graph rewrites
         # REQ-2426: the relationships the translation leaves out for the reader, which the kept
@@ -1112,6 +1212,8 @@ async def planned_read(  # REQ-345, REQ-2222
         if _refusal is not None:
             return _refusal, False
 
+        nonlocal shared
+        shared = put.kept and not composed
         made = CypherTranslation(
             semantic=put.tree,
             ordered_params=put.ordered_params,
@@ -1120,7 +1222,7 @@ async def planned_read(  # REQ-345, REQ-2222
             left_out=tuple(left_out),  # REQ-2426
             node_ids=put.columns,
         )
-        return made, put.kept and not composed
+        return made, shared
 
     translation = (
         (await translate(body.query, body.params))[0] if involved else await kept.planned(translate)
@@ -1190,6 +1292,7 @@ async def planned_read(  # REQ-345, REQ-2222
         translation.left_out,
         translation.node_ids,
         column_types=ctx.column_types,
+        shared=translation if shared else None,
     )
 
 
@@ -1205,9 +1308,12 @@ async def _answered_read(
     *,
     internal: bool,
     for_write: bool,
+    sql_shown: bool,
 ) -> Response:
     """Stage 5 of a read: the planned statement run and its rows answered; ``for_write``, with the
-    values themselves (:class:`RowsAnswer`)."""
+    values themselves (:class:`RowsAnswer`); a failure names its SQL when ``sql_shown``."""
+    from provisa.api import http_cypher
+
     plan, drawn = planned.plan, planned.drawn
 
     stats_enabled = (x_provisa_stats or "").lower() == "true"
@@ -1223,7 +1329,7 @@ async def _answered_read(
         # The statement span names the Cypher the caller sent, not the SQL it became (the ops
         # `queries` report reads it).
         plan.span_attrs["provisa.query_text"] = body.query
-    _executed = await _run_plan(plan, state)
+    _executed = await _run_plan(plan, state, sql_shown=sql_shown)
     if isinstance(_executed, Response):
         return _executed
     if _executed.redirect is not None:
@@ -1244,6 +1350,9 @@ async def _answered_read(
             "cypher_http", body.query, sorted(body.params.items()), internal, drawn, exact
         )
         kept = await encoded.served(state, entry, encoded_field)
+    observed = http_cypher.observed_request()  # REQ-2404
+    if observed is not None and not internal and not for_write:
+        observed.read(planned, _executed, encoded_field)
     if kept is None:
         raised_before = raised()
         answered = await _answered_rows(_executed, planned, internal, state)
@@ -1540,6 +1649,7 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
     by its binding (action_exec.usable_commands, mcp/command_tools); GraphQL, gRPC (which takes the
     GraphQL binding, served as its ``grpc`` name), REST and JSON:API only the commands the role's
     GraphQL schema has a field for."""
+    from provisa.agents.as_command import withheld
     from provisa.api.command_fields import command_fields
     from provisa.api.mcp import command_tools
     from provisa.core.command_bindings import binding_name, offered_name
@@ -1556,6 +1666,8 @@ def served_commands(schema: Any, state: Any, role_id: str) -> list[dict]:
         name = command["name"]
         # The registry also keys a command by its domain-prefixed name (app_loaders).
         if name in seen or not command.get("domain_id") or not command_reachable(command, role):
+            continue
+        if withheld(state, role_id, command):  # REQ-2478: an agent the person may not use
             continue
         seen.add(name)
         cf = fields.get(name)
@@ -1637,9 +1749,11 @@ async def graph_counts(  # REQ-392, REQ-2376
     ``domains`` (repeated): the navbar domain filter's selection. The sweep is a listing, a
     wildcard, so it counts only those domains' labels and the system domains' (REQ-2376); a
     request sending none is narrowed by nothing."""
+    from provisa.federation.query_residency import first_builds_not_awaited
     from provisa.security.selected_domains import wildcards_within
 
-    with wildcards_within(None if domains is None else frozenset(domains)):
+    within = wildcards_within(None if domains is None else frozenset(domains))
+    with within, first_builds_not_awaited():
         return await _graph_counts(request)
 
 
@@ -1675,11 +1789,12 @@ async def _graph_counts(request: Request) -> JSONResponse:
         sql_tree, _, _ = result
         try:
             plan = await _govern_and_route_compiled(
-                entry_statement(make_semantic_sql(sql_tree, ctx), []),
+                entry_statement(make_semantic_sql(sql_tree, ctx), [], cypher=True),
                 role_id,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=False,
             )
+            executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
         except ParameterRequired as exc:
             # A parameterized table: a count gives no parameter, so the read is refused -- said,
             # with that refusal's reason.
@@ -1692,7 +1807,11 @@ async def _graph_counts(request: Request) -> JSONResponse:
             # of that one read -- is that label's entry, not a 403 for every label of the page.
             log.warning("graph-counts: %s not counted: %s", cypher, exc)
             return {"count": None, "error": client_text(str(exc))}
-        executed = await _run_plan(plan, state)
+        except ReadRefused as exc:
+            # So is one the deployment cannot answer now: a view whose first build has not
+            # finished (REQ-1922), or a source that is down, leaves the other labels counted.
+            log.warning("graph-counts: %s not counted: %s", cypher, exc)
+            return {"count": None, "error": client_text(str(exc))}
         if isinstance(executed, Response):
             # A label the engine cannot count (its catalog is not attached on this engine): said,
             # with the engine's reason.

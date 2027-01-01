@@ -198,7 +198,12 @@ export function BidForm({
         onCancel={onCancel}
         problem={error}
         action={
-          <Button onClick={submit} disabled={!ready} data-testid={`${testId}-send`}>
+          <Button
+            onClick={submit}
+            disabled={!ready}
+            data-changes="true"
+            data-testid={`${testId}-send`}
+          >
             {t("dataProductOffers.sendBid")}
           </Button>
         }
@@ -302,7 +307,12 @@ export function OfferCard({
         <Group gap="xs" wrap="nowrap">
           {!owner &&
             (offer.query_now ? (
-              <Button size="xs" onClick={onQueryNow} data-testid={`${testId}-query-now`}>
+              <Button
+                data-changes="false"
+                size="xs"
+                onClick={onQueryNow}
+                data-testid={`${testId}-query-now`}
+              >
                 {t("dataProductOffers.queryNow")}
               </Button>
             ) : (

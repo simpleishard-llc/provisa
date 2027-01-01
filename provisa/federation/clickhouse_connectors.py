@@ -206,7 +206,9 @@ class ClickHouseCodeHostConnector(CodeHost, Connector):  # REQ-2267
     A built source's host accepts only the organisation's TLS client identity, which this engine
     cannot present (``attaches_built``): a built source keeps its type's reach and lands. Its
     database is dropped when the sidecar stops for good (codesource.attach._drop_on_engine,
-    ClickHouseFederationRuntime.drop_source), so the next attach dials the sidecar as it is then.
+    ClickHouseFederationRuntime.drop_source), so the next attach dials the sidecar as it is then;
+    one left by an earlier process, whose sidecar listened elsewhere, is made again
+    (ClickHouseFederationRuntime._own).
     """
 
     engine = "clickhouse"
@@ -249,6 +251,8 @@ class ClickHouseCodeHostConnector(CodeHost, Connector):  # REQ-2267
             # The runtime creates the database at the live-view schema with this engine.
             "database_engine": engine,
             "is_code_source": True,
+            # Where the database dials: made again by the process whose sidecar listens elsewhere.
+            "endpoint": at.sidecar,
         }
 
 

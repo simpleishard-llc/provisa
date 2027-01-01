@@ -145,15 +145,36 @@ def _cloud_tier_config(path: Path) -> None:
     path.write_text(yaml.safe_dump(served))
 
 
+def _plain_server(
+    demo: str, config: Path, work: Path, bundles: Path, control_plane: str | ControlPlane
+) -> Any:
+    """The plain tier's server, not yet started: its data directory under ``work``."""
+    from tests.integration.isolated_server import IsolatedServer
+
+    return IsolatedServer(
+        f"visitor{demo}",
+        engine="duckdb",
+        config=str(config),
+        control_plane=control_plane,
+        auth=_AUTH,
+        env={
+            "PROVISA_SANDBOX_TIER": "true",
+            "PROVISA_DEMO_BUNDLES": demo,
+            "PROVISA_DATA_DIR": str(work / "data"),
+            "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
+        },
+    )
+
+
 @contextlib.contextmanager
 def _plain_tier(
-    demo: str, bundle: Path, work: Path, *, control_plane: str | ControlPlane = "postgres"
+    demo: str, bundle: Path, work: Path, *, control_plane: str | ControlPlane = "own"
 ) -> Iterator[tuple[Any, Path]]:
-    """``control_plane``: IsolatedServer's; "own" for a tier restarted on its own record of what
-    it built (a template another test recorded in the shared one has no folder here), a
-    ControlPlane for a tier started outside a test session (demo_tour_tier.py)."""
+    """``control_plane``: IsolatedServer's; "own" by default: the tier has a data directory, and so
+    a master key, of its own, and on the session's shared plane it refuses to start once another
+    deployment has stored a secret there under another key (REQ-918). A ControlPlane for a tier
+    started outside a test session (demo_tour_tier.py)."""
     from tests.integration.demo_registry import DemoRegistry
-    from tests.integration.isolated_server import IsolatedServer
 
     registry = DemoRegistry()
     registry.start()
@@ -166,19 +187,7 @@ def _plain_tier(
         assert synced.returncode == 0, (demo, synced.stdout, synced.stderr)
         config = work / "config.yaml"
         _cloud_tier_config(config)
-        server = IsolatedServer(
-            f"visitor{demo}",
-            engine="duckdb",
-            config=str(config),
-            control_plane=control_plane,
-            auth=_AUTH,
-            env={
-                "PROVISA_SANDBOX_TIER": "true",
-                "PROVISA_DEMO_BUNDLES": demo,
-                "PROVISA_DATA_DIR": str(work / "data"),
-                "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
-            },
-        )
+        server = _plain_server(demo, config, work, bundles, control_plane)
         server.start(timeout=600)
         yield server, bundles
     finally:

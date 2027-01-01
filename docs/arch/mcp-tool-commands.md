@@ -27,7 +27,7 @@ Tables, columns, keys, roles, metrics, data products, tags and commands are alre
 
 ## Scope
 
-Six kinds of tool are out of scope. UI route changes and widgets (the route-change tool, `present_choice`, `show_plan`, `read_screen`) act on the browser alone. `explain_sql` only plans. Chat session mechanics (`read_attachment`, `offer_download`, `tool_groups`) move files and tool lists. `render_graph` draws an image. The admin API passthroughs and introspection tools (`admin_*`) each lead to model changes that have their own rows. Product documentation and static metadata (`search_docs`, `read_doc`, `source_types`) hold no governed rows. The model vendor hosts `web_search` and `web_fetch`.
+Seven kinds of tool are out of scope. UI route changes and widgets (the route-change tool, `present_choice`, `show_plan`, `read_screen`) act on the browser alone. `run_helpers` starts further conversations with Polly's own model, whose reads have their own rows. `explain_sql` only plans. Chat session mechanics (`read_attachment`, `offer_download`, `tool_groups`) move files and tool lists. `render_graph` draws an image. The admin API passthroughs and introspection tools (`admin_*`) each lead to model changes that have their own rows. Product documentation and static metadata (`search_docs`, `read_doc`, `source_types`) hold no governed rows. The model vendor hosts `web_search` and `web_fetch`.
 
 The Kind column separates data reads, data changes, model reads (catalog, glossary, profile metadata) and model changes (edits to the governed model and control plane). Model reads and changes are listed because control-plane state is data a database client may want to read or change. If the maintainer narrows scope to data reads and changes only, the jobs below shrink as the open questions say.
 
@@ -225,6 +225,7 @@ Evidence is a registration (`server.py`, `model_tool_specs.py` or `chat.py`) fol
 | route-change tool | Polly only | UI or session | Moves the browser to an app route (the route-change tool; its name is a banned word in the docs prose check) | No | chat.py:925 | Out of scope (UI route change) |
 | `present_choice` | Polly only | UI or session | Shows a choice widget in the chat | No | chat.py:1065 | Out of scope (UI widget) |
 | `show_plan` | Polly only | UI or session | Shows the steps of a request that needs several, and their progress, in the chat | No | polly_plan.py | Out of scope (UI widget) |
+| `run_helpers` | Polly only | UI or session | Gives independent parts of a request to helpers, further conversations with Polly's own model that only read | No | polly_helpers.py | Out of scope (each read a helper makes has its own row) |
 | `admin_mutation` | Polly only | UI or session | Sends an admin GraphQL mutation from the user's browser after confirmation | No | chat.py:1094 | Out of scope (UI confirmation passthrough; each mutation is covered by its own row) |
 | `admin_request` | Polly only | UI or session | Calls an admin REST route from the user's browser after confirmation | No | chat.py:1118 | Out of scope (UI confirmation passthrough) |
 | `read_screen` | Polly only | UI or session | Reads the user's current screen and editor text | No | chat.py:1175 | Out of scope (UI state) |

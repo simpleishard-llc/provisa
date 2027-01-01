@@ -23,9 +23,12 @@ const SRC = resolve(__dirname, "../..");
 /** The icon-only buttons drawn filled or bordered on purpose, and why: each file's count. */
 const DELIBERATE: Readonly<Record<string, [number, string]>> = {
   "components/ChatPanel.tsx": [
-    2,
-    "Polly's launcher floats over every page and must stand out from it; the mic fills red " +
-      "only while it is listening, so a reader sees it is recording",
+    1,
+    "Polly's launcher floats over every page and must stand out from it",
+  ],
+  "components/ChatConversation.tsx": [
+    1,
+    "the mic fills red only while it is listening, so a reader sees it is recording",
   ],
   "components/graph/QueryBar.tsx": [
     1,

@@ -73,6 +73,7 @@
     "editGrantAria": "编辑授予 {{name}} 的角色",
     "grantDefault": "默认角色：{{roles}}",
     "useDefaultGrant": "使用默认角色",
-    "grantResetMessage": "“{{name}}”已授予其默认角色"
+    "grantResetMessage": "“{{name}}”已授予其默认角色",
+    "typeAgent": "代理"
   }
 }

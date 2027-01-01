@@ -47,6 +47,9 @@
     "patEnvironmentHelp": "權杖只在一個環境中有效：即簽發時您正在檢視的環境。新權杖將在 {{env}} 中有效。",
     "patRoles": "角色",
     "patRolesHelp": "權杖只能以您在此選擇的角色執行操作,且僅在您擁有這些角色期間有效。",
-    "patRolesPlaceholder": "選擇角色"
+    "patRolesPlaceholder": "選擇角色",
+    "preferencesHeading": "偏好設定",
+    "pollyHints": "Polly 提示",
+    "pollyHintsHelp": "當 Polly 可以替你完成正在手動做的事情時，她的按鈕會閃爍。"
   }
 }

@@ -31,6 +31,7 @@ from sqlalchemy import select
 if TYPE_CHECKING:
     from provisa.core.config_loader import DryRun
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
     from provisa.core.models import ProvisaConfig
 
 #: What an apply does that a dry run does not, because it cannot be rolled back. The report names
@@ -62,10 +63,13 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     """Judge the store as ``conn``'s transaction holds it by the refusals of the schema build
     (``app._rebuild_schemas_impl``): effective names, one name per domain, the domain tree, faked
     columns, commands, the entities' tables and generated relationships (REQ-2281), the names
-    table (REQ-194), the whole model's context and wire descriptor (a relationship field clash,
-    ``ModelNotServable``) and data-quality contracts. ``config`` is the configuration an apply lays
-    over the store; None judges the store alone (an entity change, REQ-2281). Raises what the
-    build raises; publishes nothing."""
+    table (REQ-194), every metric's compile (REQ-2438), the whole model's context and wire
+    descriptor (a relationship field clash, ``ModelNotServable``) and data-quality contracts.
+    ``config`` is the configuration an apply lays over the store; None judges the store alone (an
+    entity change, REQ-2281). Raises what the build raises; publishes nothing."""
+    from provisa.api._ontology_classes import read_class_tables
+    from provisa.api.admin._metric_compile import stored_naming_rules
+    from provisa.api.admin._metric_views import stored_metrics
     from provisa.api.admin.db_queries import fetch_relationships, fetch_tables
     from provisa.api.app import _load_build_domains, state
     from provisa.api.app_loaders import (
@@ -76,6 +80,7 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
         role_build_inputs,
         whole_model_context,
     )
+    from provisa.api.app_rebuild import compile_model_metrics
     from provisa.api.model_reload import registered_source_rows
     from provisa.api.app_schema_build import (
         _assert_domain_table_unique,
@@ -88,11 +93,8 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     from provisa.compiler.introspect import introspect_tables
     from provisa.compiler.names_table import build_model_names, clash_policy
     from provisa.compiler.naming import source_to_catalog
-    from provisa.core.models import Metric
     from provisa.core.repositories.relationship import store_effective_names
-    from provisa.core.repositories import metric as metric_repo
     from provisa.core.schema_org import domains as domains_t
-    from provisa.core.schema_org import naming_rules as naming_rules_t
     from provisa.security import domain_tree
     from provisa.synthetic.datasets import as_generated, synthetic_sources
 
@@ -105,6 +107,8 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     await sync_entity_views(conn)
     tables = as_generated(await fetch_tables(conn), await synthetic_sources(conn))
     withdrawn_tables = await fetch_tables(conn, withdrawn=True)
+    withdrawn_relationships = await fetch_relationships(conn, withdrawn=True)
+    registered = [*tables, *withdrawn_tables]
     try:
         _assert_domain_table_unique(tables)
     except RuntimeError as clash:  # the build's own type for it; a refusal of this model here
@@ -128,16 +132,7 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
         (state.raw_config or {}).get("schema", {}),
         {src: domain_tree.expand(held, parents) for src, held in allowed.items()},
     )
-    naming_rules = [
-        dict(r._mapping)
-        for r in (
-            await conn.execute_core(
-                select(naming_rules_t.c.pattern, naming_rules_t.c.replacement).order_by(
-                    naming_rules_t.c.id
-                )
-            )
-        ).fetchall()
-    ]
+    naming_rules = await stored_naming_rules(conn)
     # REQ-2281: the relationships the entities' groundings and edge declarations generate between
     # the tables and the registered entity views (each a registered table among ``tables``), as
     # the build serves them.
@@ -152,7 +147,10 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     source_types = {sid: row["type"] for sid, row in sources.items() if row.get("type")}
     source_catalogs = {
         **state.source_catalogs,
-        **{sid: catalog_name_for_source(state, kind, sid) for sid, kind in source_types.items()},
+        **{
+            sid: catalog_name_for_source(state, kind, sid, sources[sid]["federation_hints"])
+            for sid, kind in source_types.items()
+        },
     }
     hints = {**state.source_federation_hints}
     hints.update({s.id: dict(s.federation_hints) for s in laid_over if s.federation_hints})
@@ -200,19 +198,9 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     _synthesize_column_metadata(tables, column_types, remote_sources)
     await _check_fakes(conn)
     commands = await read_tracked_commands(conn, tables)
-    metrics = [
-        Metric(
-            name=r["name"],
-            expression=r["expression"],
-            datatype=r["datatype"],
-            description=r["description"],
-            ai_context=r["ai_context"],
-            visible_to=list(r["visible_to"]),
-            from_fact=r["from_fact"],
-            public=r["public"],
-        ).model_dump()
-        for r in await metric_repo.list_all(conn)
-    ]
+    models = await stored_metrics(conn)
+    metrics = [m.model_dump() for m in models.values()]
+    classes, _refused_classes = await read_class_tables(conn, tables)
     # REQ-1919: the org's own, with what the configuration being applied declares over it.
     domain_prefix = org_domain_prefix()
     trial: Any = _TrialState(
@@ -221,6 +209,7 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
         source_catalogs=source_catalogs,
         source_federation_hints=hints,
         tables=tables,
+        class_tables={row["id"]: row for row in classes},
         # What only a role's own surface reads is left empty: this build makes none.
         role_build_inputs=role_build_inputs(
             roles=[],
@@ -238,9 +227,12 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
             metrics=metrics,
             field_numbers=None,
             withdrawn_tables=withdrawn_tables,  # REQ-1921
-            withdrawn_relationships=await fetch_relationships(conn, withdrawn=True),
+            withdrawn_relationships=withdrawn_relationships,
             remote_sources=remote_sources,
         ),
+    )
+    compile_model_metrics(  # REQ-2438
+        trial, models, registered, [*relationships, *withdrawn_relationships]
     )
     model_input, context = whole_model_context(trial, tables, metrics)
     build_model_names(context, model_input, clash_policy(state.settings_overrides))
@@ -253,7 +245,9 @@ async def check_model_build(conn: "Connection", config: "ProvisaConfig | None") 
     checker_contract_targets(trial, tables)
 
 
-async def dry_run_configuration(config: "ProvisaConfig") -> "DryRun":
+async def dry_run_configuration(
+    config: "ProvisaConfig", *, contract_right: "ContractRight | None" = None
+) -> "DryRun":
     """``app_loaders.apply_configuration``, as far as it can be taken back."""
     from provisa.api.app import state
     from provisa.core.config_loader import dry_run_config
@@ -266,5 +260,9 @@ async def dry_run_configuration(config: "ProvisaConfig") -> "DryRun":
 
     async with model_db.acquire() as conn:
         return await dry_run_config(
-            config, cast("Connection", conn), state.federation_engine, check_build
+            config,
+            cast("Connection", conn),
+            state.federation_engine,
+            check_build,
+            contract_right=contract_right,
         )

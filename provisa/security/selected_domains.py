@@ -33,15 +33,28 @@ from typing import Any, Generator, Iterable
 # the role's own surface, so the default is the design's "no narrowing", not a stand-in value.
 _SELECTED: ContextVar[frozenset[str] | None] = ContextVar("provisa_selected_domains", default=None)
 
+# What a refusal calls the bound scope: who set it says so (REQ-2465: an agent's own domains).
+_NAMED: ContextVar[str] = ContextVar(
+    "provisa_selected_domains_named", default="the domains selected in the domain filter"
+)
+
 
 @contextmanager
-def within(scope: frozenset[str] | None) -> Generator[None]:
-    """Bind ``scope`` (raw domain ids, or None for no selection) for the block."""
+def within(scope: frozenset[str] | None, *, named: str | None = None) -> Generator[None]:
+    """Bind ``scope`` (raw domain ids, or None for no selection) for the block. ``named`` is what
+    a refusal calls it, when it is not the domain filter's selection."""
     token = _SELECTED.set(scope)
+    said = _NAMED.set(_NAMED.get() if named is None else named)
     try:
         yield
     finally:
+        _NAMED.reset(said)
         _SELECTED.reset(token)
+
+
+def named() -> str:
+    """What a refusal calls the bound scope."""
+    return _NAMED.get()
 
 
 def current() -> frozenset[str] | None:
@@ -55,6 +68,11 @@ def admits(domain_id: str) -> bool:
     return scope is None or domain_id in scope
 
 
+class OutsideSelectedDomains(PermissionError):
+    """A statement reading a table of a domain outside the bound scope: a read refused, recorded as
+    a refused write is (REQ-1386)."""
+
+
 def refuse_outside(state: Any, table_ids: Iterable[int]) -> None:
     """Refuse a statement reading a registered table of a domain outside the bound scope.
 
@@ -66,9 +84,8 @@ def refuse_outside(state: Any, table_ids: Iterable[int]) -> None:
     ids = set(table_ids)
     for row in state.tables:
         if row["id"] in ids and row["domain_id"] not in scope:
-            raise PermissionError(
-                f"Table {row['table_name']!r} is in domain {row['domain_id']!r}, outside the "
-                "domains selected in the domain filter"
+            raise OutsideSelectedDomains(
+                f"Table {row['table_name']!r} is in domain {row['domain_id']!r}, outside {named()}"
             )
 
 
@@ -100,18 +117,14 @@ def refuse_object(what: str, domains: Iterable[str]) -> None:
         return
     outside = sorted(set(domains) - scope)
     if outside:
-        raise PermissionError(
-            f"{what} is in domain {outside[0]!r}, outside the domains selected in the domain filter"
-        )
+        raise PermissionError(f"{what} is in domain {outside[0]!r}, outside {named()}")
 
 
 def refuse_whole_org(what: str) -> None:
     """Refuse an act on ``what``, which spans every domain (the whole model, an environment's
     data), while a selection narrows the request."""
     if _SELECTED.get() is not None:
-        raise PermissionError(
-            f"{what} spans every domain, beyond the domains selected in the domain filter"
-        )
+        raise PermissionError(f"{what} spans every domain, beyond {named()}")
 
 
 # REQ-2376: the domains a request's WILDCARDS reach -- a Cypher node or relationship with no label

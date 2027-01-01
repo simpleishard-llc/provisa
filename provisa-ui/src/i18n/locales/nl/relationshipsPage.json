@@ -31,7 +31,7 @@
     "lastPage": "Laatste pagina",
     "pageOf": "Pagina {{page}} / {{totalPages}}",
     "purposeTitle": "Waar relaties voor zijn",
-    "purposeBody": "Een relatie declareert hoe twee tabellen worden gejoind, ook over verschillende bronnen heen. Met een gedeclareerde relatie kan een query, een agent of het ERD van de ene tabel naar de andere gaan zonder een join te raden. Joins worden beheerd, dus een rol doorloopt alleen de relaties waarop hij rechten heeft.",
+    "purposeBody": "Een relatie declareert hoe twee tabellen worden gejoind, ook over verschillende bronnen heen. Met een gedeclareerde relatie kan een query, AI of het ERD van de ene tabel naar de andere gaan zonder een join te raden. Joins worden beheerd, dus een rol doorloopt alleen de relaties waarop hij rechten heeft.",
     "purposeAdd": "Leg er zelf een vast als u de sleutels kent, of gebruik Suggest with AI om kandidaten voor te stellen en elk voorstel te accepteren of af te wijzen.",
     "purposeAria": "Over relaties",
     "erdHelpTitle": "Entiteit-relatiediagram",

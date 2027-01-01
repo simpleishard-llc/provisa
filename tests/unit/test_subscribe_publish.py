@@ -59,7 +59,7 @@ async def test_change_events_published_as_sse_frames():
             frame
             async for frame in _governed_changes(
                 _stream_provider_events(provider, "orders", asyncio.Event()),
-                _KEY,
+                lambda: _KEY,
                 '"sales"."orders"',
                 ["id"],
             )

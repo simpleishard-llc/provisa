@@ -1,8 +1,10 @@
 #!/bin/bash
-# Builds provisa._encoders (rust/encoders, with rust/pgwire linked in) for this machine and copies
-# the module to <out dir>/_encoders.so (default: provisa/, where an editable install puts it; git
-# ignores it there). A scratch <out dir> keeps the build out of the tree: link
-# provisa/_encoders.so to it. Nothing is installed into any venv. A build in <out dir> under a name
+# Builds provisa._encoders (rust/encoders, with rust/pgwire linked in) and the built-in connectors'
+# worker (rust/connectors, REQ-2267) for this machine and copies the module to <out
+# dir>/_encoders.so and the program to <out dir>/provisa-connectors (default: provisa/, where an
+# editable install puts them; git ignores them there). A scratch <out dir> keeps the build out of
+# the tree: link provisa/_encoders.so to it. Nothing is installed into any venv. A build in <out
+# dir> under a name
 # the interpreter tries before _encoders.so (`uv sync` leaves one) is removed, so the module just
 # built is the one Python imports.
 #   rust/build-local.sh [out dir]        NATIVE=1 tunes the build for this CPU (benchmarks only;
@@ -18,17 +20,23 @@ fi
 export PYO3_PYTHON="${PYO3_PYTHON:-$root/.venv/bin/python}"
 suffixes="$("$PYO3_PYTHON" -c 'import importlib.machinery as m; print(*m.EXTENSION_SUFFIXES, sep="\n")')"
 cargo build --release --lib
+cargo build --release -p provisa_connectors
 mkdir -p "$out"
+staged=""
+trap 'rm -f "$staged"' EXIT
+# A new file renamed over $2, never a copy onto it: macOS keeps the code signature it checked for a
+# file, so the next process that maps a module rewritten in place is killed (SIGKILL, Code Signature
+# Invalid).
+place() {
+  staged="$(mktemp "$out/.$2.XXXXXX")"
+  cp "$1" "$staged"
+  chmod 755 "$staged"
+  mv -f "$staged" "$out/$2"
+}
+place target/release/provisa-connectors provisa-connectors
 for lib in target/release/lib_encoders.dylib target/release/lib_encoders.so; do
   [ -f "$lib" ] || continue
-  # A new file renamed over the module, never a copy onto it: macOS keeps the code signature it
-  # checked for a file, so the next process that maps a module rewritten in place is killed
-  # (SIGKILL, Code Signature Invalid).
-  staged="$(mktemp "$out/._encoders.so.XXXXXX")"
-  trap 'rm -f "$staged"' EXIT
-  cp "$lib" "$staged"
-  chmod 755 "$staged"
-  mv -f "$staged" "$out/_encoders.so"
+  place "$lib" _encoders.so
   for suffix in $suffixes; do
     hiding="$out/_encoders$suffix"
     if [ "$suffix" != .so ] && [ -f "$hiding" ]; then

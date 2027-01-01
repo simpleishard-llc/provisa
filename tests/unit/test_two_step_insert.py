@@ -140,6 +140,30 @@ async def test_the_rows_read_are_written_in_batches_keeping_the_on_conflict(monk
 
 
 @pytest.mark.asyncio
+async def test_an_on_conflict_binds_the_callers_values_ahead_of_the_rows_read(monkeypatch):
+    sql = _UPSERT.split("DO UPDATE")[0] + 'DO UPDATE SET "title" = $2'
+    two = _pipeline._two_step_write(_governed(sql), 1, None)
+    assert two is not None
+    two.read, two.params = stand_in_plan(), ["unread", "new"]
+    answered = QueryResult(rows=[(1, "a"), (2, "b")], column_names=["ticket_id", "subject"])
+    monkeypatch.setattr(_pipeline, "_execute_plan_bound", AsyncMock(return_value=answered))
+    writes: list[tuple[str, list | None]] = []
+
+    async def route(governed, *, params=None, **_kw):
+        writes.append((governed.governed_semantic, params))
+        return stand_in_plan(sql=governed.governed_semantic)
+
+    monkeypatch.setattr(_pipeline, "route_governed", route)
+    done = QueryResult(rows=[], column_names=[], rowcount=2)
+    monkeypatch.setattr(_pipeline, "_run_plan_terminal", AsyncMock(return_value=done))
+    await _pipeline._run_two_step(stand_in_plan(two_step=two), object())  # type: ignore[arg-type]
+    ((statement, values),) = writes
+    assert "VALUES ($2, $3), ($4, $5)" in statement
+    assert statement.endswith('DO UPDATE SET "title" = $1')
+    assert values == ["new", 1, "a", 2, "b"]
+
+
+@pytest.mark.asyncio
 async def test_no_rows_read_is_no_write(monkeypatch):
     two = _pipeline._two_step_write(_governed(), 1, None)
     assert two is not None

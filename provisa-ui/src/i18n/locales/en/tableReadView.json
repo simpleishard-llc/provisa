@@ -53,6 +53,10 @@
     "deleteConsequence": "The table's registration is deleted.",
     "withdrawConsequence": "No role reads it on any front door, no engine attaches it, and its replica is removed. Its definition, grants and relationships stay, and Put back returns it as it was.",
     "withdrawnNote": "Withdrawn: no role reads this table until it is put back. Its preview still reads it.",
-    "sourceWithdrawnNote": "Its source {{source}} is withdrawn: no role reads this table until the source is put back."
+    "sourceWithdrawnNote": "Its source {{source}} is withdrawn: no role reads this table until the source is put back.",
+    "generatedFrom": "SQL generated from",
+    "generatedFromEntities": "The org's entities",
+    "generatedFromLibrary": "The reference library",
+    "generatedFromMetrics": "Its metrics and dimensions"
   }
 }

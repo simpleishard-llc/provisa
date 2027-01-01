@@ -17,7 +17,7 @@ Endpoints:
   GET  /admin/sources/graphql-remote/brands   — the branded sources this build carries
 """
 
-# Requirements: REQ-307, REQ-308, REQ-310, REQ-311, REQ-312, REQ-313, REQ-597, REQ-598, REQ-599, REQ-600, REQ-602, REQ-1923
+# Requirements: REQ-307, REQ-308, REQ-310, REQ-311, REQ-312, REQ-313, REQ-597, REQ-598, REQ-599, REQ-600, REQ-602, REQ-1503, REQ-1539, REQ-1560, REQ-1923
 
 from __future__ import annotations
 
@@ -130,22 +130,47 @@ def _vault_name(source_id: str) -> str:
     return "SOURCE_" + re.sub(r"[^A-Za-z0-9]", "_", source_id).upper() + "_CREDENTIAL"
 
 
-async def _auth_held(source_id: str, auth: dict | None) -> dict | None:
+def _entered_as_value(auth: dict | None) -> str | None:
+    """The credential of ``auth`` where it was entered as a value: None for a reference, for an
+    auth that carries no credential, and for anything a code's write refuses by name."""
+    field = _credential_field(auth)
+    value = None if auth is None or field is None else auth.get(field)
+    return value if isinstance(value, str) and value and "${" not in value else None
+
+
+async def _vault_writer(request: Request, auth: dict | None) -> str | None:
+    """Who keeps the credential of ``auth`` in the org's vault. A credential entered as a value
+    goes there (:func:`_auth_held`), and every environment shares that vault, so keeping it asks
+    what the vault's own page asks: org_settings in prod (REQ-1539, REQ-1560), and no token issued
+    for another environment (REQ-1503). A reference, or no credential, writes nothing there and
+    asks nothing."""
+    if _entered_as_value(auth) is None:
+        return None
+    from provisa.api.admin.secrets_router import _org_guard
+    from provisa.core.secrets_store import request_org
+
+    _, org_id = request_org()
+    return await _org_guard(request, org_id)
+
+
+async def _auth_held(source_id: str, auth: dict | None, *, actor: str | None) -> dict | None:
     """REQ-2267 (amended 2026-12-09, CODE AT SAVE WITH ITS CREDENTIAL): ``auth`` as the source
     holds it. A credential entered as a value is moved into the org's vault and the auth holds
     only its reference (``${secret:NAME}``); a reference entered stays as entered. Anything else
     in the field (an empty value, a reference of another kind) is left as entered, and the code's
-    write refuses it by name (codesource.credentials.held_as_reference)."""
+    write refuses it by name (codesource.credentials.held_as_reference). ``actor``: who
+    :func:`_vault_writer` answered may write there."""
     from provisa.core.secrets_store import put_in_request_org
 
     field = _credential_field(auth)
-    if auth is None or field is None:
-        return auth
-    value = auth.get(field)
-    if not isinstance(value, str) or not value or "${" in value:
+    value = _entered_as_value(auth)
+    if auth is None or field is None or value is None:
         return auth
     reference = await put_in_request_org(
-        _vault_name(source_id), value, description=f"The credential of source {source_id}"
+        _vault_name(source_id),
+        value,
+        description=f"The credential of source {source_id}",
+        actor=actor,
     )
     return {**auth, field: reference}
 
@@ -309,6 +334,7 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
             field=bad.field,
         ) from bad
     url = brand.endpoint(setup)
+    actor = await _vault_writer(request, brand.auth(token))  # before the remote is called
     auth = brand.auth(await _resolved_credential(token))
     try:
         await _verify_live_auth(url, auth, brand.verify_query)
@@ -325,7 +351,7 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
         raise ApiError(503, "graphql_remote.database_not_connected", "Database not connected")
     # REQ-2267: a credential entered as a value goes to the org's vault, and the source holds its
     # reference; the code is written from the brand's shipped schema, with no call to the remote.
-    held = await _auth_held(body.source_id, brand.auth(token))
+    held = await _auth_held(body.source_id, brand.auth(token), actor=actor)
     mapping = await _recorded_mapping(state.model_db, body.source_id, url, held, brand.id)
 
     db = state.model_db
@@ -708,6 +734,8 @@ async def register_graphql_remote_source(
     if not body.url:
         raise ApiError(422, "graphql_remote.url_required", "A GraphQL endpoint URL is required")
 
+    actor = await _vault_writer(request, body.auth)  # before the remote is called
+
     # The row keeps the endpoint as written; a ``${env:...}`` reference is read at what it names,
     # as boot resolves a config-declared path (app_loaders).
     url = await _resolved_credential(body.url)
@@ -731,7 +759,7 @@ async def register_graphql_remote_source(
     # REQ-2267: a credential entered as a value goes to the org's vault, and the source holds its
     # reference. The row keeps the endpoint as written, and the code is written from it as the
     # build reads it, introspected with the credential the reference names.
-    held = await _auth_held(body.source_id, body.auth)
+    held = await _auth_held(body.source_id, body.auth, actor=actor)
     mapping = await _recorded_mapping(state.model_db, body.source_id, body.url, held, None)
 
     db = state.model_db

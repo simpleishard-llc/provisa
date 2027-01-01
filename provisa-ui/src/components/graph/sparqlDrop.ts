@@ -9,8 +9,8 @@
 // permission from the copyright holder.
 
 // REQ-2135: a pill dropped on a SPARQL frame edits the frame's query, which is then run, so the query
-// always says what is on screen. A class or a domain is reached by the one path the shared path
-// finder (dropPath.ts) gives, within the selected domains, from a class the query holds; a
+// always says what is on screen. A class or a domain is reached by the paths the shared path
+// finder (dropPath.ts) gives, within the selected domains, from the classes the query holds; a
 // relationship or a property from the variables whose class has it. What is added sits in OPTIONAL
 // groups, one per hop of a one-hop path, so what the frame held stays. A drop that cannot join the result says so and changes nothing, and a
 // parameterized table, which only arguments read, is never what a path adds. ?s ?p ?o names no
@@ -402,9 +402,10 @@ export function droppedQuery(
     const classes = [...new Set(heldLabels.map((l) => shown(classOf(l))))].join(", ");
     return { refused: noDropPath(target.name, classes, found.hops) };
   }
-  // One path from one variable; a one-hop path's relationships are each its own OPTIONAL, all kept.
-  const anchor = holding(found.start)[0];
-  const attachments = found.paths.map((steps) => pathFrom(anchor, steps, target.ending));
+  // Each label's from one variable; a one-hop path's relationships are each its own OPTIONAL.
+  const attachments = found.starts.flatMap(({ start, paths }) =>
+    paths.map((steps) => pathFrom(holding(start)[0], steps, target.ending)),
+  );
   return { ...withAttachments(query, attachments, namespaces), notices: [] };
 }
 

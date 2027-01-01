@@ -104,7 +104,7 @@
     "consumerKind_person": "Человек",
     "consumerKind_team": "Команда",
     "consumerKind_data_product": "Другой продукт данных",
-    "consumerKind_agent": "Агент",
+    "consumerKind_agent": "ИИ-клиент",
     "bidPurpose": "Цель",
     "bidPurposeHint": "Исходит из указанного в предложении использования; укажите, для чего этот запрос.",
     "agreeToTerms": "Я принимаю условия использования этого предложения",

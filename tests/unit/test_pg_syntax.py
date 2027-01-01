@@ -21,6 +21,7 @@ import pytest
 import sqlglot
 
 import provisa.transpiler  # noqa: F401 -- pg_syntax's reading of PostgreSQL
+from provisa.core.pg_error import as_any_process_writes
 from provisa.pgwire.catalog import _unbound
 from provisa.pgwire.catalog_rewrite import _literal_held, _oid_then_star
 from provisa.pgwire.catalog_route import _read
@@ -241,9 +242,10 @@ def test_negative_inner_product_reads_and_writes_back() -> None:
     ],
 )
 def test_pg_catalog_regexp_replace_is_the_bare_call(dialect: str, written: str) -> None:
-    assert transpile(
+    said = transpile(
         "SELECT pg_catalog.regexp_replace(s, 'a(b)', '\\1', 'g') FROM t", dialect, generated=False
-    ) == (written)
+    )
+    assert as_any_process_writes(said) == written
 
 
 def test_duckdb_reads_the_engine_s_form_of_each_syntax_call() -> None:

@@ -14,7 +14,7 @@ A save that touches nothing else is HARMLESS and saved. One that does is CONSEQU
 affected object with its outcome, and is saved only on confirmation of exactly that list. One
 something blocks is NOT_FEASIBLE and names it."""
 
-# Requirements: REQ-1969, REQ-1918, REQ-020, REQ-2340, REQ-2411, REQ-2147
+# Requirements: REQ-1969, REQ-1918, REQ-020, REQ-2340, REQ-2411, REQ-2147, REQ-2219
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from provisa.core.database import Database
 from provisa.core.models import Column, Table
 from provisa.core.repositories import integrity
 from provisa.core.repositories import glossary as glossary_repo
+from provisa.core.repositories import role as role_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.repositories.consequences import (
     JUDGEMENTS,
@@ -44,6 +45,7 @@ from provisa.core.schema_org import (
     metrics,
     registered_tables,
     relationships,
+    roles,
     sources,
     table_columns,
 )
@@ -217,6 +219,25 @@ async def test_keeping_a_term_in_service_is_harmless_and_its_deletion_still_judg
             await assess(conn, Change(ObjectRef("glossary_term", term), drops_columns=("x",)))
 
 
+async def test_setting_a_roles_default_lists_is_harmless_and_its_deletion_still_judged(plane):
+    """REQ-2219: a role's default lists change with nothing taken out of it; its deletion is judged
+    as every kind's, and a role has no columns to drop."""
+    async with plane.acquire() as conn:
+        await conn.execute_core(insert(roles).values(id="auditor", capabilities=[]))
+        kept = await assess(conn, Change(ObjectRef("role", "auditor")))
+        assert kept.verdict is Verdict.HARMLESS
+        await role_repo.set_default_entitlements(conn, "auditor", {"agents": ["helper"]})
+        assert (
+            await conn.execute_core(
+                select(roles.c.default_entitlements).where(roles.c.id == "auditor")
+            )
+        ).scalar_one() == {"agents": ["helper"]}
+        deleted = await assess(conn, Change(ObjectRef("role", "auditor"), deletes=True))
+        assert deleted.verdict is Verdict.HARMLESS
+        with pytest.raises(NotImplementedError, match="role"):
+            await assess(conn, Change(ObjectRef("role", "auditor"), drops_columns=("x",)))
+
+
 async def test_a_kind_with_no_judgement_is_refused_by_name(plane):
     async with plane.acquire() as conn:
         with pytest.raises(LookupError, match="row_filter"):
@@ -349,7 +370,6 @@ UNGATED_EXPECTED: frozenset[str] = frozenset(
         "glossary.ground_table",
         "glossary.rename_term",
         "glossary.restore_term",
-        "glossary.retire_due",
         "glossary.set_calculation_method",
         "glossary.set_definition",
         "glossary.set_export_excluded",

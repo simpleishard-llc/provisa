@@ -1,0 +1,39 @@
+/* The columns a detail panel lists by table (ColumnsByTable): rows of one height, one line each, in
+ * a list that scrolls inside its own height. */
+.columns-by-table {
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* The rows above the view are not drawn: the browser must not follow the ones that are. */
+  overflow-anchor: none;
+}
+.columns-by-table > ul {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.columns-by-table li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+/* A column stands under its table's name, past the chevron. */
+.columns-by-table__column {
+  padding-inline-start: 1.65rem;
+}
+.columns-by-table__line {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The table's name gives way last. */
+.columns-by-table__name {
+  flex-shrink: 0.25;
+}
+.columns-by-table__count {
+  flex: none;
+  white-space: nowrap;
+}

@@ -147,8 +147,9 @@ on:
         default: false
       sampler:
         description: >-
-          Record the runner's load, memory and busiest processes every 30 s while the lane runs
-          (scripts/ci/lanes/sampler.sh), uploaded as sampler-<lane>.
+          Record the runner's load, memory, disk, containers and busiest processes every 30 s while
+          the lane runs (scripts/ci/lanes/sampler.sh), uploaded as sampler-<lane>, and every minute
+          meanwhile as sampler-live-<lane>-0 and -1, which a lost runner leaves behind.
         type: boolean
         default: false
       on-failure:
@@ -453,6 +454,28 @@ jobs:
           nohup bash scripts/ci/lanes/sampler.sh "$RUNNER_TEMP/sampler/samples.txt" \
             > "$RUNNER_TEMP/sampler.log" 2>&1 &
 
+      # The samples leave the machine while the lane runs: a lost runner uploads nothing at the end,
+      # not even its log (run 52308773230). From an action, because only an action is given the
+      # artifact token, which is handed to that one process and to no later step.
+      - name: Keep the samples off the runner
+        if: inputs.sampler
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { spawn } = require("child_process");
+            const fs = require("fs");
+            const temp = process.env.RUNNER_TEMP;
+            const log = fs.openSync(`${temp}/sampler-keep.log`, "a");
+            spawn(
+              process.execPath,
+              [
+                "scripts/ci/lanes/sampler-keep.cjs",
+                `${temp}/sampler`,
+                `sampler-live-${process.env.LANE_SLUG}`,
+              ],
+              { detached: true, stdio: ["ignore", log, log] },
+            ).unref();
+
       - name: Prepare
         if: inputs.prepare != ''
         # The lane's own commands -- its prepare script, its command and its after script -- and
@@ -608,7 +631,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sampler-${{ steps.key.outputs.lane }}
-          path: ${{ runner.temp }}/sampler/
+          path: |
+            ${{ runner.temp }}/sampler/
+            ${{ runner.temp }}/sampler*.log
           retention-days: ${{ inputs.artifact-retention }}
 
       - name: Upload what the lane left when it failed

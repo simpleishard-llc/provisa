@@ -14,7 +14,7 @@ Admin access is governed by the `admin` capability assigned to a role.
 
 ### Personal access tokens
 
-A personal access token is accepted anywhere a bearer token is, this endpoint included. You issue and revoke your own, because a token is its holder's own credential. That's why it lives on your profile in the admin UI, beside leaving an org and deleting your account, and not under an admin page. An administrator never mints a token on someone else's behalf.
+A personal access token is accepted anywhere a bearer token is, this endpoint included. You issue and revoke your own, because a token is its holder's own credential. That's why it lives on your profile in the admin UI, beside leaving an org and deleting your account. An administrator never mints a token on someone else's behalf.
 
 | Route | Effect |
 | ------- | -------- |
@@ -220,7 +220,7 @@ Each row shows four numbers. Key match is the key-value overlap: the share of on
 
 Confidence is the model's own rating, empty where the model did not name the pair. Jev is Jev's re-score, empty where no Jev key is configured. Score is the geometric mean of the numbers a pair has, so a strong no from the model or from Jev pulls a strong key match down. Score alone orders the list and decides which rows start ticked to accept. Two kinds of row never start ticked: one scored by its key match alone, and a likely coincidence, where both columns are their own tables' integer ids (`id` or `<table>_id`), every value read is distinct, and the model did not name the pair. Two tables whose ids both count up from 1 overlap this way without any relationship between them.
 
-The result is a standard list. By default it shows pairs with a Score of 10% or above, and every column—score, cardinality, source table, target table, and the matching column names—has its own filter. Change the Score threshold or any other filter to refine the view. Each row shows what the evidence found; a steward accepts a candidate to register it as a relationship, or rejects it to keep it off future runs.
+The result is a standard list. By default it shows pairs with a Score of 10% or above, and every column has its own filter, from score and cardinality to the matching column names. Change the Score threshold or any other filter to refine the view. Each row shows what the evidence found; a steward accepts a candidate to register it as a relationship, or rejects it to keep it off future runs.
 
 **Scoping.** Discovery works within the domains currently selected in the domain filter. What it checks and what it proposes are limited to those domains.
 
@@ -309,46 +309,76 @@ mutation {
 
 ### Graph Source Registration
 
-Neo4j and SPARQL sources are registered via REST endpoints (not the GraphQL admin API):
+Register a Neo4j or SPARQL source and its tables with the admin GraphQL API, as the Sources and Register Table forms do. Each table carries the query that produces its rows.
 
 **Neo4j:**
 
-```bash
+```graphql
 # 1. Register the Neo4j source
-curl -X POST http://localhost:8001/admin/sources/neo4j \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "graph", "host": "neo4j", "port": 7474, "database": "neo4j"}'
+mutation {
+  createSource(input: {
+    id: "graph"
+    type: "neo4j"
+    host: "neo4j"
+    port: 7473
+    database: "neo4j"
+    username: "reader"
+    password: "${secret:graph_password}"
+    federationHintsJson: "{\"use_https\": \"true\"}"
+    cacheTtl: 300
+  }) {
+    success
+    message
+  }
+}
+```
 
+`use_https` is the form's HTTPS checkbox. Left out, requests and the login they carry go over plain http. A source declared in the configuration takes it under `federation_hints`, or an `https://` address as its `base_url`, but not both.
+
+```graphql
 # 2. Preview a Cypher query (validates scalar projections)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/preview \
-  -H "Content-Type: application/json" \
-  -d '{"cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age"}'
-
-# 3. Register a table (runs preview+validate automatically)
-curl -X POST http://localhost:8001/admin/sources/neo4j/graph/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "people", "cypher": "MATCH (p:Person) RETURN p.name AS name, p.age AS age", "ttl": 300}'
+query {
+  neo4jPreview(
+    sourceId: "graph"
+    cypher: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+  ) {
+    rows
+    columns { name dataType }
+    error
+  }
+}
 ```
 
-**SPARQL:**
-
-```bash
-# 1. Register the SPARQL source
-curl -X POST http://localhost:8001/admin/sources/sparql \
-  -H "Content-Type: application/json" \
-  -d '{"source_id": "kg", "endpoint_url": "http://fuseki:3030/ds/sparql"}'
-
-# 2. Register a table (probes endpoint and infers columns)
-curl -X POST http://localhost:8001/admin/sources/sparql/kg/tables \
-  -H "Content-Type: application/json" \
-  -d '{"table_name": "products", "sparql_query": "SELECT ?name ?category WHERE { ?p a :Product ; :name ?name ; :category ?category . }", "ttl": 600}'
+```graphql
+# 3. Register a table
+mutation {
+  registerTable(input: {
+    sourceId: "graph"
+    domainId: "people"
+    schemaName: "neo4j"
+    tableName: "people"
+    queryTemplate: "MATCH (p:Person) RETURN p.name AS name, p.age AS age"
+    cacheTtl: 300
+    columns: [
+      { name: "name", dataType: "text", visibleTo: ["analyst"] }
+      { name: "age", dataType: "integer", visibleTo: ["analyst"] }
+    ]
+  }) {
+    success
+    message
+  }
+}
 ```
+
+**SPARQL:** the same calls with `type: "sparql"`, the endpoint URL as `host`, and a `SELECT` query as the table's `queryTemplate`. Its preview is `sparqlPreview(sourceId, query)`.
+
+An `updateSource` that changes the address or login moves every table already registered on the source. None is registered again.
 
 Once registered, tables appear in the GraphQL schema and are queryable like any other source.
 
 ### Hasura / DDN Import
 
-Convert an existing Hasura v2 or Hasura DDN project into Provisa config through the admin UI or API, without anything landing until you approve it.
+Convert an existing Hasura v2 or Hasura DDN project into Provisa config through the admin UI (Admin → Migrations) or API, without anything landing until you approve it.
 
 ```http
 POST /admin/import/hasura/preview
@@ -384,7 +414,7 @@ POST /admin/ossie/import
 
 **Export** (`GET /admin/ossie`) builds the Ossie YAML document from the live governed model on every request. Nothing is cached, so the document is never stale. The response is `text/yaml` with a `Content-Disposition: attachment` header. The document is one model with `version`, `name`, `datasets`, `relationships` and `metrics` at its root. Tables become `dataset` objects, columns become `field` objects, and relationships map to Ossie `relationship` objects. A model with no table is refused with a `422`.
 
-**Import** (`POST /admin/ossie/import`) accepts an Ossie YAML or JSON document and detects the format itself. It parses the document and returns proposed table, relationship and metric registrations as a JSON object. Nothing is registered. It reads only the flat document shape, and a document that wraps its model in `semantic_model` is refused by name. In the admin UI, the review screen lets you accept or trim proposals before anything changes.
+**Import** (`POST /admin/ossie/import`) accepts an Ossie YAML or JSON document and detects the format itself. It parses the document and returns proposed table, relationship and metric registrations as a JSON object. Nothing is registered. It reads only the flat document shape, and a document that wraps its model in `semantic_model` is refused. In the admin UI, the review screen lets you accept or trim proposals before anything changes.
 
 ### Object Storage
 
@@ -403,7 +433,7 @@ GET  /admin/platform/orgs/{org_id}/storage
 PUT  /admin/platform/orgs/{org_id}/storage
 ```
 
-`PUT` registers the org's own storage DSN (encrypted at rest; never returned by GET). Once set, the org's materializations land in its own bucket and are no longer counted against the platform allowance. Sending `storage_url: null` clears it and moves the org back to the platform store.
+`PUT` registers the org's own storage DSN (encrypted at rest). `GET` never returns it. Once set, the org's materializations land in its own bucket and are no longer counted against the platform allowance. Sending `storage_url: null` clears it and moves the org back to the platform store.
 
 ### Org Encryption
 
@@ -419,6 +449,26 @@ PUT  /admin/org-encryption
 ## GraphiQL
 
 The admin API ships with GraphiQL at `GET /admin/graphql` in the browser. Use it to browse the full admin schema and try calls.
+
+## Admin Dashboard
+
+The first page under Admin tells you whether anything needs fixing and how the system is being used. The switch at the top sets the period to the last 24 hours, 7 days or 30 days.
+
+**Needs attention** appears only when there is something to act on. It warns that the audit store is not taking records, that some records are missing or still waiting to be entered, or that the deployment has a single platform administrator. Each warning has a button that opens the page where you fix it.
+
+**System health** has a tile for the federation engine, the metadata database, the cache, the loop that refreshes materialized views, and the protocols. If a protocol has stopped, its tile names it. A tile links to its details, and the full table is below.
+
+**Model** counts your sources, domains, tables, views, relationships, roles and row-security rules.
+
+**Use** compares the period with the one before it:
+
+| Card | What it shows |
+| --- | --- |
+| Queries | How many statements ran, with a bar for each hour |
+| Cache hit rate | The share of cacheable reads the cache answered, and the query that missed it most |
+| 95th-percentile query time | The time 95% of statements finished within, and the slowest source |
+
+These figures come from the query audit log. While that log is off there is nothing to count, and the cards say so. Reading them needs the `observability` right, and programs can get them from `GET /admin/dashboard/usage?period=7d`.
 
 ## Ops-domain management views
 
@@ -473,7 +523,7 @@ The left panel lists every registered table in the `ops` domain, sorted by alias
 
 ### What tags are for
 
-A tag is a named label you apply to a table, column, source, role, row rule or other object. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
+A tag is a named label you apply to an object of the model: a source, domain, table, column, relationship, command, command output column, data product, glossary term, row rule, role, metric or agent, or a library document or one of its sections. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
 
 **Ad hoc workflows.** A workflow tag is an ordered set of steps, each carrying an assignee. Assigning the tag to an object puts the object at the first step. The assignee completes it and the object moves to the next. Steps record who acted, when and a note, so the history is the workflow's audit trail. Example: a `pending-steward-review` workflow with two steps, `open` then `reviewed`. Apply it to every table that lacks a domain owner. The Tags report shows each table at its current step and flags the overdue ones.
 
@@ -481,11 +531,13 @@ A tag is a named label you apply to a table, column, source, role, row rule or o
 
 **Development state.** Tags are queryable data. A `needs-docs` lifecycle tag on a column whose glossary term is missing shows up in `tags_report` alongside every other tag assignment. Query it in SQL, ask Polly, or walk to it from a table in the Cypher explorer.
 
+**Finding tables by tag.** On the Tables and Views pages, type `tag:NAME` in the filter box to list the tables that carry a tag: `tag:fact`, `tag:entity_links`, `tag:pii`. It finds the tags Provisa derives and the ones people assign, on the table or on any of its columns. Put `-` in front to leave those tables out, and `or` between two items to accept either. The tag menu beside the box writes this text for you. Choose a tag to add it and choose it again to take it out. **Not generated** adds `-tag:entity_links -tag:library`, which leaves out the views Provisa generates.
+
 ### Tags report
 
 Use `tags_report` to monitor workflow progress, track development state and find objects where required tags are missing or citations have drifted.
 
-`tags_report` has one row for each tag on each object. It also has a row for each required tag missing from an object of a kind the tag applies to. Polly and MCP clients read the same rows from the meta table `meta.tag_instances`. The report covers tags that someone assigned, tags a column inherits from its glossary term, tags Provisa derives from an object's registered state, and the library sections each of them cites. It does not yet show attestations, gates or the people behind each tag, and it shows the present state only.
+`tags_report` has one row for each tag on each object. It also has a row for each required tag missing from an object of a kind the tag applies to. Polly and MCP clients read the same rows from the meta table `meta.tag_instances`. The report covers tags that someone assigned, tags a column inherits from its glossary term, tags Provisa derives from an object's registered state, and the library sections each of them cites. Attestations, gates and the people behind each tag are not in it, and it shows the present state only.
 
 Each row carries the object's kind, id, domain and owner. Its name comes from the names table of the last model build, and is empty for kinds that table does not name, such as roles. The row also carries the tag's definition, whether the tag is required, and whether its assignments must cite a library section. An assigned row adds the parameter, reason, expiry, purpose, review date, and who assigned it and when.
 
@@ -493,7 +545,7 @@ The `via` column says how the tag got onto the object. `assigned` means someone 
 
 Provisa computes the citation columns and the status each time you read the report and stores none of them. `citations_broken` counts cited sections that no longer exist. `citations_drifted` counts sections whose text changed after they were cited. `citation_missing` is true when the tag requires a citation and the assignment has none. `expired` is true once the expiry date has passed. A row with any of these, a `missing` row, or whose tag definition cites a section that changed, has the status `needs attention`, and `status_reason` lists why. Every other row is `clean`.
 
-You see a row exactly when the tag admin would show you that assignment. A tag on a table, column, relationship, command, data product or row rule needs every domain the object touches. A tag on a source needs one of the source's allowed domains, if it names any. A tag on a glossary term or a library document is read the way the term or document is. A tag on a row rule also needs the `access_config` right. A tag on a role needs `user_management`, unless the role is your own. A tag on a metric needs the metric's role list to name your role.
+You see a row exactly when the tag admin would show you that assignment. A tag on a table, column, relationship, command, data product or row rule needs every domain the object touches. A tag on a domain needs that domain. A tag on a source needs one of the source's allowed domains, if it names any. A tag on a glossary term or a library document is read the way the term or document is. A tag on a row rule also needs the `access_config` right. A tag on a role needs `user_management`, unless the role is your own. A tag on a metric needs the metric's role list to name your role.
 
 Group by `base_tag_id` to see each tag's quality, or by `domain_id` or `object_key` to see what needs attention there.
 
@@ -560,7 +612,7 @@ WHERE d.title = 'Privacy policy';
 
 ## Table preview
 
-Expand any table row on the Tables page. The **Identity** section shows one link per query surface the table is exposed on—the same icons and component the data product Access section and the relationship detail panel use. Each link opens that surface's Explore editor with a ready-to-run query against the table, at a row limit, using the names the role sees. A surface the table is not exposed on shows no link.
+Expand any table row on the Tables page. The **Identity** section shows one link per query surface the table is exposed on, with the icons you see in a data product's Access section and in the relationship detail panel. Each link opens that surface's Explore editor with a ready-to-run query against the table, at a row limit, using the names the role sees. A surface the table is not exposed on shows no link.
 
 The **Preview** button opens a 90%-width modal with the table's live governed data.
 

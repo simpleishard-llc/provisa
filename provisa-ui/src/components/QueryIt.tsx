@@ -22,6 +22,7 @@ import { useNavigate } from "react-router-dom";
 import { ActionIcon, Button, Text } from "@mantine/core";
 import { OverflowRow } from "./OverflowRow";
 import { Tip } from "./Tip";
+import { usePageOpen } from "../hooks/usePageOpen";
 import { GLYPH } from "./relationships/queryGlyphs";
 import type {
   QueryLink,
@@ -87,7 +88,21 @@ function QueryLinkButton({
   );
 }
 
-/** An object's Query it row: one link per surface, ``onChoose`` called with the one chosen. */
+/** The page each surface's link opens. */
+const SURFACE_PAGE: Record<QuerySurface, string> = {
+  cypher: "/graph",
+  sql: "/sql",
+  sparql: "/sparql",
+  graphql: "/query",
+  rest: "/openapi",
+  grpc: "/grpc",
+  jsonapi: "/jsonapi",
+  odata: "/odata",
+  mcp: "/explore",
+};
+
+/** An object's Query it row: one link per surface whose page the person may open (REQ-2469),
+ * ``onChoose`` called with the one chosen. */
 export function QueryIt<S extends QuerySurface>({
   surfaces,
   onChoose,
@@ -104,9 +119,11 @@ export function QueryIt<S extends QuerySurface>({
   testIdPrefix: string;
 }) {
   const { t } = useTranslation();
-  if (surfaces.length === 0) return null;
+  const pageOpen = usePageOpen();
+  const open = surfaces.filter((surface) => pageOpen(SURFACE_PAGE[surface]));
+  if (open.length === 0) return null;
   const named = heading !== undefined;
-  const items = surfaces.map((surface) => {
+  const items = open.map((surface) => {
     const label = labelOf(surface);
     const testId = `${testIdPrefix}-query-${surface}`;
     const choose = () => onChoose(surface);

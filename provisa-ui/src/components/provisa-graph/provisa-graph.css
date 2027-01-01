@@ -81,6 +81,25 @@
   margin: 0 1px;
   transform: rotate(45deg);
 }
+/* REQ-2459: a source of the entity, solid; what refers to it, an outline and a dashed line. */
+.pg-legend-standing {
+  box-sizing: border-box;
+  display: inline-block;
+  width: 16px;
+  height: 11px;
+  border: 1px solid var(--pg-standing);
+  border-radius: 2px;
+}
+.pg-legend-standing--source {
+  border-width: 1.5px;
+  border-inline-start-width: 4px;
+  background: color-mix(in srgb, var(--pg-standing) 30%, transparent);
+}
+.pg-legend-dashes {
+  display: inline-block;
+  width: 16px;
+  border-top: 1px dashed currentColor;
+}
 .pg-hint {
   font-size: 11px;
   color: var(--mantine-color-dimmed);
@@ -145,6 +164,29 @@
   bottom: -7px;
   right: -7px;
   cursor: nwse-resize;
+}
+/* REQ-2459: a box's own expand and collapse control, on its right edge (BoxToggles places it). */
+.pg-box-toggle {
+  position: absolute;
+  z-index: 3;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--mantine-color-dimmed);
+  border-radius: 50%;
+  background: var(--mantine-color-body);
+  color: var(--mantine-color-text);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+.pg-box-toggle:hover,
+.pg-box-toggle:focus-visible {
+  border-color: var(--mantine-primary-color-filled);
+  color: var(--mantine-primary-color-filled);
 }
 /* While a layout runs: the drawing is held hidden and the canvas says so, centred (SPEC.md). */
 .pg-laying-out {

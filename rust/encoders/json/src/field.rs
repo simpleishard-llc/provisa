@@ -14,11 +14,13 @@ use crate::pyval::{err, Res};
 use crate::surfaces::{count_joined, relationship_keys, Written};
 
 /// The nesting level `encode_field` writes a root object at.
-const DEPTH: usize = 4;
+pub const DEPTH: usize = 4;
 
 /// The rows written so far and what they matched.
 struct Tally {
     limit: Option<usize>,
+    /// The nesting level its root objects are written at.
+    depth: usize,
     keys: Vec<u32>,
     counts: Vec<u64>,
     written: usize,
@@ -33,7 +35,7 @@ impl Tally {
         if self.written > 0 {
             out.push(b',');
         }
-        t.write_obj(o, out, DEPTH)?;
+        t.write_obj(o, out, self.depth)?;
         count_joined(t, o, &self.keys, &mut self.counts);
         self.written += 1;
         Ok(())
@@ -64,12 +66,17 @@ pub struct FieldWriter {
 impl FieldWriter {
     /// `encode_field(_, spec, limit)` written in steps.
     pub fn open(spec: Vec<Col>, limit: Option<usize>) -> Self {
+        Self::open_at(spec, limit, DEPTH)
+    }
+
+    /// As `open`, its root objects at the nesting level `depth`.
+    pub fn open_at(spec: Vec<Col>, limit: Option<usize>, depth: usize) -> Self {
         let plan = nest::plan(&spec);
         let keys = relationship_keys(&plan);
         let tree = Tree::new(&plan.names);
         let merge = Merge::new(plan.paths.len());
         FieldWriter {
-            tally: Tally { limit, counts: vec![0; keys.len()], keys, written: 0 },
+            tally: Tally { limit, depth, counts: vec![0; keys.len()], keys, written: 0 },
             plan,
             spec,
             tree,

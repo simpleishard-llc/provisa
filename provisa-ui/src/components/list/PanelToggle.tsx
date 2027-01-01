@@ -59,6 +59,7 @@ export function PanelToggle({
       {/* A disabled control takes no pointer: the tip is held by its wrapper. */}
       <span>
         <ActionIcon
+          data-changes="true"
           // Borderless, as the panel head's one style (PanelHeadStyle) draws it, and the same where
           // that style is not applied.
           variant="subtle"

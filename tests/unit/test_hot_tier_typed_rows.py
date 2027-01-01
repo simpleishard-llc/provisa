@@ -24,6 +24,7 @@ import sqlglot
 from provisa.api.data.materialization import _registered_types, _StatementHot
 from provisa.cache.hot_tables import HotTableEntry
 from provisa.cache.values_cte import InlineRows, build_values_cte_sql
+from provisa.cache.hot_tables import _Reading
 
 _TABLE_ID = 7
 
@@ -50,9 +51,11 @@ def _held() -> HotTableEntry:
     """The entry a statement holds for ``orders`` after fetching all of its rows."""
     held: dict = {}
     manager = SimpleNamespace(
-        hold=lambda e: held.__setitem__(e.table_id, e), entries_for=lambda _ids: {}
+        hold=lambda e, _reading: held.__setitem__(e.table_id, e), entries_for=lambda _ids: {}
     )
-    hot = _StatementHot(manager, SimpleNamespace(tables=[_REGISTERED]), [_TABLE_ID])
+    hot = _StatementHot(
+        manager, SimpleNamespace(tables=[_REGISTERED]), [_TABLE_ID], _Reading(7, "mark")
+    )
     entry = hot.hold(
         "orders",
         catalog="c",
@@ -86,8 +89,10 @@ def test_a_held_entry_carries_the_registered_types():
 
 
 def test_rows_answered_for_this_statement_alone_carry_them_too():
-    manager = SimpleNamespace(hold=lambda _e: None, entries_for=lambda _ids: {})
-    hot = _StatementHot(manager, SimpleNamespace(tables=[_REGISTERED]), [_TABLE_ID])
+    manager = SimpleNamespace(hold=lambda _e, _reading: None, entries_for=lambda _ids: {})
+    hot = _StatementHot(
+        manager, SimpleNamespace(tables=[_REGISTERED]), [_TABLE_ID], _Reading(7, "mark")
+    )
     entry = hot.hold(
         "orders",
         catalog="c",

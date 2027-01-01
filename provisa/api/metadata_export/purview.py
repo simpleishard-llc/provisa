@@ -55,6 +55,7 @@ from provisa.api.metadata_export.atlas import PURVIEW_SCOPE, AtlasExport
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
+from provisa.security.next_address import headers_for, raise_if_withheld
 from provisa.security.redaction import note_token_answer
 
 if TYPE_CHECKING:
@@ -202,6 +203,13 @@ def product_body(
     return body
 
 
+def _refusal(exc: httpx.HTTPStatusError) -> str:
+    """What Purview answered a request it refused, and that the credential was withheld from it
+    when it was (next_address.raise_if_withheld's note)."""
+    said = f"HTTP {exc.response.status_code}: {exc.response.text[:500]}"
+    return "; ".join([said, *getattr(exc, "__notes__", ())])
+
+
 @register_provider
 class PurviewExport(AtlasExport):  # REQ-2118
     """The Purview Data Map through Atlas, then each data product in the Unified Catalog."""
@@ -248,8 +256,7 @@ class PurviewExport(AtlasExport):  # REQ-2118
                         asset=AssetRefStub("glossary"),
                         message=(
                             f"Unified Catalog glossary: {exc.request.method} "
-                            f"{exc.request.url.path}: HTTP {exc.response.status_code}: "
-                            f"{exc.response.text[:500]}"
+                            f"{exc.request.url.path}: {_refusal(exc)}"
                         ),
                     )
                 )
@@ -272,8 +279,7 @@ class PurviewExport(AtlasExport):  # REQ-2118
                     result.errors.append(
                         AssetError(
                             asset=product.ref,
-                            message=f"{exc.request.method} {exc.request.url.path}: HTTP "
-                            f"{exc.response.status_code}: {exc.response.text[:500]}",
+                            message=f"{exc.request.method} {exc.request.url.path}: {_refusal(exc)}",
                         )
                     )
                 except httpx.HTTPError as exc:
@@ -294,7 +300,9 @@ class PurviewExport(AtlasExport):  # REQ-2118
             items.extend(page.get("value", []))
             if not page.get("nextLink"):
                 return items
-            response = await client.get(page["nextLink"], headers=headers)
+            following = page["nextLink"]
+            response = await client.get(following, headers=headers_for(url, following, headers))
+            raise_if_withheld(url, following, headers, response, fixed=True)
 
     async def _domains(self, client: httpx.AsyncClient, headers: dict) -> dict[str, str]:
         """Each governance domain's id, by name."""
@@ -508,8 +516,8 @@ class PurviewExport(AtlasExport):  # REQ-2118
                 result.errors.append(
                     AssetError(
                         asset=AssetRefStub(f"domain:{domain_id}"),
-                        message=f"its terms were not written: the read of the domain's terms "
-                        f"failed (HTTP {exc.response.status_code})",
+                        message="its terms were not written: the read of the domain's terms "
+                        f"failed ({_refusal(exc)})",
                     )
                 )
                 continue

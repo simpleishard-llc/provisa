@@ -197,7 +197,7 @@
   background: transparent;
   border-style: dashed;
 }
-.graph-session-clear {
+.graph-session-actions {
   margin-top: 0.5rem;
 }
 .graph-session-count {
@@ -1009,7 +1009,7 @@
   transition: opacity 0.15s;
 }
 .gf-insp-header:hover .gf-insp-copy-all,
-.gf-insp-copy-all.active {
+.gf-insp-copy-all:focus-visible {
   opacity: 1;
 }
 
@@ -1233,27 +1233,12 @@ button.gf-overview-chip {
 }
 
 .gf-prop-copy {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  padding: 2px;
-  border-radius: 3px;
   opacity: 0;
-  transition:
-    opacity 0.12s,
-    color 0.12s;
-  display: inline-flex;
-  align-items: center;
+  transition: opacity 0.12s;
 }
 
-.gf-prop-row:hover .gf-prop-copy {
-  opacity: 1;
-}
-
-.gf-prop-copy:hover,
-.gf-prop-copy.copied {
-  color: #6366f1;
+.gf-prop-row:hover .gf-prop-copy,
+.gf-prop-copy:focus-visible {
   opacity: 1;
 }
 

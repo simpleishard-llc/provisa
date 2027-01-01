@@ -199,6 +199,9 @@ class _Broker:
     def canary(self) -> int:
         return 1
 
+    def holds(self, schema: str, table: str, canary: int) -> bool:
+        return canary == 1
+
     def fetch_arrow(self, schema: str, table: str):
         del schema, table
         return self._table, 1

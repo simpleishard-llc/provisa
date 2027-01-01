@@ -192,3 +192,19 @@ class TestConnectionCapacity:
         srv, calls = self._harness(monkeypatch, current=cpp.MAX_CONNECTIONS)
         cpp._ensure_connection_capacity(srv, str(tmp_path))
         assert calls == ["SHOW max_connections"]
+
+
+def test_a_row_left_behind_is_not_among_those_a_wipe_carries_across():
+    """The demo's text_scan setting names entities of the model the wipe removes (REQ-2282)."""
+    rows = [
+        "INSERT INTO org_default.org_settings VALUES ('ai_models', '{\"a\": \"text_scan\"}', "
+        "'2026-12-27', 'u') ON CONFLICT DO NOTHING;\n",
+        "INSERT INTO org_default.org_settings VALUES ('text_scan', '{\"types\": {}}', "
+        "'2026-12-27', 'u') ON CONFLICT DO NOTHING;\n",
+        "INSERT INTO org_default_dev.org_settings VALUES ('text_scan', '{}', "
+        "'2026-12-27', NULL) ON CONFLICT DO NOTHING;\n",
+    ]
+    sql = "SET client_encoding = 'UTF8';\n\n" + "".join(rows)
+    left = control_plane_pg._without_keys(sql, ["text_scan"])
+    assert left == "SET client_encoding = 'UTF8';\n\n" + rows[0]
+    assert control_plane_pg._without_keys(sql, []) == sql

@@ -8,24 +8,24 @@
       "states": "De {{from}} a {{to}}:"
     },
     "instance": {
-      "entity": "Entidad",
-      "entityPlaceholder": "Elija una entidad",
       "record": "Buscar un registro",
       "recordPlaceholder": "Nombre, alias o identificador",
       "recordMore": "Hay más registros que coinciden: escriba más del nombre.",
       "searching": "Buscando...",
       "noRecord": "Ningún registro coincide.",
       "gone": "No existe ese registro o no puede leerlo.",
-      "backToMap": "Volver al mapa",
       "graphLabel": "{{name}} y sus vecinos",
       "expand": "Expandir",
       "collapse": "Contraer",
-      "showOnMap": "Mostrar en el mapa",
+      "showOnMap": "Mostrar en el ERD",
       "edges": "aristas: {{count}}",
       "edgeLabel": "{{type}} ×{{count}}",
       "moreOf": "Más {{type}}",
       "moreEdges": "Mostrar más",
       "hint": "Haga doble clic en un registro para expandirlo o contraerlo",
+      "noRelationships": "{{entity}} no tiene relaciones con otras entidades.",
+      "addRelationship": "Añada una en la página Relaciones.",
+      "noConnections": "{{name}} no está conectado con ningún otro registro.",
       "pickHint": "Elija un registro o una línea para ver sus detalles.",
       "fromRelationship": "De la relación"
     }

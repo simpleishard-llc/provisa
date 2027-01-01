@@ -91,6 +91,18 @@ jobs:
       # The SBOM and CVE report are kept OUT of provisa-client/dist/ (a sibling sbom/ dir):
       # pypa/gh-action-pypi-publish globs packages-dir for everything to upload to PyPI, and these
       # attestation-adjacent JSON files are not packages -- they attach to the GitHub Release only.
+      # Kept in the run on a dry run: a release publishing that run's builds attaches them from there
+      # (build-dmg.yml attach-records).
+      - name: Keep the SBOM and CVE report in the run
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-client-sbom
+          path: sbom/
+          if-no-files-found: error
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
+
       - name: Attach the wheel, SBOM and CVE report to the draft release
         if: inputs.publish
         uses: ./.github/actions/attach-release-assets
@@ -116,7 +128,8 @@ jobs:
           name: python-client-dist-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run for the dry run's inspection.
       - name: Upload dist
@@ -124,7 +137,8 @@ jobs:
         with:
           name: python-client-dist
           path: provisa-client/dist/
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
   # REQ-2194: the UI, built once; the same built assets go into every platform's provisa wheel.
   build-provisa-ui:
@@ -277,7 +291,8 @@ jobs:
           name: provisa-wheel-${{ matrix.label }}-dist-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run: a dry run's only home for it (nothing is attached), and on a release the
       # orchestrator's publish-provisa-pypi uploads it to PyPI from here.
@@ -287,7 +302,8 @@ jobs:
           name: provisa-wheel-${{ matrix.label }}-dist
           path: dist/provisa-*
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the wheel to the draft release
         if: inputs.publish
@@ -354,6 +370,18 @@ jobs:
             --extra-index-url https://download.pytorch.org/whl/cpu -f json \
             | tee sbom/provisa-cve-report.json || status=$?
           python3 scripts/ci/pip_audit_gate.py sbom/provisa-cve-report.json "$status"
+
+      # Kept in the run on a dry run: a release publishing that run's builds attaches them from there
+      # (build-dmg.yml attach-records).
+      - name: Keep the SBOM and CVE report in the run
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-sbom
+          path: sbom/
+          if-no-files-found: error
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept OUT of dist/ (a sibling sbom/ dir): these attestation-adjacent JSON files are not
       # packages -- they attach to the GitHub Release only.
@@ -446,7 +474,8 @@ jobs:
           name: provisa-notebook-dist-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run for the dry run's inspection.
       - name: Upload dist
@@ -454,7 +483,8 @@ jobs:
         with:
           name: provisa-notebook-dist
           path: provisa-notebook/dist/
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
   # REQ-1984: the Python SDK (provisa-sdk), at the release's version. Built and tested here, and
   # attached to the draft release as an asset; the orchestrator's publish-pypi uploads it to PyPI.
@@ -510,7 +540,8 @@ jobs:
           name: sdk-python-dist-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.
@@ -520,7 +551,8 @@ jobs:
           name: sdk-python-dist
           path: provisa-sdk/python/dist/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the wheel and sdist to the draft release
         if: inputs.publish
@@ -586,7 +618,8 @@ jobs:
           name: provisa-pyspark-dist-sha256
           path: sha256/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.
@@ -596,7 +629,8 @@ jobs:
           name: provisa-pyspark-dist
           path: provisa-pyspark/dist/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the wheel and sdist to the draft release
         if: inputs.publish
@@ -694,7 +728,8 @@ jobs:
           name: sdk-typescript-dist
           path: provisa-sdk/typescript/dist/
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the tarball to the draft release
         if: inputs.publish
@@ -702,6 +737,58 @@ jobs:
         with:
           tag: ${{ inputs.version }}
           files: provisa-sdk/typescript/dist/provisa-sdk-*.tgz
+
+  # REQ-2468: an agent's chat for a React application (@provisa/agent-react), at the release's
+  # version as semver. Attached to the draft release as an asset, as the TypeScript SDK is: nothing
+  # goes to npm.
+  build-agent-react:
+    name: Build @provisa/agent-react
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # attaches what it builds to the draft release
+    needs: [metadata]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The compiler and the types are the UI's: its lock file is the package's.
+      - name: Set up the UI toolchain
+        uses: ./.github/actions/setup-ui
+
+      - name: Stamp the version, build and pack
+        run: |
+          cd provisa-ui/packages/agent-react
+          npm version "${{ needs.metadata.outputs.npm_version }}" --no-git-tag-version
+          npm run build
+          mkdir pack
+          npm pack --pack-destination pack/
+
+      - name: Verify the tarball carries the package
+        run: |
+          set -euo pipefail
+          tarball="provisa-ui/packages/agent-react/pack/provisa-agent-react-${{ needs.metadata.outputs.npm_version }}.tgz"
+          listing=$(tar -tzf "$tarball")
+          for member in package/package.json package/dist/index.js package/dist/index.d.ts package/dist/styles.css; do
+            echo "$listing" | grep -qx "$member" || { echo "missing: $member"; exit 1; }
+          done
+
+      # A dry run keeps it in the run; the upload fails when the file is missing.
+      - name: Upload dist
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-react-dist
+          path: provisa-ui/packages/agent-react/pack/
+          if-no-files-found: error
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
+
+      - name: Attach the tarball to the draft release
+        if: inputs.publish
+        uses: ./.github/actions/attach-release-assets
+        with:
+          tag: ${{ inputs.version }}
+          files: provisa-ui/packages/agent-react/pack/provisa-agent-react-*.tgz
 
   # REQ-2112 (amended 2026-11-22): the VS Code extension ships as a .vsix release asset. It is
   # packaged only; nothing publishes it to the Marketplace or any other registry until the
@@ -744,7 +831,8 @@ jobs:
           name: vscode-extension-vsix
           path: provisa-vscode/provisa-*.vsix
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the .vsix to the draft release
         if: inputs.publish
@@ -826,6 +914,18 @@ jobs:
         with:
           subject-path: "jdbc-driver/target/${{ needs.metadata.outputs.jdbc_name }}"
 
+      # Kept in the run on a dry run: a release publishing that run's builds attaches them from there
+      # (build-dmg.yml attach-records).
+      - name: Keep the SBOM and CVE report in the run
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: jdbc-sbom
+          path: sbom/
+          if-no-files-found: error
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
+
       # A dry run keeps it in the run (its only home: nothing is attached); a release attaches it
       # to the draft directly, never through an artifact.
       - name: Upload JDBC JAR
@@ -835,7 +935,8 @@ jobs:
           name: jdbc-jar
           path: "jdbc-driver/target/${{ needs.metadata.outputs.jdbc_name }}"
           if-no-files-found: error
-          retention-days: 1
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
 
       - name: Attach the JAR, SBOM and CVE report to the draft release
         if: inputs.publish

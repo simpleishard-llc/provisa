@@ -111,7 +111,7 @@ async def test_binding_one_source_makes_it_ready(org, binding):
 async def test_the_detail_says_the_same_as_the_listing(org, monkeypatch):
     """Over the bindings the detail lists; the rest of the detail is stood in for."""
 
-    async def _nothing(*args):
+    async def _nothing(*args, **kwargs):
         return []
 
     for name in ("_member", "_confined"):

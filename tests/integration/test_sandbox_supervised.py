@@ -188,6 +188,48 @@ class _PeakRss:
         self._thread.join()
 
 
+def _supervisor_server(
+    config: Path, work: Path, bundles: Path, first: int, pgwire: int, pgwire_count: int
+) -> Any:
+    """The supervisor's server, not yet started: its data directory under ``work``."""
+    from tests.integration.isolated_server import IsolatedServer
+
+    server = IsolatedServer(
+        "supervised",
+        engine="duckdb",
+        config=str(config),
+        # A data directory, and so a master key, of its own: on the session's shared plane it
+        # refuses to start once another deployment has stored a secret there (REQ-918).
+        control_plane="own",
+        auth=_AUTH,
+        app="provisa.sandbox_supervisor:deployment_app",
+        factory=True,
+        health="/live",
+        env={
+            "PROVISA_SANDBOX_TIER": "true",
+            # The session's Redis, not the in-process one "own" selects: the children share it.
+            "PROVISA_REDIS_EMBEDDED": "0",
+            # The demos listed in the order their templates are prepared, one at a time, so
+            # the second is prepared while the first's sandboxes open.
+            "PROVISA_DEMO_BUNDLES": f"{_WALKED},{_OTHER}",
+            "PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE": "1",
+            "PROVISA_DATA_DIR": str(work / "data"),
+            "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
+            "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",
+            # A block of connector-server ports per child (sandbox_supervisor.py).
+            "PROVISA_SANDBOX_PGWIRE_PORTS": f"{pgwire}-{pgwire + pgwire_count - 1}",
+            "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
+            "PROVISA_SANDBOX_STARTS_AT_ONCE": "cpus",
+            "PROVISA_SANDBOX_PG_CONNECTIONS": str(_PROCESSES * child_connections(CHILD_POOL_FLOOR)),
+            "PROVISA_SANDBOX_CHILD_HOST": "127.0.0.1",
+        },
+    )
+    # The children reach their supervisor on the loopback, as in the sandbox machine's
+    # container (first-launch.sh): its port is the server's own.
+    server._extra_env["PROVISA_SANDBOX_SUPERVISOR_URL"] = server.base_url
+    return server
+
+
 @pytest.fixture
 def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
     """The supervisor serving both demos from their bundles, as the sandbox machine's compose
@@ -195,7 +237,6 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
     pointed at it."""
     from provisa import ui_server
     from tests.integration.demo_registry import DemoRegistry
-    from tests.integration.isolated_server import IsolatedServer
     from provisa.core.port_lease import lease_run
 
     work = tmp_path_factory.mktemp("supervised")
@@ -216,36 +257,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
         # One lease run (at most 50 ports): 8 a child, worldcup's template's 4 servers.
         pgwire_count = 48
         pgwire = lease_run(pgwire_count)
-        server = IsolatedServer(
-            "supervised",
-            engine="duckdb",
-            config=str(config),
-            auth=_AUTH,
-            app="provisa.sandbox_supervisor:deployment_app",
-            factory=True,
-            health="/live",
-            env={
-                "PROVISA_SANDBOX_TIER": "true",
-                # The demos listed in the order their templates are prepared, one at a time, so
-                # the second is prepared while the first's sandboxes open.
-                "PROVISA_DEMO_BUNDLES": f"{_WALKED},{_OTHER}",
-                "PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE": "1",
-                "PROVISA_DATA_DIR": str(work / "data"),
-                "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
-                "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",
-                # A block of connector-server ports per child (sandbox_supervisor.py).
-                "PROVISA_SANDBOX_PGWIRE_PORTS": f"{pgwire}-{pgwire + pgwire_count - 1}",
-                "PROVISA_SANDBOX_MAX_PROCESSES": str(_PROCESSES),
-                "PROVISA_SANDBOX_STARTS_AT_ONCE": "cpus",
-                "PROVISA_SANDBOX_PG_CONNECTIONS": str(
-                    _PROCESSES * child_connections(CHILD_POOL_FLOOR)
-                ),
-                "PROVISA_SANDBOX_CHILD_HOST": "127.0.0.1",
-            },
-        )
-        # The children reach their supervisor on the loopback, as in the sandbox machine's
-        # container (first-launch.sh): its port is the server's own.
-        server._extra_env["PROVISA_SANDBOX_SUPERVISOR_URL"] = server.base_url
+        server = _supervisor_server(config, work, bundles, first, pgwire, pgwire_count)
         server.start(timeout=600)
         monkeypatch.setattr(ui_server, "SANDBOX_SUPERVISOR_URL", server.base_url)
         monkeypatch.setattr(ui_server, "SANDBOX_API_URL", None)

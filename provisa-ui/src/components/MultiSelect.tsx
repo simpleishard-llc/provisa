@@ -70,6 +70,7 @@ export function MultiSelect({
   ref,
   "aria-labelledby": labelledBy,
   "aria-description": ariaDescription,
+  "data-changes": changes,
 }: {
   /** An option `disabled` is shown and cannot be picked; its `reason` says why, else
    * `disabledHint`, the reason shared by every option that has none of its own. Its `action`, if
@@ -97,6 +98,8 @@ export function MultiSelect({
   ref?: Ref<HTMLInputElement>;
   "aria-labelledby"?: string;
   "aria-description"?: string;
+  /** Whether a choice made in it changes something itself (uiActions asks first) or not. */
+  "data-changes"?: "true" | "false";
 }) {
   const { t } = useTranslation();
   const reasons = new Map(
@@ -168,6 +171,7 @@ export function MultiSelect({
       // accessible name so the combobox is never anonymous to screen readers.
       aria-labelledby={labelledBy}
       aria-description={ariaDescription}
+      data-changes={changes}
       aria-label={
         labelledBy !== undefined
           ? undefined

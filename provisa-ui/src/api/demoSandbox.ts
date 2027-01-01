@@ -57,10 +57,14 @@ export function newOpenTicket(): string {
 }
 
 /** Open a visitor's sandbox of the published demo ``name``: no sign-in, and a login held in this
- * browser is not sent. */
-export async function openDemoSandbox(name: string, ticket: string): Promise<OpenedSandbox> {
+ * browser is not sent. ``from``: the link the visit is counted by (lib/demoVisit.ts). */
+export async function openDemoSandbox(
+  name: string,
+  ticket: string,
+  from: string,
+): Promise<OpenedSandbox> {
   const res = await anonymousFetch(
-    `${API_BASE}/public/demos/${encodeURIComponent(name)}?ticket=${encodeURIComponent(ticket)}`,
+    `${API_BASE}/public/demos/${encodeURIComponent(name)}?${new URLSearchParams({ ticket, from })}`,
     { method: "POST" },
   );
   if (res.ok) return res.json();

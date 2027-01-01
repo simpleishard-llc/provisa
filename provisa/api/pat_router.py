@@ -13,7 +13,8 @@
 Every route acts on the caller's own tokens in their active org. There is no path here to read
 or revoke another user's token: a PAT is a personal credential, so administering one belongs to
 the user who holds it, and revocation on behalf of someone else happens through org membership
-removal (``remove_from_org``), not through this router.
+removal (``remove_from_org``), not through this router. A token issued for an environment other
+than prod reaches the tokens of its own org and environment alone (REQ-1503).
 """
 
 from __future__ import annotations
@@ -23,10 +24,11 @@ import datetime
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin._platform_guard import is_unsecured
 from provisa.api.errors import ApiError
 from provisa.auth.pat import TokenNameTaken
 
-# Requirements: REQ-1263, REQ-2076
+# Requirements: REQ-1263, REQ-1503, REQ-2076
 
 router = APIRouter(prefix="/auth/tokens", tags=["auth"])
 
@@ -49,7 +51,7 @@ class IssueTokenBody(BaseModel):
 def _caller(request: Request) -> tuple[str, str]:
     """The authenticated user id and active org, or 401/409."""
     identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
+    if identity is None or is_unsecured(identity):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
     org_id = getattr(request.state, "active_org_id", None)
     if not org_id:
@@ -177,17 +179,36 @@ async def issue_token(body: IssueTokenBody, request: Request):
     return {**row, "token": secret}
 
 
-@router.get("")  # REQ-1263
+async def _reachable(request: Request, user_id: str, org_id: str) -> list[dict]:
+    """The caller's tokens in this org that the request reaches (REQ-1503): those of the token's
+    own environment when it was issued for one other than prod, and every one for a session, a
+    prod token and a demo sandbox's token."""
+    from provisa.api.admin.env_rights import token_elsewhere
+    from provisa.core.environments import PROD
+
+    rows = await _store().list_for_user(user_id, org_id)
+    issued_for = token_elsewhere(request, PROD)
+    return rows if issued_for is None else [r for r in rows if r["env_name"] == issued_for]
+
+
+@router.get("")  # REQ-1263, REQ-1503
 async def list_tokens(request: Request):
     """The caller's tokens in this org. Carries the hash as the id for revocation, never a secret."""
     user_id, org_id = _caller(request)
-    return await _store().list_for_user(user_id, org_id)
+    return await _reachable(request, user_id, org_id)
 
 
-@router.delete("/{token_hash}")  # REQ-1263
+@router.delete("/{token_hash}")  # REQ-1263, REQ-1503
 async def revoke_token(token_hash: str, request: Request):
-    """Revoke one of the caller's tokens. 404 when it is not theirs or already revoked."""
-    user_id, _org_id = _caller(request)
-    if not await _store().revoke(token_hash=token_hash, user_id=user_id):
+    """Revoke one of the caller's tokens. 404 when it is not theirs, is already revoked, or is
+    none a token issued for another environment than prod reaches (:func:`_reachable`)."""
+    from provisa.api.admin.env_rights import token_elsewhere
+    from provisa.core.environments import PROD
+
+    user_id, org_id = _caller(request)
+    reached = token_elsewhere(request, PROD) is None or token_hash in {
+        r["token_hash"] for r in await _reachable(request, user_id, org_id)
+    }
+    if not reached or not await _store().revoke(token_hash=token_hash, user_id=user_id):
         raise ApiError(404, "auth.token_not_found", "No such active token for this user")
     return {"revoked": token_hash}

@@ -164,7 +164,7 @@ async def test_the_strict_chain_checks_its_sql_as_the_compiled_tree(monkeypatch)
     async def _compile_query(role, query, variables):
         return [{"semantic_sql": "shown text", "semantic_tree": tree, "compiled_cypher": None}]
 
-    async def _loop(nl_query, target, schema_sdl, compiler, llm, paths=""):
+    async def _loop(nl_query, target, schema_sdl, compiler, llm, relevant_entities="", paths=""):
         result = await compiler(_QUERY)
         return (_QUERY, None) if result.valid else (None, result.error)
 

@@ -10,10 +10,9 @@
 
 import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
-import type { GNode, GEdge, FrameData } from "../graph-model";
+import type { FrameData } from "../graph-model";
 import { extractElements } from "../graph-model";
-
-type OverlayMap = Map<string, { nodes: Map<string, GNode>; edges: Map<string, GEdge> }>;
+import type { OverlayMap } from "./use-overlay-navigation";
 
 /** A relationship type the imputation could not read, with the server's reason (REQ-392). */
 export type UnreadRel = { type: string; error: string };
@@ -48,10 +47,14 @@ export function useAutoImpute(
 
   // Run imputation whenever the frame result changes or autoImpute toggles on
   useEffect(() => {
-    if (!autoImpute || frame.status !== "done" || frame.nodes.size === 0) return;
-    let cancelled = false;
+    if (!autoImpute || frame.status !== "done") return;
     const nodes = frame.nodes;
-    const nodeList = [...frame.nodes.values()].map((n) => ({ label: n.label, id: n.id }));
+    // REQ-2168: a virtual node is the query's own, related to nothing in the model.
+    const nodeList = [...nodes.values()]
+      .filter((n) => !n.virtual)
+      .map((n) => ({ label: n.label, id: n.id }));
+    if (nodeList.length === 0) return;
+    let cancelled = false;
     (async () => {
       const res = await fetch("/data/impute-relationships", {
         method: "POST",

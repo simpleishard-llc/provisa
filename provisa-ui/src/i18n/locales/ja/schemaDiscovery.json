@@ -1,17 +1,11 @@
 {
   "schemaDiscovery": {
-    "title": "スキーマ検出: {{sourceId}}",
-    "close": "閉じる",
     "collection": "コレクション",
     "collectionPlaceholder": "例: users",
-    "indexPattern": "インデックスパターン",
-    "indexPatternPlaceholder": "例: nginx-access-*",
     "keyspace": "キースペース",
     "keyspacePlaceholder": "例: analytics",
     "table": "テーブル",
     "tablePlaceholder": "例: user_events",
-    "metricName": "メトリクス名",
-    "metricNamePlaceholder": "例: http_request_duration_seconds",
     "kafkaTopic": "トピック",
     "kafkaTopicPlaceholder": "例: orders",
     "kafkaSchemaRegistryUrl": "スキーマレジストリ URL(任意)",
@@ -20,13 +14,10 @@
     "kafkaBootstrapServers": "ブートストラップサーバー(任意)",
     "kafkaBootstrapServersPlaceholder": "例: localhost:9092",
     "kafkaBootstrapServersDescription": "サンプリング時(スキーマレジストリ URL が空欄の場合)にのみ使用されます。デフォルトはソース自身の host:port",
-    "discover": "スキーマを検出",
-    "discovering": "検出中...",
     "addColumn": "+ 列を追加",
     "noColumnsDiscovered": "列が検出されませんでした。ソースにライブ接続データが必要な場合があります。手動で列を追加することもできます。",
-    "selectColumnRequired": "名前のある列を少なくとも 1 つ選択してください",
-    "domainTableRequired": "ドメイン ID とテーブル名は必須です",
     "selectAllColumns": "すべての列を選択",
+    "selectedOfAll": "全ページで {{total}} 列中 {{selected}} 列を選択中",
     "selectColumn": "列 {{name}} を選択",
     "colName": "名前",
     "colType": "型",
@@ -41,13 +32,7 @@
     "aliasOptional": "任意",
     "descriptionOptional": "任意",
     "removeColumn": "列 {{name}} を削除",
-    "registerTableHeading": "テーブルを登録",
-    "domainId": "ドメイン ID",
-    "domainIdPlaceholder": "例: analytics",
-    "schema": "スキーマ",
-    "tableName": "テーブル名",
-    "tableNamePlaceholder": "例: user_events",
-    "register": "テーブルを登録",
-    "registering": "登録中..."
+    "rowColumns": "すべての行に次の列もあります: {{columns}}。",
+    "readColumns": "列を読み取る"
   }
 }

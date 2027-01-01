@@ -56,8 +56,15 @@ class _Orgs:
         return {"analyst": {"id": "analyst"}}
 
 
-def _request(role: str = "analyst"):
-    return cast("Any", SimpleNamespace(state=SimpleNamespace(role=role)))
+def _request(role: str = "analyst", org: str | None = None):
+    """A request as the auth middleware leaves it: its role, identity and bound org."""
+    from provisa.auth.models import AuthIdentity
+
+    identity = AuthIdentity(user_id="alice", email=None, display_name="alice", roles=[role])
+    return cast(
+        "Any",
+        SimpleNamespace(state=SimpleNamespace(role=role, identity=identity, active_org_id=org)),
+    )
 
 
 async def _subscribe(org: str | None, query_id: str):
@@ -65,7 +72,7 @@ async def _subscribe(org: str | None, query_id: str):
 
     token = set_current_org(org) if org is not None else None
     try:
-        return await subscribe("orders", _request(), None, query_id)
+        return await subscribe("orders", _request(org=org), None, query_id)
     finally:
         if token is not None:
             reset_current_org(token)

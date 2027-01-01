@@ -99,7 +99,7 @@
     "consumerKind_person": "Une personne",
     "consumerKind_team": "Une équipe",
     "consumerKind_data_product": "Un autre produit de données",
-    "consumerKind_agent": "Un agent",
+    "consumerKind_agent": "Un client IA",
     "bidPurpose": "Finalité",
     "bidPurposeHint": "Part de l'usage indiqué par l'offre ; dites à quoi sert cette demande.",
     "agreeToTerms": "J'accepte les conditions d'utilisation de cette offre",

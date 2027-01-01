@@ -64,7 +64,9 @@ from provisa.core.session_time_zone import told_as, trino_spelling
 from provisa.transpiler.bind_style import BoundStatement
 from provisa.executor.result import ArrowResult, ArrowStreamResult
 from provisa.otel_compat import get_tracer as _get_tracer
+from provisa.observability.system_statement import without_values
 from provisa.otel_compat import stage as _stage
+from provisa.security.source_errors import SourceBatches, source_errors
 
 log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
@@ -450,6 +452,20 @@ def _fetch_table(conn, exec_sql: str, context: TrinoContext | None) -> pa.Table:
         cursor.close()
 
 
+def _read_table(
+    conn, statement: BoundStatement, exec_sql: str, context: TrinoContext | None
+) -> pa.Table:
+    """:func:`_fetch_table`, Trino's error told as every engine's is (REQ-2087)."""
+    with source_errors(statement):
+        return _fetch_table(conn, exec_sql, context)
+
+
+def _opened(conn, statement: BoundStatement, exec_sql: str, context: TrinoContext | None):
+    """:func:`_open_reader`, as :func:`_read_table` is."""
+    with source_errors(statement):
+        return _open_reader(conn, exec_sql, context)
+
+
 def _memory_error(exc: BaseException) -> MemoryError | None:
     from provisa.executor.errors import FederationError
 
@@ -513,11 +529,14 @@ def execute_trino_flight(  # REQ-028, REQ-277, REQ-278, REQ-279, REQ-302, REQ-30
     span_name = "provisa.query.trino" if span_attrs else "trino.execute"
     with _stage(_tracer, span_name, name="execute") as span:
         span.set_attribute("db.system", "trino")
-        span.set_attribute("db.statement", exec_sql[:1000])
+        # REQ-2394: the system's own work (no principal's attributes) is recorded without its
+        # values, which a reader of the trace may not be served.
+        told = exec_sql if span_attrs else without_values(exec_sql, "trino")
+        span.set_attribute("db.statement", told[:1000])
         for k, v in (span_attrs or {}).items():
             span.set_attribute(k, v)
-        log.info("[EXEC TRINO FLIGHT] sql=%s", exec_sql[:200])
-        table = _with_retries(lambda: _fetch_table(conn, exec_sql, context), span)
+        log.info("[EXEC TRINO FLIGHT] sql=%s", told[:200])
+        table = _with_retries(lambda: _read_table(conn, statement, exec_sql, context), span)
         span.set_attribute("db.row_count", table.num_rows)
         log.info("[EXEC TRINO FLIGHT] rows=%d", table.num_rows)
         for attrs in extra_table_attrs or []:
@@ -543,14 +562,14 @@ def execute_trino_flight_sync(  # REQ-028, REQ-2194
         span.set_attribute("db.system", "trino")
         span.set_attribute("db.statement", exec_sql[:1000])
         log.info("[EXEC TRINO FLIGHT STREAM] sql=%s", exec_sql[:200])
-        cursor, reader = _with_retries(lambda: _open_reader(conn, exec_sql, context), span)
+        cursor, reader = _with_retries(lambda: _opened(conn, statement, exec_sql, context), span)
 
     def _close(*_: Any) -> None:
         cursor.close()
 
     return ArrowStreamResult(
         reader.schema,
-        _batches(reader),
+        SourceBatches(_batches(reader), statement),
         column_types(reader.schema),
         to_rows=trino_rows,
         on_close=_close,
@@ -600,7 +619,7 @@ def execute_trino_flight_arrow(  # REQ-051, REQ-143, REQ-144
     """
     exec_sql = statement_text(statement)
     log.info("[EXEC TRINO FLIGHT] sql=%s", exec_sql[:200])
-    table = _fetch_table(conn, exec_sql, context)
+    table = _read_table(conn, statement, exec_sql, context)
     log.info("[EXEC TRINO FLIGHT] rows=%d", table.num_rows)
     return table
 
@@ -621,11 +640,11 @@ def execute_trino_flight_stream(  # REQ-145, REQ-271
     """
     exec_sql = statement_text(statement)
     log.info("[EXEC TRINO FLIGHT STREAM] sql=%s", exec_sql[:200])
-    cursor, reader = _open_reader(conn, exec_sql, context)
+    cursor, reader = _opened(conn, statement, exec_sql, context)
 
     def batch_generator():
         try:
-            yield from _batches(reader)
+            yield from SourceBatches(_batches(reader), statement)
         finally:
             cursor.close()
 

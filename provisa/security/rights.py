@@ -15,7 +15,9 @@ Each capability gates a specific operation. Missing capability → rejection.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import json
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, cast
 
@@ -62,6 +64,10 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     USAGE = "usage"
     APPROVE_RELATIONSHIP = "approve_relationship"
     CREATE_VIEW = "create_view"
+    # REQ-2516: materialize a view. A plain view follows its sources' rules as they change; a
+    # materialized one has only its own (REQ-1922), so its author releases data from its sources'
+    # rules. Asked beside create_view, in the view's domain and in that of every table it reads.
+    MATERIALIZE_VIEW = "materialize_view"
     COLUMN_GRANT = "column_grant"
     USER_MANAGEMENT = "user_management"
     # REQ-2219: set a principal's entitlement lists, per role grant and kind. Scoped by the roles
@@ -134,6 +140,11 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     # rw of a role named in a product's Owner field, held to that product by a generated row rule.
     DATA_PRODUCT_READ = "data_product_read"
     DATA_PRODUCT_RW = "data_product_rw"
+    # REQ-2465: create, edit and delete agents, in the domains of the role that carries it, and import
+    # them. An agent's text reaches a model, so writing it is a right of its own; using an agent
+    # takes an entitlement to it, within the roles it is granted to (entitlements.runtime.
+    # reaches_agent), and chatting with one the chat right too (REQ-2469).
+    AGENT_RW = "agent_rw"
     # REQ-2219, OWNER KINDS: owning is a capability of its own, each scoped by the kind it owns
     # (provisa.entitlements.index.capability_scopes): a data product, a relationship, a domain (its
     # steward), a glossary term (named domain.term) and a judgment basis (named by its id).
@@ -164,6 +175,9 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     # REQ-870: run the commands the role is assigned, in the domains it lists. Alone it reads no
     # data (reads_data). The read-only catalog commands of meta stay under CATALOG_READ.
     COMMAND_EXECUTION = "command_execution"
+    # REQ-2469: use the chats Provisa runs, which spend the organization's AI model. It adds no
+    # other right: the tools, rows and changes of a chat are those of the person's other rights.
+    CHAT = "chat"
 
 
 # REQ-1132: the system domains and the capability that holds each, THE list every other reads.
@@ -424,7 +438,7 @@ def domain_access_for_claims(  # REQ-1530
     out: set[str] = set()
     for role_id in role_ids_from_claims(claims):
         role = (roles or {}).get(role_id)
-        if role is None or command_only(
+        if role is None or holds_only_unreading(
             role.get("capabilities")
         ):  # REQ-870: its reach is commands'
             continue
@@ -512,16 +526,20 @@ def reaches_domain(domain_access: Iterable[str] | None, domain_id: str) -> bool:
     return reaches_all_domains(domain_access) or domain_id in (domain_access or ())
 
 
+#: The rights that open no data by themselves: running the commands a role is assigned (REQ-870),
+#: whose domains are where its commands run, and chat, which widens nothing (REQ-2469).
+_READ_NOTHING = frozenset({Capability.COMMAND_EXECUTION.value, Capability.CHAT.value})
+
+
 def reads_data(capabilities: Iterable[str] | None) -> bool:
-    """Whether a role holding ``capabilities`` reads data: a right other than running commands.
-    A role with no capabilities reads nothing, and nor does one holding only command_execution,
-    whose domains are where its commands run (REQ-870)."""
-    return bool(set(capabilities or ()) - {Capability.COMMAND_EXECUTION.value})
+    """Whether a role holding ``capabilities`` reads data: it holds a right other than running
+    commands and chatting. A role with no capabilities reads nothing."""
+    return bool(set(capabilities or ()) - _READ_NOTHING)
 
 
-def command_only(capabilities: Iterable[str] | None) -> bool:
-    """Whether ``capabilities`` are command_execution and nothing else (REQ-870)."""
-    return set(capabilities or ()) == {Capability.COMMAND_EXECUTION.value}
+def holds_only_unreading(capabilities: Iterable[str] | None) -> bool:
+    """Whether ``capabilities`` are some, and none of them reads data (REQ-870, REQ-2469)."""
+    return bool(capabilities) and not reads_data(capabilities)
 
 
 #: On a meta-role only: the domains its commands run in, the reach of the members holding
@@ -555,6 +573,7 @@ def reaches_command_domain(domain_access: Iterable[str] | None, domain_id: str) 
 # --- which columns a role is served (REQ-039, REQ-1133, REQ-1959) --------------------------------
 
 from provisa.core.column_scope import SCOPE_LISTED, SCOPE_PUBLIC  # noqa: E402
+from provisa.core.derived_tags import KEY_MAP_KIND  # noqa: E402
 
 # A column's ``scope`` (core/column_scope.py): ``domain`` and ``listed`` are served within the
 # domains a role reaches, ``public`` also outside them. ``listed`` adds only names in the catalog.
@@ -583,6 +602,36 @@ def column_served(role: dict, domain_id: str | None, column: dict, *, reaches: b
     if reaches:
         return True
     return column.get("scope") == SCOPE_PUBLIC and not column.get("native_filter_type")
+
+
+def with_served_fields(role: dict, column: dict) -> dict | None:
+    """``column``, already served to ``role``, with the object fields the role is served. A field's
+    own ``visible_to`` narrows its column's grant; an empty one inherits it (``ObjectField``). None
+    when the column has fields and the role is served none: without them it would be read as its
+    whole JSON value. ``object_fields_whole`` says whether every declared field is served."""
+    declared = column.get("object_fields")
+    if not declared:
+        return column
+    if isinstance(declared, str):
+        declared = json.loads(declared)
+    served = _served_object_fields(role, declared)
+    if not served:
+        return None
+    return {**column, "object_fields": served, "object_fields_whole": served == declared}
+
+
+def _served_object_fields(role: dict, declared: list[dict]) -> list[dict]:
+    served = []
+    for field in declared:
+        if field.get("visible_to") and not column_served(role, None, field, reaches=True):
+            continue
+        if field.get("fields"):
+            inside = _served_object_fields(role, field["fields"])
+            if not inside:
+                continue
+            field = {**field, "fields": inside}
+        served.append(field)
+    return served
 
 
 def served_roles(  # REQ-2152
@@ -892,6 +941,30 @@ def has_capability(
     return capability.value in capabilities
 
 
+#: REQ-1634, REQ-2145, REQ-2208: the right that edits each object curated outside the table
+#: registry, so the one who may change it tags it: a data product, a glossary term, a library
+#: document and its sections, a row rule and a role. The tag forms and a configuration ask it.
+TAG_CURATING_RIGHTS: dict[str, str] = {
+    "product": Capability.DATA_PRODUCT_RW.value,
+    "term": Capability.GLOSSARY_RW.value,
+    "document": Capability.GLOSSARY_RW.value,
+    "section": Capability.GLOSSARY_RW.value,
+    "rls_rule": Capability.MASKING_CONFIG.value,
+    "role": Capability.USER_MANAGEMENT.value,
+    "agent": Capability.AGENT_RW.value,  # REQ-2465
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
+    "domain": Capability.ORG_SETTINGS.value,
+}
+
+
+def tag_right(object_type: object) -> str:
+    """The right a tag on an object of ``object_type`` asks: the object's own, and for whatever the
+    table registry holds a table editor's."""
+    if isinstance(object_type, str) and object_type in TAG_CURATING_RIGHTS:
+        return TAG_CURATING_RIGHTS[object_type]
+    return Capability.TABLE_REGISTRATION.value
+
+
 # The meta views whose ROWS describe registered tables/columns and are therefore subject to the
 # REQ-1132 row-level neighbourhood scoping. Each maps to the meta-view columns that carry the
 # DESCRIBED tables' ids, so the row filter is "<column> IN (<reachable table ids>)" for each.
@@ -913,13 +986,28 @@ META_ROW_SCOPED_VIEWS: dict[str, tuple[str, ...]] = {
     # REQ-194: a name is read where the table it names (or the table holding it) is.
     "model_names_meta": ("table_id",),
 }
+
+
+@dataclass(frozen=True)
+class TagRowColumns:
+    """The names a relation of tags gives its columns of the object's kind and domain."""
+
+    kind: str = "object_kind"
+    domain: str = "domain_id"
+
+
 #: REQ-2208 (THE TAGS REPORT): the relations of tags on objects, each (domain, relation). A row is
 #: read exactly when the tag admin reads that assignment (api.admin.schema_query.
 #: _readable_assignments): by the domains of its object and the right to read a row rule, a role's
-#: definition or a metric (compiler.stage2.tag_row_predicate), never by the table scope above.
-TAG_ROW_VIEWS: frozenset[tuple[str, str]] = frozenset(
-    {(META_DOMAIN_ID, "tag_instances"), (OPS_DOMAIN_ID, "tags_report")}
-)
+#: definition or a metric (compiler.stage2.tag_row_predicate), never by the table scope above. Each
+#: is mapped to the names its columns of the object's kind and domain have.
+TAG_ROW_VIEWS: dict[tuple[str, str], TagRowColumns] = {
+    (META_DOMAIN_ID, "tag_instances"): TagRowColumns(),
+    (OPS_DOMAIN_ID, "tags_report"): TagRowColumns(),
+    # Their domain_id is the domain the tag is on, when its object is one.
+    (META_DOMAIN_ID, "tag_assignments_meta"): TagRowColumns("object_type", "object_domain_id"),
+    (META_DOMAIN_ID, "tag_expiry"): TagRowColumns("object_type", "object_domain_id"),
+}
 #: REQ-2208 (decision 2026-11-13): the relations connecting tags, library documents and sections,
 #: and objects, each (domain, relation) to whether its rows may name an object. A row is read where
 #: its document is, as a library document is (its ``read_document_domains``); a row naming an object
@@ -1011,7 +1099,9 @@ def compute_meta_row_scope(
     ``relationships`` registry holds only user relationships; auto-derived FK/catalog edges are
     never stored there, so they are excluded by construction). Discovery is bidirectional, EXCEPT a
     relationship flagged ``hide_target_meta`` suppresses the TARGET from discovery via that edge
-    (the source stays discoverable from the target side). Computed (function-target) relationships
+    (the source stays discoverable from the target side), and one flagged ``hide_ends_meta`` (an
+    entity's, generated between two domains: REQ-2281, amended 2026-12-20) discovers neither end.
+    Computed (function-target) relationships
     have no concrete target table and contribute no neighbour.
     """
     accessible = cast("list[str]", role["domain_access"])
@@ -1043,11 +1133,47 @@ def compute_meta_row_scope(
         tid = rel.get("target_table_id")
         if sid is None or tid is None or tid == "":
             continue  # computed/function relationship: no concrete target table
+        if rel.get("hide_ends_meta"):
+            continue
         if sid in directly and not rel.get("hide_target_meta"):
             visible.add(tid)
         if tid in directly:
             visible.add(sid)
     return (visible - system) | {t["id"] for t in tables if lists_table(t)}
+
+
+def served_table_ids(role: dict, tables: Iterable[dict]) -> set[int]:
+    """The ids of the ``tables`` ``role`` is served (:func:`serves_table`)."""
+    return {t["id"] for t in tables if serves_table(role, t)}
+
+
+def unstated_relationships(
+    served: Collection[int], relationships: Iterable[dict] | None
+) -> set[tuple[int, str]]:
+    """The (source table id, GraphQL field) of each relationship that does not exist for a role
+    served the tables ``served``: one hiding its ends (``hide_ends_meta``: an entity's, generated
+    between two domains, REQ-2281) of which the role is not served both."""
+    return {
+        (rel["source_table_id"], rel["graphql_field"])
+        for rel in relationships or []
+        if rel.get("hide_ends_meta")
+        and not (rel["source_table_id"] in served and rel["target_table_id"] in served)
+    }
+
+
+def unserved_key_map_objects(served: Collection[int], tables: Iterable[dict]) -> list[str]:
+    """The object key (``tag_assignments.object_key``) of each key map of two domains
+    (``entities.served.pair_table``, REQ-2281) not among the tables ``served``, and of each of its
+    columns."""
+    return [
+        key
+        for t in tables
+        if t.get("generated_kind") == KEY_MAP_KIND and t["id"] not in served
+        for key in (
+            f"table:{t['id']}",
+            *(f"column:{t['id']}:{c['column_name']}" for c in t["columns"]),
+        )
+    ]
 
 
 def unlisted_columns(role: dict, tables: list[dict]) -> set[tuple[int, str]]:

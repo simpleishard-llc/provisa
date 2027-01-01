@@ -1,6 +1,6 @@
 {
   "mcpServerTab": {
-    "intro": "Model Context Protocol（MCP）服务器向外部 AI 代理开放受治理的目录发现和 SQL 执行。每次调用都受调用方角色约束，服务器绝不会默认使用 admin。",
+    "intro": "Model Context Protocol（MCP）服务器向AI 客户端开放受治理的目录发现和 SQL 执行。每次调用都受调用方角色约束，服务器绝不会默认使用 admin。",
     "loading": "正在加载…",
     "statusLabel": "状态",
     "statusEnabled": "已启用",

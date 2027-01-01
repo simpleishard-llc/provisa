@@ -35,6 +35,7 @@ from provisa.pgwire import _pipeline
 from provisa.transpiler.router import Route
 from tests.unit.test_req_913_compiled_repeat_no_copy import _plan, planning  # noqa: F401
 from tests.unit.test_req_913_one_parse import ORDERS, _graphql_compiled
+from tests.hot_rows import ProcessMarks, hold
 
 
 @pytest.fixture
@@ -134,7 +135,9 @@ def kept(decided, monkeypatch):
     put to either counted."""
     state, _calls = decided
     monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
-    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
     state.mv_registry = MVRegistry()
     state.mv_registry.register(_view("v1"))
     asked = {"hot": 0, "views": 0}
@@ -201,7 +204,7 @@ async def test_hot_rows_for_a_read_table_decide_again(kept, monkeypatch):
         return False  # the stand-in engine holds nothing: the read stays where it was
 
     monkeypatch.setattr(materialization, "would_materialize_optimize", would)
-    state.hot_manager.hold(_hot(ORDERS, "orders"))
+    hold(state.hot_manager, _hot(ORDERS, "orders"))
     # Rows held hot may inline into the statement: the full check runs, on every request.
     await _plan(state, compiled)
     await _plan(state, compiled)
@@ -211,10 +214,51 @@ async def test_hot_rows_for_a_read_table_decide_again(kept, monkeypatch):
     assert len(decided_again) == 2
 
 
+async def test_a_kept_route_promotes_its_table_again_once_the_model_stamp_moved(
+    decided, monkeypatch
+):
+    """REQ-236: the stamp empties the hot tier and leaves the statement's route kept. The table is
+    declared ``hot: true``: any read makes it hot, one sent to its source as here too."""
+    from provisa.api.data import materialization
+
+    state, calls = decided
+    model = {"stamp": 7}
+    monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", model["stamp"]))
+    manager = state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
+    manager.register_candidate(
+        hot_tables.HotTableCandidate(
+            ORDERS, "orders", "id", "sales_pg", "sales", {}, every_read=True
+        )
+    )
+    started: list = []
+
+    def spawn(coro, *, name):  # type: ignore[no-untyped-def]
+        coro.close()
+        started.append(name)
+
+    monkeypatch.setattr(materialization, "spawn_background", spawn)
+    # The stand-in engine reads its PostgreSQL source in place.
+    monkeypatch.setattr("provisa.federation.strategy.engine_attaches", lambda *_a: True)
+    compiled = _graphql_compiled(state)
+    await _plan(state, compiled)
+    assert started == ["hot-table-promote"]
+    hold(manager, _hot(ORDERS, "orders"))  # what that promotion does
+    model["stamp"] = 8
+    assert not manager.is_hot(ORDERS)
+    started.clear()
+    _reset(calls)
+    for _ in range(3):
+        await _plan(state, compiled)
+    assert calls["decide"] == 0  # the route was kept throughout
+    assert started == ["hot-table-promote"] * 3
+
+
 async def test_hot_rows_for_another_table_are_asked_once_and_keep_the_decision(kept):
     state, asked = kept
     compiled = await _settled(state, asked)
-    state.hot_manager.hold(_hot(999, "colours"))
+    hold(state.hot_manager, _hot(999, "colours"))
     await _plan(state, compiled)
     await _plan(state, compiled)
     assert asked == {"hot": 1, "views": 1}
@@ -341,7 +385,9 @@ async def test_fresh_views_and_a_hot_tier_cost_a_repeat_nothing(planning, monkey
     compiled = _graphql_compiled(state)
     bare = await _per_call(state, compiled)
     monkeypatch.setattr(hot_tables, "_scope_parts", lambda: ("acme", 7))
-    state.hot_manager = HotTableManager(redis_url=None, auto_threshold=100, max_rows=1000)
+    state.hot_manager = HotTableManager(
+        redis_url=None, auto_threshold=100, max_rows=1000, marks=ProcessMarks()
+    )
     state.mv_registry = MVRegistry()
     for n in range(20):
         state.mv_registry.register(_view(f"v{n}"))

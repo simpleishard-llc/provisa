@@ -34,6 +34,7 @@ import {
 import { SandboxLoader } from "../../components/SandboxLoader";
 import { loaderTitleKey, pickLoader } from "../../components/sandboxLoaderKind";
 import { orgOrigin } from "../../lib/authHost";
+import { cameFrom } from "../../lib/demoVisit";
 import { opensForOwnData } from "../../lib/publicInvite";
 import { sandboxDestination } from "../../lib/sandboxSession";
 
@@ -127,6 +128,7 @@ export function DemoOpenPage() {
   const { name = "" } = useParams<{ name: string }>();
   const [searchParams] = useSearchParams();
   const ownData = opensForOwnData(searchParams);
+  const from = cameFrom(searchParams);
   const [refusal, setRefusal] = useState<SandboxRefused | null>(null);
   // What the page is waiting on, once a refusal or a slow open has said; null while it opens.
   const [stage, setStage] = useState<string | null>(null);
@@ -225,7 +227,7 @@ export function DemoOpenPage() {
      * its ticket: the place in line it says is shown until the open's start begins. */
     async function openWatchingItsPlace(ticket: string): Promise<OpenedSandbox> {
       let settled = false;
-      const opening = openDemoSandbox(name, ticket).finally(() => {
+      const opening = openDemoSandbox(name, ticket, from).finally(() => {
         settled = true;
       });
       const asked = (async () => {
@@ -259,7 +261,7 @@ export function DemoOpenPage() {
       window.removeEventListener("focus", askNow);
       for (const wait of [...waits]) wait.end();
     };
-  }, [name, ownData, attempt, t]);
+  }, [name, ownData, from, attempt, t]);
 
   const slow = stage !== null || seconds >= SLOW_OPEN_S;
   const opening = ownData ? "demoOpenPage.openingOwnData" : "demoOpenPage.opening";

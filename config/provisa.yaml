@@ -296,6 +296,7 @@ roles:
   - dq_read
   - environment_switch
   - glossary_read
+  - chat
   - query_development
   - usage
   domain_access:
@@ -887,7 +888,7 @@ tables:
     visible_to:
     - pet_analyst
     - data_steward
-  description: Prospective adopters who have submitted inquiries
+  description: Customers — people who have asked about a pet or adopted one
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
@@ -1093,10 +1094,11 @@ tables:
       visible_to:
       - pet_analyst
       - data_steward
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: "All staff eligible for breed assignments \u2014 use to identify who\
     \ can be assigned or scheduled"
   domain_id: shelter
@@ -1160,10 +1162,11 @@ tables:
       visible_to:
       - pet_analyst
       - data_steward
-    - name: ssn
-      type: string
-      visible_to:
-      - data_steward
+  - description: Social Security number that identifies the employee on payroll
+    name: ssn
+    data_type: varchar
+    visible_to:
+    - data_steward
   description: "Contact details and department for a single staff member \u2014 use\
     \ to route assignment requests or resolve scheduling conflicts"
   domain_id: shelter

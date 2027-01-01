@@ -40,6 +40,7 @@ from provisa.sparql_query.vocabulary import (
 )
 from provisa.transpiler.transpile import transpile_to_duckdb
 from provisa.cypher.parser import parse_cypher
+from tests.sql_text import lower_to_catalog_physical
 from tests.unit import test_sparql_axioms as axioms
 
 BASE = "https://data.example.com"
@@ -190,7 +191,10 @@ def people_db() -> duckdb.DuckDBPyConnection:
 
 
 def test_a_query_on_the_alias_iris_reads_the_physical_table_and_column(people_db):
-    lm = _label_map(table_name="persons_v2", column="FullName")
+    from provisa.compiler.context import build_context
+
+    ctx = build_context(_schema_input("persons_v2", "people", "FullName", "legal_name"))
+    lm = CypherLabelMap.from_schema(ctx, domain_access=["*"])
     vocab = _vocab(lm)
     people = table_class_iri(BASE, "hr", "people")
     query = (
@@ -201,7 +205,8 @@ def test_a_query_on_the_alias_iris_reads_the_physical_table_and_column(people_db
     assert compiled.ast is not None
     sql, _, graph_vars = cypher_to_sql(compiled.ast, lm, {})
     sql = apply_graph_rewrites(sql, graph_vars, lm)
-    cur = people_db.execute(transpile_to_duckdb(sql.sql(dialect="postgres"), generated=True))
+    lowered = lower_to_catalog_physical(sql.sql(dialect="postgres"), ctx)
+    cur = people_db.execute(transpile_to_duckdb(lowered, generated=True))
     names = [d[0] for d in cur.description]
     rows = assemble_rows(take_cut([dict(zip(names, r)) for r in cur.fetchall()], []), graph_vars)
     assert sorted(r["n"]["literal"] for r in rows) == ["Ann", "Bo"]

@@ -3,10 +3,12 @@ name = "provisa-client"
 version = "0.1.0"
 description = "Python client for Provisa — GraphQL queries and Arrow Flight streaming"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27",
-    "pyarrow>=15",
+    # CVE-2026-111497: the first release whose bundled Brotli decoder (1.2.1) is fixed. It has no
+    # wheel for Python 3.10, so requires-python starts at 3.11.
+    "pyarrow>=26.0.1",
     "cryptography",  # provisa_client.encryption (AES-GCM) is a runtime dependency
 ]
 

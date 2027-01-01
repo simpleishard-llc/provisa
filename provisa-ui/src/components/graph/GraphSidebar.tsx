@@ -27,6 +27,7 @@ import {
 import { lookupRelTypes } from "./graph-lines";
 import { Tip } from "../Tip";
 import { chipQueries } from "./sidebarQueries";
+import { EDGE_DRAG } from "./sparqlDrop";
 import { SplitHandle } from "../list/SplitHandle";
 import { getStored, setStored } from "../../lib/browserStorage";
 
@@ -351,6 +352,7 @@ export function Sidebar({
       <div key={compoundLabel} className="graph-label-item">
         <Tip text={chipHint}>
           <button
+            data-changes="false"
             type="button"
             className={`graph-label-pill${highlightedLabel === compoundLabel ? " graph-label-pill--highlight" : ""}`}
             style={{ background: color, color: labelTextColor(color) }}
@@ -480,6 +482,7 @@ export function Sidebar({
                           <div key={lbl} className="graph-label-item">
                             <Tip text={`MATCH (n:${lbl}) RETURN n LIMIT 25`}>
                               <button
+                                data-changes="false"
                                 type="button"
                                 className={`graph-label-pill${highlightedLabel === lbl ? " graph-label-pill--highlight" : ""}`}
                                 style={{ background: color, color: labelTextColor(color) }}
@@ -557,6 +560,7 @@ export function Sidebar({
                     <div className="graph-label-item">
                       <Tip text={uncounted(counts?.label_counts) ?? allNodes ?? undefined}>
                         <button
+                          data-changes="false"
                           type="button"
                           className="graph-label-pill graph-label-pill--all"
                           onClick={() => onLabelClick("*")}
@@ -730,6 +734,7 @@ export function Sidebar({
                         <div key="__all__" className="graph-label-item">
                           <Tip text={uncounted(counts?.rel_counts) ?? allRels ?? undefined}>
                             <button
+                              data-changes="false"
                               type="button"
                               className="graph-label-pill graph-label-pill--all"
                               onClick={() => onRelClick("*")}
@@ -750,9 +755,12 @@ export function Sidebar({
                           <div key={type} className="graph-label-item">
                             <Tip text={typeQueries.get(type) ?? undefined}>
                               <button
+                                data-changes="false"
                                 type="button"
                                 className="graph-rel-badge"
                                 disabled={!typeQueries.get(type)}
+                                draggable
+                                onDragStart={(e) => e.dataTransfer.setData(EDGE_DRAG, type)}
                                 onClick={() => onRelClick(type)}
                                 onContextMenu={(e) => handleRelRightClick(e, type)}
                               >
@@ -881,6 +889,7 @@ export function Sidebar({
                     {[...propertyKeys].sort().map((k) => (
                       <Tip key={k} text={keyQueries.get(k) ?? undefined}>
                         <button
+                          data-changes="false"
                           type="button"
                           className={`graph-prop-key-tag${keyQueries.get(k) ? " graph-prop-key-tag--clickable" : ""}`}
                           disabled={!keyQueries.get(k)}

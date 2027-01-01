@@ -146,7 +146,7 @@ DROP TABLE busy;
 - **Write** with `INSERT ... VALUES`, `INSERT ... SELECT`, `UPDATE` and `DELETE`, without `RETURNING` and without `FROM`. A write into a temporary table is not a mutation. It reaches no source and none of the environment's data, so it works whatever the environment's mutation handling and needs no write right.
 - **Read** it by its name, alone or joined to tables of the model. The engine computes the read.
 - **Lifetime.** A temporary table is not a model object, no other session sees it, and it ends with the session. On pgwire a session is the connection. On a surface with no connection of its own (SQL over HTTP, Flight, MCP) a session is one request, so a temporary table lives for the statements sent together in that request.
-- **Storage.** The rows are held in a schema of the session's own in the engine's store and dropped when the session ends. An `INSERT`, `UPDATE` or `DELETE` rewrites the whole table through the engine, so a temporary table suits scratch data, not large tables written row by row. A process that stops without ending its sessions leaves their schemas in the store; they are removed when the environment is retired.
+- **Storage.** The rows are held in a schema of the session's own in the engine's store and dropped when the session ends. An `INSERT`, `UPDATE` or `DELETE` rewrites the whole table through the engine, so a temporary table suits scratch data. Avoid one for a large table written row by row. A process that stops without ending its sessions leaves their schemas in the store; they are removed when the environment is retired.
 
 The same statements work on every SQL surface, because they are handled in the pipeline all of them share.
 
@@ -162,7 +162,7 @@ Rows of an existing registered table are written through pgwire as on every othe
 
 `TRUNCATE` is a data write too, run as itself and never rewritten to a `DELETE`. It needs the `write` right, a `delete` grant over every row of the table, and a source that takes deletes. It empties one table at a time, and a role whose grant limits the rows (a `rows` predicate, or the role's row filter where the grant states none) is refused it, since a `TRUNCATE` cannot apply the predicate: use `DELETE`, which does.
 
-Whatever cannot be decided is refused by name rather than admitted on doubt (an `INSERT … SELECT`, a value that is neither a literal nor a bound parameter, a filter that reads a column the statement does not supply).
+Whatever cannot be decided is refused rather than admitted on doubt (an `INSERT … SELECT`, a value that is neither a literal nor a bound parameter, a filter that reads a column the statement does not supply).
 
 ### lastval() and sequence functions
 
@@ -178,7 +178,7 @@ The generated columns are read from the source's own catalog when the insert run
 
 A row that gives the generated column its own value generates none, and the session keeps the value it had. On PostgreSQL an `INSERT … ON CONFLICT` is not rewritten: the source draws a value for a row it then skips or updates, which nothing it returns shows, so the session keeps the value it had.
 
-`nextval`, `currval` and `setval` are refused by name on every source (Provisa does not model a source's sequences).
+`nextval`, `currval` and `setval` are refused on every source (Provisa does not model a source's sequences).
 
 ### COPY
 
@@ -225,7 +225,7 @@ A feature has a read polyfill, a write polyfill, or both.
 - **Read polyfill.** How Provisa computes the feature's values and operations on the engine and returns them. `array_length` on DuckDB, for example, runs as DuckDB's own list functions.
 - **Write polyfill.** How the feature's values reach the engine: in literals, parameters, predicates, and in `INSERT` and `UPDATE`.
 
-A polyfill can have limitations, each a stated difference from PostgreSQL. A feature Provisa cannot polyfill on an engine is refused by name, and your client receives the SQLSTATE and message the grid states for it.
+A polyfill can have limitations, each a stated difference from PostgreSQL. A feature Provisa cannot polyfill on an engine is refused, and your client receives the SQLSTATE and message the grid states for it.
 
 The [polyfill pages](conformance/polyfill/index.md) hold the grid, one page per engine. Each lists every feature with a polyfill or a limitation on that engine, with its read polyfill, write polyfill and their limitations. A feature an engine does natively, with no difference, is left out and counted at the top of the page. The pages are generated from the same grid the translator reads, so what they print is what runs.
 
@@ -243,7 +243,7 @@ Intercepted tables:
 
 **pg_catalog.** `pg_namespace`, `pg_class`, `pg_attribute`, `pg_type`, `pg_attrdef`, `pg_description`, `pg_index`, `pg_constraint`, `pg_proc`, `pg_roles`, `pg_auth_members`, `pg_database`, `pg_settings`, `pg_tables`, `pg_stat_user_tables`, `pg_statio_user_tables`, `pg_am`, `pg_extension`, `pg_enum`, `pg_stat_activity`
 
-`pg_constraint` is populated with real PK and FK data derived from the domain model's `pk_columns` and `joins`. BI tools that inspect foreign-key relationships (Tableau, DBeaver, etc.) will see the join graph Provisa knows about. Single-column joins between the same source/target pair whose target columns together form the target's composite primary key are collapsed into one FK row with multi-element `conkey`/`confkey` arrays.
+`pg_constraint` is populated with real PK and FK data derived from the domain model's `pk_columns` and `joins`. BI tools that inspect foreign-key relationships (Tableau, DBeaver, etc.) will see the join graph Provisa knows about. A relationship over several columns is one FK row with multi-element `conkey`/`confkey` arrays, in the relationship's column order. Single-column joins between the same two tables become one such row too, when their target columns together form the target's composite primary key.
 
 A junction-backed relationship produces no FK row. It's an edge through an associative table, and `pg_constraint` has no shape for two hops, so the domain model leaves it out of `joins` and the junction table appears as an ordinary table with its own foreign keys to each end. SQL clients reach it by joining that table; Cypher clients traverse it as a single relationship.
 

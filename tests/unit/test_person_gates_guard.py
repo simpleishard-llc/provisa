@@ -63,6 +63,8 @@ RIGHT_GATES = frozenset(
 NAMED_GATES = frozenset(
     {
         "require_org_settings",
+        "require_org_wide_settings",
+        "_require_account_management",
         "require_platform_settings",
         "require_deployment_settings",
         "require_observability",
@@ -102,6 +104,11 @@ EXEMPT: dict[tuple[str, str], str] = {
         "POST",
         "/admin/judgments/findings/{finding_id}/reaffirm",
     ): _RIGHT + "one of resolution.resolve_rights",
+    (
+        "GET",
+        "/admin/platform/debug-trace",
+    ): "the id is who prod's rights are read for: listed to org_settings or the platform's alone, "
+    "which the public role cannot hold",
     ("PUT", "/admin/platform/debug-trace/hint-roles"): _RIGHT + "org_settings in the role's org",
     ("graphql:mutation", "setDomainStewards"): _RIGHT + "org_settings, or stewarding the domain",
     (
@@ -127,10 +134,6 @@ EXEMPT: dict[tuple[str, str], str] = {
         "GET",
         "/admin/glossary/terms/{term_id}",
     ): "whether the caller may change the term: its authors hold a write right, no visitor is one",
-    (
-        "graphql:query",
-        "tables",
-    ): "the id only tells a deployment with no sign-in; the caller's rights decide the rest",
     # --- reading what the organization published --------------------------------------------------
     ("GET", "/admin/entity-text/edges/{edge_id}/rows"): _RESULT,
     ("GET", "/data/graphql"): _RESULT,

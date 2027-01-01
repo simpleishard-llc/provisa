@@ -22,7 +22,6 @@ import {
   ChartColumn,
   Code2,
   Combine,
-  Compass,
   Container,
   Database,
   DatabaseZap,
@@ -43,7 +42,6 @@ import {
   ListOrdered,
   Lock,
   Mail,
-  MessageCircle,
   Network,
   Notebook,
   Package,
@@ -149,7 +147,6 @@ export function activeGroupId(pathname: string): string | null {
 }
 
 /** Explore's pages by what they are for, as its list groups them (REQ-2277). */
-const ASK = "navBar.clusterAsk";
 const LANGUAGES = "navBar.clusterLanguages";
 const APIS = "navBar.clusterApis";
 const NOTEBOOKS = "navBar.clusterNotebooks";
@@ -206,6 +203,7 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Terminal,
         capability: "table_registration",
         orCapability: "command_execution",
+        anyOf: ["agent_rw"], // REQ-2478: an agent is defined there.
       },
       // REQ-1160/1161: gated with the rest of the derived pages. `admin` is the platform wildcard, so
       // naming it here hid Lineage from every org role while the endpoint required nothing.
@@ -248,14 +246,6 @@ export const NAV_GROUPS: NavGroup[] = [
         to: "/schema",
         labelKey: "navBar.itemSchema",
         icon: Network,
-        capability: "query_development",
-      },
-      {
-        to: "/nl",
-        labelKey: "navBar.itemNl",
-        shortLabelKey: "navBar.shortNl",
-        icon: MessageCircle,
-        cluster: ASK,
         capability: "query_development",
       },
       {
@@ -311,13 +301,6 @@ export const NAV_GROUPS: NavGroup[] = [
         to: "/openapi",
         labelKey: "navBar.itemOpenApi",
         icon: Globe,
-        cluster: APIS,
-        capability: "query_development",
-      },
-      {
-        to: "/explore",
-        labelKey: "navBar.itemExplore",
-        icon: Compass,
         cluster: APIS,
         capability: "query_development",
       },
@@ -625,12 +608,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Container,
         capability: "org_settings",
       },
-      // REQ-1483, REQ-1327: an import writes objects of several layers; any one of their rights
+      // REQ-1483, REQ-1327: a migration writes objects of several layers; any one of their rights
       // opens the page, and applying checks each declared object's own right.
       {
-        to: "/admin/import",
+        to: "/admin/migrations",
         divider: true, // REQ-1559: model setup.
-        labelKey: "navBar.itemImport",
+        labelKey: "navBar.itemMigrations",
         icon: FileInput,
         capability: "table_registration",
         anyOf: IMPORT_RIGHTS,
@@ -752,6 +735,14 @@ export interface NavBarLink extends CapabilityRequirement {
   tour: string;
   // REQ-2259 (amended 2026-12-19): drawn after a vertical divider, shown and hidden with the link.
   apart?: boolean;
+  /** Pages the link's page opens, each at its own address and gated as its route is. */
+  pages?: readonly NavBarPage[];
+}
+
+/** A page opened from a link's own page. */
+export interface NavBarPage extends CapabilityRequirement {
+  to: string;
+  labelKey: string;
 }
 
 /** A group of the navigation bar. `apart`: drawn set apart at the bar's far right, after a
@@ -795,8 +786,41 @@ export const NAV_BAR: NavBarEntry[] = [
     apart: true,
   },
   { kind: "group", group: group("explore") },
+  // REQ-2465: Agents, a peer of Products and Explore, shown to whoever may chat or may define an
+  // agent, so it is never empty; a visitor who has signed in nowhere is offered no agent. The
+  // first entry is Ask your data, which Provisa ships; Polly's chat page has no entry there.
+  {
+    kind: "link",
+    to: "/agents",
+    labelKey: "navBar.itemAgents",
+    tour: "nav-agents",
+    capability: "chat",
+    anyOf: ["agent_rw"],
+    // REQ-2469: each asks the chat right alone.
+    pages: [
+      { to: "/agents/ask_your_data", labelKey: "nlPage.title", capability: "chat" },
+      { to: "/explore", labelKey: "agents.generalTitle", capability: "chat" },
+    ],
+  },
   { kind: "group", group: group("security"), apart: true },
 ];
+
+/** The bar's link to the page at `path`, or the page it opens there. */
+export function barPage(path: string): NavBarLink | NavBarPage | undefined {
+  return NAV_BAR.flatMap((e) => (e.kind === "link" ? [e, ...(e.pages ?? [])] : [])).find(
+    (e) => e.to === path,
+  );
+}
+
+/** REQ-2469: the right the page at ``path`` (its query string aside) asks, as the navigation's
+ * entry for it states; `undefined` for a page no entry names. */
+export function pageRequirement(path: string): CapabilityRequirement | undefined {
+  const trimmed = `/${path.split(/[?#]/)[0].replace(/^\/+|\/+$/g, "")}`;
+  const page = trimmed === "/science" ? "/python" : trimmed; // its old address, redirected (App.tsx)
+  const link = barPage(page);
+  if (link !== undefined) return link;
+  return NAV_GROUPS.flatMap((g) => g.items).find((i) => i.to === page);
+}
 
 /** Where a bar entry goes for this caller, or `undefined` when the bar does not show it. */
 export function barEntryTarget(

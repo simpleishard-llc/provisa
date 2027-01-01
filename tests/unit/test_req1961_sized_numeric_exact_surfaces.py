@@ -260,13 +260,14 @@ def test_a_having_on_a_sum_of_a_sized_numeric_takes_its_exact_digits():
 def test_a_having_on_the_sum_or_max_of_a_sized_numeric_binds_a_decimal():
     from provisa.compiler.aggregates import _compile_having
     from provisa.compiler.params import ParamCollector
+    from provisa.compiler.sql_types import CompilationContext
 
     collector = ParamCollector()
     having = _compile_having(
         {"max": {"amount": {"gt": "9.75"}}, "sum": {"amount": {"gt": "20.5"}}},
         collector,
         1,
-        {},
+        CompilationContext(),
         {"amount": "numeric(18,2)"},
     )
     assert having is not None

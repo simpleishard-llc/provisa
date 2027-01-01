@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from graphql import graphql_sync, print_schema
 
 from provisa.api.errors import ApiError
+from provisa.api.person_schema import served_schema
 from provisa.security.rights import SYSTEM_DOMAINS
 
 router = APIRouter()
@@ -224,6 +225,7 @@ async def get_sdl(  # REQ-039, REQ-363
             raise ApiError(
                 404, "data.no_schema_for_role", f"No schema for role {role_id!r}", role_id=role_id
             )
+    schema = served_schema(state, role_id, schema)  # REQ-2478: as the person is served it
     # REQ-692: mark encrypted columns with the @encrypted directive so client wrappers
     # know which fields to decrypt locally.
     from provisa.api.data.encrypted_directive import (
@@ -298,6 +300,7 @@ async def get_introspection(  # REQ-039, REQ-363
             raise ApiError(
                 404, "data.no_schema_for_role", f"No schema for role {role_id!r}", role_id=role_id
             )
+    schema = served_schema(state, role_id, schema)  # REQ-2478: as the person is served it
 
     result = graphql_sync(schema, _INTROSPECTION_QUERY)
     if result.errors:
