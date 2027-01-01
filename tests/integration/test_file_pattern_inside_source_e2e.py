@@ -684,6 +684,12 @@ def test_no_read_is_answered_from_a_file_replaced_while_the_server_runs(served, 
         saved = _save(srv, {name: (None, given)})
         assert saved[name]["success"], saved
         _wait_ids(srv, name, ids[name.split("_", 1)[1]])
+    # One that selects straight from its file's table: PostgreSQL hands what it asks to the adapter.
+    given = {"sourceId": "__derived__", "schemaName": "views", "mvRefreshInterval": 86400}
+    given |= {"viewSql": "SELECT id, amount FROM ops.a_1", "materialize": True}
+    saved = _save(srv, {"plain_a_1": (None, given)})
+    assert saved["plain_a_1"]["success"], saved
+    _wait_ids(srv, "plain_a_1", [1])
 
     fields = _fields(srv)
     field = {name: fields[name.replace("_", "").lower()] for name in (*ids, *views)}

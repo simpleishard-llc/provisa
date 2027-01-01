@@ -8,9 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import type { Page } from "@playwright/test";
+import type { Page, Request } from "@playwright/test";
 import { test, expect } from "./coverage";
-import { refusedStatements, withBody } from "./response-body";
+import { answersTo, refusedStatements, type Answer } from "./response-body";
 
 /**
  * REQ-1586 (amended 2026-12-30): a label dropped further than one relationship away is joined by the
@@ -30,23 +30,29 @@ async function dropOn(page: Page, held: string, dropped: string): Promise<string
   await page.goto("/graph");
   const pill = page.getByTestId(`graph-label-${held}`);
   await expect(pill).toBeVisible({ timeout: 90_000 });
-  const cypher = (wanted: (query: string) => boolean) =>
-    page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname === "/data/cypher" &&
-        r.request().method() === "POST" &&
-        wanted(queryOf(r.request())),
-      { timeout: 120_000 },
-    );
-  const first = cypher(() => true);
+  const isCypher = (request: Request) =>
+    new URL(request.url()).pathname === "/data/cypher" && request.method() === "POST";
+  const first = page.waitForResponse((r) => isCypher(r.request()), { timeout: 120_000 });
   await pill.click();
   expect((await first).status()).toBe(200);
-  const joined = withBody(cypher((q) => q.includes("OPTIONAL MATCH")));
+  // Read in the test process: Chromium evicted this answer's body from its inspector cache even
+  // when read as it arrived (run 53144029823).
+  const answers = await answersTo(page, "/data/cypher");
+  // The query is read as the page sends it: a route may answer it with another query's rows.
+  const sent = page
+    .waitForRequest((r) => isCypher(r) && queryOf(r).includes("OPTIONAL MATCH"), {
+      timeout: 120_000,
+    })
+    .then((request) => ({ request, query: queryOf(request) }));
   await page.getByTestId(`graph-label-${dropped}`).dragTo(page.locator(".gf-frame").first());
-  const { response, text } = await joined;
-  expect(response.status(), text.slice(0, 400)).toBe(200);
-  expect(refusedStatements(text), queryOf(response.request())).toEqual([]);
-  return queryOf(response.request());
+  const { request, query } = await sent;
+  let answer: Answer;
+  do answer = await answers.next();
+  while (answer.request !== request);
+  await answers.stop();
+  expect(answer.status, answer.text.slice(0, 400)).toBe(200);
+  expect(refusedStatements(answer.text), query).toEqual([]);
+  return query;
 }
 
 /** The types each path takes, from the pets' end. */
@@ -98,8 +104,8 @@ for (const width of [1280, 1900]) {
         return route.fallback();
       }
       const body = { ...(route.request().postDataJSON() as object), query: before };
-      const response = await route.fetch({ postData: JSON.stringify(body) });
-      return route.fulfill({ response });
+      // fallback, not fetch: answersTo's context route reads the answer.
+      return route.fallback({ postData: JSON.stringify(body) });
     });
     await page.setViewportSize({ width, height: 1000 });
     await dropOn(page, PETS, EMPLOYEES);
