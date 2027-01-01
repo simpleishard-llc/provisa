@@ -17,6 +17,7 @@ ways and links there twice."""
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from collections import Counter
 
@@ -26,6 +27,7 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.compiler import walk_checks
+from provisa.compiler.sql_types import ALIAS_HOLE
 from provisa.core.source_indexes import Reference, TableValues
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.translator import cypher_to_sql
@@ -183,6 +185,7 @@ def test_the_paths_between_two_nodes_given_are_each_counted_once(direction, hops
         ("MATCH {1..3} WHERE a.id = 1 RETURN count(DISTINCT b.id), count(*)", "recursion"),
         ("MATCH p = {1..3} WHERE a.id = 1 RETURN DISTINCT b.id, length(p)", "recursion"),
         ("MATCH p = {1..3} WHERE a.id = 1 AND length(p) > 1 RETURN DISTINCT b.id", "recursion"),
+        ("MATCH p = {1..3} WHERE a.id = 1 RETURN DISTINCT *", "recursion"),
         ("MATCH {2..3} WHERE a.id = 1 RETURN DISTINCT b.id", "recursion"),
         ("MATCH {0..3} WHERE a.id = 1 RETURN DISTINCT b.id", "recursion"),
         ("MATCH {} WHERE a.id = 1 RETURN DISTINCT b.id", "recursion"),
@@ -198,6 +201,22 @@ def test_the_form_a_walk_is_read_in(query, form):
     hops = query[query.index("{") + 1 : query.index("}")]
     sql, _ = sql_of(query.replace(f"{{{hops}}}", _walk("KNOWS", "right", hops)))
     assert _form(sql) == form, sql
+
+
+@pytest.mark.parametrize(("hops", "form"), [("1..3", "chains"), ("1..5", "recursion")])
+def test_a_hop_keeps_no_value_a_relationship_computes_its_join_from(hops, form):
+    """It may be one an engine tells no two of apart (PostgreSQL's json): a chain tells its ends
+    apart by their keys alone."""
+    lm = label_map()
+    (knows,) = lm.aliases["KNOWS"]
+    column = exp.column(
+        exp.to_identifier("name", quoted=True), table=exp.Placeholder(this=ALIAS_HOLE)
+    )
+    computed = dataclasses.replace(knows, via=None, join_source_column="name", source_expr=column)
+    lm = dataclasses.replace(lm, relationships={"KNOWS": computed}, aliases={"KNOWS": [computed]})
+    query = f"MATCH {_walk('KNOWS', 'right', hops)} WHERE a.id = 1 RETURN DISTINCT b.id"
+    ast, _, _ = cypher_to_sql(parse_cypher(query), lm, {})
+    assert _form(ast.sql("duckdb")) == form
 
 
 def test_a_walk_in_either_direction_keeps_its_trail():

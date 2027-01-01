@@ -66,9 +66,8 @@ _KEYED = "__on_"
 MOST_AHEAD = 20
 #: The most hops a walk between two nodes each given by its key is written as chains of joins
 #: for, each telling its relationships apart two by two; and the most one asked for its distinct
-#: ends is, from a node given by its key. Past that, a chain meets a node by every path to it: on
-#: PostgreSQL, over 10 relationships a node, chains take 0.8 of the time of a node kept once a hop
-#: for up to 4 hops, and 1.3 of it for 5.
+#: ends is, from a node given by its key. A chain meets a node by every path to it, which past
+#: that are more than keeping each node once a hop costs.
 MOST_BETWEEN = 3
 MOST_CHAINED = 4
 HOPS, NODES, RELS = "__hops", "__nodes", "__rels"
@@ -597,7 +596,9 @@ def walk_by_keys(
                 return WrittenWalk(
                     (), dict.fromkeys(ends, whole), start.nm, False, None, (), counted=not distinct
                 )
-    if not distinct or most > MOST_AHEAD:
+    # A hop keeps what the next one reads of its node, which for a computed relationship may be a
+    # value no engine tells apart (PostgreSQL's json).
+    if not distinct or most > MOST_AHEAD or any(r.source_expr is not None for r in rels):
         return None
     return written_walk(
         lm,
