@@ -113,7 +113,7 @@ from provisa.gql.translator_helpers import (
     read_as_value,
     via_column,
 )
-from provisa.compiler.sql_types import LeftOut
+from provisa.compiler.sql_types import LeftOut, key_list
 from provisa.core.builtin_commands import json_outputs, path_outputs
 from provisa.gql.given_lists import inline_given_lists
 from provisa.gql.left_out import leave_out
@@ -3523,7 +3523,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     # A side computed from its table's columns (REQ-913): those it reads.
                     cols.update(read.name for read in expr.find_all(exp.Column))
                     continue
-                cols.add(column)
+                cols.update(key_list(column))
         return sorted(c for c in cols if c)
 
     def _is_term(self, expr: CypherExpr) -> bool:

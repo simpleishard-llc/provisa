@@ -775,7 +775,8 @@
       "relationship_unread": "Une relation n’a pas pu être lue, ses arêtes ne sont donc pas affichées : {{statement}} : {{reason}}",
       "_modelPartKept": "Les données du modèle écrites par cette instruction avant son échec sont conservées ; ce qu'elle a écrit dans la session de graphe est annulé.",
       "nested_too_deep": "La requête est trop profondément imbriquée pour que ce moteur la planifie. Chaque saut d'un chemin ajoute un niveau : donnez au chemin une limite de sauts, ou une limite plus basse.",
-      "too_many_stages": "La requête comporte plus d'étapes que ce moteur n'en exécute en une requête. Chaque saut d'un chemin ajoute des étapes : donnez au chemin une limite de sauts plus basse ou nommez moins de types de relation."
+      "too_many_stages": "La requête comporte plus d'étapes que ce moteur n'en exécute en une requête. Chaque saut d'un chemin ajoute des étapes : donnez au chemin une limite de sauts plus basse ou nommez moins de types de relation.",
+      "relationship_kept_in_session": "La relation {{type}} n'a été conservée que dans la session : {{reason}}"
     },
     "requests": {
       "approver_outside_domains": "Votre droit d'approuver des relations n'atteint aucun domaine concerné par cette demande ({{domains}})",
