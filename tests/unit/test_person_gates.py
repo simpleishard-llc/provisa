@@ -33,6 +33,7 @@ from provisa.api.admin import (
 )
 from provisa.api.errors import ApiError
 from provisa.api.mcp import status as polly_router
+from provisa.core import offer_hooks
 from provisa.core.schema_org import (
     channels,
     creation_requests,
@@ -232,9 +233,17 @@ async def test_two_people_read_their_own_suggestions_and_bids(served):
         assert [b["requester"] for b in bids.json()] == [person], bids.text
 
 
-async def test_a_bid_is_sent_and_read_back_with_its_purpose(served):
+async def test_a_bid_is_sent_and_read_back_with_its_purpose(served, monkeypatch):
     """REQ-2180 (amended 2026-11-14, A BID STATES A PURPOSE): ``purpose`` in the API and the
-    request as fired; ``reason`` is no name for it."""
+    request the hook is posted; ``reason`` is no name for it."""
+    posted: list[dict] = []
+
+    async def deliver(_target, body):
+        posted.append(dict(body))
+
+    target = offer_hooks.HookTarget(url="https://itsm.example.com/in", secret="s")
+    monkeypatch.setattr(offer_hooks, "target_of", lambda _config: target)
+    monkeypatch.setattr(offer_hooks, "deliver", deliver)
     async with served.stores["birch"].acquire() as conn:
         offer_id = await conn.insert_returning(
             data_product_offers, {"product_id": "c360", "name": "o", "role_id": "analyst"}, "id"
@@ -245,9 +254,10 @@ async def test_a_bid_is_sent_and_read_back_with_its_purpose(served):
     assert refused.status_code == 422, refused.text
     made = await served.ask("POST", path, user="ada", org="birch", json={**form, "purpose": "x"})
     assert made.status_code == 200, made.text
-    bid = made.json()
-    assert (bid["purpose"], bid["reason"], bid["payload"]["purpose"]) == ("x", None, "x")
-    assert "reason" not in bid["payload"]
+    assert (made.json()["purpose"], made.json()["reason"]) == ("x", None)
+    (sent,) = posted
+    assert (sent["kind"], sent["purpose"]) == ("bid", "x")
+    assert "reason" not in sent
 
 
 async def test_a_person_is_given_no_draft_of_another_persons_request(served):
