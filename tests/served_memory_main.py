@@ -83,7 +83,8 @@ class _Mallinfo2(ctypes.Structure):
     ]
 
 
-_mallinfo2 = ctypes.CDLL(None).mallinfo2
+_libc = ctypes.CDLL(None)
+_mallinfo2 = _libc.mallinfo2
 _mallinfo2.restype = _Mallinfo2
 
 #: A container of fewer entries is not looked at.
@@ -174,23 +175,46 @@ def _grown() -> list[dict[str, Any]]:
     ]
 
 
-def _read(grown: bool) -> dict[str, Any]:
+#: The bytes each line of Python held when last asked, by where it is.
+_lines: dict[str, int] = {}
+
+
+def _lines_grown() -> list[tuple[str, int]]:
+    """The lines that hold more than when this was last asked, and by how much, most first."""
+    held = {
+        f"{s.traceback[0].filename}:{s.traceback[0].lineno}": s.size
+        for s in tracemalloc.take_snapshot().statistics("lineno")
+        if s.traceback[0].filename not in (__file__, tracemalloc.__file__)
+    }
+    was = dict(_lines)
+    _lines.clear()
+    _lines.update(held)
+    gained = sorted(((n - was.get(at, 0), at) for at, n in held.items()), reverse=True)
+    return [(at, n) for n, at in gained[:_TRACED] if n > 0] if was else []
+
+
+def _read(grown: bool, lines: bool) -> dict[str, Any]:
     gc.collect()
     traced, _peak = tracemalloc.get_traced_memory()
     native = _mallinfo2()
-    return {
+    told = {
         "traced": traced,
         # What the C allocator has given out and not been given back: Rust's and the libraries'.
         "native": native.uordblks + native.hblkhd,
         "stores": _stores(),
         "caches": _function_caches(),
         "grown": _grown() if grown else [],
+        "lines": _lines_grown() if lines else [],
     }
+    # What is free goes back to the system, so the process's resident memory is what it holds.
+    _libc.malloc_trim(0)
+    return told
 
 
 async def _memory(request: Request) -> JSONResponse:
     grown = request.query_params.get("grown") == "true"
-    return JSONResponse(await asyncio.to_thread(_read, grown))
+    lines = request.query_params.get("lines") == "true"
+    return JSONResponse(await asyncio.to_thread(_read, grown, lines))
 
 
 kept_reads_main._OWN.routes.append(Route("/test/memory", _memory))
