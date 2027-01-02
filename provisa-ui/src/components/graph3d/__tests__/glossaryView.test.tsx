@@ -169,7 +169,7 @@ function Page() {
   return (
     <>
       <OntologyToggle open={open} onChange={setOpen} />
-      {open && <OntologyView search="" />}
+      {open && <OntologyView search="" onSearch={() => {}} />}
     </>
   );
 }
@@ -207,7 +207,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("runs its layers, domains, edge types and statuses in its query, not after it", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     // Every layer of the Ontology preset's rules and no filter, for the controls' choices; then the
     // defaults: retired hidden.
@@ -262,7 +262,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("shows draft and deprecated terms and hides retired ones, until asked", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     expect(ids(made.scenes[0].setData.mock.calls[0][0])).toEqual([
       "c:10:email",
@@ -287,7 +287,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("first draws the whole graph: every edge type and every domain chosen", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes.length).toBeGreaterThan(0));
     await waitFor(() => expect(drawn()).toBeDefined());
     // Both of the graph's edge types (KIND_OF, REPLACES) and both of its domains (sales, finance).
@@ -299,7 +299,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("hides the terms left with no edge when Unconnected is unticked, and shows them again", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     expect(await ticked("terms", "unconnected")).toBe(true);
     expect(ids(drawn())).toContain("term:5");
@@ -311,7 +311,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("draws the columns a term IS, and takes them away with Columns", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     const isEdges = () =>
       drawn()
@@ -330,7 +330,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("does not count a term joined only by IS as unconnected while Columns is on", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     await choose("terms", "unconnected");
     await waitFor(() => expect(ids(drawn())).not.toContain("term:5"));
@@ -340,7 +340,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("focuses on what the page's search matches, every item or either side of or, with their neighbourhoods", async () => {
-    const { rerender } = render(<OntologyView search="shift or clinic" />);
+    const { rerender } = render(<OntologyView search="shift or clinic" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     // Both shift terms and the clinic, each with what it reaches; nothing else.
     await waitFor(() =>
@@ -353,7 +353,7 @@ describe("the Glossary page's Ontology View", () => {
     );
     expect(screen.queryByTestId("ontology-filter-focus")).toBeNull();
     // A quoted phrase is one item beside a bare word.
-    rerender(<OntologyView search={'"shift coverage" or clinic'} />);
+    rerender(<OntologyView search={'"shift coverage" or clinic'} onSearch={() => {}} />);
     await waitFor(() =>
       expect(ids(drawn()).filter((id) => id.startsWith("term:"))).toEqual([
         "term:10",
@@ -362,12 +362,12 @@ describe("the Glossary page's Ontology View", () => {
       ]),
     );
     // Every item is required, and an item with a leading - must not be found.
-    rerender(<OntologyView search="shift -start" />);
+    rerender(<OntologyView search="shift -start" onSearch={() => {}} />);
     await waitFor(() =>
       expect(ids(drawn()).filter((id) => id.startsWith("term:"))).toEqual(["term:7"]),
     );
     // An empty search is the whole graph.
-    rerender(<OntologyView search="" />);
+    rerender(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(ids(drawn())).toContain("term:1"));
   });
 
@@ -409,14 +409,14 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("the Taxonomy preset redraws the KIND_OF and PART_OF edges alone", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     fireEvent.click(screen.getByRole("radio", { name: "Taxonomy" }));
     await waitFor(() => expect(drawn().edges.map((e) => e.label)).toEqual(["KIND_OF"]));
   });
 
   it("opens Taxonomy layered, with its lateral edges as arcs, and Force on the reader's choice", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     fireEvent.click(screen.getByRole("radio", { name: "Taxonomy" }));
     await waitFor(() => expect(made.scenes[0].setArcs).toHaveBeenLastCalledWith(true));
@@ -425,7 +425,7 @@ describe("the Glossary page's Ontology View", () => {
   });
 
   it("expands to 95% of the viewport with a scene of its own", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     fireEvent.click(screen.getByTestId("ontology-expand"));
     await waitFor(() => expect(made.scenes).toHaveLength(2));
@@ -440,7 +440,7 @@ describe("the Ontology View under the navbar's domains (REQ-1723)", () => {
 
   it("holds only what is in the domains the navbar checks", async () => {
     navbar(["sales", "finance", "hr"], ["finance"]);
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     await waitFor(() => expect(asked.scopes.at(-1)).toMatchObject({ domains: ["finance"] }));
     await waitFor(() => expect(ids(drawn())).toContain("term:5"));
@@ -455,7 +455,7 @@ describe("the Ontology View under the navbar's domains (REQ-1723)", () => {
 
   it("narrows further inside the navbar's domains with its own filter, never past them", async () => {
     navbar(["sales", "finance", "hr"], ["sales", "finance"]);
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     await waitFor(() =>
       expect(asked.scopes.at(-1)).toMatchObject({ domains: ["finance", "sales"] }),
@@ -469,7 +469,7 @@ describe("the Ontology View under the navbar's domains (REQ-1723)", () => {
   it("is no narrowing with every domain checked, or none", async () => {
     for (const checked of [["sales", "finance"], []]) {
       navbar(["sales", "finance"], checked);
-      const { unmount } = render(<OntologyView search="" />);
+      const { unmount } = render(<OntologyView search="" onSearch={() => {}} />);
       await waitFor(() => expect(asked.scopes.length).toBeGreaterThanOrEqual(2));
       await waitFor(() => expect(asked.scopes.at(-1)).toMatchObject({ domains: [] }));
       unmount();

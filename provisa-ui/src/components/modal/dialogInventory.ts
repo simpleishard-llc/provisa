@@ -80,6 +80,16 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
       files: ["pages/tables/suggestionCounts.ts", "pages/TablesPage.tsx"],
     },
   },
+  // REQ-2136: with what it shows, as `g.` parameters beside it.
+  "components/graph3d/OntologyGraph.tsx::graph3d-modal": {
+    kind: "share",
+    what: "a term's or a product's graph, the Product map, or the ontology's, expanded",
+    link: {
+      param: "graph",
+      routes: ["/context/ontology", "/data-products"],
+      files: ["components/graph3d/graphLink.ts", "components/graph3d/LinkedGraph.tsx"],
+    },
+  },
   "components/relationships/DiscoverDialog.tsx::discoverDialog.title": {
     kind: "task",
     what: "relationship discovery: a run's scope, then its proposals",
@@ -421,10 +431,6 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
   "components/admin/ObservabilityTab.tsx::observabilityTab.traces": {
     kind: "enlarge",
     what: "the traces list, larger",
-  },
-  "components/graph3d/OntologyGraph.tsx::graph3d-modal": {
-    kind: "enlarge",
-    what: "the 3D graph, larger",
   },
   "pages/LineagePage.tsx::lineagePage.title": {
     kind: "enlarge",

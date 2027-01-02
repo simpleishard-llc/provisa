@@ -201,7 +201,8 @@ PAGES: dict[str, PollyPage] = {
         "table=<dataset id> and profile=<run id or latest> (that dataset's Profile Runs dialog, "
         "profileView as on /tables) or review=constraints or review=classifications (the review "
         "of its latest run), dq=promises or dq=expectations (the product's checks and their "
-        "latest runs), rules=<checker table id> (a checker table's contract as its rules)",
+        "latest runs), rules=<checker table id> (a checker table's contract as its rules); "
+        "graph=p:<product id> (its graph) or graph=product-map (the Product map)",
         "inputs: product, contract, search, toReviewOnly, creating, editing",
         tags=True,
     ),
@@ -283,7 +284,8 @@ PAGES: dict[str, PollyPage] = {
         "state.panel 'graph' or 'terms', state.term <id>, and state.graph, the graph's controls: "
         "flat true (2D) or false (3D), layout 'auto', 'force' or 'layered', preset 'ontology' or "
         "'taxonomy', layers from 'ontology', 'domains', 'data', 'columns'; or query parameters "
-        "panel= and term=, and findTerms=open (the Find terms dialog: its scan form and scans) or "
+        "panel= and term=, graph=term:<id> (that term's graph) or graph=ontology (the page's graph "
+        "expanded), and findTerms=open (the Find terms dialog: its scan form and scans) or "
         "findTerms=<scan id> (the review of that scan's drafts)"
         + about("create_glossary_term")
         + ". Find terms (glossary-generate-menu, "

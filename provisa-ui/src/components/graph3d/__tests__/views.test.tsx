@@ -109,7 +109,8 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   },
 }));
 
-import { OntologySnippet, OntologyView, ProductMapButton } from "../OntologyGraph";
+import { OntologyView } from "../OntologyGraph";
+import { OntologySnippet, ProductMapButton } from "./onPage";
 import { PageCommand } from "../../PageCommand";
 import { productPreset, termPreset, type SnippetPreset } from "../ontologyPresets";
 import { setStored } from "../../../lib/browserStorage";
@@ -560,7 +561,7 @@ describe("a term's graph, expanded from its page", () => {
 
 describe("the Ontology page", () => {
   it("shows the ontology whole, focused by the page's search", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     expect(new Set(focuses().map(String))).toEqual(new Set([",2"]));
     // No focus, no depth to choose, and no product whose rest it could show.
@@ -569,7 +570,7 @@ describe("the Ontology page", () => {
   });
 
   it("chooses the depth of a search's neighbourhood", async () => {
-    render(<OntologyView search="customer" />);
+    render(<OntologyView search="customer" onSearch={() => {}} />);
     fireEvent.click(
       within(await screen.findByTestId("ontology-depth")).getByRole("radio", { name: "1" }),
     );
@@ -590,7 +591,7 @@ describe("the Ontology page", () => {
         { id: "rel", a: "term:client", b: "term:customer", kind: "term_edge", label: "SYNONYM_OF" },
       ],
     };
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(drawn().edges.some((e) => e.label === "SYNONYM_OF")).toBe(true));
     fireEvent.click(screen.getByTestId("ontology-lateral"));
     await waitFor(() => expect(drawn().edges.some((e) => e.label === "SYNONYM_OF")).toBe(false));
@@ -753,7 +754,7 @@ describe("the Product map entry point", () => {
   });
 
   it("leaves the Ontology page opening on the whole ontology, its terms and columns", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     await waitFor(() =>
       expect(reads.scopes.at(-1)?.layers).toEqual(["columns", "domains", "ontology"]),

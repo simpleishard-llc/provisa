@@ -18,7 +18,7 @@
 // Ontology page's graph opens whole. Its data is read from the ontology schema as the
 // user (ontologyData.ts) once the graph is in view; three.js loads then too.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Loader } from "@mantine/core";
 import { Network } from "lucide-react";
@@ -26,7 +26,11 @@ import { FitModal } from "../../pages/tables/profile3d/Expandable3D";
 import { ONTOLOGY_SETTINGS, type GraphKey } from "../../pages/tables/profile3d/graphSettings";
 import { useViewDomains } from "../../lib/viewDomains";
 import { GraphExplorer } from "./GraphExplorer";
-import { PRODUCT_MAP_GRAPH, expandedGraph } from "./expandedGraph";
+import { expandedGraph, graphDiagramId } from "./expandedGraph";
+import { GRAPH_PARAM, PANEL_PARAM, openGraph } from "./graphLink";
+import { LinkRefused } from "./LinkRefused";
+import { useGraphLink, type ArrivedLink } from "./useGraphLink";
+import { usePageParams } from "../list/useDetailParam";
 import type { LayerId } from "./graphModel";
 import {
   WHOLE,
@@ -72,9 +76,10 @@ export function OntologyModal({
   within,
   preset = WHOLE,
   home,
-  foci,
   layers,
   settingsKey = ONTOLOGY_SETTINGS,
+  onSearch,
+  onNamed,
 }: {
   opened: boolean;
   onClose: () => void;
@@ -84,58 +89,84 @@ export function OntologyModal({
   within?: ReadonlySet<string> | null;
   preset?: OntologyPreset;
   home?: SnippetPreset;
-  /** The terms and products it opens focused on, where a favorite says (REQ-2425); ``home`` alone
-   * otherwise. */
-  foci?: string[];
   /** The layers it opens with, where they are not its preset's (the Product map's products). */
   layers?: LayerId[];
   /** Its remembered settings: the whole ontology's, unless it is a view of its own. */
   settingsKey?: GraphKey;
+  /** Takes the search its link names, with ``search``. */
+  onSearch?: (search: string) => void;
+  /** Told the name of the term or product it is of (``home``), once read. */
+  onNamed?: (name: string) => void;
 }) {
   return (
     <FitModal opened={opened} onClose={onClose} title={title} testId="graph3d-modal">
       {opened && (
-        <WholeOntology
+        <LinkedOntology
           preset={preset}
           home={home}
-          foci={foci}
           selected={selected}
           search={search}
           within={within}
           layers={layers}
           settingsKey={settingsKey}
+          onSearch={onSearch}
+          onNamed={onNamed}
         />
       )}
     </FitModal>
   );
 }
 
-function WholeOntology({
-  preset,
-  home,
-  foci,
-  selected,
-  search,
-  within,
-  layers,
-  settingsKey,
-}: {
+interface WholeProps {
   preset: OntologyPreset;
   home?: SnippetPreset;
-  foci?: string[];
   selected: string | null;
   search?: string;
   within?: ReadonlySet<string> | null;
   layers?: LayerId[];
   settingsKey: GraphKey;
-}) {
+  onNamed?: (name: string) => void;
+}
+
+/** REQ-2136: the ontology in a dialog, which the address names with what it shows (useGraphLink):
+ * read once the address is. */
+function LinkedOntology({
+  onSearch,
+  ...whole
+}: WholeProps & { onSearch?: (search: string) => void }) {
+  const { arrived, refused } = useGraphLink({
+    settingsKey: whole.settingsKey,
+    scope: scopeOf(whole.home ?? whole.preset),
+    onSearch,
+  });
+  if (refused.length > 0) return <LinkRefused refused={refused} testId="graph3d" />;
+  if (arrived === null) return <Loader size="sm" data-testid="graph3d-loading" />;
+  return <WholeOntology {...whole} link={arrived} />;
+}
+
+function WholeOntology({
+  preset,
+  home,
+  selected,
+  search,
+  within,
+  layers,
+  settingsKey,
+  onNamed,
+  link,
+}: WholeProps & { link: ArrivedLink }) {
   // A term's or a product's graph reads its focus until the reader asks for the rest of the model.
-  const [rest, setRest] = useState(
-    () => foci !== undefined && !(foci.length === 1 && foci[0] === home?.focus),
-  );
+  const [rest, setRest] = useState(() => {
+    const foci = link.link.focus;
+    return foci !== null && !(foci.length === 1 && foci[0] === home?.focus);
+  });
   const { read, drawn, query } = useOntology(home && !rest ? home : preset, true);
   // The Focus filter is offered where the page's search does not focus the graph.
   const catalog = useFocusCatalog(search === undefined);
+  const name = read.all?.nodes.find((n) => n.id === home?.focus)?.label;
+  useEffect(() => {
+    if (name !== undefined) onNamed?.(name);
+  }, [name, onNamed]);
   if (catalog.error)
     return <ReadState read={{ all: null, error: catalog.error, done: true }} testId="graph3d" />;
   if (read.error || read.all === null) return <ReadState read={read} testId="graph3d" />;
@@ -146,7 +177,6 @@ function WholeOntology({
       scope={scopeOf(home ?? preset)}
       preset="ontology"
       focus={home?.focus ?? null}
-      foci={foci}
       home={home?.focus}
       onRest={setRest}
       selected={selected}
@@ -157,6 +187,7 @@ function WholeOntology({
       settingsKey={settingsKey}
       exportName="ontology"
       within={within}
+      link={link}
       testId="graph3d"
     />
   );
@@ -189,12 +220,29 @@ export function OntologyToggle({
 
 /** The Ontology page's graph: the whole ontology in place of the term list, focused by the page's
  * ``search`` (searchItems' rule), expanding to 95% of the viewport. */
-export function OntologyView({ search }: { search: string }) {
+export function OntologyView({
+  search,
+  onSearch,
+}: {
+  search: string;
+  /** Takes the search a link to the graph names, for that visit. */
+  onSearch: (search: string) => void;
+}) {
   const { t } = useTranslation();
   // REQ-1723: the navbar's checked domains bound the graph, as they do the term list.
   const within = useViewDomains();
   const { read, drawn, query } = useOntology(WHOLE, true);
-  const [open, setOpen] = useState(false);
+  // REQ-2136: the address is the page's graph's, or, expanded, its dialog's.
+  const { params, write } = usePageParams();
+  const open = params.get(GRAPH_PARAM) === "ontology";
+  const { arrived, refused } = useGraphLink({
+    settingsKey: ONTOLOGY_SETTINGS,
+    scope: scopeOf(WHOLE),
+    active: !params.has(GRAPH_PARAM),
+    own: true,
+    onSearch,
+  });
+  if (refused.length > 0) return <LinkRefused refused={refused} testId="ontology" />;
   if (read.error || read.all === null) return <ReadState read={read} testId="ontology-view" />;
   return (
     // In place of the term list it takes the list's space: the stage fills down to the page's foot.
@@ -202,25 +250,35 @@ export function OntologyView({ search }: { search: string }) {
       data-testid="ontology-view"
       style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
     >
-      <GraphExplorer
-        data={drawn}
-        query={query(read.all)}
-        scope={scopeOf(WHOLE)}
-        preset="ontology"
-        depth={WHOLE.depth}
-        search={search}
-        onExpand={() => setOpen(true)}
-        settingsKey={ONTOLOGY_SETTINGS}
-        exportName="ontology"
-        within={within}
-        testId="ontology"
-      />
+      {arrived !== null && (
+        <GraphExplorer
+          data={drawn}
+          query={query(read.all)}
+          scope={scopeOf(WHOLE)}
+          preset="ontology"
+          depth={WHOLE.depth}
+          search={search}
+          onExpand={() => write((p) => p.set(GRAPH_PARAM, "ontology"))}
+          settingsKey={ONTOLOGY_SETTINGS}
+          exportName="ontology"
+          within={within}
+          link={arrived}
+          testId="ontology"
+        />
+      )}
       <OntologyModal
         opened={open}
-        onClose={() => setOpen(false)}
+        onClose={() =>
+          write((p) => {
+            // What it shows is the page's graph's too.
+            p.delete(GRAPH_PARAM);
+            p.set(PANEL_PARAM, "graph");
+          })
+        }
         title={t("graph3d.ontologyTitle")}
         selected={null}
         search={search}
+        onSearch={onSearch}
         within={within}
       />
     </div>
@@ -229,8 +287,8 @@ export function OntologyView({ search }: { search: string }) {
 
 /** A snippet of the ontology -- a term's page's (focused on the term), a product's panel's
  * (focused on the product) -- read and drawn once it scrolls into view. Its expand button opens
- * on its focus alone, the rest of the model on asking. ``name`` names its exports and its expanded
- * view. */
+ * on its focus alone, the rest of the model on asking, in the page's dialog (LinkedGraph). ``name``
+ * names its exports. */
 export function OntologySnippet({
   preset,
   name,
@@ -240,13 +298,12 @@ export function OntologySnippet({
   name: string;
   testId: string;
 }) {
-  const { t } = useTranslation();
   const { ref, seen } = useInView<HTMLDivElement>();
   const { read, drawn, query } = useOntology(preset, seen);
   // REQ-1723, REQ-2143 (amended 2026-12-07): the navbar's checked domains bound a term's graph
   // expanded, the rest of the model included, as they do the Ontology page's.
   const within = useViewDomains();
-  const [open, setOpen] = useState(false);
+  const { write } = usePageParams();
   // Each snippet remembers its own settings, apart from the whole ontology's; its options (hops,
   // Include parameterized tables, Include views, Related tables, 2D/3D) are its expanded graph's.
   // Both are kept for the one term or product the graph is of (REQ-2174, amended 2026-12-21).
@@ -270,7 +327,7 @@ export function OntologySnippet({
           depth={preset.depth}
           opensFlat={preset.flat}
           snippet
-          onExpand={() => setOpen(true)}
+          onExpand={() => write((p) => openGraph(p, graphDiagramId(expanded.settingsKey)))}
           settingsKey={settingsKey}
           optionsKey={expanded.settingsKey}
           optionsLayers={expanded.layers}
@@ -288,14 +345,6 @@ export function OntologySnippet({
           </div>
         </div>
       )}
-      <OntologyModal
-        key={`expanded-${preset.focus}`}
-        opened={open}
-        onClose={() => setOpen(false)}
-        title={t("graph3d.expandTitle", { product: name })}
-        selected={preset.focus}
-        {...expanded}
-      />
     </div>
   );
 }
@@ -306,26 +355,17 @@ export function OntologySnippet({
  * otherwise. */
 export function ProductMapButton() {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const { write } = usePageParams();
+  // Icon only (maintainer 2026-11-28): its words are the page header command's card (PageCommand),
+  // so the icon carries no label or card of its own.
   return (
-    <>
-      {/* Icon only (maintainer 2026-11-28): its words are the page header command's card
-          (PageCommand), so the icon carries no label or card of its own. */}
-      <ActionIcon
-        variant="subtle"
-        aria-label={t("graph3d.productMap")}
-        onClick={() => setOpen(true)}
-        data-testid="product-map-open"
-      >
-        <Network size={14} />
-      </ActionIcon>
-      <OntologyModal
-        opened={open}
-        onClose={() => setOpen(false)}
-        title={t("graph3d.productMap")}
-        selected={null}
-        {...PRODUCT_MAP_GRAPH}
-      />
-    </>
+    <ActionIcon
+      variant="subtle"
+      aria-label={t("graph3d.productMap")}
+      onClick={() => write((p) => openGraph(p, "product-map"))}
+      data-testid="product-map-open"
+    >
+      <Network size={14} />
+    </ActionIcon>
   );
 }

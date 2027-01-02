@@ -13,10 +13,12 @@
 // decides that visit instead and is not saved over; only the reader's own changes are.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigationType, useSearchParams } from "react-router-dom";
+import { PANEL_PARAM, clearGraphState, clearGraphView, showsOntology } from "../graph3d/graphLink";
 import {
   namedIn,
   rememberedDetail,
+  usePageParams,
   useRememberedDetail,
   type DetailList,
 } from "../list/useDetailParam";
@@ -84,6 +86,13 @@ export function useReadableTerms() {
   return [readable, read] as const;
 }
 
+/** Whether an address says nothing of the list: none but the graph it shows in its place. */
+function saysNothing(params: URLSearchParams): boolean {
+  const rest = new URLSearchParams(params);
+  clearGraphView(rest);
+  return rest.toString() === "";
+}
+
 /**
  * `list`: the terms the list shows, and why it leaves one out (REQ-2277 rule 9): a term is open
  * only while it is a row of the list.
@@ -96,12 +105,15 @@ export function useGlossaryPanel(
   // REQ-1387, REQ-2241: the selected term is the URL's ?term= (the shared detail parameter), so a
   // relationship link, a shared URL, or Back and Forward all show the term it names.
   const [searchParams, setSearchParams] = useSearchParams();
+  const { write } = usePageParams();
+  const arrivedBy = useNavigationType();
   // REQ-2130: the Ontology View, in place of the term list while it is open. A ?term= link opens
   // the term, so it opens the list.
   const [ontology, setOntologyState] = useState(
     () =>
-      namedIn("ontology", searchParams.toString()) === null &&
-      readStoredString("glossary.view") === "ontology",
+      showsOntology(searchParams) ||
+      (namedIn("ontology", searchParams.toString()) === null &&
+        readStoredString("glossary.view") === "ontology"),
   );
   // REQ-2260: a visit naming no term reopens the term left open (the shared memory of list pages),
   // once the terms are read; under the graph it waits, as the graph holds the page's place. A link
@@ -120,12 +132,11 @@ export function useGlossaryPanel(
   // The term the page reopens: it is the page's term once the terms read hold it, while the URL is
   // given it.
   const [reopened] = useState(() =>
-    searchParams.toString() === "" && !ontology ? rememberedDetail("ontology") : null,
+    saysNothing(searchParams) && !ontology ? rememberedDetail("ontology") : null,
   );
-  // The term last open: under the graph a term is not in the URL (reloading opens what was left,
-  // the graph), and back to the list it is open again.
+  // The term last open: under the graph a term is not in the URL (the graph is, REQ-2136), and back to the list it is open again.
   const [held, setHeld] = useState<string | null>(
-    () => detail.id ?? (searchParams.toString() === "" ? rememberedDetail("ontology") : null),
+    () => detail.id ?? (saysNothing(searchParams) ? rememberedDetail("ontology") : null),
   );
   if (detail.id !== null && detail.id !== held) setHeld(detail.id);
   // The list's term: open only while it is a row of the list (useRememberedDetail).
@@ -143,6 +154,13 @@ export function useGlossaryPanel(
   const setOntology = (open: boolean) => {
     setOntologyState(open);
     writeStored("glossary.view", open ? "ontology" : "list");
+    // REQ-2136: the graph and the list are each an address, so Back returns to the one left.
+    write((p) => {
+      if (open) {
+        clearGraphState(p);
+        p.set(PANEL_PARAM, "graph");
+      } else clearGraphView(p);
+    });
     if (open) closeTerm({ replace: true, keep: true });
     else if (held !== null) openTerm(held, { replace: true });
   };
@@ -164,11 +182,13 @@ export function useGlossaryPanel(
 
   // A link (?panel=graph, ?panel=terms, ?term=) decides the page again whenever it changes while
   // the page stays open, as it does when the page opens on it.
-  const panelParam = searchParams.get("panel");
+  const panelParam = showsOntology(searchParams) ? "graph" : searchParams.get(PANEL_PARAM);
   const [seededPanel, setSeededPanel] = useState<string | null>(null);
   if (panelParam !== seededPanel) {
     setSeededPanel(panelParam);
     if (panelParam !== null) setOntologyState(panelParam === "graph");
+    // Back to the list the graph was opened from; a plain link to the page leaves it as it is.
+    else if (arrivedBy === "POP") setOntologyState(false);
   }
   // The address naming a term, shown or not yet: the list is what opens, not the graph.
   const termParam = namedIn("ontology", searchParams.toString());
@@ -177,13 +197,14 @@ export function useGlossaryPanel(
     setSeededTerm(termParam);
     if (termParam !== null) setOntologyState(false);
   }
-  // ?panel= is read once: the page's own state holds it from there.
+  // ?panel=terms is read once: the page's own state holds it from there. The graph's stays, as its
+  // address (REQ-2136).
   useEffect(() => {
-    if (panelParam === null) return;
+    if (panelParam === null || panelParam === "graph") return;
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
-        next.delete("panel");
+        next.delete(PANEL_PARAM);
         return next;
       },
       { replace: true },

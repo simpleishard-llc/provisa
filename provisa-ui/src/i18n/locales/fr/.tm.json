@@ -4566,6 +4566,8 @@
   "fr/graph3d.json::graph3d.someSensitivities": "{{count}} of {{total}} sensitivities",
   "fr/graph3d.json::graph3d.someTags": "{{count}} of {{total}} tags",
   "fr/graph3d.json::graph3d.sourceTable": "Source",
+  "fr/graph3d.json::graph3d.linkRefused": "This link cannot be opened as it is",
+  "fr/graph3d.json::graph3d.linkRefusedValue": "{{param}} cannot be “{{value}}” in this graph.",
   "fr/graph3d.json::graph3d.sourcesHidden": "Some of the entity’s sources are in domains you cannot read. A table that may be one of them is not marked.",
   "fr/graph3d.json::graph3d.sourcesUnread": "Tables that feed an entity are not told apart from tables that refer to it: {{error}}",
   "fr/graph3d.json::graph3d.status_approved": "Approved",
