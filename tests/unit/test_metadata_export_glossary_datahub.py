@@ -336,9 +336,10 @@ async def test_publish_captures_each_terms_urn_as_its_binding(monkeypatch):
     )
 
 
-async def test_a_renamed_term_deprecates_its_old_urn_toward_the_successor(monkeypatch):
+async def test_a_renamed_term_deprecates_its_old_urn_and_names_no_successor(monkeypatch):
     """The URN is immutable identity; the stable term id in the binding is what ties the
-    old URN to the renamed term (REQ-1389 succession, the dataset rebind pattern)."""
+    old URN to the renamed term (REQ-1389). The note gives the term's own Provisa URI and no
+    successor: one is named only when a person named it (REQ-1387, ENDINGS ARE PUBLISHED)."""
     export = _export()
     old_urn = glossary_term_urn(ORG, "customer")
     export.stored_bindings = {f"provisa://{ORG}/terms/customer": (old_urn, "term:7")}
@@ -352,7 +353,8 @@ async def test_a_renamed_term_deprecates_its_old_urn_toward_the_successor(monkey
     assert len(deprecations) == 1
     aspect = json.loads(deprecations[0]["aspect"]["value"])
     assert aspect["deprecated"] is True
-    assert glossary_term_urn(ORG, "client") in aspect["note"]
+    assert "urn:li:glossaryTerm" not in aspect["note"]
+    assert "superseded" not in aspect["note"]
     assert f"provisa://{ORG}/terms/client" in aspect["note"]
     # The new URN publishes as usual and the binding moves to the new URI, same stable id.
     assert result.bindings[f"provisa://{ORG}/terms/client"] == (
