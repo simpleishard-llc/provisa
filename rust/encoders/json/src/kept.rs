@@ -267,7 +267,10 @@ impl KeptWriter {
                 });
                 let read = self.field.raw(std::slice::from_ref(rows), self.zone.as_deref())?;
                 for (cells, _borrowed) in &read.columns().map_err(|_| Unwritten::Python)? {
-                    results.rows(out, cells, count, *done)?;
+                    // What cannot be written is refused in Python, which also warns of a walk that was cut.
+                    if results.rows(out, cells, count, *done).map_err(|_| Unwritten::Python)? {
+                        return Err(Unwritten::Python);
+                    }
                 }
                 *done += count as u64;
             }

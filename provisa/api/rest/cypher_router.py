@@ -29,11 +29,11 @@ from provisa.api.role_surface import role_surface
 # Requirements: REQ-345, REQ-346, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-352, REQ-353, REQ-392, REQ-398, REQ-778
 
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 import logging
 import time as _time
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import Response
@@ -87,6 +87,7 @@ from provisa.compiler.params import GUARD_OPTED_OUT
 from provisa.gql.mistakes import UnservedHopRefused
 from provisa.graph_analytics import node_numbers
 
+_T = TypeVar("_T")
 log = logging.getLogger(__name__)
 
 router = APIRouter()
@@ -455,16 +456,26 @@ async def _governed_plan(statement: Any, role_id: str, **route: Any) -> Any:
 
 
 async def _run_plan(plan: Any, state: AppState, *, sql_shown: bool) -> QueryResult | Response:
-    """Execute a governed Cypher plan through the one pipeline terminal (``_execute_plan``), under
-    this transport's request timeout (REQ-1905). The terminal lands what the plan reads, holds its
-    live-read permits, reads and writes the response cache, runs the statement on its route and
-    audits it; this answers its failure the way Cypher over HTTP always has: the timeout as 504, a
-    lost connection as 503, a query error as 400, anything else as 500, each naming the SQL when
-    ``sql_shown`` (:func:`sql_shown_to`)."""
+    """Execute a governed Cypher plan through the one pipeline terminal (``_execute_plan``). The
+    terminal lands what the plan reads, holds its live-read permits, reads and writes the response
+    cache, runs the statement on its route and audits it; a failure is :func:`run_answered`'s."""
+    from provisa.pgwire._pipeline import _execute_plan
+
+    return await run_answered(plan, state, lambda: _execute_plan(plan, state), sql_shown=sql_shown)
+
+
+async def run_answered(
+    plan: Any, state: AppState, run: Callable[[], Awaitable[_T]], *, sql_shown: bool
+) -> _T | Response:
+    """What ``run`` makes of the governed ``plan``, run under this transport's request timeout
+    (REQ-1905), or its failure answered the way a graph query over HTTP always has: the timeout as
+    504, a lost connection as 503, a query error as 400, anything else as 500, each naming the SQL
+    when ``sql_shown`` (:func:`sql_shown_to`)."""
     import asyncio as _asyncio
 
     from provisa.core.limits import request_timeout_for, request_timeout_setting
-    from provisa.pgwire._pipeline import _execute_plan, require_governed_plan
+    from provisa.executor.json_encoders import EncoderFailed
+    from provisa.pgwire._pipeline import require_governed_plan
 
     require_governed_plan(plan)  # REQ-1176: verify at the last moment, before the engine executes
     physical_sql = plan.physical_sql or plan.exec_sql or ""
@@ -476,7 +487,7 @@ async def _run_plan(plan: Any, state: AppState, *, sql_shown: bool) -> QueryResu
         # wait_for alone cannot fire while inline driver work holds the request thread.
         with request_deadline.within(_timeout) as deadline:
             async with request_deadline.timing_out(deadline):
-                return await _execute_plan(plan, state)
+                return await run()
     except _asyncio.TimeoutError:
         # REQ-1905: names the transport and the setting its timeout came from.
         setting = request_timeout_setting("cypher_http")
@@ -489,7 +500,7 @@ async def _run_plan(plan: Any, state: AppState, *, sql_shown: bool) -> QueryResu
             transport="cypher_http",
             setting=setting,
         )
-    except (PermissionError, ReadRefused, ApiError):
+    except (PermissionError, ReadRefused, ApiError, EncoderFailed):
         raise  # a refusal is answered by its own handler, not as an execution failure
     except OSError as exc:
         log.warning("Cypher execution: network error: %s", exc)

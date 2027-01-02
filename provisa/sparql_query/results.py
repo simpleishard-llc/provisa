@@ -10,23 +10,27 @@
 
 """A SPARQL query's answer as the SPARQL 1.1 Protocol returns it (REQ-2135): the rows the
 pipeline returned, each RDF term a JSON value (:mod:`provisa.gql.terms`), made RDF here -- a
-subject's IRI built from its table and key values (:mod:`provisa.gql.iri`) -- and written by
-rdflib's own serializers, so escaping and the formats are theirs.
+subject's IRI built from its table and key values (:mod:`provisa.gql.iri`).
 
-A SELECT or ASK is written as SPARQL results (JSON, XML, CSV or TSV), a CONSTRUCT as Turtle,
-N-Triples or JSON-LD. A CONSTRUCT's triples are a graph, so each is kept once.
+The Rust encoder (rust/encoders/json: rdf.rs, sparql.rs, triples.rs) writes them from the read's own
+batches as they come, so no row is built in Python and no more is held than a batch (REQ-2194). A
+SELECT or ASK is written as SPARQL results (JSON, XML, CSV or TSV), in the bytes of rdflib's
+serializers; a CONSTRUCT as Turtle, N-Triples or JSON-LD, the graph rdflib's serializers would state
+in a text that needs no graph held: a subject is stated again when its triples do not follow one
+another, and a triple repeated far from itself again.
+
+:func:`rdf_term` makes one term an rdflib term, for what reads terms as values: a table of a SELECT
+and an update's templates.
 """
 
-# Requirements: REQ-2135
+# Requirements: REQ-2135, REQ-2194
 
 from __future__ import annotations
 
-import io
 import json
 from typing import TYPE_CHECKING, Any
 
-from rdflib import XSD, Graph, Literal, URIRef, Variable
-from rdflib.query import Result
+from rdflib import Literal, URIRef
 
 from provisa.gql.iri import subject_iri
 from provisa.sparql_query.vocabulary import term_iri
@@ -34,7 +38,6 @@ from provisa.sparql_query.vocabulary import term_iri
 if TYPE_CHECKING:
     from provisa.sparql_query.session_graph import SessionTerms
 
-XSD_STRING = XSD.string
 #: (media type, rdflib format), the first the form's default.
 RESULT_FORMATS = (
     ("application/sparql-results+json", "json"),
@@ -114,72 +117,40 @@ def rdf_term(
     )
 
 
-def _tsv_cell(term: Any) -> str:
-    """One RDF term in SPARQL 1.1 TSV: as Turtle writes it, its tabs and newlines escaped."""
-    if term is None:
-        return ""
-    if isinstance(term, Literal) and term.datatype == XSD_STRING:
-        term = Literal(str(term))
-    return term.n3().replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+def _named(
+    session: SessionTerms | None,
+) -> tuple[dict[str, str], dict[str, tuple[str, str]]] | None:
+    """What a graph session names its nodes by, as the encoder takes it."""
+    return None if session is None else (session.iris, session.models)
 
 
-def _write_tsv(
-    variables: list[str], rows: list[dict], base: str, session: SessionTerms | None
-) -> bytes:
-    """rdflib parses this format and has no serializer for it."""
-    lines = ["\t".join(f"?{v}" for v in variables)]
-    lines += [
-        "\t".join(_tsv_cell(rdf_term(row.get(v), base, session)) for v in variables) for row in rows
-    ]
-    return ("\n".join(lines) + "\n").encode("utf-8")
-
-
-def write_select(
+def open_results(
+    form: str,
     variables: list[str],
-    rows: list[dict],
+    columns: list[str],
     base: str,
     fmt: str,
     session: SessionTerms | None = None,
-) -> bytes:
-    if fmt == "tsv":
-        return _write_tsv(variables, rows, base, session)
-    result = Result("SELECT")
-    result.vars = [Variable(v) for v in variables]
-    result.bindings = [
-        {
-            Variable(v): t
-            for v in variables
-            if (t := rdf_term(row.get(v), base, session)) is not None
-        }
-        for row in rows
-    ]
-    return _serialize(result, fmt)
+) -> Any:
+    """The writer of a SELECT's or an ASK's answer from rows of ``columns``, each variable's term
+    JSON in the column of its name: ``push(batches)`` gives the bytes of a read's next batches
+    (``executor.json_encoders.row_batches``, ``arrow_batches``), ``finish()`` those after the last."""
+    from provisa._encoders.json import sparql  # pyright: ignore[reportMissingModuleSource]
+
+    return sparql.open_results(form, fmt, base, variables, columns, _named(session))
 
 
-def write_ask(answer: bool, fmt: str) -> bytes:
-    result = Result("ASK")
-    result.askAnswer = answer
-    return _serialize(result, fmt)
-
-
-def _serialize(result: Result, fmt: str) -> bytes:
-    buf = io.BytesIO()
-    result.serialize(destination=buf, format=fmt)
-    return buf.getvalue()
-
-
-def write_construct(
-    rows: list[dict],
+def open_graph(
+    columns: list[str],
     base: str,
     prefixes: dict[str, str],
     fmt: str,
     session: SessionTerms | None = None,
-) -> bytes:
-    graph = Graph(bind_namespaces="none")
-    for prefix, iri in prefixes.items():
-        graph.bind(prefix, iri)
-    for row in rows:
-        s, p, o = (rdf_term(row.get(k), base, session) for k in ("s", "p", "o"))
-        if s is not None and p is not None and o is not None:
-            graph.add((s, p, o))
-    return graph.serialize(format=fmt, encoding="utf-8")
+) -> Any:
+    """The writer of the triples of rows of ``s``, ``p`` and ``o``, as :func:`open_results`: a
+    CONSTRUCT's or an export's. ``state(triples)`` writes triples given by name; a row an OPTIONAL
+    left unbound in one of its terms, and one whose subject is a literal or whose predicate is no
+    IRI, holds no triple (SPARQL 1.1, 16.2)."""
+    from provisa._encoders.json import sparql  # pyright: ignore[reportMissingModuleSource]
+
+    return sparql.open_graph(fmt, base, list(prefixes.items()), columns, _named(session))

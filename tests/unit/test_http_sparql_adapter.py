@@ -20,6 +20,7 @@ same one that carries a ``baggage`` header."""
 from __future__ import annotations
 
 import functools
+import io
 import json
 import time
 import urllib.parse
@@ -28,6 +29,8 @@ from typing import Any
 import psutil
 import pytest
 import sqlalchemy as sa
+from rdflib import Graph
+from rdflib.query import Result
 
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit import test_http_cypher_adapter as cypher
@@ -278,6 +281,53 @@ def test_a_kept_reads_bytes_are_metered_as_pythons_are(server):
     kept = of({})
     assert _state(server)["served"] == served + 7
     assert kept == of(_PYTHONS) == 7 * size
+
+
+# -- answers written as their rows come (REQ-2194) -------------------------------------------------
+
+#: A query of 30,000 solutions for each order: past what is held before an answer is begun.
+_MANY = (
+    f"SELECT ?o ?region ?a ?b WHERE {{ ?o a {_ORDERS} ; o:region ?region "
+    f"VALUES ?a {{ {' '.join(map(str, range(200)))} }} "
+    f"VALUES ?b {{ {' '.join(map(str, range(150)))} }} }}"
+)
+
+
+@pytest.mark.parametrize("accept", ["json", "xml", "csv", "tsv"])
+def test_a_long_answer_is_streamed_whole(plain, accept):
+    """The document rdflib writes of the same solutions, which come in an order of their own."""
+    answer = _ask(plain, _MANY, method="post", accept=ACCEPTS[accept])
+    assert answer.status == 200, answer.body[:500]
+    assert ("transfer-encoding", "chunked") in answer.headers
+    assert ("content-type", ACCEPTS[accept]) in [
+        (name, value.partition(";")[0]) for name, value in answer.headers
+    ]
+    result = Result.parse(io.BytesIO(answer.body), format=accept)
+    found = {tuple(str(row[v]) for v in ("o", "region", "a", "b")) for row in result.bindings}
+    assert len(result.bindings) == len(found) == 60_000
+    assert {row[1] for row in found} == {"east", "west"}
+
+
+def test_a_long_graph_is_streamed_whole(plain):
+    made = _MANY.replace(
+        "SELECT ?o ?region ?a ?b",
+        "CONSTRUCT { ?o <http://example.org/a> ?a . ?o <http://example.org/b> ?b }",
+    )
+    graphs = [
+        Graph().parse(data=_ask(plain, made, method="post", accept=media).body, format=media)
+        for media in ("text/turtle", "application/n-triples", "application/ld+json")
+    ]
+    assert [len(graph) for graph in graphs] == [700] * 3
+    assert set(graphs[0]) == set(graphs[1]) == set(graphs[2])
+
+
+def test_an_answer_streamed_is_kept_as_one_answered_whole_is(server):
+    """The read is kept at its stream's end, and the next like it is the adapter's: the same."""
+    ordered = f"{_MANY} ORDER BY ?o ?a ?b"
+    streamed = _ask(server, ordered, method="post", accept="text/csv", **_PYTHONS)
+    kept = _kept(server, ordered, method="post", accept="text/csv")
+    assert ("transfer-encoding", "chunked") in streamed.headers
+    assert kept.body == streamed.body
 
 
 # -- what stays Python's --------------------------------------------------------------------------

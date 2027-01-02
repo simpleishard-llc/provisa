@@ -15,9 +15,9 @@ as_recorded yields the same triples. A property has one rdfs:domain: its class, 
 owl:unionOf of its classes when several have it, and one rdfs:range: its range, or the union of
 its ranges when it has several (REQ-2163, amended 2026-12-07). Each CONSTRUCT query is compiled as /data/sparql compiles it,
 governed (masks applied) and run on DuckDB; the route's own wiring is run with its pipeline seam
-(answer_rows) answered by that model."""
+(export_read) answered by that model."""
 
-# Requirements: REQ-2163, REQ-2165
+# Requirements: REQ-2163, REQ-2165, REQ-2194
 
 from __future__ import annotations
 
@@ -43,6 +43,7 @@ from provisa.compiler.sql_rewrite import make_semantic_sql
 from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.stage2 import build_governance_context
 from tests.sql_text import apply_governance
+from tests.unit.rdflib_writers import batch_of, exported, runner
 from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
@@ -52,11 +53,8 @@ from provisa.security.masking import MaskingRule, MaskType
 from provisa.sparql_query.compiler import compile_sparql
 from provisa.sparql_query.rdf_export import (
     ScopeRefused,
-    batches,
     load,
-    ntriples,
     plan_export,
-    turtle,
 )
 from provisa.sparql_query.results import rdf_term
 from provisa.sparql_query.vocabulary import (
@@ -230,7 +228,7 @@ def _instance_plan(model: Model, scope: str, value: str | None):
 
 def _customer_export(model: Model) -> Graph:
     plan = _instance_plan(model, "class", CUSTOMER)
-    doc = asyncio.run(turtle(plan, model.run, BASE, model.vocab.prefixes))
+    doc = asyncio.run(exported(plan, model.run, BASE, "turtle", model.vocab.prefixes))
     return Graph().parse(data=doc, format="turtle")
 
 
@@ -272,7 +270,8 @@ def _ground(model: Model, *tables: str) -> Model:
 
 def _graph_of(model: Model, plan) -> Graph:
     return Graph().parse(
-        data=asyncio.run(turtle(plan, model.run, BASE, model.vocab.prefixes)), format="turtle"
+        data=asyncio.run(exported(plan, model.run, BASE, "turtle", model.vocab.prefixes)),
+        format="turtle",
     )
 
 
@@ -309,7 +308,7 @@ def test_the_classes_the_ontology_states_join_the_vocabularys_in_the_one_domain(
         return await model.run(query)
 
     g = Graph().parse(
-        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+        data=asyncio.run(exported(plan, run, BASE, "turtle", model.vocab.prefixes)), format="turtle"
     )
     (union,) = list(g.objects(URIRef(LEGAL_ID), DOMAIN))
     (members,) = list(g.objects(union, URIRef(f"{OWL}unionOf")))
@@ -328,7 +327,7 @@ def test_a_scoped_export_states_the_whole_domain_and_the_same_document_each_time
     plan = _instance_plan(model, "class", CUSTOMER)
 
     async def collect() -> bytes:
-        return b"".join([ntriples(b) async for b in batches(plan, model.run, BASE)])
+        return await exported(plan, model.run, BASE, "nt", {})
 
     first, second = asyncio.run(collect()), asyncio.run(collect())
     assert sorted(first.splitlines()) == sorted(second.splitlines())
@@ -394,7 +393,7 @@ def test_a_term_property_of_two_classes_has_one_range_their_owl_union():
         model, [("Owner", {"term": "Party"}), ("Owner", {"term": "Organization"})]
     )
     g = Graph().parse(
-        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+        data=asyncio.run(exported(plan, run, BASE, "turtle", model.vocab.prefixes)), format="turtle"
     )
     assert _union_members(g, term_iri(BASE, "Owner"), RANGE, f"{OWL}Class") == {
         URIRef(term_iri(BASE, "Party")),
@@ -407,7 +406,7 @@ def test_a_property_of_one_range_states_that_range_alone():
     model = _ground(Model(), CUSTOMER, ORDER)
     plan, run = _with_ontology_ranges(model, [("Legal id", {"iri": f"{XSD}integer"})])
     g = Graph().parse(
-        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+        data=asyncio.run(exported(plan, run, BASE, "turtle", model.vocab.prefixes)), format="turtle"
     )
     assert list(g.objects(URIRef(LEGAL_ID), RANGE)) == [URIRef(f"{XSD}integer")]
     for prop in set(g.subjects(RANGE, None)):
@@ -432,14 +431,15 @@ def test_a_property_ranging_over_classes_and_datatypes_is_refused():
     model = _ground(Model(), CUSTOMER)
     plan, run = _with_ontology_ranges(model, [("Legal id", {"term": "Party"})])
     with pytest.raises(ValueError, match="both classes and datatypes"):
-        asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes))
+        asyncio.run(exported(plan, run, BASE, "turtle", model.vocab.prefixes))
 
 
 def test_an_edge_out_of_the_class_is_exported_and_declared_an_object_property():
     model = Model()
     plan = _instance_plan(model, "class", ORDER)
     g = Graph().parse(
-        data=asyncio.run(turtle(plan, model.run, BASE, model.vocab.prefixes)), format="turtle"
+        data=asyncio.run(exported(plan, model.run, BASE, "turtle", model.vocab.prefixes)),
+        format="turtle",
     )
     edges = [
         (s, p, o) for s, p, o in g if (p, URIRef(RDF_TYPE), URIRef(f"{OWL}ObjectProperty")) in g
@@ -555,7 +555,7 @@ def test_each_edge_of_two_relationships_of_one_type_is_exported_once(
     plan = _instance_plan(model, "class", ORDER)
 
     async def collect() -> bytes:
-        return b"".join([ntriples(b) async for b in batches(plan, model.run, BASE)])
+        return await exported(plan, model.run, BASE, "nt", {})
 
     lines = asyncio.run(collect()).decode().splitlines()
     edges = [line.split() for line in lines if f" <{_MOVES}> <" in line]
@@ -696,7 +696,8 @@ def test_a_lookups_label_is_exported_as_a_datatype_property_of_the_referencing_c
     model = _lookup_model(declared_from_orders)
     plan = _instance_plan(model, "class", ORDER)
     g = Graph().parse(
-        data=asyncio.run(turtle(plan, model.run, BASE, model.vocab.prefixes)), format="turtle"
+        data=asyncio.run(exported(plan, model.run, BASE, "turtle", model.vocab.prefixes)),
+        format="turtle",
     )
     label = URIRef(column_iri(BASE, "shop", "orders", "statuses.label"))
     assert (label, URIRef(RDF_TYPE), URIRef(f"{OWL}DatatypeProperty")) in g
@@ -740,7 +741,7 @@ def test_ntriples_batches_concatenate_to_one_document():
     plan = _instance_plan(model, "class", CUSTOMER)
 
     async def collect() -> bytes:
-        return b"".join([ntriples(b) async for b in batches(plan, model.run, BASE)])
+        return await exported(plan, model.run, BASE, "nt", {})
 
     whole = Graph().parse(data=asyncio.run(collect()), format="nt")
     assert set(whole) == set(_customer_export(model))
@@ -760,7 +761,7 @@ def test_the_graph_store_load_posts_each_batch_and_reports_loaded_and_refused():
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await load(
-                plan, model.run, BASE, client, "http://store/ds/data", "urn:g", {}, 5.0
+                plan, runner(model.run), BASE, client, "http://store/ds/data", "urn:g", {}, 5.0
             )
 
     report = asyncio.run(go())
@@ -777,7 +778,7 @@ def test_the_default_graph_is_loaded_when_no_graph_is_named():
     assert graph_store_url("http://s/ds/data", None) == ("http://s/ds/data", {"default": ""})
 
 
-# --- the route: every query through answer_rows (the one pipeline), at the request's time travel
+# --- the route: every query through export_read (the one pipeline), at the request's time travel
 
 
 def _request(body: dict) -> Request:
@@ -820,9 +821,12 @@ def routed(monkeypatch):
         sql = apply_graph_rewrites(sql, graph_vars, read.graph)
         return make_semantic_sql(sql, model.ctx).sql(dialect="postgres"), graph_vars
 
-    async def answer_rows(query, lowered, role_id, state, *, cache_hint, serve_cached, as_of):
+    async def export_read(query, lowered, role_id, state, as_of, take):
         calls.append(as_of)
-        return model.rows_of(lowered), None, None
+        rows = model.rows_of(lowered)
+        if rows:
+            columns = list(rows[0])
+            yield take(columns, batch_of(rows, columns))
 
     # A compiled query is kept under the role's surface and governance objects (REQ-2403).
     state = RoleState(contexts={"analyst": model.ctx}, masking_rules={}, tables=model.tables)
@@ -832,7 +836,7 @@ def routed(monkeypatch):
     monkeypatch.setattr(sparql_router, "_build_label_map", lambda *_a: model.graph)
     monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary_for)
     monkeypatch.setattr(sparql_router, "semantic_statement", semantic_statement)
-    monkeypatch.setattr(sparql_router, "answer_rows", answer_rows)
+    monkeypatch.setattr(sparql_router, "export_read", export_read)
     # The ontology queries read ontology._axioms, a control-plane table this DuckDB model does
     # not hold: the route exports the instance queries here; the integration run reads the axioms.
     from provisa.sparql_query import rdf_export
@@ -880,29 +884,21 @@ def test_an_unknown_class_scope_is_refused_by_name(routed):
 
 
 def test_the_route_lowers_the_plans_domain_query_with_its_other_queries(routed, monkeypatch):
-    """The plan's rdfs:domain query is run by ``batches`` apart from ``queries``: the route lowers
+    """The plan's rdfs:domain query is run by ``document`` apart from ``queries``: the route lowers
     every query the plan runs (``ExportPlan.runs``), so the export and the Graph Store load answer
     it rather than fail looking it up. The DuckDB model holds no ontology._axioms, so the query
     stands in with a column of the role's classes, as the ontology's rows stand in above."""
     from provisa.sparql_query import rdf_export
 
-    stand_in = f"CONSTRUCT {{ ?s <{DOMAIN}> ?o }} WHERE {{ ?s <{_email()}> ?o }}"
+    stand_in = f"CONSTRUCT {{ ?s <{DOMAIN}> <{CUSTOMER}> }} WHERE {{ ?s <{_email()}> ?o }}"
     ran: list[str] = []
-    answer_rows = routed.router.answer_rows
+    export_read = routed.router.export_read
 
-    async def recording(query, lowered, role_id, state, *, cache_hint, serve_cached, as_of):
+    def recording(query, lowered, role_id, state, as_of, take):
         ran.append(query)
-        return await answer_rows(
-            query,
-            lowered,
-            role_id,
-            state,
-            cache_hint=cache_hint,
-            serve_cached=serve_cached,
-            as_of=as_of,
-        )
+        return export_read(query, lowered, role_id, state, as_of, take)
 
-    monkeypatch.setattr(routed.router, "answer_rows", recording)
+    monkeypatch.setattr(routed.router, "export_read", recording)
     monkeypatch.setattr(
         rdf_export,
         "plan_export",

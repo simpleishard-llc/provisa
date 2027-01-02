@@ -30,7 +30,7 @@ from rdflib import URIRef
 
 from provisa.gql.iri import subject_iri
 from provisa.gql.label_map import CypherLabelMap
-from provisa.sparql_query.rdf_export import batches, plan_export
+from provisa.sparql_query.rdf_export import declared, plan_export
 from provisa.sparql_query.vocabulary import (
     OWL,
     RDF_TYPE,
@@ -45,6 +45,7 @@ from provisa.sparql_query.vocabulary import (
     vocabulary_document,
 )
 from tests.unit import test_sparql_compiler as _sparql
+from tests.unit.rdflib_writers import runner, triple_of
 from tests.unit.test_sparql_compiler import (  # noqa: F401 -- fixtures
     BASE,
     COMPANY,
@@ -163,16 +164,11 @@ def test_the_vocabulary_document_lists_the_object_term_as_an_edge_not_a_datatype
 def _export_triples(vocab) -> set[tuple]:
     plan = plan_export(vocab, {"Person": "hr", "Company": "hr"}, "graph")
 
-    async def run(_query: str) -> list[dict]:
+    async def rows_of(_query: str) -> list[dict]:
         return []
 
-    async def collect() -> set[tuple]:
-        out: set[tuple] = set()
-        async for batch in batches(plan, run, BASE):
-            out.update(batch)
-        return out
-
-    return asyncio.run(collect())
+    triples = asyncio.run(declared(plan, runner(rows_of), BASE))
+    return {triple_of(t) for t in triples}
 
 
 def test_the_export_declares_the_object_term_an_object_property_ranging_over_the_target():

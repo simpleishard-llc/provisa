@@ -33,17 +33,18 @@ one pipeline, at the request's as_of and as_recorded.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from provisa.api.rest.cypher_exec import _build_label_map, _resolve_role_id
@@ -53,6 +54,7 @@ from provisa.core.parameter_binding import ParameterBindingRefused
 
 if TYPE_CHECKING:
     from provisa.api.http_sparql import ObservedSparql
+    from provisa.sparql_query.rdf_export import Take
 
 log = logging.getLogger(__name__)
 
@@ -312,33 +314,32 @@ async def answerable_statement(  # REQ-2135, REQ-2402
     return await _admitted(query, (semantic, graph_vars), surface, role_id, state)
 
 
-async def answer_rows(  # REQ-2135, REQ-2165
+async def planned(  # REQ-2135, REQ-2165
     query: str,
-    lowered: tuple[Any, Any],
+    statement: Any,
     role_id: str,
     state: Any,
     *,
     cache_hint: Any,
     serve_cached: bool,
     as_of: str | None,
-) -> tuple[list[dict], Any, Any] | Response:
-    """The rows of a lowered statement (:func:`answerable_statement`), its plan and its result, run
-    through the one pipeline at ``as_of`` (``AsOf.key``, REQ-1163), or the refusal."""
-    from provisa.api.rest.cypher_router import _dict_rows, _run_plan, sql_shown_to
-    from provisa.gql.assembler import assemble_rows, take_cut
+) -> Any:
+    """The governed plan of ``query``'s lowered ``statement`` at ``as_of`` (``AsOf.key``, REQ-1163),
+    or the refusal. Its answer is never landed in place of its rows: it is read at any size."""
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
-    statement, graph_vars = lowered
     try:
         # The one pipeline: governed whole (REQ-264's relationship guard, the role's rights,
         # masks and row filters), routed, executed and audited as every read is.
         plan = await _govern_and_route_compiled(
             statement,
             role_id,
-            buffered=True,
+            # Not a buffered read: past the redirect threshold (REQ-1224) one is landed and holds
+            # no rows, and a SPARQL answer has no place to say where.
+            buffered=False,
             cache_hint=cache_hint,
             # REQ-1897: an opted-in read that hits is answered from the cache before routing;
-            # _run_plan, the terminal, serves that plan.
+            # the terminal serves that plan.
             serve_cached=serve_cached,
             as_of=as_of,
             sdl_joins=False,
@@ -357,6 +358,38 @@ async def answer_rows(  # REQ-2135, REQ-2165
         return cypher_error(400, exc.code, str(exc), **exc.params)
     if plan.span_attrs is not None:
         plan.span_attrs["provisa.query_text"] = query
+    return plan
+
+
+async def answer_rows(  # REQ-2135
+    query: str,
+    lowered: tuple[Any, Any],
+    role_id: str,
+    state: Any,
+    *,
+    cache_hint: Any,
+    serve_cached: bool,
+    as_of: str | None,
+) -> tuple[list[dict], Any, Any] | Response:
+    """The rows of a lowered statement (:func:`answerable_statement`), its plan and its result, run
+    through the one pipeline (:func:`planned`), for what reads their terms as values, or the
+    refusal. An answer written to a client is written from the read itself
+    (:func:`_answered_query`)."""
+    from provisa.api.rest.cypher_router import _dict_rows, _run_plan, sql_shown_to
+    from provisa.gql.assembler import assemble_rows, take_cut
+
+    statement, graph_vars = lowered
+    plan = await planned(
+        query,
+        statement,
+        role_id,
+        state,
+        cache_hint=cache_hint,
+        serve_cached=serve_cached,
+        as_of=as_of,
+    )
+    if isinstance(plan, Response):
+        return plan
     executed = await _run_plan(plan, state, sql_shown=sql_shown_to(state, role_id))
     if isinstance(executed, Response):
         return executed
@@ -406,8 +439,8 @@ async def _sparql_answer(  # REQ-2135
     user_id, claims = graph_session.principal(state, request.state.identity)
     async with graph_session.session_for(state, user_id, claims, writes=False):
         response = await _answered_query(query, request, surface, role_id, state, observed)
-    if observed is not None:
-        await observed.keep(request, state, query, response)
+    if observed is not None and not isinstance(response, StreamingResponse):
+        await observed.keep(request, state, query, response)  # a streamed one is at its end
     return response
 
 
@@ -474,11 +507,10 @@ async def select_table(  # REQ-2070
         answered = await _solutions(query, compiled, read, headers, surface, role_id, state)
     if isinstance(answered, Response):
         return answered
-    rows = answered.rows
     base = read.vocab.base
     return compiled.variables, [
         [plain_value(rdf_term(row.get(v), base, read.terms)) for v in compiled.variables]
-        for row in rows
+        for row in answered
     ]
 
 
@@ -497,28 +529,18 @@ def plain_value(term: Any) -> Any:  # REQ-2070
     return str(term)
 
 
-@dataclass(frozen=True)
-class Solutions:
-    """A compiled SELECT's or ASK's solutions, and what read them: none for a query whose answer
-    no statement gives."""
+def _cache_hint(query: str, headers: Mapping[str, str]) -> Any:  # REQ-544
+    """The query's ``# @provisa cache`` opt-in, its x-provisa-cache headers and its Cache-Control
+    header as one; two that disagree are refused (400), naming them."""
+    from provisa.compiler.directives import cache_hint_for, request_cache_hint
 
-    rows: list[dict]
-    #: The plan, its result and its graph variables.
-    ran: tuple[Any, Any, Any] | None
-
-    @property
-    def physical_sql(self) -> str:
-        if self.ran is None:
-            return ""
-        plan = self.ran[0]
-        return plan.physical_sql or plan.exec_sql or ""
-
-    @property
-    def cache_entry(self) -> Any:
-        return None if self.ran is None else self.ran[1].cache_entry
+    try:
+        return request_cache_hint(cache_hint_for("sparql", query), headers)
+    except ValueError as exc:
+        return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
 
 
-async def _solutions(  # REQ-2135, REQ-2070
+async def _solutions(  # REQ-2070
     query: str,
     compiled: Any,
     read: Any,
@@ -526,20 +548,14 @@ async def _solutions(  # REQ-2135, REQ-2070
     surface: Any,
     role_id: str,
     state: Any,
-) -> Solutions | Response:
-    """A compiled SELECT's or ASK's solutions, read through the one pipeline under the query's
-    cache opt-in (REQ-544) and the request's ``headers``, or the refusal."""
-    from provisa.compiler.directives import cache_hint_for, request_cache_hint
-
-    # REQ-544: the query's `# @provisa cache` opt-in, its x-provisa-cache headers and its
-    # Cache-Control header; two that disagree are refused (400), naming them.
-    try:
-        cache_hint = request_cache_hint(cache_hint_for("sparql", query), headers)
-    except ValueError as exc:
-        return cypher_error(400, "sparql.refused", str(exc), reason=str(exc))
-    rows: list[dict] = [compiled.empty_row] if compiled.empty_row is not None else []
+) -> list[dict] | Response:
+    """A compiled SELECT's solutions as rows, read through the one pipeline under the query's
+    cache opt-in and the request's ``headers`` (:func:`_cache_hint`), or the refusal."""
+    cache_hint = _cache_hint(query, headers)
+    if isinstance(cache_hint, Response):
+        return cache_hint
     if compiled.empty:
-        return Solutions(rows, None)
+        return [compiled.empty_row] if compiled.empty_row is not None else []
     lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
     if isinstance(lowered, Response):
         return lowered
@@ -552,13 +568,47 @@ async def _solutions(  # REQ-2135, REQ-2070
         serve_cached=True,
         as_of=None,
     )
-    if isinstance(answered, Response):
-        return answered
-    rows, plan, executed = answered
-    return Solutions(rows, (plan, executed, lowered[1]))
+    return answered if isinstance(answered, Response) else answered[0]
 
 
-async def _answered_query(  # REQ-2135
+def _writer_of(compiled: Any, read: Any, fmt: str) -> Callable[[list[str]], Any]:
+    """What opens the writer of ``compiled``'s answer in ``fmt`` from rows of the columns given."""
+    from provisa.sparql_query.results import open_graph, open_results
+
+    vocab = read.vocab
+    if compiled.form == "CONSTRUCT":
+        return lambda columns: open_graph(columns, vocab.base, vocab.prefixes, fmt, read.terms)
+    variables = [] if compiled.form == "ASK" else list(compiled.variables)
+    return lambda columns: open_results(
+        compiled.form, variables, columns, vocab.base, fmt, read.terms
+    )
+
+
+def _of_no_statement(compiled: Any, open_writer: Callable[[list[str]], Any]) -> tuple[bytes, Any]:
+    """The answer of a query no statement answers, and its writer: of no solution, or of the one
+    the query states itself."""
+    from provisa.executor.json_encoders import _encoded, row_batches
+
+    row = compiled.empty_row
+    writer = open_writer([] if row is None else list(row))
+    body = b""
+    if row is not None:
+        body = _encoded(lambda: writer.push(row_batches([[tuple(row.values())]], None)))
+    return body + _encoded(writer.finish), writer
+
+
+async def _document(reading: Any, writer: Any) -> AsyncGenerator[bytes, None]:
+    """The answer ``writer`` makes of the rows of ``reading`` (``sparql_read.Read``)."""
+    from provisa.executor.json_encoders import _encoded
+
+    chunks = reading.given_to(lambda batch: _encoded(lambda: writer.push(batch)))
+    async with contextlib.aclosing(chunks):
+        async for chunk in chunks:
+            yield chunk
+    yield _encoded(writer.finish)
+
+
+async def _answered_query(  # REQ-2135, REQ-2194
     query: str,
     request: Request,
     surface: Any,
@@ -567,23 +617,25 @@ async def _answered_query(  # REQ-2135
     observed: ObservedSparql | None,
 ) -> Response:
     """Answer the SPARQL query ``query`` in the graph session bound now; ``observed``: as
-    :func:`_sparql_answer`'s."""
-    from provisa.api.rest.cypher_router import refuse_sql_unshown, statement_stats
+    :func:`_sparql_answer`'s. The answer is written as its read's batches come: one within
+    ``sparql_read.HELD_BYTES`` is answered whole, a longer one streamed -- but one whose headers
+    may say something its last row decides, or which reads the graph session."""
+    from provisa.api.rest.cypher_router import (
+        refuse_sql_unshown,
+        run_answered,
+        sql_shown_to,
+        statement_stats,
+    )
+    from provisa.api.rest.sparql_read import begun, open_read, rest_of
     from provisa.cache.middleware import build_cache_headers
     from provisa.executor import stats as query_stats
-    from provisa.sparql_query.results import (
-        NotAcceptable,
-        negotiate,
-        write_ask,
-        write_construct,
-        write_select,
-    )
+    from provisa.gql.assembler import say_cut
+    from provisa.sparql_query.results import NotAcceptable, negotiate
 
     made = await compiled_query(query, surface, role_id, state)
     if isinstance(made, Response):
         return made
     compiled, read = made
-    vocab = read.vocab
     try:
         media, fmt = negotiate(request.headers.get("accept"), compiled.form)
     except NotAcceptable as exc:
@@ -595,28 +647,80 @@ async def _answered_query(  # REQ-2135
         refuse_sql_unshown(state, role_id)
         query_stats.begin()
     t0 = time.perf_counter()
-    answered = await _solutions(query, compiled, read, request.headers, surface, role_id, state)
-    if isinstance(answered, Response):
-        return answered
-    rows, physical_sql, cache_entry = answered.rows, answered.physical_sql, answered.cache_entry
-    if observed is not None and answered.ran is not None:
-        plan, executed, graph_vars = answered.ran
-        observed.read(compiled, read, graph_vars, plan, executed, fmt)  # REQ-2404
-
-    if compiled.form == "ASK":
-        body = write_ask(bool(rows), fmt)
-    elif compiled.form == "CONSTRUCT":
-        body = write_construct(rows, vocab.base, vocab.prefixes, fmt, read.terms)
+    cache_hint = _cache_hint(query, request.headers)
+    if isinstance(cache_hint, Response):
+        return cache_hint
+    open_writer = _writer_of(compiled, read, fmt)
+    physical_sql, cache_entry, rest = "", None, None
+    if compiled.empty:
+        body, writer = _of_no_statement(compiled, open_writer)
     else:
-        body = write_select(compiled.variables, rows, vocab.base, fmt, read.terms)
+        lowered = await answerable_statement(query, compiled, read, surface, role_id, state)
+        if isinstance(lowered, Response):
+            return lowered
+        statement, graph_vars = lowered
+        plan = await planned(
+            query,
+            statement,
+            role_id,
+            state,
+            cache_hint=cache_hint,
+            serve_cached=True,
+            as_of=None,
+        )
+        if isinstance(plan, Response):
+            return plan
+        # The statistics are of the whole read, and a graph session is bound only until this returns.
+        whole = stats_enabled or read.graph is not read.model
+
+        async def begin() -> tuple[Any, Any, Any, bytes, bool]:
+            reading = await open_read(plan, state)
+            writer = open_writer(reading.column_names)
+            chunks = _document(reading, writer)
+            head, ended = await begun(chunks, whole=whole or reading.says_at_its_end)
+            return reading, writer, chunks, head, ended
+
+        ran = await run_answered(plan, state, begin, sql_shown=sql_shown_to(state, role_id))
+        if isinstance(ran, Response):
+            return ran
+        reading, writer, chunks, body, ended = ran
+        if writer.cut:
+            say_cut(plan.warnings)
+        rest = None if ended else rest_of(body, chunks)
+        physical_sql, cache_entry = plan.physical_sql or plan.exec_sql or "", reading.cache_entry
+        if observed is not None:
+            observed.read(compiled, read, graph_vars, plan, reading, fmt)  # REQ-2404
+
     # REQ-536: HIT (with the entry's age) when the rows came from the response cache, else MISS.
     headers = build_cache_headers(cache_entry)
+    if rest is not None:
+        answer = _kept_at_its_end(rest, observed, request, state, query, media, headers)
+        return StreamingResponse(answer, media_type=media, headers=headers)
     if stats_enabled:
-        stats = statement_stats("sparql", len(rows), physical_sql, t0)
+        stats = statement_stats("sparql", writer.rows, physical_sql, t0)
         if stats is not None:
             body, stats_headers = with_stats(body, media, stats)
             headers = {**headers, **stats_headers}
     return Response(content=body, media_type=media, headers=headers)
+
+
+async def _kept_at_its_end(  # REQ-2404
+    answer: AsyncGenerator[bytes, None],
+    observed: ObservedSparql | None,
+    request: Request,
+    state: Any,
+    query: str,
+    media: str,
+    headers: dict[str, str],
+) -> AsyncGenerator[bytes, None]:
+    """A streamed ``answer``, its read then given to the compiled adapter to keep, as one answered
+    whole is: under the headers it would have had."""
+    async with contextlib.aclosing(answer):
+        async for chunk in answer:
+            yield chunk
+    if observed is not None:
+        whole = Response(content=b"", media_type=media, headers=headers)
+        await observed.keep(request, state, query, whole)
 
 
 async def solutions_of(  # REQ-2135
@@ -773,9 +877,7 @@ def with_stats(body: bytes, media: str, stats: dict) -> tuple[bytes, dict[str, s
     """``body`` with the statement's provisa_stats: beside ``head`` and ``results`` in a SPARQL JSON
     result, else (a format with nowhere for them) in the X-Provisa-Stats response header."""
     if media == "application/sparql-results+json":
-        doc = json.loads(body)
-        doc["provisa_stats"] = stats
-        return json.dumps(doc).encode(), {}
+        return body[:-1] + b',"provisa_stats":' + json.dumps(stats).encode() + b"}", {}
     return body, {"X-Provisa-Stats": json.dumps(stats)}
 
 
@@ -868,7 +970,7 @@ class RdfExportRequest(BaseModel):  # REQ-2165
 
 
 class RdfFileRequest(RdfExportRequest):
-    #: Turtle, one document; N-Triples, streamed a query's triples at a time for a large export.
+    #: One document either way, streamed when it is a large one.
     format: Literal["turtle", "ntriples"] = "turtle"
 
 
@@ -888,7 +990,6 @@ async def _export_of(request: Request, body: RdfExportRequest) -> Any:
     before the first triple is written."""
     from provisa.api.app import state
     from provisa.api.role_surface import role_surface
-    from provisa.compiler.directives import NO_CACHE_HINT
     from provisa.gql.translator_types import CypherTranslateError
     from provisa.mv.bitemporal import request_as_of
     from provisa.sparql_query.rdf_export import ScopeRefused, plan_export
@@ -928,24 +1029,52 @@ async def _export_of(request: Request, body: RdfExportRequest) -> Any:
             return statement
         lowered[query] = statement
 
-    async def run(query: str) -> list[dict]:
-        statement = lowered[query]
-        if statement is None:
-            return []
-        answered = await answer_rows(
-            query,
-            statement,
-            role_id,
-            state,
-            cache_hint=NO_CACHE_HINT,
-            serve_cached=False,
-            as_of=as_of,
-        )
-        if isinstance(answered, Response):
-            raise RdfExportFailed(answered)
-        return answered[0]
+    async def run(query: str, take: Take) -> AsyncGenerator[Any, None]:
+        held = lowered[query]
+        if held is None:
+            return
+        pieces = export_read(query, held, role_id, state, as_of, take)
+        async with contextlib.aclosing(pieces):
+            async for piece in pieces:
+                yield piece
 
     return plan, run, vocab
+
+
+async def export_read(  # REQ-2165, REQ-2194
+    query: str, lowered: tuple[Any, Any], role_id: str, state: Any, as_of: str | None, take: Take
+) -> AsyncGenerator[Any, None]:
+    """What ``take`` makes of each batch of one of an export's queries, read through the one
+    pipeline at ``as_of``; :class:`RdfExportFailed` when it is refused or fails."""
+    from provisa.api.rest.cypher_router import run_answered, sql_shown_to
+    from provisa.api.rest.sparql_read import open_read
+    from provisa.compiler.directives import NO_CACHE_HINT
+
+    plan = await planned(
+        query,
+        lowered[0],
+        role_id,
+        state,
+        cache_hint=NO_CACHE_HINT,
+        serve_cached=False,
+        as_of=as_of,
+    )
+    if isinstance(plan, Response):
+        raise RdfExportFailed(plan)
+    shown = sql_shown_to(state, role_id)
+    reading = await run_answered(plan, state, lambda: open_read(plan, state), sql_shown=shown)
+    if isinstance(reading, Response):
+        raise RdfExportFailed(reading)
+    pieces = reading.given_to(lambda batch: take(reading.column_names, batch))
+    done = object()
+    async with contextlib.aclosing(pieces):
+        while True:
+            piece = await run_answered(plan, state, lambda: anext(pieces, done), sql_shown=shown)
+            if isinstance(piece, Response):
+                raise RdfExportFailed(piece)
+            if piece is done:
+                return
+            yield piece
 
 
 class RdfExportFailed(Exception):
@@ -958,38 +1087,30 @@ class RdfExportFailed(Exception):
 
 @router.post("/data/sparql/export")
 async def sparql_export(request: Request, body: RdfFileRequest) -> Response:  # REQ-2165
-    """The role's governed graph in ``scope`` as an RDF file: Turtle, or N-Triples streamed."""
-    from fastapi.responses import StreamingResponse
-
-    from provisa.sparql_query.rdf_export import NTRIPLES, batches, ntriples, turtle
+    """The role's governed graph in ``scope`` as an RDF file, Turtle or N-Triples: one within
+    ``sparql_read.HELD_BYTES`` answered whole, a longer one streamed as its queries are read. A
+    query that fails once the stream has begun ends it short, so the client sees a broken transfer,
+    never a whole-looking file."""
+    from provisa.api.rest.sparql_read import begun, rest_of
+    from provisa.sparql_query.rdf_export import NTRIPLES, document
 
     made = await _export_of(request, body)
     if isinstance(made, Response):
         return made
     plan, run, vocab = made
-    if body.format == "turtle":
-        try:
-            document = await turtle(plan, run, vocab.base, vocab.prefixes)
-        except RdfExportFailed as exc:
-            return exc.response
-        return Response(
-            content=document,
-            media_type="text/turtle",
-            headers={"Content-Disposition": 'attachment; filename="export.ttl"'},
-        )
-
-    async def stream() -> AsyncIterator[bytes]:
-        # A query that fails once the stream has begun ends it short: RdfExportFailed is raised
-        # through the response, so the client sees a broken transfer, never a whole-looking file.
-        async for batch in batches(plan, run, vocab.base):
-            if batch:
-                yield ntriples(batch)
-
-    return StreamingResponse(
-        stream(),
-        media_type=NTRIPLES,
-        headers={"Content-Disposition": 'attachment; filename="export.nt"'},
+    turtle = body.format == "turtle"
+    chunks = document(
+        plan, run, vocab.base, "turtle" if turtle else "nt", vocab.prefixes if turtle else {}
     )
+    try:
+        head, ended = await begun(chunks)
+    except RdfExportFailed as exc:
+        return exc.response
+    media, name = ("text/turtle", "export.ttl") if turtle else (NTRIPLES, "export.nt")
+    headers = {"Content-Disposition": f'attachment; filename="{name}"'}
+    if ended:
+        return Response(content=head, media_type=media, headers=headers)
+    return StreamingResponse(rest_of(head, chunks), media_type=media, headers=headers)
 
 
 @router.post("/data/sparql/export/load")

@@ -37,24 +37,25 @@ ontology states, the one range when there is one, else an owl:unionOf class over
 rdfs:Datatype owl:unionOf over datatypes. A union is a blank node named from the property's IRI,
 so an export is the same document each time.
 
-Scope is the whole graph, a domain, or one class. The triples are written as a Turtle file, as
-N-Triples streamed one query's triples at a time, or loaded into a running store over the SPARQL
-1.1 Graph Store HTTP Protocol, one query's triples per request, reporting the triples loaded and
-each request the store refused.
+Scope is the whole graph, a domain, or one class. The triples are written as Turtle or N-Triples,
+streamed as the queries' rows come, or loaded into a running store over the SPARQL 1.1 Graph Store
+HTTP Protocol, one query's triples per request (a long query's in several), reporting the triples
+loaded and each request the store refused. The Rust encoder writes each row's triple from the read's
+own batches (REQ-2194, :func:`provisa.sparql_query.results.open_graph`).
 """
 
-# Requirements: REQ-1387, REQ-2165, REQ-2371
+# Requirements: REQ-1387, REQ-2165, REQ-2194, REQ-2371
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from rdflib import BNode, Graph, URIRef
-
-from provisa.sparql_query.results import rdf_term
+from provisa.executor.json_encoders import _encoded as encoded
+from provisa.sparql_query.results import open_graph
 from provisa.sparql_query.vocabulary import (
     DCTERMS,
     OWL,
@@ -67,7 +68,8 @@ from provisa.sparql_query.vocabulary import (
 )
 
 Scope = Literal["graph", "domain", "class"]
-Triple = tuple[Any, Any, Any]
+#: A triple of the vocabulary: IRIs, and blank nodes as ``_:`` and a label.
+Triple = tuple[str, str, str]
 
 _DOMAIN = f"{RDFS}domain"
 _RANGE = f"{RDFS}range"
@@ -103,6 +105,8 @@ _KIND_AXIOMS: dict[str | None, tuple[tuple[str, str], ...]] = {
 #: The Graph Store request body: N-Triples, which every store reads and which one request's
 #: batch serializes to without prefixes.
 NTRIPLES = "application/n-triples"
+#: The bytes of one query's triples past which the load sends them, and goes on with another request.
+_REQUEST_BYTES = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -248,49 +252,43 @@ def _domains(vocab: Vocabulary, labels: list[str]) -> dict[str, list[str]]:
     return {iri: sorted(classes) for iri, classes in sorted(out.items())}
 
 
-def _union_triples(prop: Any, predicate: str, kind: str, members: list[Any]) -> list[Triple]:
+def _union_triples(prop: str, predicate: str, kind: str, members: list[str]) -> list[Triple]:
     """``prop``'s one ``predicate`` over ``members``: the member when there is one, else a blank
     node of type ``kind`` that is the owl:unionOf them, with its list's cells, named from
     ``prop``'s IRI and ``predicate`` so the export is the same document each time."""
     if len(members) == 1:
-        return [(prop, URIRef(predicate), members[0])]
+        return [(prop, predicate, members[0])]
     tag = predicate.rsplit("#", 1)[-1]
-    name = hashlib.sha256(str(prop).encode()).hexdigest()[:16]
-    union = BNode(f"{tag}{name}")
-    cells = [BNode(f"{tag}{name}c{i}") for i in range(len(members))]
-    out: list[Triple] = [
-        (prop, URIRef(predicate), union),
-        (union, URIRef(RDF_TYPE), URIRef(kind)),
-        (union, URIRef(f"{OWL}unionOf"), cells[0]),
+    union = f"_:{tag}{hashlib.sha256(prop.encode()).hexdigest()[:16]}"
+    cells = [f"{union}c{i}" for i in range(len(members))]
+    out = [
+        (prop, predicate, union),
+        (union, RDF_TYPE, kind),
+        (union, f"{OWL}unionOf", cells[0]),
     ]
-    for i, (cell, member) in enumerate(zip(cells, members)):
-        out.append((cell, URIRef(f"{RDF}first"), member))
-        rest = cells[i + 1] if i + 1 < len(cells) else URIRef(f"{RDF}nil")
-        out.append((cell, URIRef(f"{RDF}rest"), rest))
+    for cell, member, rest in zip(cells, members, [*cells[1:], f"{RDF}nil"], strict=True):
+        out.append((cell, f"{RDF}first", member))
+        out.append((cell, f"{RDF}rest", rest))
     return out
 
 
-def domain_triples(prop: Any, classes: list[Any]) -> list[Triple]:
+def domain_triples(prop: str, classes: list[str]) -> list[Triple]:
     """``prop``'s one rdfs:domain over ``classes`` (REQ-2163, amended 2026-12-07): the class when
     there is one, else an owl:unionOf class over them."""
     return _union_triples(prop, _DOMAIN, f"{OWL}Class", classes)
 
 
-def _is_datatype(iri: Any) -> bool:
-    """A range is a datatype when it is an xsd one: the vocabulary's datatypes are
-    :func:`provisa.sparql_query.vocabulary.xsd_of`'s and the ontology's ``xsd_of_sql``'s."""
-    return str(iri).startswith(XSD)
-
-
-def range_triples(prop: Any, ranges: list[Any]) -> list[Triple]:
+def range_triples(prop: str, ranges: list[str]) -> list[Triple]:
     """``prop``'s one rdfs:range over ``ranges`` (REQ-2163, amended 2026-12-07): the range when
     there is one, else the union of them -- an owl:unionOf class over classes, an rdfs:Datatype
     owl:unionOf over datatypes (OWL 2 DataUnionOf). A property ranging over both classes and
-    datatypes is both an object and a datatype property, which no union states: it is refused."""
-    datatypes = [r for r in ranges if _is_datatype(r)]
+    datatypes is both an object and a datatype property, which no union states: it is refused.
+    A range is a datatype when it is an xsd one: the vocabulary's datatypes are
+    :func:`provisa.sparql_query.vocabulary.xsd_of`'s and the ontology's ``xsd_of_sql``'s."""
+    datatypes = [r for r in ranges if r.startswith(XSD)]
     if datatypes and len(datatypes) < len(ranges):
         raise ValueError(
-            f"<{prop}> ranges over both classes and datatypes {sorted(map(str, ranges))}: "
+            f"<{prop}> ranges over both classes and datatypes {sorted(ranges)}: "
             "no one rdfs:range states it"
         )
     kind = f"{RDFS}Datatype" if datatypes else f"{OWL}Class"
@@ -322,71 +320,69 @@ def plan_export(
     )
 
 
-#: One CONSTRUCT query answered through the one pipeline: its rows, each an ``s``/``p``/``o``.
-Runner = Callable[[str], Awaitable[list[dict]]]
-
-
-async def _triples(query: str, run: Runner, base: str) -> list[Triple]:
-    batch: list[Triple] = []
-    for row in await run(query):
-        s, p, o = (rdf_term(row.get(k), base) for k in ("s", "p", "o"))
-        # A CONSTRUCT template triple an OPTIONAL left unbound is no triple (SPARQL 1.1 16.2).
-        if s is not None and p is not None and o is not None:
-            batch.append((s, p, o))
-    return batch
+#: What is made of one batch of a query's rows: the rows' columns, and the batch as the encoders
+#: read it.
+Take = Callable[[list[str], Any], Any]
+#: One CONSTRUCT query answered through the one pipeline: what its second argument makes of each
+#: batch of its rows, whose columns are ``s``, ``p`` and ``o``.
+Runner = Callable[[str, Take], AsyncGenerator[Any, None]]
 
 
 async def _members(
     of_vocab: dict[str, list[str]], query: str | None, run: Runner, base: str
-) -> dict[Any, set[Any]]:
+) -> dict[str, set[str]]:
     """Each property's members in the vocabulary (``of_vocab``) and in the ontology rows
     ``query`` answers."""
-    out: dict[Any, set[Any]] = {
-        URIRef(iri): {URIRef(m) for m in members} for iri, members in of_vocab.items()
-    }
+    from provisa._encoders.json import sparql  # pyright: ignore[reportMissingModuleSource]
+
+    out = {iri: set(members) for iri, members in of_vocab.items()}
     if query is not None:
-        for s, _p, o in await _triples(query, run, base):
-            out.setdefault(s, set()).add(o)
+
+        def pairs(columns: list[str], batch: Any) -> list[tuple[str, str]]:
+            return encoded(lambda: sparql.pairs(batch, base, columns))
+
+        async with aclosing(run(query, pairs)) as answered:
+            async for found in answered:
+                for prop, member in found:
+                    out.setdefault(prop, set()).add(member)
     return out
 
 
-async def batches(plan: ExportPlan, run: Runner, base: str) -> AsyncIterator[list[Triple]]:
-    """The export's triples, a batch at a time: the declarations with each property's one domain
-    and one range (its vocabulary members and those the ontology states, :func:`domain_triples`,
-    :func:`range_triples`), then each query's triples as ``run`` answers it."""
+async def declared(plan: ExportPlan, run: Runner, base: str) -> list[Triple]:
+    """The vocabulary's triples: the declarations, with each property's one domain and one range
+    (its vocabulary members and those the ontology states, :func:`domain_triples`,
+    :func:`range_triples`)."""
     domains = await _members(plan.domains, plan.domain_query, run, base)
     ranges = await _members(plan.ranges, plan.range_query, run, base)
-    first: list[Triple] = [(URIRef(s), URIRef(p), URIRef(o)) for s, p, o in plan.declarations]
+    out: list[Triple] = list(plan.declarations)
     for prop in sorted(domains):
-        first += domain_triples(prop, sorted(domains[prop]))
+        out += domain_triples(prop, sorted(domains[prop]))
     for prop in sorted(ranges):
-        first += range_triples(prop, sorted(ranges[prop]))
-    yield first
+        out += range_triples(prop, sorted(ranges[prop]))
+    return out
+
+
+def _pushed(writer: Any) -> Take:
+    def push(columns: list[str], batch: Any) -> bytes:
+        writer.read(columns)
+        return encoded(lambda: writer.push(batch))
+
+    return push
+
+
+async def document(
+    plan: ExportPlan, run: Runner, base: str, fmt: str, prefixes: dict[str, str]
+) -> AsyncGenerator[bytes, None]:
+    """The export as one document in ``fmt`` (``results.open_graph``'s), a piece at a time: the
+    vocabulary's triples, then each query's as ``run`` answers it."""
+    writer = open_graph([], base, prefixes, fmt)
+    triples = await declared(plan, run, base)
+    yield encoded(lambda: writer.state(triples))
     for query in plan.queries:
-        yield await _triples(query, run, base)
-
-
-def _graph(triples: list[Triple], prefixes: dict[str, str]) -> Graph:
-    graph = Graph(bind_namespaces="none")
-    for prefix, iri in prefixes.items():
-        graph.bind(prefix, iri)
-    for triple in triples:
-        graph.add(triple)
-    return graph
-
-
-async def turtle(plan: ExportPlan, run: Runner, base: str, prefixes: dict[str, str]) -> bytes:
-    """The export as one Turtle document, under the vocabulary's prefixes."""
-    triples: list[Triple] = []
-    async for batch in batches(plan, run, base):
-        triples += batch
-    return _graph(triples, prefixes).serialize(format="turtle", encoding="utf-8")
-
-
-def ntriples(batch: list[Triple]) -> bytes:
-    """A batch as N-Triples lines: no prefixes, so batches written one after another are one
-    document, and a large export is streamed a batch at a time."""
-    return _graph(batch, {}).serialize(format="nt", encoding="utf-8")
+        async with aclosing(run(query, _pushed(writer))) as chunks:
+            async for chunk in chunks:
+                yield chunk
+    yield encoded(writer.finish)
 
 
 @dataclass
@@ -414,26 +410,45 @@ async def load(
     timeout: float,
 ) -> LoadReport:
     """The export POSTed to the Graph Store at ``endpoint`` (merged into ``graph``, or the default
-    graph), one batch per request. A batch the store refuses is reported with its reason and the
-    load goes on, as the Neo4j export reports each statement it could not import."""
+    graph): the vocabulary's triples in one request, which holds its blank nodes, then each query's
+    in one, or in several of no more than about ``_REQUEST_BYTES``. A request the store refuses is
+    reported with its reason and the load goes on, as the Neo4j export reports each statement it
+    could not import."""
     url, params = graph_store_url(endpoint, graph)
     report = LoadReport()
-    async for batch in batches(plan, run, base):
-        if not batch:
-            continue
+
+    async def post(chunks: list[bytes], triples: int) -> None:
+        if not triples:
+            return
         resp = await client.post(
             url,
             params=params,
-            content=ntriples(batch),
+            content=b"".join(chunks),
             headers={**headers, "Content-Type": NTRIPLES},
             timeout=timeout,
         )
         if resp.status_code // 100 == 2:
-            report.loaded += len(batch)
+            report.loaded += triples
         else:
             report.errors.append(
-                f"{len(batch)} triples refused: HTTP {resp.status_code}: {resp.text[:200]}"
+                f"{triples} triples refused: HTTP {resp.status_code}: {resp.text[:200]}"
             )
+
+    writer = open_graph([], base, {}, "nt")
+    triples = await declared(plan, run, base)
+    await post([encoded(lambda: writer.state(triples))], writer.triples)
+    for query in plan.queries:
+        writer = open_graph([], base, {}, "nt")
+        chunks: list[bytes] = []
+        sent = size = 0
+        async with aclosing(run(query, _pushed(writer))) as written:
+            async for chunk in written:
+                chunks.append(chunk)
+                size += len(chunk)
+                if size >= _REQUEST_BYTES:
+                    await post(chunks, writer.triples - sent)
+                    chunks, sent, size = [], writer.triples, 0
+        await post(chunks, writer.triples - sent)
     return report
 
 
@@ -444,10 +459,9 @@ __all__ = [
     "Runner",
     "Scope",
     "ScopeRefused",
-    "batches",
+    "declared",
+    "document",
     "graph_store_url",
     "load",
-    "ntriples",
     "plan_export",
-    "turtle",
 ]

@@ -27,7 +27,9 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
-from provisa.api.rest import sparql_router
+from provisa.api.rest import sparql_read, sparql_router
+from provisa.pgwire._pipeline import _mint_stamp
+from tests.helpers import stand_in_plan
 from tests.unit.test_cypher_kept_plan import (  # noqa: F401  (the autouse fixtures apply here)
     _CYPHER,
     _graph_sessions,
@@ -35,7 +37,7 @@ from tests.unit.test_cypher_kept_plan import (  # noqa: F401  (the autouse fixtu
     _Pipeline,
     _state,
 )
-from tests.unit.test_sparql_data_query import _served
+from tests.unit.test_sparql_data_query import _SOLUTIONS, _VARIABLES, _served
 
 _STATS = {"x-provisa-stats": "true"}
 
@@ -79,6 +81,26 @@ async def test_cypher_answers_the_stats_and_their_sql_to_a_developer(monkeypatch
 
 async def _sparql(monkeypatch, capabilities: list[str]):
     request = _served(monkeypatch)
+
+    # The one statement that reads the solutions: its physical SQL is what the stats show.
+    async def _lowered(query, compiled, read, surface, role_id, state):
+        return None, {}
+
+    async def _planned(query, statement, role_id, state, **_asked):
+        return stand_in_plan(role_id=role_id, physical_sql="SELECT 1", stamp=_mint_stamp())
+
+    async def _opened(plan, state):
+        async def batches():
+            yield [tuple(row.get(name) for name in _VARIABLES) for row in _SOLUTIONS]
+
+        rows = SimpleNamespace(
+            column_names=_VARIABLES, column_types=None, libpq_columns=None, cache_entry=None
+        )
+        return sparql_read.Read(plan, state, rows, batches(), live=False)
+
+    monkeypatch.setattr(sparql_router, "answerable_statement", _lowered)
+    monkeypatch.setattr(sparql_router, "planned", _planned)
+    monkeypatch.setattr(sparql_read, "open_read", _opened)
     app = sys.modules["provisa.api.app"]
     app.state.roles = {"analyst": {"id": "analyst", "capabilities": capabilities}}
     app.state.federation_engine = SimpleNamespace(name="duckdb")

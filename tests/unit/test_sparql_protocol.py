@@ -24,13 +24,8 @@ from rdflib import Graph, URIRef
 from starlette.requests import Request
 
 from provisa.api.rest.sparql_router import SparqlUpdate, _query_text
-from provisa.sparql_query.results import (
-    NotAcceptable,
-    negotiate,
-    write_ask,
-    write_construct,
-    write_select,
-)
+from provisa.sparql_query.results import NotAcceptable, negotiate
+from tests.unit.rdflib_writers import write_ask, write_construct, write_select
 
 BASE = "https://data.example.com"
 XSD = "http://www.w3.org/2001/XMLSchema#"

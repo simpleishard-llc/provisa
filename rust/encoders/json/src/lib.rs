@@ -14,8 +14,11 @@ pub mod graph;
 pub mod kept;
 mod nest;
 mod odata;
+pub mod rdf;
+mod rdf_writer;
 pub mod sparql;
 mod surfaces;
+mod triples;
 mod value;
 
 use std::collections::HashMap;
@@ -28,7 +31,7 @@ use pyo3::types::{PyBytes, PyModule};
 use convert::{JsonPaths, Mode};
 use encoder_cells::python::{py_err, EncodeError, ODataRefused, ResponseRefused, ValueRefused};
 use encoder_cells::source::{RowBatches, Source};
-use encoder_cells::{fmt, json, myraw, pgraw, pyrows, pyval, pywrite, rows, text};
+use encoder_cells::{fmt, given, json, myraw, pgraw, pyrows, pyval, pywrite, rows, text};
 use nest::Col;
 use pyval::Res;
 
@@ -486,5 +489,6 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     add_as(&odata, wrap_pyfunction!(odata_navigation_document, &odata)?, "navigation_document")?;
     let sparql = submodule(&m, "sparql")?;
     add_as(&sparql, wrap_pyfunction!(sparql_written, &sparql)?, "written")?;
+    rdf_writer::register(&sparql)?;
     Ok(m)
 }

@@ -101,6 +101,7 @@ mod here {
 
     use json_encoder::graph::{Holds, Numbers};
     use json_encoder::kept::{KeptField, KeptWriter, Kind, Plain};
+    use json_encoder::rdf::Terms;
     use json_encoder::sparql::{Form, Format, Results};
     use ops_audit::python::{haste, PyQueue};
     use ops_audit::{Bounded, Event, Haste, Queue};
@@ -1117,7 +1118,7 @@ mod here {
             run.from_libpq()?;
             let form = Form::named(form).ok_or_else(|| PyValueError::new_err(format!("no SPARQL form {form:?}")))?;
             let format = Format::named(format).ok_or_else(|| PyValueError::new_err(format!("no format {format:?}")))?;
-            let Some(results) = Results::new(form, format, base, variables, &columns) else { return Ok(None) };
+            let Some(results) = Results::new(form, format, Terms::new(base, None), variables, &columns) else { return Ok(None) };
             let Some(field) = KeptField::of_sparql(results, read) else { return Ok(None) };
             let runs = run.writes(py, Written { field: Arc::new(field), to_one: Arc::default() });
             let replicas = self::replicas(replicas);

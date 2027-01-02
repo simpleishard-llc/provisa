@@ -24,8 +24,8 @@ kept only of a query read over the model alone, and is served only to a caller w
 worker knows to hold nothing.
 
 ITS ANSWER is written by the adapter in each form the endpoint writes a SELECT and an ASK in (JSON,
-XML, CSV, TSV), as rdflib writes it (rust/encoders/json/src/sparql.rs). A CONSTRUCT and a DESCRIBE
-stay Python's: rdflib writes their graph, each triple once, in an order of its own."""
+XML, CSV, TSV) by the endpoint's own writer (rust/encoders/json/src/sparql.rs). A CONSTRUCT and a
+DESCRIBE are the endpoint's: the adapter writes no graph."""
 
 # Requirements: REQ-2404, REQ-2135, REQ-2176
 
@@ -103,7 +103,9 @@ class ObservedSparql(ObservedStatement):
             if compiled is None or len(self.ran) != 1:
                 raise kept_reads.Pythons("it was not answered with the rows of one statement")
             if compiled.form not in _WRITTEN:
-                raise kept_reads.Pythons(f"rdflib writes the graph a {compiled.form} answers")
+                raise kept_reads.Pythons(
+                    f"the adapter writes no graph, which a {compiled.form} answers"
+                )
             if compiled.empty or compiled.empty_row is not None:
                 raise kept_reads.Pythons("part of its answer is no statement's")
             if compiled.admitted is None:

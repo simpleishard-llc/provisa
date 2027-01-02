@@ -1,30 +1,22 @@
-//! REQ-2404: a SPARQL SELECT's or ASK's answer as `GET` and `POST /data/sparql` write it
-//! (provisa/sparql_query/results.py): each row's RDF terms read from the JSON the statement built of
-//! them (gql/terms.py) and made the terms rdflib makes of them, then written as rdflib's serializers
-//! write SPARQL results in JSON, XML, CSV and TSV.
-//!
-//! What this does not write in Python's words, byte for byte, it does not write: the whole answer is
-//! Python's then (`Unwritten::Python`). That is a graph session's node, a key that is neither a whole
-//! number nor a text, a literal whose datatype rdflib reads into a value and writes back otherwise
-//! (a text typed as a number, a date of a form not listed here), and text that is not UTF-8.
+//! REQ-2135, REQ-2194, REQ-2404: a SPARQL SELECT's or ASK's answer as `GET` and `POST /data/sparql`
+//! write it: each row's RDF terms (rdf.rs) as SPARQL results in JSON, XML, CSV or TSV, in the bytes of
+//! rdflib's serializers of them, which wrote these answers first.
 
 use std::borrow::Cow;
 
 use crate::fmt;
-use crate::json::{self, Floats};
+use crate::given::Cells;
 use crate::kept::Unwritten;
 use crate::pyval::P;
-use crate::text;
+use crate::rdf::{iri_n3, n3_number, Done, Term, Terms, XSD};
 
-type Done = Result<(), Unwritten>;
-
-const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
-/// The namespaces whose datatypes rdflib may read a literal's text into a value of.
-const KNOWN: &str = "http://www.w3.org/";
-/// The characters rdflib refuses in an IRI it writes as N3 (`term._invalid_uri_chars`).
-const NOT_IN_N3: &[u8] = b"<>\" {}|\\^`";
 /// The column that says a walk with no upper bound was cut (gql/translator_types.py).
-const CUT_COLUMN: &str = "__cut";
+pub const CUT_COLUMN: &str = "__cut";
+
+/// Whether `cell`, of the column that says so, says a walk was cut.
+pub fn is_cut(cell: &P) -> bool {
+    !matches!(cell, P::None | P::Bool(false) | P::Int(0))
+}
 
 /// What the query is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,38 +72,43 @@ impl Format {
 pub struct Results {
     form: Form,
     format: Format,
-    /// What a subject's IRI begins with (gql/iri.py, `iri_base`).
-    base: Box<str>,
-    /// Each variable the answer projects, and the column of the rows that holds its terms.
-    variables: Vec<(Box<str>, usize)>,
+    terms: Terms,
+    /// Each variable the answer projects, and the column of the rows that holds its terms: none of a
+    /// variable its pattern never binds.
+    variables: Vec<(Box<str>, Option<usize>)>,
     /// The column that says a walk was cut, when the rows have one.
     cut: Option<usize>,
 }
 
+/// The column named `name`, the last of them as a row by name holds it.
+pub fn column(columns: &[String], name: &str) -> Option<usize> {
+    columns.iter().rposition(|column| column == name)
+}
+
+/// The column that says a walk was cut.
+pub fn cut_column(columns: &[String]) -> Option<usize> {
+    columns.iter().position(|column| column.eq_ignore_ascii_case(CUT_COLUMN))
+}
+
 impl Results {
-    /// None when a variable is in no column of `columns`, or in two.
-    pub fn new(form: Form, format: Format, base: String, variables: Vec<String>, columns: &[String]) -> Option<Self> {
+    /// None of a boolean in CSV or TSV, which have none. A variable named as the column that says a walk
+    /// was cut is never bound: that column is no answer's.
+    pub fn new(form: Form, format: Format, terms: Terms, variables: Vec<String>, columns: &[String]) -> Option<Self> {
         if form == Form::Ask && matches!(format, Format::Csv | Format::Tsv) {
-            return None; // a boolean has no CSV or TSV
-        }
-        let column = |name: &str| {
-            let mut at = columns.iter().enumerate().filter(|(_, c)| **c == *name).map(|(j, _)| j);
-            match (at.next(), at.next()) {
-                (Some(j), None) => Some(j),
-                _ => None,
-            }
-        };
-        let variables = variables.into_iter().map(|v| column(&v).map(|j| (v.into(), j))).collect::<Option<Vec<_>>>()?;
-        let cut = columns.iter().position(|c| c.eq_ignore_ascii_case(CUT_COLUMN));
-        if cut.is_some_and(|j| variables.iter().any(|(_, at)| *at == j)) {
             return None;
         }
-        Some(Self { form, format, base: base.into(), variables, cut })
+        let cut = cut_column(columns);
+        let held = |name: String| {
+            let at = column(columns, &name).filter(|j| Some(*j) != cut);
+            (name.into(), at)
+        };
+        let variables = variables.into_iter().map(held).collect();
+        Some(Self { form, format, terms, variables, cut })
     }
 
     /// The columns whose text is JSON.
     pub fn json_columns(&self) -> impl Iterator<Item = usize> + '_ {
-        self.variables.iter().map(|(_, j)| *j)
+        self.variables.iter().filter_map(|(_, j)| *j)
     }
 
     /// The column that says a walk was cut.
@@ -155,26 +152,30 @@ impl Results {
         }
     }
 
-    /// Writes the `count` rows of `cells`, each column's; `written` rows came before them.
-    pub fn rows(&self, out: &mut Vec<u8>, cells: &[Vec<P>], count: usize, written: u64) -> Done {
+    /// Writes the `count` rows of `cells`; `written` rows came before them. Whether one of them says a
+    /// walk was cut.
+    pub fn rows(&self, out: &mut Vec<u8>, cells: &impl Cells, count: usize, written: u64) -> Result<bool, Unwritten> {
+        let mut was_cut = false;
         if let Some(cut) = self.cut {
-            // Python warns of a walk that was cut.
-            if cells[cut][..count].iter().any(|cell| !matches!(cell, P::None | P::Bool(false))) {
-                return Err(Unwritten::Python);
+            for row in 0..count {
+                was_cut |= is_cut(&*cells.cell(cut, row)?);
             }
         }
         if self.form == Form::Ask {
-            return Ok(());
+            return Ok(was_cut);
         }
         let mut terms: Vec<Option<Term<'static>>> = Vec::with_capacity(self.variables.len());
         for row in 0..count {
             terms.clear();
-            for (_, j) in &self.variables {
-                terms.push(self.term(&cells[*j][row])?);
+            for (_, column) in &self.variables {
+                terms.push(match column {
+                    Some(j) => self.terms.of(&*cells.cell(*j, row)?)?,
+                    None => None,
+                });
             }
             self.row(out, &terms, written + row as u64 > 0)?;
         }
-        Ok(())
+        Ok(was_cut)
     }
 
     /// All of the document after its rows, of `written` rows.
@@ -237,8 +238,8 @@ impl Results {
                 out.extend_from_slice(b"</result>");
             }
             Format::Csv => {
-                let cells: Vec<&[u8]> = terms.iter().map(|term| term.as_ref().map_or(&b""[..], Term::text)).collect();
-                csv_row(out, &cells);
+                let cells: Vec<Cow<[u8]>> = terms.iter().map(|term| term.as_ref().map_or(Cow::Borrowed(&b""[..]), Term::csv)).collect();
+                csv_row(out, &cells.iter().map(|cell| &**cell).collect::<Vec<_>>());
             }
             Format::Tsv => {
                 for (at, term) in terms.iter().enumerate() {
@@ -254,87 +255,14 @@ impl Results {
         }
         Ok(())
     }
-
-    /// The RDF term of one cell (results.rdf_term); None for an unbound variable.
-    fn term(&self, cell: &P) -> Result<Option<Term<'static>>, Unwritten> {
-        let read;
-        let value = match cell {
-            P::None => return Ok(None),
-            P::Str(text) => {
-                read = json::parse(text, Floats::JsonNumber).map_err(|_| Unwritten::Python)?;
-                &read
-            }
-            P::Dict(_) => cell,
-            _ => return Err(Unwritten::Python),
-        };
-        let P::Dict(entries) = value else { return Err(Unwritten::Python) };
-        let get = |name: &str| entries.iter().find(|(key, _)| **key == *name.as_bytes()).map(|(_, value)| value);
-        let term = if get("session").is_some() {
-            // A graph session's node, named by the session's own terms.
-            return Err(Unwritten::Python);
-        } else if let Some(node) = get("node") {
-            let P::Dict(node) = node else { return Err(Unwritten::Python) };
-            let get = |name: &str| node.iter().find(|(key, _)| **key == *name.as_bytes()).map(|(_, value)| value);
-            let (Some(domain), Some(table), Some(P::List(keys))) = (get("domain"), get("table"), get("key")) else {
-                return Err(Unwritten::Python);
-            };
-            if keys.is_empty() {
-                return Err(Unwritten::Python); // Python refuses a subject with no key
-            }
-            let mut iri = Vec::with_capacity(self.base.len() + 32);
-            iri.extend_from_slice(self.base.as_bytes());
-            iri.extend_from_slice(b"/id/");
-            segment(&mut iri, domain)?;
-            iri.push(b'/');
-            segment(&mut iri, table)?;
-            iri.push(b'/');
-            for (at, key) in keys.iter().enumerate() {
-                if at > 0 {
-                    iri.push(b';');
-                }
-                segment(&mut iri, key)?;
-            }
-            Term::Iri(Cow::Owned(iri))
-        } else if let Some(iri) = get("iri") {
-            Term::Iri(Cow::Owned(utf8(iri)?.to_vec()))
-        } else if let Some(name) = get("term") {
-            let mut iri = Vec::with_capacity(self.base.len() + 32);
-            iri.extend_from_slice(self.base.as_bytes());
-            iri.extend_from_slice(b"/vocab/term/");
-            let P::Str(_) = name else { return Err(Unwritten::Python) };
-            segment(&mut iri, name)?;
-            Term::Iri(Cow::Owned(iri))
-        } else {
-            literal(get("literal").ok_or(Unwritten::Python)?, get("datatype"), get("lang"))?
-        };
-        Ok(Some(term.into_owned()))
-    }
-}
-
-/// An RDF term of the answer, as rdflib holds it.
-enum Term<'a> {
-    Iri(Cow<'a, [u8]>),
-    /// `void`: its value is one Python holds false (a zero, `False`), whose text XML leaves out
-    /// (`XMLGenerator.characters` writes nothing of a false value).
-    Literal { text: Cow<'a, [u8]>, datatype: Option<Cow<'a, [u8]>>, lang: Option<Cow<'a, [u8]>>, void: bool },
 }
 
 impl Term<'_> {
-    fn into_owned(self) -> Term<'static> {
-        let owned = |text: Cow<[u8]>| Cow::Owned(text.into_owned());
+    /// As csvresults.serializeTerm writes it.
+    fn csv(&self) -> Cow<'_, [u8]> {
         match self {
-            Term::Iri(iri) => Term::Iri(owned(iri)),
-            Term::Literal { text, datatype, lang, void } => {
-                Term::Literal { text: owned(text), datatype: datatype.map(owned), lang: lang.map(owned), void }
-            }
-        }
-    }
-
-    /// `str()` of it.
-    fn text(&self) -> &[u8] {
-        match self {
-            Term::Iri(iri) => iri,
-            Term::Literal { text, .. } => text,
+            Term::Iri(text) | Term::Literal { text, .. } => Cow::Borrowed(text),
+            Term::Blank(label) => Cow::Owned([b"_:", &label[..]].concat()),
         }
     }
 
@@ -344,6 +272,10 @@ impl Term<'_> {
             Term::Iri(iri) => {
                 out.extend_from_slice(b"{\"type\":\"uri\",\"value\":");
                 fmt::write_str(out, iri);
+            }
+            Term::Blank(label) => {
+                out.extend_from_slice(b"{\"type\":\"bnode\",\"value\":");
+                fmt::write_str(out, label);
             }
             Term::Literal { text, datatype, lang, .. } => {
                 out.extend_from_slice(b"{\"type\":\"literal\",\"value\":");
@@ -369,6 +301,11 @@ impl Term<'_> {
                 escape(out, iri);
                 out.extend_from_slice(b"</uri>");
             }
+            Term::Blank(label) => {
+                out.extend_from_slice(b"<bnode>");
+                escape(out, label);
+                out.extend_from_slice(b"</bnode>");
+            }
             Term::Literal { text, datatype, lang, void } => {
                 out.extend_from_slice(b"<literal");
                 if let Some(lang) = lang {
@@ -387,28 +324,24 @@ impl Term<'_> {
         }
     }
 
-    /// As results._tsv_cell writes it: its N3, a text typed as one plain.
+    /// Its N3, a text typed as one plain, its tabs and the ends of its lines escaped: rdflib reads this
+    /// format and has no serializer of it.
     fn tsv(&self, out: &mut Vec<u8>) -> Done {
         let mut n3 = Vec::new();
         match self {
-            Term::Iri(iri) => {
-                if iri.iter().any(|b| NOT_IN_N3.contains(b)) {
-                    return Err(Unwritten::Python); // rdflib refuses to write it
-                }
-                n3.push(b'<');
-                n3.extend_from_slice(iri);
-                n3.push(b'>');
+            Term::Iri(iri) => iri_n3(&mut n3, iri)?,
+            Term::Blank(label) => {
+                n3.extend_from_slice(b"_:");
+                n3.extend_from_slice(label);
             }
             Term::Literal { text, datatype, lang, .. } => {
-                quote_encode(&mut n3, text);
-                let datatype = datatype.as_deref().filter(|d| *d != format!("{XSD}string").as_bytes());
+                quote_encode(&mut n3, n3_number(text, datatype.as_deref()));
                 if let Some(lang) = lang {
                     n3.push(b'@');
                     n3.extend_from_slice(lang);
-                } else if let Some(datatype) = datatype {
-                    n3.extend_from_slice(b"^^<");
-                    n3.extend_from_slice(datatype);
-                    n3.push(b'>');
+                } else if let Some(datatype) = datatype.as_deref().filter(|d| *d != format!("{XSD}string").as_bytes()) {
+                    n3.extend_from_slice(b"^^");
+                    iri_n3(&mut n3, datatype)?;
                 }
             }
         }
@@ -422,127 +355,6 @@ impl Term<'_> {
         }
         Ok(())
     }
-}
-
-/// `Literal(value, lang=lang, datatype=datatype if datatype and not lang else None)` as rdflib holds
-/// it: its text, and its datatype, given or inferred.
-fn literal<'a>(value: &'a P, datatype: Option<&'a P>, lang: Option<&'a P>) -> Result<Term<'a>, Unwritten> {
-    let lang = match lang {
-        None | Some(P::None) => None,
-        Some(P::Str(tag)) if is_language(tag) => Some(Cow::Borrowed(&tag[..])),
-        Some(_) => return Err(Unwritten::Python),
-    };
-    let datatype = match datatype {
-        None | Some(P::None) => None,
-        Some(P::Str(iri)) if !iri.is_empty() => Some(std::str::from_utf8(iri).map_err(|_| Unwritten::Python)?),
-        Some(_) => return Err(Unwritten::Python),
-    };
-    if lang.is_some() {
-        return Ok(Term::Literal { text: Cow::Borrowed(utf8(value)?), datatype: None, lang, void: false });
-    }
-    let void = match value {
-        P::Int(i) => *i == 0,
-        P::JNum(number) => number.parse::<f64>().is_ok_and(|f| f == 0.0),
-        P::Bool(b) => !b,
-        _ => false,
-    };
-    let typed = |text: Vec<u8>, datatype: &str| Term::Literal {
-        text: Cow::Owned(text),
-        datatype: Some(Cow::Owned(datatype.as_bytes().to_vec())),
-        lang: None,
-        void,
-    };
-    let local = datatype.and_then(|d| d.strip_prefix(XSD));
-    let term = match value {
-        P::Str(text) => {
-            utf8(value)?;
-            match (datatype, local) {
-                (None, _) => Term::Literal { text: Cow::Borrowed(&text[..]), datatype: None, lang: None, void: false },
-                (Some(d), Some("string")) => typed(text.to_vec(), d),
-                (Some(d), Some("date")) => typed(date(text).ok_or(Unwritten::Python)?, d),
-                (Some(d), Some("dateTime")) => typed(date_time(text).ok_or(Unwritten::Python)?, d),
-                (Some(d), Some("time")) => typed(time(text).ok_or(Unwritten::Python)?, d),
-                // rdflib reads no value of a datatype it does not know: the text stands as it is.
-                (Some(d), _) if !d.starts_with(KNOWN) => typed(text.to_vec(), d),
-                _ => return Err(Unwritten::Python),
-            }
-        }
-        P::Int(_) | P::BigInt(_) => {
-            let mut text = Vec::new();
-            match value {
-                P::Int(i) => fmt::write_int(&mut text, *i),
-                P::BigInt(digits) => text.extend_from_slice(digits.as_bytes()),
-                _ => unreachable!("an int"),
-            }
-            match (datatype, local) {
-                (None, _) => typed(text, &format!("{XSD}integer")),
-                (Some(d), Some("integer" | "decimal" | "double" | "string")) => typed(text, d),
-                _ => return Err(Unwritten::Python),
-            }
-        }
-        P::JNum(number) => {
-            let f: f64 = number.parse().map_err(|_| Unwritten::Python)?;
-            if !f.is_finite() {
-                return Err(Unwritten::Python);
-            }
-            let mut text = Vec::new();
-            text::float_repr(&mut text, f);
-            match (datatype, local) {
-                (None, _) => typed(text, &format!("{XSD}double")),
-                (Some(d), Some("decimal" | "double" | "string")) => typed(text, d),
-                _ => return Err(Unwritten::Python),
-            }
-        }
-        P::Bool(b) => {
-            let text = if *b { b"true".to_vec() } else { b"false".to_vec() };
-            match (datatype, local) {
-                (None, _) => typed(text, &format!("{XSD}boolean")),
-                (Some(d), Some("boolean" | "string")) => typed(text, d),
-                _ => return Err(Unwritten::Python),
-            }
-        }
-        _ => return Err(Unwritten::Python),
-    };
-    Ok(term)
-}
-
-/// The text of a value that is one, when it is UTF-8 (a lone surrogate's escape is not).
-fn utf8<'p>(value: &'p P) -> Result<&'p [u8], Unwritten> {
-    let P::Str(text) = value else { return Err(Unwritten::Python) };
-    std::str::from_utf8(text).map_err(|_| Unwritten::Python)?;
-    Ok(text)
-}
-
-/// A language tag as rdflib takes it and keeps it, in the case it was given.
-fn is_language(tag: &[u8]) -> bool {
-    let mut parts = tag.split(|b| *b == b'-');
-    let first = parts.next().unwrap_or_default();
-    (1..=8).contains(&first.len())
-        && first.iter().all(u8::is_ascii_alphabetic)
-        && parts.all(|part| (1..=8).contains(&part.len()) && part.iter().all(u8::is_ascii_alphanumeric))
-}
-
-/// `urllib.parse.quote(str(value), safe="")` of a key, a domain or a table (gql/iri.py, `_segment`).
-fn segment(out: &mut Vec<u8>, value: &P) -> Done {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let text: Cow<[u8]> = match value {
-        P::Str(_) => Cow::Borrowed(utf8(value)?),
-        P::Int(i) => {
-            let mut digits = Vec::new();
-            fmt::write_int(&mut digits, *i);
-            Cow::Owned(digits)
-        }
-        P::BigInt(digits) => Cow::Borrowed(digits.as_bytes()),
-        _ => return Err(Unwritten::Python),
-    };
-    for &b in text.iter() {
-        if b.is_ascii_alphanumeric() || b"_.-~".contains(&b) {
-            out.push(b);
-        } else {
-            out.extend_from_slice(&[b'%', HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
-        }
-    }
-    Ok(())
 }
 
 /// `<?xml ...?>` and the open `sparql` element, as XMLGenerator writes them.
@@ -687,80 +499,8 @@ fn replace(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
-// -- the dates rdflib reads and writes back ---------------------------------------------------------
-
-fn digits(text: &[u8]) -> Option<u32> {
-    if text.is_empty() || !text.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    std::str::from_utf8(text).ok()?.parse().ok()
-}
-
-/// `YYYY-MM-DD` of a year 1 to 9999, a month and a day that is in it: as it was given.
-fn date(text: &[u8]) -> Option<Vec<u8>> {
-    let valid = text.len() == 10 && text[4] == b'-' && text[7] == b'-' && {
-        let (year, month, day) = (digits(&text[..4])?, digits(&text[5..7])?, digits(&text[8..])?);
-        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-        let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-        (1..=9999).contains(&year) && (1..=12).contains(&month) && day >= 1 && day <= days[month as usize - 1]
-    };
-    valid.then(|| text.to_vec())
-}
-
-/// `HH:MM:SS` with a fraction of at most six digits, as `time.isoformat` writes it back: the
-/// fraction as six digits, none when it is zero.
-fn clock(text: &[u8]) -> Option<Vec<u8>> {
-    if text.len() < 8 || text[2] != b':' || text[5] != b':' {
-        return None;
-    }
-    let (hour, minute, second) = (digits(&text[..2])?, digits(&text[3..5])?, digits(&text[6..8])?);
-    if hour > 23 || minute > 59 || second > 59 {
-        return None;
-    }
-    let mut out = text[..8].to_vec();
-    match &text[8..] {
-        [] => {}
-        [b'.', fraction @ ..] if (1..=6).contains(&fraction.len()) => {
-            let micros = digits(fraction)? * 10u32.pow(6 - fraction.len() as u32);
-            if micros > 0 {
-                out.extend_from_slice(format!(".{micros:06}").as_bytes());
-            }
-        }
-        _ => return None,
-    }
-    Some(out)
-}
-
-fn time(text: &[u8]) -> Option<Vec<u8>> {
-    clock(text)
-}
-
-/// A date, `T`, a time, and an offset of whole minutes or none.
-fn date_time(text: &[u8]) -> Option<Vec<u8>> {
-    if text.len() < 19 || text[10] != b'T' {
-        return None;
-    }
-    let mut out = date(&text[..10])?;
-    out.push(b'T');
-    let rest = &text[11..];
-    let zone = rest.iter().position(|b| matches!(b, b'+' | b'-')).unwrap_or(rest.len());
-    out.extend_from_slice(&clock(&rest[..zone])?);
-    let offset = &rest[zone..];
-    if !offset.is_empty() {
-        let valid = offset.len() == 6 && offset[3] == b':' && {
-            let (hours, minutes) = (digits(&offset[1..3])?, digits(&offset[4..])?);
-            hours <= 23 && minutes <= 59 && !(hours == 0 && minutes == 0 && offset[0] == b'-')
-        };
-        if !valid {
-            return None;
-        }
-        out.extend_from_slice(offset);
-    }
-    Some(out)
-}
-
 /// The answer to `variables` of `rows` (each a row's cells, by column: the JSON text of a term, or
-/// None), as `form` and `format` write it; None when Python writes it. For tests.
+/// None), as `form` and `format` write it; None when it cannot be written. For tests.
 pub fn written(
     form: Form,
     format: Format,
@@ -769,23 +509,23 @@ pub fn written(
     columns: Vec<String>,
     rows: Vec<Vec<Option<String>>>,
 ) -> Option<Vec<u8>> {
-    let results = Results::new(form, format, base, variables, &columns)?;
-    let mut cells: Vec<Vec<P>> = columns.iter().map(|_| Vec::with_capacity(rows.len())).collect();
-    for row in &rows {
+    let results = Results::new(form, format, Terms::new(base, None), variables, &columns)?;
+    let count = rows.len();
+    let mut cells: Vec<Vec<P<'static>>> = columns.iter().map(|_| Vec::with_capacity(count)).collect();
+    for row in rows {
         if row.len() != columns.len() {
             return None;
         }
         for (column, cell) in cells.iter_mut().zip(row) {
-            column.push(match cell {
-                None => P::None,
-                Some(text) => P::Str(Cow::Borrowed(text.as_bytes())),
-            });
+            column.push(cell.map_or(P::None, P::owned_str));
         }
     }
     let mut out = Vec::new();
     results.open(&mut out);
-    results.rows(&mut out, &cells, rows.len(), 0).ok()?;
-    results.close(&mut out, rows.len() as u64);
+    if results.rows(&mut out, &cells, count, 0).ok()? {
+        return None;
+    }
+    results.close(&mut out, count as u64);
     Some(out)
 }
 
@@ -816,6 +556,7 @@ mod tests {
             (format!(r#"{{"literal":1.50,"datatype":"{x}decimal"}}"#), "1.5", Some(format!("{x}decimal"))),
             (format!(r#"{{"literal":1e-7,"datatype":"{x}double"}}"#), "1e-07", Some(format!("{x}double"))),
             (format!(r#"{{"literal":"03:04:05.25","datatype":"{x}time"}}"#), "03:04:05.250000", Some(format!("{x}time"))),
+            (format!(r#"{{"literal":"007","datatype":"{x}integer"}}"#), "7", Some(format!("{x}integer"))),
             (format!(r#"{{"literal":"plain"}}"#), "plain", None),
         ] {
             let mut expected = format!(r#"{{"type":"literal","value":"{value}""#);
@@ -824,7 +565,6 @@ mod tests {
             }
             assert!(one(Format::Json, &term).unwrap().contains(&expected), "{term}");
         }
-        assert_eq!(one(Format::Json, &format!(r#"{{"literal":"007","datatype":"{x}integer"}}"#)), None);
     }
 
     #[test]

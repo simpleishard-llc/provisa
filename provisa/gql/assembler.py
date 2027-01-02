@@ -87,23 +87,28 @@ def take_cut(rows: list[dict], of_plan: list | None) -> list[dict]:  # REQ-2135
         cut = cut or bool(row[key])
         out.append({k: v for k, v in row.items() if k != key})
     if cut:
-        from provisa.core import settings_registry
-        from provisa.core.statement_warnings import ServerWarning, tell, warn
-
-        limit = settings_registry.value("graph.depth_limit")
-        warning = ServerWarning(
-            code="statement.path_cut",
-            params={"limit": limit},
-            message=(
-                f"A path with no upper bound was cut at the graph depth limit of {limit} "
-                "hops: paths longer than that are missing from the answer."
-            ),
-        )
-        if of_plan is None:
-            warn(warning)
-        else:
-            tell(warning, of_plan)
+        say_cut(of_plan)
     return out
+
+
+def say_cut(of_plan: list | None) -> None:  # REQ-2135
+    """Warn that a property path was cut at the depth limit, as :func:`take_cut` has it."""
+    from provisa.core import settings_registry
+    from provisa.core.statement_warnings import ServerWarning, tell, warn
+
+    limit = settings_registry.value("graph.depth_limit")
+    warning = ServerWarning(
+        code="statement.path_cut",
+        params={"limit": limit},
+        message=(
+            f"A path with no upper bound was cut at the graph depth limit of {limit} "
+            "hops: paths longer than that are missing from the answer."
+        ),
+    )
+    if of_plan is None:
+        warn(warning)
+    else:
+        tell(warning, of_plan)
 
 
 def take_overrun(rows: list[dict]) -> list[dict]:  # REQ-348

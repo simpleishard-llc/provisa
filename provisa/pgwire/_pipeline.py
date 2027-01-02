@@ -8213,13 +8213,16 @@ def graphql_part_keep(plan: _Plan, state: Any) -> Any:  # REQ-2399
     return Keep(key=key, ttl=ttl, table_ids=frozenset(table_ids))
 
 
-async def open_plan_rows(plan: _Plan, state: Any) -> PlanRows:  # REQ-2399
+async def open_plan_rows(  # REQ-2399
+    plan: _Plan, state: Any, *, arrow: bool = False
+) -> PlanRows:
     """``plan``'s rows read from its cursor, unbuffered: the engine's stream on the ENGINE route,
     the source driver's server-side cursor on the DIRECT route, batch by batch, so no more than
     one batch is held. A route bounded by its own contract (a response-cache hit, an API table, a
     driver with no cursor) is answered by the pipeline terminal. Nothing is landed on a
     threshold: a redirect the request asked for is the materialize stage's (:func:`_execute_plan`)
-    and is refused here."""
+    and is refused here. ``arrow``: an engine whose stream is Arrow gives its record batches as they
+    are, for an encoder that reads them (REQ-2194), and not the rows of them."""
     from provisa.transpiler.router import Route
 
     require_governed_plan(plan)  # SECURITY: refuse any plan the top of the pipeline did not mint
@@ -8232,7 +8235,7 @@ async def open_plan_rows(plan: _Plan, state: Any) -> PlanRows:  # REQ-2399
         raise ValueError("open_plan_rows: a buffered read's plan is answered by _execute_plan")
     streamable = streams_from_terminal(plan) and plan.temp is None and plan.kept is None
     if plan.cache_hit is None and streamable and plan.route == Route.ENGINE:
-        return await _engine_plan_rows(plan, state)
+        return await _engine_plan_rows(plan, state, arrow=arrow)
     if (
         plan.cache_hit is None
         and streamable
@@ -8284,7 +8287,8 @@ def _deadline_told_above(plan: _Plan, exc: Exception) -> bool:
     )
 
 
-async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
+async def _engine_plan_rows(plan: _Plan, state: Any, *, arrow: bool) -> PlanRows:
+    from provisa.executor.result import is_arrow
     from provisa.federation.engine_wake import ensure_engine_awake
     from provisa.federation.live_concurrency import acquire_plan_permits
     from provisa.federation.query_residency import prepare_engine_residency
@@ -8323,14 +8327,17 @@ async def _engine_plan_rows(plan: _Plan, state: Any) -> PlanRows:
             await finalize_audit(plan, failed_status(exc), state)
         raise
     stream = permits.wrap_stream(stream)
+    close = stream.close
     return PlanRows(
         list(stream.column_names),
         stream.column_types,
         _drained(
             plan,
             state,
-            _thread_batches(stream.batches()),
-            stream.close,
+            _thread_batches(
+                stream.arrow_batches() if arrow and is_arrow(stream) else stream.batches()
+            ),
+            close,
             told_above=_deadline_told_above,
         ),
     )

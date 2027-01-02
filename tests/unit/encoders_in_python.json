@@ -29,17 +29,6 @@
       ["provisa/api/flight/server.py", "_sparql_table", "arrow"],
       ["provisa/api/rest/sparql_router.py", "select_table", "values"]
     ],
-    "rdf-encoders-in-rust": [
-      ["provisa/sparql_query/rdf_export.py", "_triples", "values"],
-      ["provisa/sparql_query/rdf_export.py", "ntriples", "format"],
-      ["provisa/sparql_query/rdf_export.py", "turtle", "format"],
-      ["provisa/sparql_query/results.py", "_serialize", "format"],
-      ["provisa/sparql_query/results.py", "_write_tsv", "joined"],
-      ["provisa/sparql_query/results.py", "_write_tsv", "values"],
-      ["provisa/sparql_query/results.py", "write_construct", "format"],
-      ["provisa/sparql_query/results.py", "write_construct", "values"],
-      ["provisa/sparql_query/results.py", "write_select", "values"]
-    ],
     "copy-text-in-rust": [
       ["provisa/codehost/pgfront.py", "FrontHandler._copy_out", "struct"],
       ["provisa/codehost/pgfront.py", "_text_line", "joined"],
@@ -181,6 +170,7 @@
     ["provisa/api/rest/generator.py", "_render_fields_selection", "joined", "GraphQL text Provisa writes"],
     ["provisa/api/rest/generator.py", "create_rest_router.rest_table_endpoint", "json", "a delivery's handle or an empty page; its rows are the Rust encoder's"],
     ["provisa/api/rest/registered_call.py", "_handle_procedure", "json", "the model's labels and types"],
+    ["provisa/api/rest/sparql_read.py", "begun", "joined", "pieces of a document the Rust encoder wrote"],
     ["provisa/api/rest/sparql_router.py", "_updated", "json", "a write's counters"],
     ["provisa/api/rest/sparql_router.py", "solutions_of", "values", "values bound into a write"],
     ["provisa/api/search_commands.py", "generate_explore_queries_command", "json", "query texts the caller asked for"],

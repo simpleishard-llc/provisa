@@ -46,8 +46,6 @@ STILL_IN_PYTHON = {
     "file-formats-in-rust": 17,
     # Cypher's and SPARQL's Arrow.
     "graph-answers-over-flight-in-rust": 5,
-    # SPARQL results and RDF.
-    "rdf-encoders-in-rust": 9,
     # PostgreSQL's text and CSV COPY.
     "copy-text-in-rust": 4,
     # The general JSON response and the rows handed to it.

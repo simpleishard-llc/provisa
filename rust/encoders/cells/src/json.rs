@@ -13,6 +13,8 @@ use crate::text;
 pub enum Floats {
     /// `parse_float=JsonNumber, parse_constant=refuse` (`serialize._parse_json_text`).
     JsonNumber,
+    /// `json.loads` as it is, a float with its text beside it: the constants are floats.
+    Plain,
     /// `parse_float=Decimal`, constants as floats (`odata.expand._decoded`).
     Decimal,
 }
@@ -231,7 +233,7 @@ impl<'a> Parser<'a> {
     fn constant(&mut self, name: &'static str, v: f64) -> PR<P<'a>> {
         match self.floats {
             Floats::JsonNumber => Err(Fail::Constant(name)),
-            Floats::Decimal => Ok(P::Float(v)),
+            Floats::Plain | Floats::Decimal => Ok(P::Float(v)),
         }
     }
 
@@ -295,7 +297,7 @@ impl<'a> Parser<'a> {
         let text = std::str::from_utf8(&s[start..i]).unwrap();
         if is_float {
             return Ok(match self.floats {
-                Floats::JsonNumber => P::JNum(Cow::Borrowed(text)),
+                Floats::JsonNumber | Floats::Plain => P::JNum(Cow::Borrowed(text)),
                 Floats::Decimal => P::Dec(text::decimal_of_number(text)),
             });
         }

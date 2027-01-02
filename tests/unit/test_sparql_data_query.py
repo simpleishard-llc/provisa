@@ -155,12 +155,7 @@ def _served(monkeypatch, form: str = "SELECT"):
 
     async def _solutions(query, compiled_, read_, request, surface, role_id, state):
         assert (compiled_, read_) == (compiled, read)
-        # The one statement that read them: its physical SQL is what the stats show a developer
-        # (tests/unit/test_graph_stats_need_query_development.py).
-        plan = SimpleNamespace(physical_sql="SELECT 1", exec_sql=None)
-        return sparql_router.Solutions(
-            list(_SOLUTIONS), (plan, SimpleNamespace(cache_entry=None), {})
-        )
+        return list(_SOLUTIONS)
 
     monkeypatch.setattr(sparql_router, "compiled_query", _compiled)
     monkeypatch.setattr(sparql_router, "_solutions", _solutions)

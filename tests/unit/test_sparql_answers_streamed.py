@@ -1,0 +1,197 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 90b4c7d2-6e1f-4a35-8d0c-f27a5b9e3c16
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A SPARQL answer and an RDF export are written from their read's batches as they come (REQ-2194):
+each batch written before the next is pulled, what is held not growing with the rows, and a read
+that fails recorded as it failed."""
+
+# Requirements: REQ-2135, REQ-2165, REQ-2194
+
+from __future__ import annotations
+
+import tracemalloc
+from types import SimpleNamespace
+from typing import Any
+
+import pyarrow as pa
+import pytest
+
+from provisa.api.rest import sparql_read
+from provisa.api.rest.sparql_read import HELD_BYTES, Read, begun, rest_of
+from provisa.api.rest.sparql_router import _document
+from provisa.sparql_query.results import open_graph, open_results
+from tests.unit.rdflib_writers import rdflib_graph, rdflib_select
+
+BASE = "https://data.example"
+GRAPH = ("turtle", "nt", "json-ld")
+ROWS = 1000
+
+
+def _rows(at: int) -> list[dict]:
+    return [
+        {
+            "s": {"node": {"domain": "sales", "table": "orders", "key": [at * ROWS + i]}},
+            "p": {"iri": f"{BASE}/vocab/sales/orders#total"},
+            "o": {"literal": i, "datatype": "http://www.w3.org/2001/XMLSchema#integer"},
+        }
+        for i in range(ROWS)
+    ]
+
+
+def _batch(at: int) -> pa.RecordBatch:
+    import json
+
+    rows = _rows(at)
+    return pa.record_batch({k: [json.dumps(r[k]) for r in rows] for k in ("s", "p", "o")})
+
+
+def _read(batches: Any, *, live: bool = False) -> Read:
+    rows = SimpleNamespace(
+        column_names=["s", "p", "o"], column_types=None, libpq_columns=None, cache_entry=None
+    )
+    plan = SimpleNamespace(row_limit=None)
+    return Read(plan, SimpleNamespace(), rows, batches, live=live)
+
+
+def _writer(fmt: str) -> Any:
+    names = ["s", "p", "o"]
+    if fmt in GRAPH:
+        return open_graph(names, BASE, {}, fmt)
+    return open_results("SELECT", names, names, BASE, fmt)
+
+
+class _Source:
+    """``count`` batches, the same one each time: how many were pulled, and whether it was closed."""
+
+    def __init__(self, count: int, fails: Exception | None = None) -> None:
+        self.count, self.fails, self.pulled, self.closed = count, fails, 0, False
+
+    async def batches(self) -> Any:
+        try:
+            for at in range(self.count):
+                self.pulled += 1
+                yield _batch(at)
+            if self.fails is not None:
+                raise self.fails
+        finally:
+            self.closed = True
+
+
+@pytest.mark.parametrize("fmt", ("json", "xml", "csv", "tsv", "nt"))
+async def test_each_batch_is_written_before_the_next_is_pulled(fmt):
+    source = _Source(40)
+    chunks = _document(_read(source.batches()), _writer(fmt))
+    head, ended = await begun(chunks)
+    assert not ended and len(head) >= HELD_BYTES
+    assert source.pulled < 10
+    first = source.pulled
+    body = b""
+    async for chunk in rest_of(head, chunks):
+        body += chunk
+        assert source.pulled <= first
+        first += 1
+    assert source.closed
+    rows = [row for at in range(40) for row in _rows(at)]
+    if fmt == "nt":
+        whole = rdflib_graph(rows, BASE).serialize(format="nt", encoding="utf-8")
+        assert sorted(body.splitlines()) == sorted(line for line in whole.splitlines() if line)
+    else:
+        assert body == rdflib_select(["s", "p", "o"], rows, BASE, fmt)
+
+
+@pytest.mark.parametrize("fmt", ("json", "xml", "csv", "tsv", "turtle", "nt", "json-ld"))
+async def test_what_is_held_does_not_grow_with_the_rows(fmt):
+    async def peak(count: int) -> int:
+        source = _Source(count)
+        chunks = _document(_read(source.batches()), _writer(fmt))
+        head, _ = await begun(chunks)
+        tracemalloc.reset_peak()
+        base = tracemalloc.get_traced_memory()[0]
+        async for _ in rest_of(head, chunks):
+            pass
+        return tracemalloc.get_traced_memory()[1] - base
+
+    tracemalloc.start()
+    try:
+        few, many = await peak(20), await peak(120)
+    finally:
+        tracemalloc.stop()
+    assert many < few + 2_000_000
+
+
+async def test_an_answer_within_what_is_held_is_whole():
+    chunks = _document(_read(_Source(1).batches()), _writer("json"))
+    body, ended = await begun(chunks)
+    assert ended and body == rdflib_select(["s", "p", "o"], _rows(0), BASE, "json")
+
+
+async def test_an_answer_that_is_to_be_whole_is_held_to_its_end():
+    source = _Source(20)
+    body, ended = await begun(_document(_read(source.batches()), _writer("csv")), whole=True)
+    assert ended and source.pulled == 20 and len(body) > HELD_BYTES
+
+
+@pytest.mark.parametrize("batches", [1, 20], ids=["before the head", "after the head"])
+async def test_a_read_that_fails_is_recorded_as_it_failed_and_ends_the_answer(monkeypatch, batches):
+    recorded: list[int] = []
+
+    async def finalize_audit(plan, status, state):
+        recorded.append(status)
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.finalize_audit", finalize_audit)
+    source = _Source(batches, PermissionError("no longer yours"))
+    chunks = _document(_read(source.batches(), live=True), _writer("json"))
+    with pytest.raises(PermissionError, match="no longer yours"):
+        head, ended = await begun(chunks)
+        assert batches > 1 and not ended
+        async for _ in rest_of(head, chunks):
+            pass
+    assert recorded == [403] and source.closed
+
+
+async def test_an_answer_its_client_leaves_closes_its_read(monkeypatch):
+    async def finalize_audit(plan, status, state):
+        return None
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.finalize_audit", finalize_audit)
+    source = _Source(40)
+    chunks = _document(_read(source.batches(), live=True), _writer("json"))
+    head, _ = await begun(chunks)
+    answer = rest_of(head, chunks)
+    await anext(answer)
+    await answer.aclose()
+    assert source.closed and source.pulled < 10
+
+
+async def test_a_number_json_has_none_of_is_the_answers_refusal(monkeypatch):
+    """REQ-1965: the engine's own error that stands for the refusal is answered as it, and the read
+    recorded with its status."""
+    from provisa.core.json_refusal import NON_FINITE, NonFiniteNumber
+
+    recorded: list[int] = []
+
+    async def finalize_audit(plan, status, state):
+        recorded.append(status)
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.finalize_audit", finalize_audit)
+    source = _Source(1, RuntimeError(f"Invalid Input Error: {NON_FINITE}"))
+    with pytest.raises(NonFiniteNumber):
+        await begun(_document(_read(source.batches(), live=True), _writer("json")))
+    assert recorded == [422]
+
+
+async def test_a_batch_of_more_rows_than_are_written_at_a_time_is_written_in_parts():
+    async def one():
+        yield (
+            pa.Table.from_batches([_batch(at) for at in range(20)]).combine_chunks().to_batches()[0]
+        )
+
+    pieces = [chunk async for chunk in _document(_read(sparql_read._sliced(one())), _writer("csv"))]
+    assert len(pieces) == 4  # 8192, 8192, 3616 rows, and the end

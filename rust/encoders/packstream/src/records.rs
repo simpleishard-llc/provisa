@@ -2,9 +2,9 @@
 //! `bolt.session` answers of them by way of Python's rows (gql/assembler.py, `assemble_rows` and
 //! `to_serializable`), and nothing of what is not certain to be the same (`Unwritten::Python`).
 
-use std::borrow::Cow;
 
-use encoder_cells::pyval::{Dt, Reader, Tz, Zone, DAY_US, P};
+use encoder_cells::given::Cells;
+use encoder_cells::pyval::{Dt, Tz, Zone, DAY_US, P};
 use encoder_cells::rows::Kind;
 use encoder_cells::shapes::{self, holds_list_of, numbered, opened, Dict, Edge, Held, Holds, Node, Numbered, Path, Properties, Shape, Unwritten};
 use encoder_cells::{json, pywrite, text};
@@ -17,45 +17,6 @@ const CUT_COLUMN: &str = "__cut";
 const DAYS: std::ops::RangeInclusive<i64> = -719_162..=2_932_896;
 
 type Done = Result<(), Unwritten>;
-
-/// Rows an engine gave, each column's cells.
-pub trait Cells {
-    fn rows(&self) -> usize;
-    fn cell(&self, column: usize, row: usize) -> Result<Cow<'_, P<'_>>, Unwritten>;
-}
-
-/// Those of a source's own result, read.
-impl Cells for Vec<Vec<P<'static>>> {
-    fn rows(&self) -> usize {
-        self.first().map_or(0, Vec::len)
-    }
-
-    fn cell(&self, column: usize, row: usize) -> Result<Cow<'_, P<'_>>, Unwritten> {
-        Ok(Cow::Borrowed(&self[column][row]))
-    }
-}
-
-/// Those of an Arrow batch.
-pub struct Batch {
-    pub columns: Vec<Reader>,
-    pub rows: usize,
-}
-
-impl Cells for Batch {
-    fn rows(&self) -> usize {
-        self.rows
-    }
-
-    fn cell(&self, column: usize, row: usize) -> Result<Cow<'_, P<'_>>, Unwritten> {
-        let cell = self.columns[column].get(row).map_err(|_| Unwritten::Python)?;
-        Ok(Cow::Owned(match cell {
-            // A row holds one of a REAL column widened, and one inside a list as its digits say
-            // (ir_arrow.reals_as_written).
-            P::Float4(real) => P::Float(real.into()),
-            cell => cell,
-        }))
-    }
-}
 
 /// What the columns of a read's rows hold.
 pub struct Records {

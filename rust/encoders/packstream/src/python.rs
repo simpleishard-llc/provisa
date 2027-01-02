@@ -13,13 +13,14 @@ use pyo3::types::{
     PyString, PyTime, PyTimeAccess, PyTuple, PyType, PyTzInfoAccess,
 };
 
-use encoder_cells::pyval::{clock_us, days, Reader, DAY_US, P};
+use encoder_cells::given::{Cells, Given};
+use encoder_cells::pyval::{clock_us, days, DAY_US, P};
 use encoder_cells::shapes::{Held, Holds, Unwritten};
 use encoder_cells::source::Source;
 
 use crate::pack::{self, Ends, Form, Zone};
 use crate::pg;
-use crate::records::{Batch, Cells, Records};
+use crate::records::Records;
 
 /// Values nest no deeper than this: Python's own limit for a function that calls itself.
 const MAX_DEPTH: usize = 1_000;
@@ -368,28 +369,6 @@ struct Read {
     _of: Py<PyAny>,
 }
 
-enum Given {
-    Arrow(Batch),
-    /// The cells, and the buffer some of them borrow.
-    Cells(Vec<Vec<P<'static>>>, #[allow(dead_code)] Vec<u8>),
-}
-
-impl Cells for Given {
-    fn rows(&self) -> usize {
-        match self {
-            Given::Arrow(batch) => batch.rows(),
-            Given::Cells(cells, _) => cells.rows(),
-        }
-    }
-
-    fn cell(&self, column: usize, row: usize) -> Result<Cow<'_, P<'_>>, Unwritten> {
-        match self {
-            Given::Arrow(batch) => batch.cell(column, row),
-            Given::Cells(cells, _) => cells.cell(column, row),
-        }
-    }
-}
-
 fn given(source: Source, offsets: bool) -> Result<Vec<Given>, encoder_cells::pyval::Error> {
     let at = |mut cells: Vec<Vec<P<'static>>>| {
         if offsets {
@@ -398,25 +377,11 @@ fn given(source: Source, offsets: bool) -> Result<Vec<Given>, encoder_cells::pyv
         Given::Cells(cells, Vec::new())
     };
     Ok(match source {
-        Source::Arrow(batches) => {
-            let read = |batch: arrow::array::RecordBatch| {
-                let schema = batch.schema();
-                let columns = schema.fields().iter().zip(batch.columns()).map(|(field, column)| Reader::new(field, column));
-                Ok(Given::Arrow(Batch { columns: columns.collect::<Result<_, _>>()?, rows: batch.num_rows() }))
-            };
-            batches.into_iter().map(read).collect::<Result<_, _>>()?
-        }
+        Source::Arrow(batches) => batches.iter().map(Given::arrow).collect::<Result<_, _>>()?,
         Source::Rows(batches) => batches.into_iter().map(at).collect(),
         Source::Pg(read) => pg::cells(&read, offsets)?.into_iter().map(|(cells, arena)| Given::Cells(cells, arena)).collect(),
         Source::My(read) => read.columns()?.into_iter().map(at).collect(),
     })
-}
-
-fn width(batch: &Given) -> usize {
-    match batch {
-        Given::Arrow(batch) => batch.columns.len(),
-        Given::Cells(cells, _) => cells.len(),
-    }
 }
 
 #[pymethods]
@@ -432,7 +397,7 @@ impl Read {
         let (source, exact) = Source::read(batches, true)?;
         let told = exact && !matches!(&source, Source::Pg(read) if !records.reads(read.kinds()));
         let read = batches.py().allow_threads(|| given(source, offsets)).map_err(encoder_cells::python::py_err)?;
-        if let Some(other) = read.iter().map(width).find(|width| *width != records.columns()) {
+        if let Some(other) = read.iter().map(Given::width).find(|width| *width != records.columns()) {
             return Err(PyValueError::new_err(format!("the rows have {other} columns, not {}", records.columns())));
         }
         Ok(Self { records, batches: read, told, _of: batches.clone().unbind() })

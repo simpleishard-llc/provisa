@@ -21,7 +21,8 @@ use ops_plans::{Digest, Digester, Stage};
 use ops_token::SessionValue;
 use packstream_encoder::pack::Form;
 use packstream_encoder::pg;
-use packstream_encoder::records::{Cells, Records, Unnumbered};
+use encoder_cells::given::Cells;
+use packstream_encoder::records::{Records, Unnumbered};
 
 use crate::core::{
     Answering, Call, Caller, Named, Replica, RowEncoder, RowLimit, RowWriting, Rows, Recorder, Short, Statements, Stop, Unwritten,
