@@ -864,6 +864,21 @@ def _tables_named(tables: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping
     return named
 
 
+def _joined_tables(name: str, metric: "Metric", metrics: Mapping[str, "Metric"]) -> list[list[str]]:
+    """The tables a query of ``metric`` joins with no dimension asked, each list one FROM: its
+    root first, every other joined to it. A metric of several facts has one for each
+    (:func:`_drill_across_select`)."""
+    if len(metric_facts(name, metric, metrics)) == 1:
+        return [_expression_tables(name, composed_metric_expression(name, metric, metrics))]
+    legs = _DrillLegs(metrics)
+    legs.term(name, metric)
+    joined = []
+    for fact, columns in legs.by_fact.items():
+        read = dict.fromkeys(t for _, said in columns for t in _expression_tables(name, said))
+        joined.append(sorted(read, key=lambda table: table != fact))
+    return joined
+
+
 def unresolved_metrics(  # REQ-2438
     metrics: Mapping[str, "Metric"],
     tables: Sequence[Mapping[str, Any]],
@@ -872,9 +887,9 @@ def unresolved_metrics(  # REQ-2438
 ) -> set[str]:
     """The metrics (``only``: of these alone) that read something ``tables`` and
     ``relationships`` do not hold, and that a model of more tables and relationships may therefore
-    compile though this one does not. Any other compiles here exactly when it does there. Two
-    tables a metric reads that are not related to each other count as not held: a third may join
-    them. Compiles nothing."""
+    compile though this one does not. Any other compiles here exactly when it does there. A table
+    it joins (:func:`_joined_tables`) with no relationship to the one it is joined to counts as
+    not held. Compiles nothing."""
     from provisa.compiler.metric_dimensions import columns_by_name
 
     named = _tables_named(tables)
@@ -884,6 +899,7 @@ def unresolved_metrics(  # REQ-2438
         try:
             expression = inlined_metric_expression(name, metric.expression, metrics)
             read = _expression_tables(name, expression)
+            joined = _joined_tables(name, metric, metrics)
         except ValueError:
             return True  # its expression is refused over any model
         columns: dict[str, set[str]] = {table: set() for table in read}
@@ -894,8 +910,12 @@ def unresolved_metrics(  # REQ-2438
             for table in read
         ]
         return any(
-            all(frozenset(pair) in related for pair in itertools.combinations(chosen, 2))
-            for chosen in itertools.product(*having)
+            all(
+                frozenset((over[root], over[other])) in related
+                for root, *others in joined
+                for other in others
+            )
+            for over in (dict(zip(read, chosen)) for chosen in itertools.product(*having))
         )
 
     return {

@@ -24,7 +24,11 @@ import pytest
 from sqlalchemy import event, insert, select
 
 from provisa.api.admin._metric_compile import MetricCheck
-from provisa.compiler.metric_expand import MetricNotCompiled, unresolved_metrics
+from provisa.compiler.metric_expand import (
+    MetricNotCompiled,
+    uncompiled_metrics,
+    unresolved_metrics,
+)
 from provisa.core.config_loader import (
     _operators_own,
     apply_config,
@@ -136,20 +140,60 @@ async def test_a_metric_over_an_entity_view_the_model_no_longer_declares_is_refu
         ("SUM(nowhere.qty)", True),
         ("SUM(orders.qty) / SUM(refunds.amount)", False),
         ("SUM(orders.qty) / SUM(fees.id)", True),
+        ("SUM(COALESCE(orders.qty, refunds.amount, parcels.weight))", False),
+        ("SUM(COALESCE(refunds.amount, orders.qty, parcels.weight))", True),
+        ("metric('sold') / metric('charged')", False),
+        ("metric('sold') / metric('unjoined')", True),
         ("2 * metric('nobody')", False),
     ],
-    ids=["held", "column", "table", "related", "unrelated", "refused-over-any-model"],
+    ids=[
+        "held",
+        "column",
+        "table",
+        "related",
+        "unrelated",
+        "each-related-to-the-first",
+        "one-not-related-to-the-first",
+        "of-unrelated-facts",
+        "of-a-fact-that-joins-an-unrelated-table",
+        "refused-over-any-model",
+    ],
 )
 def test_a_metric_is_left_to_the_build_only_for_what_the_tables_do_not_hold(expression, left):
+    held = {
+        "orders": ("id", "qty"),
+        "refunds": ("order_id", "amount"),
+        "parcels": ("order_id", "weight"),
+        "fees": ("id",),
+    }
+    ids = {name: n for n, name in enumerate(held)}
     tables = [
-        {"id": n, "table_name": name, "columns": [{"column_name": c} for c in columns]}
-        for n, (name, columns) in enumerate(
-            {"orders": ("id", "qty"), "refunds": ("order_id", "amount"), "fees": ("id",)}.items()
-        )
+        {"id": ids[name], "table_name": name, "columns": [{"column_name": c} for c in columns]}
+        for name, columns in held.items()
     ]
-    related = [{"source_table_id": 1, "target_table_id": 0}]
-    metrics = {"m": Metric(name="m", expression=expression, visible_to=["r"])}
-    assert unresolved_metrics(metrics, tables, related) == ({"m"} if left else set())
+    related = [
+        {
+            "source_table_id": ids[name],
+            "target_table_id": ids["orders"],
+            "source_column": "order_id",
+            "target_column": "id",
+        }
+        for name in ("refunds", "parcels")
+    ]
+    metrics = {
+        name: Metric(name=name, expression=said, visible_to=["r"])
+        for name, said in {
+            "m": expression,
+            "sold": "SUM(orders.qty)",
+            "charged": "COUNT(fees.id)",
+            "unjoined": "SUM(fees.id - refunds.amount)",
+        }.items()
+    }
+    assert unresolved_metrics(metrics, tables, related, only={"m"}) == ({"m"} if left else set())
+    # What is left to the build is what these tables do not compile, but for an expression no
+    # model compiles.
+    broken = set(uncompiled_metrics(metrics, tables, related, only={"m"}))
+    assert broken == ({"m"} if left or "nobody" in expression else set())
 
 
 # --- the tags a source supplies ------------------------------------------------------------------
