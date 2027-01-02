@@ -17,6 +17,7 @@ Python's: on a PostgreSQL source and on the PostgreSQL engine, each answer is th
 
 from __future__ import annotations
 
+import asyncio
 import json
 import struct
 import time
@@ -28,6 +29,7 @@ from neo4j import GraphDatabase
 
 from provisa.bolt import messages as msg
 from provisa.bolt.packstream import pack_message, unpack
+from provisa.bolt.websocket import _MOST_UNREAD, _PrefixReader
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_bolt_answer import Client, _table
 from tests.unit.test_bolt_answer import postgres as postgres  # noqa: PLC0414 -- its fixture
@@ -353,6 +355,57 @@ def test_a_long_message_is_answered_as_a_short_one_is(server):
     given, lent = _both(server, "lent-reader", ask)
     assert [len(part) for part in given[-2:]] == [1, 2]
     assert lent == 2
+
+
+def test_a_begin_python_cannot_read_is_refused_by_it(server):
+    """Whichever of its entries is not text in UTF-8."""
+    begins = (
+        b"\xb1\x11\xa1\x84mode\x81\xff",
+        b"\xb1\x11\xa1\x89bookmarks\x91\x81\xff",
+        b"\xb1\x11\xa1\x8btx_metadata\xa1\x81a\x81\xff",
+    )
+
+    def ask(client: Client) -> Any:
+        said = []
+        for begin in begins:
+            client._sock.sendall(struct.pack("!H", len(begin)) + begin + b"\0\0")
+            said.append(_answer(client))
+            said += _in_one_write(client, (msg.RESET,), _run(3), _ALL)
+        return said
+
+    given, lent = _both(server, "lent-reader", ask)
+    for (refused,), *_ in (given[at : at + 4] for at in range(0, len(given), 4)):
+        assert refused[1] == msg.FAILURE
+        assert unpack(refused[2:])["code"] == "Neo.ClientError.Request.Invalid"
+    assert lent == len(begins)
+
+
+def test_all_that_is_unread_is_counted_before_a_socket_is_lent():
+    """What was given back and what came since are one amount: past the limit the socket stays with
+    Python, which reads them in their order, and is lent again once they are within it."""
+    part = 24 * 1024
+
+    async def asked() -> None:
+        stream = asyncio.StreamReader()
+        reader = _PrefixReader(stream, b"")
+        sent = b""
+        for n in range(8):
+            new = bytes([n]) * part
+            stream.feed_data(new)
+            sent += new
+            unread = reader.take_unread()
+            if len(sent) > _MOST_UNREAD:
+                assert unread is None, f"{len(sent)} bytes taken"
+                continue
+            assert unread == sent
+            reader.give_back(unread)
+        over = len(sent) - _MOST_UNREAD
+        assert await reader.readexactly(over - 1) == sent[: over - 1]
+        assert reader.take_unread() is None
+        assert await reader.readexactly(1) == sent[over - 1 : over]
+        assert reader.take_unread() == sent[over:]
+
+    asyncio.run(asked())
 
 
 def test_the_official_driver_reads_on_a_lent_socket(server):

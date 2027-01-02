@@ -184,6 +184,10 @@ fn a_message_that_is_pythons_is_given_back_as_it_was_sent() {
         framed(b"\xB0\x02"),           // GOODBYE
         framed(b"\xB1\x01\xA0"),       // HELLO
         framed(b"\xB1\x11\xA1\x82db\x01"), // a database that is no name
+        // Text that is not UTF-8, in what a BEGIN says beside its database.
+        framed(b"\xB1\x11\xA1\x84mode\x81\xFF"),
+        framed(b"\xB1\x11\xA1\x89bookmarks\x92\x81a\x81\xFF"),
+        framed(b"\xB1\x11\xA1\x8Btx_metadata\xA1\x81\xFF\x01"),
         framed(b"\xB1\x3F\xA0"),       // a PULL with nothing open
         framed(b"\xB1\x2F\xA0"),       // a DISCARD, too
         framed(b"\xB1"),
@@ -197,6 +201,16 @@ fn a_message_that_is_pythons_is_given_back_as_it_was_sent() {
         assert_eq!(back.talk, Talk { in_tx: true, begins, next_qid: 0, last_qid: None });
         assert_eq!(told(&back, &mut client, server), NOTHING);
     }
+}
+
+#[test]
+fn what_a_begin_says_beside_its_database_is_passed_over() {
+    let (mut client, server) = ends();
+    // A list of bookmarks, a map with a byte array, which is no text, and a structure.
+    let begin = b"\xB1\x11\xA3\x89bookmarks\x91\x81a\x8Btx_metadata\xA2\x81b\xCC\x01\xFF\x81d\xB1D\x05\x82db\x84home";
+    let back = Session::new().serve(&server, &[&framed(begin)[..], &framed(b"\xB0\x02")].concat());
+    assert_eq!(back.talk.begins, Some("home".into()));
+    assert_eq!(told(&back, &mut client, server), NOTHING);
 }
 
 #[test]

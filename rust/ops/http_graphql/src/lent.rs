@@ -263,6 +263,8 @@ fn begun(fields: &[u8]) -> Option<Option<Box<str>>> {
     for (name, value) in packed.map()? {
         if name == "db" {
             database = value.text_or_null()?.map(Into::into);
+        } else if !value.legible() {
+            return None;
         }
     }
     packed.0.is_empty().then_some(database)

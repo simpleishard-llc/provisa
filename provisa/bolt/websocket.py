@@ -143,9 +143,9 @@ async def _do_ws_upgrade(
     return _WsReader(reader, leftover), _WsWriter(writer)
 
 
-#: The most bytes taken from a stream at once (:meth:`_PrefixReader.take_unread`). asyncio stops
-#: reading the socket once its stream holds twice its limit of 64 KiB, and starts again as they are
-#: read from it.
+#: The most bytes taken at once (:meth:`_PrefixReader.take_unread`), those given back counted with
+#: the stream's own. asyncio stops reading the socket once its stream holds twice its limit of
+#: 64 KiB, and starts again as they are read from it: a stream that is emptied is filled again.
 _MOST_UNREAD = 64 * 1024
 
 
@@ -184,7 +184,7 @@ class _PrefixReader:
         # asyncio has no call that gives what a stream holds without waiting for more of it.
         held: bytearray = getattr(self._reader, "_buffer")
         if (
-            len(held) > _MOST_UNREAD
+            len(self._buf) + len(held) > _MOST_UNREAD
             or getattr(self._reader, "_eof")
             or self._reader.exception() is not None
         ):

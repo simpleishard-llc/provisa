@@ -143,6 +143,23 @@ impl<'m> Packed<'m> {
         Some(Packed(&from[..from.len() - self.0.len()]))
     }
 
+    /// Whether each text in it, however deep, is UTF-8: Python reads them all.
+    pub fn legible(mut self) -> bool {
+        while let Some(head) = self.head() {
+            let read = match head {
+                Head::Text(length) => self.take(length).is_some_and(|text| std::str::from_utf8(text).is_ok()),
+                Head::Bytes(length) => self.take(length).is_some(),
+                Head::Structure(_) => self.take(1).is_some(),
+                // What is in a list or a map comes next.
+                _ => true,
+            };
+            if !read {
+                return false;
+            }
+        }
+        self.0.is_empty()
+    }
+
     /// The entries of the map that is next, by name; None when two have one name.
     pub fn map(&mut self) -> Option<Vec<(&'m str, Packed<'m>)>> {
         let Head::Map(count) = self.head()? else { return None };
