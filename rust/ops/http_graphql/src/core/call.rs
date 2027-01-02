@@ -357,7 +357,9 @@ impl Answering {
         // That the limit cut it is known to a client that was given its last row.
         if let Some(room) = if self.cut && self.held.left() == 0 { cut } else { whole } {
             let (duration, at) = (begun.elapsed(), SystemTime::now());
-            room.record(Pending { duration, at, status, rows: Some(self.given), bytes: Some(self.sent), ..record });
+            // REQ-1174: one that failed has no answer, whatever was given of it before it did.
+            let bytes = (status < 400).then_some(self.sent);
+            room.record(Pending { duration, at, status, rows: Some(self.given), bytes, ..record });
         }
     }
 }
