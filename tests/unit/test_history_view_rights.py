@@ -763,7 +763,7 @@ async def test_a_masked_key_no_output_shows_is_refused(model) -> None:
 
 async def test_a_masked_reader_of_a_call_no_one_can_trace_is_refused(model) -> None:
     _define(model, "regional", f"{_REGIONAL_SQL}".replace("region FROM", "f(id) AS region FROM"))
-    with pytest.raises(PermissionError, match="regional.*'f'.*cannot be told"):
+    with pytest.raises(PermissionError, match="V003.*regional.*calls f\\(id\\)"):
         await model.sql("masked", _READS["regional"])
 
 
@@ -778,7 +778,7 @@ async def test_a_masked_reader_of_postgresqls_own_functions_is_answered(model) -
 @pytest.mark.parametrize("given", ["f(region)", "ops.upper(region)"])
 async def test_a_call_given_to_postgresqls_own_function_is_told_too(model, given) -> None:
     _define(model, "regional", _OWN_CALL.format(given))
-    with pytest.raises(PermissionError, match="regional.*cannot be told"):
+    with pytest.raises(PermissionError, match="V003.*regional.*none of the functions listed"):
         await model.sql("masked", _READS["regional"])
 
 
@@ -1343,6 +1343,10 @@ _TWINS = {
         "regional",
         "SELECT id, name AS customer_name, 'x' AS customer_name, region FROM sales.people",
     ),
+    "plain columns": (
+        "regional",
+        'SELECT id, name AS customer_name, name AS "Region", region FROM sales.people',
+    ),
     "a star's": (
         "regional",
         "SELECT p.*, 'east' AS \"REGION\", p.name AS customer_name FROM sales.people p",
@@ -1359,10 +1363,12 @@ _TWINS = {
 @pytest.mark.parametrize("role", ["region_ruled", "masked"])
 @pytest.mark.parametrize("form", list(_TWINS))
 async def test_a_history_of_two_outputs_of_one_name_is_refused(model, form, role, as_of) -> None:
-    """A store that tells no letter case apart names one of them otherwise."""
+    """A store that tells no letter case apart names one of them otherwise. One that is not grouped
+    is refused where its form is not plain before its names are told."""
     view, definition = _TWINS[form]
     _define(model, view, definition)
-    with pytest.raises(PermissionError, match=f"{view}.*one name"):
+    why = "one name" if form == "grouped" else "Under such rules only a plain definition is read"
+    with pytest.raises(PermissionError, match=f"V003.*{view}.*{why}"):
         await model.sql(role, _READS[view], as_of)
     assert await model.sql("analyst", _READS[view], as_of)  # nothing narrows it
 
@@ -1397,7 +1403,7 @@ def test_a_star_outputs_once_the_columns_a_join_shares(joined, names) -> None:
 
 
 async def test_outputs_given_no_name_are_not_one_name(model) -> None:
-    _define(model, "totals", "SELECT region, COUNT(*) AS n, SUM(id), MAX(id) FROM sales.people"
+    _define(model, "totals", "SELECT region, COUNT(*) AS n, SUM(id), COUNT(id) FROM sales.people"
             " GROUP BY region")  # fmt: skip
     assert await model.sql("masked", _READS["totals"]) == CURRENT_TOTALS
 

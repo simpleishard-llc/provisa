@@ -37,7 +37,7 @@ from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.view_expand import parsed_view
 from provisa.core import region_admin
 from provisa.fakes import digest
-from provisa.mv import governed_build, transform_view_rules
+from provisa.mv import governed_build, plain_form, transform_view_rules
 from provisa.mv.bitemporal import BitemporalSpec
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
@@ -238,7 +238,7 @@ class _View:
         (tree,) = got
         return run.store(tree)
 
-    async def read(self, run, stored, said="SELECT v.a FROM s.said v", **rights):
+    async def read(self, run, stored, said="SELECT v.a FROM s.said v", *, as_plain=True, **rights):
         self.state(**rights)
 
         async def kept(_mv, _state):
@@ -246,9 +246,25 @@ class _View:
                 c for c in stored if c.startswith(transform_view_rules.RULE_INPUT_PREFIX)
             )
 
-        with patch.object(transform_view_rules, "stored_rule_inputs", new=kept):
+        async def read():
             governed = await _pipeline.govern_statement(said, _READER)
-        return run.rows(lowered_to_physical(governed.tree.copy(), governed.ctx))
+            return run.rows(lowered_to_physical(governed.tree.copy(), governed.ctx))
+
+        with patch.object(transform_view_rules, "stored_rule_inputs", new=kept):
+            try:
+                answered = await read()
+            except plain_form.ViewNotPlain:
+                if not as_plain:
+                    raise
+                answered = None
+            # What each output of a definition is computed from is told whatever its form, for the
+            # builds that ask it too (source_rules): a form a narrowed reader is refused
+            # (REQ-2131, amended 2026-12-24; test_view_plain_form.py) is read here as if it were
+            # plain, and a plain one is answered as it is told.
+            with patch.object(plain_form, "require_plain", return_value=[]):
+                told = await read()
+        assert answered in (None, told)
+        return told
 
 
 def _ddl(columns):
@@ -523,8 +539,8 @@ async def test_a_history_that_calls_no_function_of_postgresqls_is_refused_a_mask
     run = engine(view.columns)
     stored = await view.build(run)
     assert "raw-title" in str(await view.read(run, stored))
-    with pytest.raises(PermissionError, match="V003.*said.*cannot be told"):
-        await view.read(run, stored, masked=("title",))
+    with pytest.raises(PermissionError, match="V003.*said.*none of the functions listed"):
+        await view.read(run, stored, masked=("title",), as_plain=False)
 
 
 async def _derives_from_title(engine, monkeypatch, model, definition, **view_of):
