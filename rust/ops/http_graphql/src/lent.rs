@@ -200,6 +200,14 @@ impl<'a> Sending<'a> {
         ended
     }
 
+    /// Writes wait as long as they did before any answer's time limited one.
+    fn unlimited(&mut self) {
+        // A socket that takes no setting has lost its client: whoever reads it next is told.
+        if self.limited && self.socket.set_write_timeout(None).is_ok() {
+            self.limited = false;
+        }
+    }
+
     /// A SUCCESS of the `entries` `write` writes. How many bytes it is.
     fn success(&mut self, entries: usize, write: impl FnOnce(&mut Vec<u8>)) -> usize {
         let out = &mut self.bytes;
@@ -306,6 +314,7 @@ impl<R: Registers + 'static, N: Fn() -> Arc<R>> Lent<'_, R, N> {
             }
         };
         unread.drain(..at);
+        self.sending.unlimited();
         Back { unread, unsent: self.sending.bytes, talk: self.talk, open: self.open, left }
     }
 
@@ -340,11 +349,9 @@ impl<R: Registers + 'static, N: Fn() -> Arc<R>> Lent<'_, R, N> {
     }
 
     fn run(&mut self, message: &[u8]) -> Step<R> {
-        if !self.terms.hold(self.adapter) {
-            return Step::Pythons;
-        }
-        // What was answered before it does not wait for its rows.
-        if self.sending.flush(None).is_err() {
+        // What was answered before it does not wait for its rows. Its client may be long in taking
+        // that: what the session rests on is looked at after.
+        if self.sending.flush(None).is_err() || !self.terms.hold(self.adapter) {
             return Step::Pythons;
         }
         if self.traced && !self.adapter.sees_runs() {

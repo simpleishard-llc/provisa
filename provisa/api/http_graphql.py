@@ -216,7 +216,8 @@ class _Serving:
         self.lines = kept_reads.Lines(self.adapter)
         # The access log lines and the spans of requests answered, not written yet (_write_held).
         self._unlogged: collections.deque[tuple[str, int, str, str, int]] = collections.deque()
-        self._untraced: collections.deque[tuple[Callable[..., None], tuple[Any, ...]]] = (
+        self._untraced: collections.deque[tuple[Any, ...]] = collections.deque()
+        self._untraced_runs: collections.deque[tuple[Any, str, int, int, int | None]] = (
             collections.deque()
         )
         self._cancelling: threading.Thread | None = None
@@ -604,7 +605,6 @@ class _Serving:
         and the sources they read, each in use as one Python reads is (REQ-2404); and why the others
         were left to Python. The log lines and the spans are written by :meth:`_write_held`;
         ``last``: the adapter has stopped, and everything held is written now."""
-        from provisa.api.otel_setup import record_run, record_served
         from provisa.core import egress, source_indexes
         from provisa.observability import kept_plan_reasons
 
@@ -617,8 +617,8 @@ class _Serving:
         self._unlogged.extend(self.adapter.take_log())
         for name, why in self.adapter.take_cut():
             log.warning("GraphQL root %r failed part way: %s", name, why)
-        self._untraced.extend((record_served, seen) for seen in self.adapter.take_traces())
-        self._untraced.extend((record_run, seen) for seen in self.adapter.take_runs())
+        self._untraced.extend(self.adapter.take_traces())
+        self._untraced_runs.extend(self.adapter.take_runs())
         self._write_held(everything=last)
 
     def _write_held(self, *, everything: bool) -> None:
@@ -631,8 +631,9 @@ class _Serving:
         it ends: a span with its request's own times, a log line stamped as it is written, up to a
         save late. ``everything``: the adapter has stopped, and nothing is held back."""
         from provisa.api.model_reload import model_changing
+        from provisa.api.otel_setup import record_runs, record_served
 
-        while self._unlogged or self._untraced:
+        while self._unlogged or self._untraced or self._untraced_runs:
             if not everything and model_changing():
                 return
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._unlogged))):
@@ -641,8 +642,10 @@ class _Serving:
                     '%s - "%s %s HTTP/%s" %d', f"{ip}:{port}", method, target, "1.1", status
                 )
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._untraced))):
-                record, seen = self._untraced.popleft()
-                record(*seen)
+                record_served(*self._untraced.popleft())
+            runs = min(_WRITTEN_AT_ONCE, len(self._untraced_runs))
+            if runs:
+                record_runs([self._untraced_runs.popleft() for _ in range(runs)])
 
     async def _glossaries_moved(self, state: Any) -> bool:
         """Whether the glossary of an org whose SPARQL reads are kept is not what they were

@@ -279,7 +279,7 @@ Rust decides nothing when one differs. It gives the message back, and Python's o
 
 **The deadline.** A RUN's time starts when its message is read. A write to a client that takes nothing waits no longer than that time, and the client is then told of it after the last whole record. A stopping server ends the statements of lent connections with the others.
 
-**What is written** is the same: the audit record, the bytes metered, and for a sampled request its span and metrics, which the adapter's tending task writes.
+**What is written** is the same: the audit record, the bytes metered, and for a sampled request its span and metrics. The adapter's tending task writes those after the answer, 256 at a time.
 
 A connection with TLS, one over WebSocket, and one whose messages are logged at DEBUG keep calling the core from Python.
 

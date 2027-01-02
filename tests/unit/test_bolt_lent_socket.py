@@ -214,6 +214,26 @@ def test_another_signs_in_on_the_same_connection(server):
         assert records.take(1)[0]["user_id"] == "lent-reader"
 
 
+def test_as_many_bytes_are_metered(server):
+    """REQ-1452: of each message, to the org whose session it is."""
+
+    def metered() -> dict[str, int]:
+        with _connect(server) as sock:
+            return json.loads(_send(sock, "GET", "/test/egress", b"", {}).body)
+
+    def ask(client: Client) -> Any:
+        before = metered()
+        _in_one_write(client, (msg.BEGIN, {}), _run(3), _ALL, _run(4), _ALL, (msg.COMMIT,))
+        _in_one_write(client, _run(5), (msg.PULL, {"n": 1}), (msg.RESET,))
+        time.sleep(1.5)  # the adapter's are reported by the task that tends it
+        after = metered()
+        return {org: count - before.get(org, 0) for org, count in after.items()}
+
+    given, lent = _both(server, "lent-reader", ask)
+    assert sum(given.values()) > 0
+    assert lent == 3
+
+
 def test_the_record_of_a_read_is_the_one_python_writes(server):
     recorded = []
     for lend in (False, True):

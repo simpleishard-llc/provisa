@@ -27,8 +27,10 @@ use crate::stats::FieldStats;
 /// The most names of hosts, and failures held for Python, at a time. Past it they are learned
 /// again.
 const MAX_NAMES: usize = 4096;
-/// The most Bolt RUNs whose span and metrics are still to be written.
-const MOST_RUNS: usize = 65_536;
+/// The most Bolt RUNs whose span and metrics are still to be taken: about 20 MB, and the RUNs of
+/// several seconds at the most a server was seen to answer. Past them a RUN is Python's, which
+/// writes its own.
+const MOST_RUNS: usize = 262_144;
 
 /// One root field of a kept read.
 pub struct Field {

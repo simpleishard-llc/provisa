@@ -313,9 +313,10 @@ def client(asked: dict[str, Any]) -> None:
 
 
 @contextlib.contextmanager
-def launched(postgres: Any, on: str) -> Iterator[Any]:
+def launched(postgres: Any, on: str, traced: bool = False) -> Iterator[Any]:
     """A server whose reads of ``big`` its ``source`` answers, or the PostgreSQL ``engine`` from its
-    copy, with one person who signs in."""
+    copy, with one person who signs in. ``traced``: each statement has a span and metrics, as in a
+    deployment that leaves telemetry on."""
     from tests.integration.worker_boot_harness import _config
     from tests.unit.test_bolt_answer import _table
     from tests.unit.test_http_graphql_adapter import _AUTH, _TRIPS_TABLE, _launched, _signed_in
@@ -331,6 +332,8 @@ def launched(postgres: Any, on: str) -> Iterator[Any]:
             "PROVISA_ENGINE_URL": postgres.dsn(database),
             "PROVISA_MATERIALIZE_URL": postgres.dsn(database),
         }
+    if traced:
+        env["OTEL_SDK_DISABLED"] = "false"
     with _launched(
         postgres,
         database,
@@ -363,15 +366,21 @@ def told(
 # --------------------------------------------------------------------------------------------
 
 
-def _shares(way: str, connections: int) -> list[int]:
-    """The connections of each client process."""
-    most = 6 if way == "driver" else 4
+def _shares(way: str, connections: int, raw: int) -> list[int]:
+    """The connections of each client process; ``raw``: the most processes of a raw client."""
+    most = 6 if way == "driver" else raw
     processes = min(most, connections if connections < 8 else most)
     return [connections // processes + (n < connections % processes) for n in range(processes)]
 
 
 def measured(
-    boot: Any, postgres: Any, way: str, connections: int, window_s: float, stages: bool = False
+    boot: Any,
+    postgres: Any,
+    way: str,
+    connections: int,
+    window_s: float,
+    stages: bool = False,
+    clients_most: int = 4,
 ) -> dict[str, Any]:
     """``connections`` clients ask one after another for ``window_s`` seconds."""
     import psutil
@@ -398,7 +407,7 @@ def measured(
             stdout=subprocess.PIPE,
             text=True,
         )
-        for n in _shares(way, connections)
+        for n in _shares(way, connections, clients_most)
     ]
     try:
         for each in clients:
@@ -482,6 +491,13 @@ def main() -> None:
     parser.add_argument("--on", nargs="*", default=["source", "engine"])
     parser.add_argument("--ways", nargs="*", default=list(WAYS))
     parser.add_argument("--connections", nargs="*", type=int, default=list(CONNECTIONS))
+    parser.add_argument(
+        "--clients",
+        type=int,
+        default=4,
+        help="the most processes of a raw client: more, when they and not the server set the rate",
+    )
+    parser.add_argument("--traced", action="store_true", help="with a span and metrics each")
     parser.add_argument("--stages", action="store_true")
     args = parser.parse_args()
     if args.client is not None:
@@ -510,11 +526,18 @@ def main() -> None:
             for statement in source_login.create_statements("provisa"):
                 conn.execute(statement.encode())
         for on in args.on:
-            with launched(postgres, on) as boot:
+            with launched(postgres, on, args.traced) as boot:
                 for turn in range(args.rounds):
                     for connections in args.connections:
                         for way in args.ways:
-                            cell = measured(boot, postgres, way, connections, args.window)
+                            cell = measured(
+                                boot,
+                                postgres,
+                                way,
+                                connections,
+                                args.window,
+                                clients_most=args.clients,
+                            )
                             say({"on": on, "round": turn, **cell}, cells)
                 if args.stages:
                     for connections in args.connections:

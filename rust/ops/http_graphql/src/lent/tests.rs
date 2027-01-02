@@ -226,6 +226,56 @@ fn a_model_that_moves_while_the_client_is_silent_is_seen_by_its_next_run() {
     assert_eq!(waits.join().unwrap().unread, run);
 }
 
+/// What a session rests on is looked at once a RUN can be answered, not while what comes before it
+/// still waits for the client to take it.
+#[test]
+fn a_model_that_moves_while_an_answer_waits_for_its_client_is_seen_by_the_next_run() {
+    let (mut client, server) = ends();
+    let adapter = Session::new().adapter;
+    let lent = adapter.clone();
+    let run = framed(b"\xB3\x10\x88RETURN 1\xA0\xA0");
+    let sent = run.clone();
+    // More than both ends of the connection hold.
+    let before = vec![7; 32 << 20];
+    let waits = thread::spawn(move || {
+        let mut sending = Sending::to(&server);
+        sending.bytes = before;
+        let lent = Lent {
+            adapter: &lent,
+            grants: &Grants::default(),
+            terms: terms(7),
+            major: 5,
+            org: "o".into(),
+            timeout: Duration::from_secs(10),
+            traced: false,
+            registers: || Arc::new(Unasked),
+            talk: Talk::default(),
+            open: None,
+            sending,
+        };
+        let back = lent.serve(sent);
+        (back.unread, matches!(back.left, Left::Nothing))
+    });
+    thread::sleep(Duration::from_millis(300));
+    assert!(!waits.is_finished(), "it waits for its client");
+    adapter.under(8);
+    let mut got = Vec::new();
+    client.read_to_end(&mut got).unwrap();
+    assert_eq!(got.len(), 32 << 20);
+    assert_eq!(waits.join().unwrap(), (run, true));
+}
+
+/// A socket is given back with no time limit of an answer's left on it.
+#[test]
+fn a_socket_given_back_waits_for_its_client_as_it_did() {
+    let many: Vec<i64> = (1_000_000_000..1_002_000_000).collect();
+    let (request, _heard) = source([Next::Last(many)]);
+    let (_client, server) = ends();
+    let back = Session { timeout: Duration::from_millis(300), ..Session::with(request) }.serve(&server, PULL_ALL);
+    assert!(matches!(back.left, Left::Failed { .. }));
+    assert_eq!(server.write_timeout().unwrap(), None);
+}
+
 #[test]
 fn an_open_answer_is_pulled_as_python_says_it() {
     let (request, _heard) = source([Next::Rows(vec![1, 2]), Next::Last(vec![3])]);

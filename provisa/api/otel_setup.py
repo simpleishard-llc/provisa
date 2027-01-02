@@ -16,6 +16,7 @@ import re
 import sys
 import time
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any
@@ -929,45 +930,58 @@ def record_served(
 
 def records_runs() -> bool:
     """Whether a Bolt RUN answered without Python is given a span, when it is sampled, or
-    metrics (:func:`record_run`)."""
+    metrics (:func:`record_runs`)."""
     from provisa.otel_compat import recorder_in_use
 
     return recorder_in_use() or counts_requests()
 
 
-def record_run(
-    facts: Any, org_id: str, began_ns: int, took_ns: int, rows: int | None
+def record_runs(
+    runs: Sequence[tuple[Any, str, int, int, int | None]],
 ) -> None:  # REQ-2404, REQ-1910
-    """The request span and the metrics of a Bolt RUN a compiled adapter answered while its
+    """The request span and the metrics of each Bolt RUN a compiled adapter answered while its
     connection's socket was lent, as the session's own RUN has them
-    (``provisa.bolt.session.BoltSession.handle_packed_run``). ``facts``: ``provisa.bolt.kept.Facts``."""
+    (``provisa.bolt.session.BoltSession.handle_packed_run``). Each: what its read is kept with
+    (``provisa.bolt.kept.Facts``), its org, when it began and how long it took in nanoseconds, and
+    its rows. They come by the ten thousand a second: what those of one read share is made once."""
     from provisa.core.request_context import reset_current_org, set_current_org
-    from provisa.otel_compat import record_query, record_server_span, recorder_in_use
+    from provisa.otel_compat import record_queries, record_server_span, recorder_in_use
 
-    if recorder_in_use():
-        said = facts.annotations(org_id, rows)
-        record_server_span(
-            "bolt.run",
-            "provisa.bolt.session",
-            {
-                "provisa.transport": "bolt",
-                **{k.replace("__", "."): v for k, v in said.items() if v is not None},
-            },
-            began_ns,
-            began_ns + took_ns,
-            shown_to=None,
-        )
-    token = set_current_org(org_id)
-    try:
-        record_query(
-            transport="bolt",
-            route=facts.route,
-            engine=facts.engine,
-            status_code=200,
-            duration_ms=took_ns / 1e6,
-        )
-    finally:
-        reset_current_org(token)
+    spans = recorder_in_use()
+    alike: dict[tuple[int, str], tuple[Any, dict[str, Any], list[float]]] = {}
+    for facts, org_id, began_ns, took_ns, rows in runs:
+        read = alike.get((id(facts), org_id))
+        if read is None:
+            said = {
+                name.replace("__", "."): value
+                for name, value in facts.annotations(org_id, None).items()
+                if value is not None
+            }
+            read = facts, {"provisa.transport": "bolt", **said}, []
+            alike[id(facts), org_id] = read
+        _, shared, durations_ms = read
+        durations_ms.append(took_ns / 1e6)
+        if spans:
+            record_server_span(
+                "bolt.run",
+                "provisa.bolt.session",
+                shared if rows is None else {**shared, "db.row_count": rows},
+                began_ns,
+                began_ns + took_ns,
+                shown_to=None,
+            )
+    for (_, org_id), (facts, _, durations_ms) in alike.items():
+        token = set_current_org(org_id)
+        try:
+            record_queries(
+                transport="bolt",
+                route=facts.route,
+                engine=facts.engine,
+                status_code=200,
+                durations_ms=durations_ms,
+            )
+        finally:
+            reset_current_org(token)
 
 
 def _served_facts(
