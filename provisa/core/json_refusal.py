@@ -59,7 +59,9 @@ class JsonPathNotScalar(JsonRefused):
 
 class JsonColumnDrift(JsonRefused):
     """REQ-2320: a read of a column whose type at its source is no longer the one recorded when
-    it was registered. No cast is adjusted to fit: it is read again once it is registered again."""
+    it was registered. No cast is adjusted to fit: it is read again once it is registered again.
+    ``current`` None (REQ-1387): the source no longer has the column, which is read again once the
+    source has it."""
 
     code = "model.json_column_drift"
 
@@ -67,23 +69,24 @@ class JsonColumnDrift(JsonRefused):
         self,
         table: str,
         column: str,
-        recorded: str,
-        current: str,
+        recorded: str | None,
+        current: str | None,
         *,
         reader: tuple[str, str] | None = None,
     ) -> None:
         self.read = (table, column, recorded, current)
-        self.params = {
-            "table": table,
-            "column": column,
-            "recorded_type": recorded,
-            "current_type": current,
-        }
+        self.params = {"table": table, "column": column}
         said = f"{table}.{column}"
         if reader is not None:
             kind, name = reader
             self.params[kind] = name
             said = f"{kind} {name!r} reads {said}, which"
+        if current is None:
+            self.code = "model.column_missing_at_source"
+            super().__init__(f"{self.code}: {said} is missing at its source")
+            return
+        assert recorded is not None  # a type is compared only with one recorded
+        self.params |= {"recorded_type": recorded, "current_type": current}
         super().__init__(
             f"{self.code}: {said} was registered as {recorded} and is now {current} at "
             "its source; register the table again to read it"

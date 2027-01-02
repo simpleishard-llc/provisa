@@ -291,9 +291,10 @@ async def columns_to_register(
 
 async def refreshed_registered_tables(state: Any, offer: SchemaOffer, reg: dict) -> list[dict]:
     """The source's registered tables as the schema now describes them: each mapped again, with
-    the columns it is registered with (a column the schema has lost is gone; one it has gained
-    is on offer and is not added), in the domain it was registered into. A registered table the
-    schema no longer offers is not among them."""
+    the columns it is registered with (a column the schema has lost is not among them; one it has
+    gained is on offer and is not added), in the domain it was registered into. A registered table
+    the schema no longer offers is not among them, nor is a table or column taken out of the model
+    (REQ-2248), which a refresh does not put back."""
     async with state.model_db.acquire() as conn:
         rows = (
             await conn.execute_core(
@@ -310,6 +311,8 @@ async def refreshed_registered_tables(state: Any, offer: SchemaOffer, reg: dict)
                 .where(
                     registered_tables.c.source_id == reg["source_id"],
                     registered_tables.c.schema_name == "graphql",
+                    registered_tables.c.retired.is_(False),
+                    table_columns.c.retired.is_(False),
                 )
             )
         ).fetchall()
@@ -321,7 +324,7 @@ async def refreshed_registered_tables(state: Any, offer: SchemaOffer, reg: dict)
         try:
             name = offered_name(offer, reg, table_name)
         except KeyError:
-            continue  # no longer offered; retired by the caller unless something refers to it
+            continue  # no longer offered; the caller records it missing at its source
         mapped = map_table(offer, reg["namespace"], reg["source_id"], domain_id, name)
         columns = [c for c in mapped["columns"] if apply_sql_name(c["name"]) in column_names]
         tables.append(
