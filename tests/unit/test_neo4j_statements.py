@@ -245,7 +245,7 @@ async def test_the_script_and_the_export_are_one_builders_statements(monkeypatch
     monkeypatch.setattr(graph_tools_router, "_model_types", types)
     shop = _SHOP.model_copy(update={"properties": {"opened": "2020-01-01", "d": {"a": 1}}})
     graph = {"nodes": [shop, _GOOD], "edges": [_sold(7, qty=3)]}
-    request = SimpleNamespace()
+    request = SimpleNamespace(state=SimpleNamespace())
     exported = await graph_tools_router.neo4j_export(
         request,  # pyright: ignore[reportArgumentType]
         graph_tools_router.Neo4jExportRequest(url="http://n", username="u", password="p", **graph),

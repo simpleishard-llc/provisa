@@ -31,6 +31,10 @@ from provisa.api.rest.neo4j_statements import ModelTypes, literal
 # ---------------------------------------------------------------------------
 
 
+#: Each error of Neo4j's has a code of its own.
+_CODE = "Neo.ClientError.Schema.ConstraintValidationFailed"
+
+
 async def neo4j_export(body: Neo4jExportRequest):
     """The export of ``body``, of a model with none of its labels."""
     return await send_to_neo4j(body, ModelTypes())
@@ -458,7 +462,7 @@ class TestImportedResponse:
         body = _make_request(
             nodes=[{"id": 1, "tableLabel": "X", "label": "X", "properties": {}}],
         )
-        neo4j_errors = [{"message": "Constraint violation on node"}]
+        neo4j_errors = [{"code": _CODE, "message": "Constraint violation on node"}]
 
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -481,7 +485,7 @@ class TestImportedResponse:
                 {"id": 2, "tableLabel": "N", "label": "N", "properties": {}},
             ],
         )
-        neo4j_errors = [{"message": "error on second"}]
+        neo4j_errors = [{"code": _CODE, "message": "error on second"}]
 
         mock_client = AsyncMock()
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
@@ -666,7 +670,7 @@ class TestEdgeLookupIndex:
         async def _fake_post(url, *, json, headers, timeout):
             calls["n"] += 1
             if calls["n"] == 1:
-                return _mock_neo4j_response(errors=[{"message": "no index syntax"}])
+                return _mock_neo4j_response(errors=[{"code": _CODE, "message": "no index syntax"}])
             return _mock_neo4j_response()
 
         mock_client = AsyncMock()
