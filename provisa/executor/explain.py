@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from provisa.executor import mermaid_label
@@ -478,18 +478,19 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
     from dataclasses import asdict
 
     from provisa.core.domain_policy import value_without_key_marks
+    from provisa.core.session_terms import holds_reference
     from provisa.pgwire._pipeline import _execute_plan
     from provisa.transpiler.router import Route
 
     assert plan.stages is not None, "a plan built to EXPLAIN its statement carries its stages"
     is_engine = plan.route == Route.ENGINE
     dialect = state.federation_engine.dialect if is_engine else plan.dialect
-    explained_sql = plan.physical_sql if is_engine else plan.sql
 
     result = await _execute_plan(plan, state)
-    nodes = parse_explain(
-        result.rows, list(result.column_names), syntax_for(dialect).format_for(analyze=analyze)
-    )
+    fmt = syntax_for(dialect).format_for(analyze=analyze)
+    nodes = parse_explain(result.rows, list(result.column_names), fmt)
+    if plan.governed_tree is not None and holds_reference(plan.governed_tree):
+        nodes = _without_predicates(nodes, fmt)
     route_name = "ENGINE" if is_engine else "DIRECT"
     computed = computed_placements(plan, state)  # REQ-2378
     described = {
@@ -499,7 +500,8 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
         "analyzed": analyze,
         "sources": sorted(plan.sources),
         "optimizations": list(plan.optimizations),
-        "sql": explained_sql,
+        # The stage shown with its EXPLAIN: what ran, a role constant's reference as written.
+        "sql": wrap_explain(plan.stages.native, dialect, analyze=analyze),
         # REQ-1322: the metric expansion in semantic terms — None when no metric was referenced.
         # `sql` above is the physical lowering: it names source catalogs and cannot be resubmitted,
         # so this is the form the SQL editor detaches to.
@@ -517,6 +519,19 @@ async def explained_plan(plan: Any, state: Any, *, analyze: bool) -> dict[str, A
         ),
     }
     return value_without_key_marks(described)  # REQ-039: no internal name leaves
+
+
+def _without_predicates(nodes: list[ExplainNode], fmt: str) -> list[ExplainNode]:
+    """An engine's plan of a statement that holds a role constant's reference (REQ-2086), without
+    the text the engine wrote: it prints a predicate with the value the reference resolved to, in
+    its own spelling. A structured plan keeps each operator with its figures and leaves out its
+    detail; a plan in free text holds its predicates in the operators' own lines, and is left
+    out."""
+    if fmt == "text_indent":
+        return []
+    return [
+        replace(node, detail={}, children=_without_predicates(node.children, fmt)) for node in nodes
+    ]
 
 
 def computed_placements(plan: Any, state: Any) -> list[dict[str, str]]:  # REQ-2378

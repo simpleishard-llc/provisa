@@ -168,12 +168,9 @@ def test_databricks_external_link_over_r2_is_zero_copy(runtime, r2_parquet_url):
     assert table.column("region").to_pylist() == ["west", "east", "west"]
 
     # Prove it's an external LINK, not a copied-in table.
-    cur = runtime.connection.cursor()
-    try:
+    with runtime.borrowed() as conn, conn.cursor() as cur:
         cur.execute(f"DESCRIBE TABLE EXTENDED `{cat}`.`public`.`orders`")
         meta = {r[0]: r[1] for r in cur.fetchall()}
-    finally:
-        cur.close()
     assert meta.get("Type") == "EXTERNAL"
     assert meta.get("Provider") == "parquet"
 

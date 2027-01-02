@@ -170,3 +170,26 @@ def test_two_statements_reading_a_source_that_is_back_attach_it_once(down_and_up
 
     with ThreadPoolExecutor(2) as pool:
         assert list(pool.map(_count, range(2))) == [[(0,)], [(0,)]]
+
+
+def test_a_down_source_is_its_environments_when_another_environment_attaches_it(down_and_up):
+    """One source id in two environments, each on a server of its own, the first of them down."""
+    runtime, down, server, up = down_and_up
+    with psycopg.connect(
+        host=up.host, port=up.port, dbname=DATABASE, user=ROLE, password=PASSWORD, autocommit=True
+    ) as conn:
+        conn.execute("INSERT INTO widgets VALUES (7)")
+    runtime.introspect_schemas(up)  # sets the down source aside
+    other = SimpleNamespace(**{**vars(up), "id": down.id, "catalog": "pg_down_other"})
+    runtime.attach_source(other)
+
+    def _ids(catalog: str) -> list[tuple]:
+        read = duck(f'SELECT id FROM "{catalog}"."public"."widgets"')
+        return [tuple(r) for r in runtime.run_sync(read).rows]
+
+    assert _ids(other.catalog) == [(7,)]
+    with pytest.raises(SourceUnreachable, match="'pg_down' cannot be reached"):
+        _ids(down.catalog)
+    server._start(())
+    assert _ids(down.catalog) == []
+    assert _ids(other.catalog) == [(7,)]

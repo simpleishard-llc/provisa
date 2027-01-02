@@ -22,6 +22,15 @@
     "errorsSuffix_one": " ({{count}} errore: {{first}})",
     "errorsSuffix_many": " ({{count}} di errori: {{first}})",
     "errorsSuffix_other": " ({{count}} errori: {{first}})",
-    "keptAsText": "Mantenute come testo, perché Neo4j non ha un tipo per esse: {{names}}"
+    "keptAsText": "Mantenute come testo, perché Neo4j non ha un tipo per esse: {{names}}",
+    "what": "Cosa esportare",
+    "drawn": "Ciò che è disegnato",
+    "query": "Questa query",
+    "session": "La mia sessione",
+    "queryLabel": "Query",
+    "queryHint": "Il server esegue di nuovo la query ed esporta tutta la sua risposta, disegnata o meno.",
+    "sessionHint": "I nodi e le relazioni della sessione, e i nodi del modello che questa etichetta, modifica o collega.",
+    "cancelled": "Esportazione annullata.",
+    "exportCancelled": "Esportazione annullata. Se Neo4j la stava già salvando, i dati potrebbero esservi stati salvati."
   }
 }

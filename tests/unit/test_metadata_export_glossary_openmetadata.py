@@ -322,10 +322,11 @@ async def test_synonym_related_and_part_of_edges_map_to_native_fields(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_deprecated_flag_lands_as_entity_status(monkeypatch):
+@pytest.mark.parametrize("status", ["deprecated", "retired"])  # REQ-1387: an ending is marked
+async def test_deprecated_flag_lands_as_entity_status(monkeypatch, status):
     calls = _mock_transport(monkeypatch)
     result = await OpenMetadataExport(_export_config()).publish(
-        _snapshot([_term(1, "Legacy", deprecated=True)])
+        _snapshot([replace(_term(1, "Legacy"), status=status)])
     )
     assert result.ok
     assert _patches(calls) == [

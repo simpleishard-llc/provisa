@@ -117,8 +117,8 @@ async def _generated(field: str = "relationships") -> dict[str, Any]:
 
 
 VALUES = "entity-values:party"
-CUSTOMERS, CUSTOMERS_BACK = "entity:party:customers", "entity-source:party:crm:customers"
-ACCOUNTS, ACCOUNTS_BACK = "entity:party:accounts", "entity-source:party:billing:accounts"
+CUSTOMERS, CUSTOMERS_BACK = "entity:party:crm:customers", "entity-source:party:crm:customers"
+ACCOUNTS, ACCOUNTS_BACK = "entity:party:billing:accounts", "entity-source:party:billing:accounts"
 PARENT = "entity-edge:CHILD_OF:party:party:crm"
 #: REQ-2281 (amended 2026-12-25): the same source tables, and the hub, to the golden record.
 _GOLDEN = f"party:{served.golden_table('party').table_name}"

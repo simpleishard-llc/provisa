@@ -295,6 +295,8 @@ Consultas Cypher também podem ser enviadas ao endpoint exclusivo Cypher `POST /
 }
 ```
 
+`variables` contém as variáveis de uma consulta GraphQL, ou os parâmetros de uma consulta Cypher por nome, sem o `$`. `POST /data/cypher` os aceita da mesma forma. Nos dois endpoints, uma requisição Cypher que envia `params` é recusada com `400` e código `cypher.refused`.
+
 Retorna `{"data": ...}` para GraphQL, `{"columns": [...], "rows": [...]}` para SQL e Cypher.
 
 Os cabeçalhos `X-Provisa-Redirect`, `X-Provisa-Redirect-Format` e `X-Provisa-Redirect-Threshold` se aplicam aos três. Veja [Redirecionamento](#redirect).
@@ -368,7 +370,9 @@ Endpoint REST simples auto-gerado para cada tabela registrada. A query string ma
 - `offset` — pular linhas (≥ 0)
 - `fields` — nomes de campo separados por vírgulas como o esquema GraphQL os escreve, em camelCase na convenção de nomes padrão, por exemplo `?fields=orderId,amount` (padrão: todos os campos escalares). Os nomes de campo de `filter` e `orderBy` seguem a mesma grafia. O JSON:API usa em vez disso o nome físico da coluna (`fields[orders]=order_id`).
 - `filter` — array JSON de objetos de filtro `{"field", "comparator", "value"}`. Um valor é lido como o tipo da sua coluna, então `"100"` numa coluna numérica é comparado como 100; um valor que o tipo da coluna não comporta retorna `400`.
-- `orderBy` — array JSON de objetos de ordenação `{"field", "direction"}`
+- `where` — uma condição inteira como um objeto JSON, com a forma do argumento `where` do GraphQL: `_and`, `_or`, `_not`, todos os operadores e a condição própria de um relacionamento, ex.: `?where={"_or":[{"region":{"eq":"EU"}},{"customer":{"name":{"like":"A%"}}}]}`. Os nomes seguem a grafia do GraphQL. Uma requisição informa `filter` ou `where`; os dois juntos retornam `400`.
+- `orderBy` — array JSON de objetos de ordenação `{"field", "direction"}`. `direction` é um dos seis valores do [formato `orderBy`](#orderby-argument-format). `field` pode ser um caminho com pontos através de um relacionamento para um (`customer.name`); com `groupBy` pode ser `aggregate.count` ou `aggregate.<function>.<field>`.
+- `fieldArgs` — os argumentos dos campos lidos, como um objeto JSON por caminho com pontos do campo, ex.: `?fields=id,lines.sku&fieldArgs={"lines":{"order_by":[{"sku":"asc"}],"limit":2}}`. A chave `""` é a própria tabela e aceita os argumentos sem parâmetro próprio, como `distinct_on` ou `having`. Um caminho que a requisição não lê retorna `400`.
 - `params` — os parâmetros da tabela como um objeto JSON por nome de parâmetro, ex.: `?params={"region":"EU"}`. Uma tabela registrada sobre uma API, ou uma tabela de consulta, tem um parâmetro para cada entrada que sua origem recebe. Uma leitura sem um parâmetro obrigatório retorna `400` nomeando-o, assim como um nome para o qual a tabela não tem parâmetro. Cada valor é verificado contra o tipo do seu parâmetro.
 
 Valores de filtro e de parâmetro seguem como variáveis ao lado do texto GraphQL que o endpoint monta, então um valor com aspas é comparado como foi escrito.
@@ -383,7 +387,7 @@ A página do explorador OpenAPI (`/app/openapi`) incorpora o Swagger UI num ifra
 
 A página carrega o HTML da especificação com `fetch()` em vez de um `src` direto do iframe. Assim a requisição leva o token bearer da sessão, e as requisições relativas do próprio Swagger UI se resolvem contra a mesma origem.
 
-Aberta a partir de um link NL "Abrir no OpenAPI", a página expande o endpoint de destino, preenche os parâmetros de consulta a partir da URL gerada pelo NL (ex. `aggregate`, `groupBy`) e clica em Execute, consultando o DOM para que cada etapa termine antes de a próxima começar.
+Aberta a partir de um link NL "Abrir no OpenAPI", ou de "Ver em OpenAPI" no painel Provisa da página GraphQL, a página expande o endpoint de destino, preenche os parâmetros de consulta a partir da URL que recebe (ex. `aggregate`, `groupBy`) e clica em Execute, consultando o DOM para que cada etapa termine antes de a próxima começar.
 
 ---
 
@@ -397,9 +401,12 @@ Endpoint compatível com [JSON:API](https://jsonapi.org), auto-gerado para cada 
 
 - `fields[<type>]` — conjuntos esparsos de campos, por exemplo `?fields[orders]=amount`. Os nomes são os nomes físicos das colunas, por exemplo `fields[orders]=order_id`, assim como em `filter[...]`, `sort` e nas chaves dos atributos emitidos. O REST usa em vez disso a grafia do GraphQL (`fields=orderId`).
 - `filter[<col>]` / `filter[<col>][<op>]` — ex.: `?filter[region]=US`, `?filter[amount][gt]=100`. Um valor é lido como o tipo da sua coluna; um valor que o tipo não comporta retorna `400`.
+- `filter` — uma condição inteira como um objeto JSON, como o `where` do endpoint REST, com nomes físicos: `?filter={"_or":[{"region":{"eq":"EU"}},{"order_total":{"gt":100}}]}`.
 - `params` — os parâmetros da tabela como um objeto JSON por nome de parâmetro, ex.: `?params={"region":"EU"}`, como no endpoint REST. Um parâmetro obrigatório ausente retorna `400` nomeando-o; um nome desconhecido ou um valor de tipo errado retorna `400` com `source.parameter` igual a `params`. Os links de paginação mantêm o parâmetro.
-- `sort` — separado por vírgula, prefixo `-` para descendente, ex.: `?sort=-created_at,amount`
+- `sort` — separado por vírgula, prefixo `-` para descendente, ex.: `?sort=-created_at,amount`. Uma chave pode ser um caminho com pontos através de um relacionamento para um (`customer.name`) e pode terminar em `:nulls_first` ou `:nulls_last`. Com `groupBy` pode ser `aggregate.count` ou `aggregate.<function>.<column>`.
 - `page[number]` / `page[size]` — paginação
+- `page[offset]` — as linhas puladas antes da primeira página, para um início que não é múltiplo de `page[size]`
+- `fieldArgs` — os argumentos dos campos lidos, como no endpoint REST, com nomes físicos
 - `page[total]` — `true` conta as linhas que o filtro encontra e retorna `meta.total` e `links.last`. Sem ele, a resposta traz só `links.self`, `links.first`, `links.prev` e `links.next`, e o banco de dados não executa nenhuma contagem. Qualquer valor diferente de `true` ou `false` retorna `400`. Os links de uma resposta mantêm o parâmetro.
 - `aggregate` — funções de agregação separadas por vírgula a executar em vez de recuperação de linhas: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. Use `?aggregate=count,sum` para solicitar um subconjunto. Respostas de agregação retornam `data: null` com resultados em `meta.aggregate`.
 - `groupBy` — nomes de coluna separados por vírgula; usado com `?aggregate=` para agrupar resultados. Apenas colunas no enum `DistinctOnColumn` da tabela são válidas; o servidor retorna `400` para qualquer coluna que a função não possa ver.
@@ -457,6 +464,8 @@ Envia uma pergunta em linguagem natural. O serviço inicia um job assíncrono e 
 ```json
 {"q": "How many orders were placed last month?", "role": "org_admin"}
 ```
+
+`strict` define o que as consultas geradas podem usar: `"api"` (o padrão), `"sql_cypher"` ou `"any_join"`. Para uma função que não pode contornar relacionamentos aprovados, o último é respondido como `"sql_cypher"`. `GET /query/nl/mode` lista as opções que a função ativa tem, como `{"choices": [...]}`. Os valores antigos `true` e `false` ainda funcionam, como `"api"` e `"any_join"`.
 
 Retorna `{"job_id": "<id>"}`. Exceder o limite de taxa de NL por função retorna `429` com um cabeçalho `Retry-After`.
 
@@ -1451,7 +1460,7 @@ Porta `8815`. Transporte colunar Arrow nativo sobre gRPC.
 
 Consultas e descoberta de catálogo estão ambas disponíveis na mesma conexão. O pipeline de governança completo (RLS, mascaramento, amostragem) é aplicado a cada consulta.
 
-A descoberta de catálogo (`list_flights`, `get_flight_info`, `get_schema` e um ticket sem `query`) lista o que está concedido à função do chamador. Com a autenticação ativada, as três chamadas sem ticket tomam a credencial do cabeçalho de chamada `authorization: Bearer` e a função de `x-provisa-role`, e são recusadas sem credencial; veja [Integrações](integrations.md).
+A descoberta de catálogo (`list_flights`, `get_flight_info`, `get_schema` e um ticket sem `query`) lista o que está concedido à função do chamador. Com a autenticação ativada, as três chamadas sem ticket tomam a credencial do cabeçalho de chamada `authorization: Bearer` e a função de `x-provisa-role`, e são recusadas sem credencial; veja [Integrações](integrations.md#arrow-flight-clients). Um ticket carrega a própria credencial, em um campo `token`.
 
 **Formato de ticket** (JSON):
 
@@ -1475,7 +1484,9 @@ for batch in client.do_get(ticket):
 table = client.do_get(ticket).read_all()
 ```
 
-Quando o proxy Zaychik Flight SQL está disponível (porta 8480), os record batches fazem streaming de ponta a ponta sem materialização completa. Recorre à materialização via a camada de consulta federada se o Zaychik não estiver disponível.
+A maioria das respostas é transmitida em streaming: o Provisa envia cada record batch à medida que o lê. Algumas são lidas por inteiro antes do envio do primeiro lote, entre elas uma resposta do cache de respostas, o resultado de um comando, um `SELECT` SPARQL, uma consulta GraphQL respondida diretamente por uma única origem e uma leitura de uma origem cujo driver não consegue fazer streaming.
+
+Quando o Trino é o motor, os resultados de suas consultas chegam ao Provisa pelo proxy Zaychik Flight SQL (`ZAYCHIK_HOST` e `ZAYCHIK_PORT`, 8480 por padrão). Não há outro caminho. Se o proxy não puder ser alcançado, o Provisa tenta novamente por até `PROVISA_RETRY_BUDGET_SECS` (30 segundos por padrão), e então a requisição falha com o erro de conexão.
 
 **Avisos.** O que uma resposta diz sobre si mesma viaja no fluxo como `app_metadata` de um lote sem linhas: `{"provisa_warnings": [{"code", "params", "message"}]}`. Avisos conhecidos antes de as linhas serem lidas chegam em um lote sem linhas antes delas. Um aviso conhecido só depois de as linhas serem lidas chega em um segundo lote sem linhas, o último do fluxo: `statement.rows_cut` diz que a resposta foi cortada em um limite de linhas e que mais linhas correspondem. Leia `app_metadata` em todo lote, inclusive o último.
 
@@ -1499,6 +1510,8 @@ service ProvisaService {
 Cada tabela na raiz do esquema da função produz uma RPC de streaming `Query{TypeName}`. São as tabelas que o tipo `Query` do GraphQL da função lista. Uma tabela que a função só alcança através de um relacionamento não tem RPC própria, assim como não tem campo raiz no GraphQL. As RPCs `Insert{TypeName}` existem por simetria de esquema, mas abortam com `UNIMPLEMENTED`.
 
 **Parâmetros.** Uma tabela com parâmetros (uma tabela registrada sobre uma API, ou uma tabela de consulta) tem uma mensagem `{TypeName}Params`, um campo opcional por parâmetro, nomeado sem o prefixo `_nf_`, e `Query{TypeName}Request` a carrega como `params`. Cada valor definido ali chega à origem como o parâmetro, vinculado na instrução; um nome que não é parâmetro da tabela é recusado com `INVALID_ARGUMENT`, e uma leitura sem um parâmetro obrigatório é recusada nomeando-o. O proxy HTTP do gRPC aceita os mesmos valores no objeto `params` do corpo (HTTP 400, código `data.invalid_parameter`, para um nome desconhecido ou um valor de tipo JSON errado).
+
+**Condições, ordenação e argumentos de campo.** `Query{TypeName}Request` aceita `filter` para igualdade em colunas e `where` para uma condição inteira: um `google.protobuf.Struct` com a forma do argumento `where` do GraphQL, com os nomes de campo da mensagem. `order_by` é uma lista de `{field, direction}`; `field` pode ser um caminho com pontos através de um relacionamento para um. `field_args` é um `Struct` com os argumentos dos campos lidos, por caminho com pontos, com `""` para a própria tabela. As requisições de agregação e de agrupamento também aceitam `where` e `field_args`, e o proxy HTTP do gRPC aceita todos em seu corpo JSON.
 
 Um método que não faz parte do serviço da função do chamador responde `UNIMPLEMENTED`.
 
@@ -1762,7 +1775,7 @@ Resposta:
 search_terms(query, role=None, limit=25)
 ```
 
-Busca nomes e definições de termos com correspondência de substring sem distinção de maiúsculas/minúsculas, até `limit` resultados, entre os termos que a IA pode ver: termos aprovados em um caminho até os dados, e rascunhos definidos em um caminho que contém um termo aprovado. Cada resultado tem `name`, `definition`, `status` (`approved` ou `draft`), `grounding` (`grounded` ou `grounded_pending`), referências físicas (com `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` e `paths`. Cada caminho vai do termo até o primeiro termo que tem um vínculo. Um passo é um termo nomeado, `{term_id, name, status}`, ou um termo não definido como um `{hop}` anônimo, distinto para cada termo; a extremidade dos dados também lista seus `bindings`.
+Busca nomes e definições de termos com correspondência de substring sem distinção de maiúsculas/minúsculas, até `limit` resultados, entre os termos aprovados, haja ou não dados vinculados a eles, e os rascunhos definidos em um caminho até os dados que contém um termo aprovado. Cada resultado tem `name`, `definition`, `status` (`approved` ou `draft`), `grounding` (`grounded`, `grounded_pending` ou `not_grounded` quando não há dados vinculados ao termo, cujas referências, `bindings` e `paths` ficam então vazios), referências físicas (com `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` e `paths`. Cada caminho vai do termo até o primeiro termo que tem um vínculo. Um passo é um termo nomeado, `{term_id, name, status}`, ou um termo não definido como um `{hop}` anônimo, distinto para cada termo; a extremidade dos dados também lista seus `bindings`.
 
 Use `search_terms` antes de escrever SQL para encontrar todo campo físico que representa um conceito por nome. Por exemplo, buscar `"order date"` retorna o termo e todas as colunas `order_dt`, `orderDate`, `ORDER_DATE` em toda tabela registrada.
 

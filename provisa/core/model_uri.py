@@ -56,6 +56,7 @@ RESERVED_KIND_KEYWORDS = (
     "triggers",  # REQ-2294: scheduled triggers
     "bases",  # REQ-2294: the named bases judgments cite
     "agents",  # REQ-2465
+    "property-graphs",  # REQ-2515
 )
 
 _URI_SCHEME = "provisa"
@@ -129,6 +130,11 @@ def agent_uri(org_id: str | None, domain_id: str, name: str) -> str:  # REQ-1385
         f"{_URI_SCHEME}://{_org_segment(org_id)}"
         f"{_domain_segments(domain_id)}agents/{_segment(name)}"
     )
+
+
+def property_graph_uri(org_id: str | None, name: str) -> str:  # REQ-1385, REQ-2515
+    """A declared property graph by the name SQL reads it by, which holds its domain's."""
+    return kind_uri(org_id, "property-graphs", name)
 
 
 def command_uri(org_id: str | None, command_name: str) -> str:  # REQ-1385

@@ -184,6 +184,17 @@ def _looked(objects: Iterable[Any], gone: threading.Event) -> Iterator[tuple[int
         yield place, each
 
 
+def _referents(holder: Any) -> list[Any]:
+    """What ``holder`` refers to. Of the ``_asyncio`` module, its names only: before Python 3.12.6
+    the collector's answer for it lists the future iterators the module has freed and keeps for
+    reuse. Listing them frees them a second time, which ties that list into a ring, and the next
+    listing, or the next collection, never ends: a process took 62 GB in 75 s in that one call
+    (CPython gh-122695)."""
+    if holder is sys.modules.get("_asyncio"):
+        return [holder.__dict__]
+    return gc.get_referents(holder)
+
+
 def _down_from_modules(
     targets: list[Any], mine: set[int], gone: threading.Event
 ) -> tuple[list[Any], array[int], set[int], dict[int, int]]:
@@ -201,7 +212,7 @@ def _down_from_modules(
     passed = mine.union(map(id, reached))
     places: dict[int, int] = {}
     for place, holder in _looked(reached, gone):  # goes on over what is appended below
-        for held in gc.get_referents(holder):
+        for held in _referents(holder):
             if id(held) in passed or not (gc.is_tracked(held) or id(held) in wanted):
                 continue
             passed.add(id(held))
@@ -238,7 +249,7 @@ def _up_to_unseen(
             continue
         if id(holder) in wanted:
             starts[id(holder)] = place
-        for held in gc.get_referents(holder):
+        for held in _referents(holder):
             if (known := referrers.get(id(held))) is not None:
                 known.append(place)
     held = holder = None  # neither is a reference to count below

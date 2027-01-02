@@ -31,6 +31,7 @@ const grounded: GlossaryTermTable[] = [
     table_name: "orders",
     alias: null,
     domain_id: "sales",
+    edge_kind: "class",
   },
   {
     table_id: 31,
@@ -39,6 +40,7 @@ const grounded: GlossaryTermTable[] = [
     table_name: "acct_v2",
     alias: "accounts",
     domain_id: "crm",
+    edge_kind: "class",
   },
 ];
 vi.mock("../../../api/glossary", async (importOriginal) => ({
@@ -75,6 +77,6 @@ describe("a term's grounded tables, read", () => {
     render(view());
     const list = await screen.findByTestId("glossary-grounded-tables-list");
     expect(within(list).queryByRole("link")).toBeNull();
-    expect(list).toHaveTextContent("sales.orders, crm.accounts");
+    expect(list).toHaveTextContent("sales.orders class, crm.accounts class");
   });
 });
