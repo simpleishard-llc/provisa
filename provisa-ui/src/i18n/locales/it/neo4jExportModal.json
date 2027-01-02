@@ -30,7 +30,6 @@
     "queryLabel": "Query",
     "queryHint": "Il server esegue di nuovo la query ed esporta tutta la sua risposta, disegnata o meno.",
     "sessionHint": "I nodi e le relazioni della sessione, e i nodi del modello che questa etichetta, modifica o collega.",
-    "cancel": "Annulla",
     "cancelled": "Esportazione annullata.",
     "exportCancelled": "Esportazione annullata. Se Neo4j la stava già salvando, i dati potrebbero esservi stati salvati."
   }
