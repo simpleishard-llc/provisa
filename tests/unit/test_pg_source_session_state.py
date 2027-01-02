@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import struct
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -157,6 +158,40 @@ def test_a_connection_shared_by_a_pooler_or_of_another_server_is_not_told_to_und
             assert _whole(drv, "SELECT current_setting('TimeZone')") == "Asia/Tokyo"
         finally:
             asyncio.run(drv.close())
+
+
+_PID = "SELECT pg_backend_pid()"
+
+
+@pytest.fixture
+def wiped_slowly(made):
+    """A driver of two connections whose wipe takes 0.8 s."""
+    drv = PostgreSQLDriver(undo=("RESET ALL", "SELECT pg_sleep(0.8)"))
+    asyncio.run(drv.connect("127.0.0.1", made.port, DATABASE, ROLE, PASSWORD, 1, 2))
+    yield drv
+    asyncio.run(drv.close())
+
+
+@pytest.mark.parametrize("way", _WAYS)
+def test_a_read_is_lent_a_connection_already_wiped(wiped_slowly, way):
+    """The one given back last is still being wiped: the read takes the other, and waits for none."""
+    drv = wiped_slowly
+    first, last = drv._lend(), drv._lend()
+    drv._release(first, None)
+    first.session.settle()
+    drv._release(last, None)
+    began = time.monotonic()
+    assert int(_WAYS[way](drv, _PID)) == first.conn.info.backend_pid
+    assert time.monotonic() - began < 0.5
+
+
+@pytest.mark.parametrize("way", _WAYS)
+def test_a_read_with_no_connection_wiped_waits_for_the_wipe(wiped_slowly, way):
+    drv = wiped_slowly
+    zone = "SELECT current_setting('TimeZone')"
+    opened = _WAYS[way](drv, zone)
+    _whole(drv, "SELECT set_config('TimeZone', 'Asia/Tokyo', false)")
+    assert _WAYS[way](drv, zone) == opened != "Asia/Tokyo"
 
 
 def test_a_server_is_sent_what_it_takes_alone(made):

@@ -371,6 +371,12 @@ pub struct Owner {
     pub session: Py<PySession>,
 }
 
+impl lender::Wiped for Owner {
+    fn wiped(&self) -> bool {
+        self.session.get().0.wiped()
+    }
+}
+
 /// The one place a source's connections are lent.
 #[pyclass(name = "Lender", module = "provisa._encoders.pgexec", frozen)]
 pub struct PyLender(pub lender::Lender<Owner>);
