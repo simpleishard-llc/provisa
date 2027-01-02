@@ -550,13 +550,19 @@ _JSON_ITEMS = {
         "ELSE json_build_array({v}) END) WHERE NOT {v} IS NULL)"
     ),
 }
+#: Trino's, of a value the statement binds, which is written into the statement where each marker
+#: of it stands (``TrinoBackend.bound_physical``): one marker, its items read by the name it is given.
+_JSON_ITEMS["trino, bound"] = (
+    "element_at(transform(ARRAY[{v}], _held -> " + _JSON_ITEMS["trino"].format(v="_held") + "), 1)"
+)
 
 
 @functools.cache
-def _json_items_template(dialect: str) -> exp.Expr:
-    """json_items(provisa_value_) as ``dialect`` computes it, parsed once (:data:`_JSON_ITEMS`)."""
-    # REQ-913: template -- parsed once per dialect; its hole takes the call's value.
-    return sqlglot.parse_one(_JSON_ITEMS[dialect].format(v=f"({_VALUE})"), read=dialect)
+def _json_items_template(form: str) -> exp.Expr:
+    """json_items(provisa_value_) in the ``form`` of :data:`_JSON_ITEMS`, parsed once."""
+    dialect = form.partition(",")[0]
+    # REQ-913: template -- parsed once per form; its hole takes the call's value.
+    return sqlglot.parse_one(_JSON_ITEMS[form].format(v=f"({_VALUE})"), read=dialect)
 
 
 def _json_items(
@@ -564,7 +570,9 @@ def _json_items(
     dialect: str,
 ) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
     """json_items(value) as ``dialect`` computes it (:data:`_JSON_ITEMS`)."""
-    return _grafted(_json_items_template(dialect), **{_VALUE: value})  # pyright: ignore[reportReturnType]
+    bound = dialect == "trino" and value.find(exp.Parameter, exp.Placeholder) is not None
+    form = "trino, bound" if bound else dialect
+    return _grafted(_json_items_template(form), **{_VALUE: value})  # pyright: ignore[reportReturnType]
 
 
 def _rewrite_json_size_for_trino(tree: exp.Expr) -> exp.Expr:

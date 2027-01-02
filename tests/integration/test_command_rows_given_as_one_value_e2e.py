@@ -24,6 +24,7 @@ import pytest
 
 from provisa.api.data.action_governance import govern_action_rows
 from provisa.compiler import given_rows
+from provisa.compiler.rls import RLSContext
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
 from provisa.executor.drivers.sqlalchemy_driver import SQLAlchemyDriver
 from provisa.transpiler.transpile import Lowered, lowered, trino_lowered
@@ -104,6 +105,42 @@ async def test_composed_rows_answer_as_written(engine, monkeypatch):
         answers.append([_decoded(r) for r in rows])
     assert len(answers[0]) == 57
     assert repr(answers[1]) == repr(answers[0])
+
+
+async def test_ten_thousand_rows_are_answered(engine):
+    """Trino refuses a statement of more than 1,000,000 characters, its bound values among them."""
+    fn = {
+        "name": "ranked",
+        "domain_id": "sales",
+        "visible_to": ["filtered"],
+        "output_columns": [
+            {"name": "id", "type": "bigint"},
+            {"name": "name", "type": "varchar"},
+            {"name": "score", "type": "double"},
+            {"name": "held", "type": "json"},
+            {"name": "nothing", "type": "bigint", "visible_to": ["reader"]},
+        ],
+    }
+    rows = [
+        {
+            "id": i,
+            "name": f"customer number {i:04d}",
+            "score": i / 7,
+            "held": {"at": i, "in": "Oslo"},
+            "nothing": None,
+        }
+        for i in range(10_000)
+    ]
+    state = _state()
+    state.federation_engine = engine
+    rule = "id >= 10 AND nothing IS NULL"
+    state.rls_contexts = {
+        "filtered": RLSContext(rules={}, domain_rules={}, action_rules={"ranked": rule})
+    }
+    answered, _ = await govern_action_rows(rows, fn, "filtered", state)
+    assert [len(v) for v in engine.values] == [1]
+    served = [{k: v for k, v in row.items() if k != "nothing"} for row in rows[10:]]
+    assert sorted(answered, key=lambda row: row["id"]) == served
 
 
 def _decoded(row) -> SimpleNamespace:

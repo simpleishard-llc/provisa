@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 from types import SimpleNamespace
+from typing import cast
 
 import duckdb
 import pytest
@@ -24,10 +25,14 @@ import sqlglot.expressions as exp
 
 from provisa.api.data import action_exec, cypher_commands
 from provisa.api.data.action_governance import govern_action_rows
+from provisa.audit import pipeline
+from provisa.audit.context import audit_identity_scope
 from provisa.compiler import given_rows
 from provisa.compiler.given_rows import Bound
 from provisa.compiler.rls import RLSContext
+from provisa.federation.backend import TrinoBackend
 from provisa.gql.translator_types import CALL_MARKER
+from provisa.graph_analytics import as_node
 from provisa.transpiler.engine_functions import uncomputable
 from provisa.transpiler.transpile import duckdb_lowered, lowered, trino_lowered
 from tests.helpers import RendersTrees
@@ -100,6 +105,7 @@ def _row(i: int) -> dict:
 
 
 _ROWS = [_row(i) for i in range(40)]
+_STARS = {"type": "constant", "value": "***"}
 
 
 def _state() -> RoleState:
@@ -177,17 +183,17 @@ _COMMAND = {
 _YIELDS = ["id", "score", "region", "ok", "held"]
 
 
-def _composed() -> exp.Select:
+def _composed(yields: list[str]) -> exp.Select:
     marker = exp.Anonymous(
         this=CALL_MARKER,
-        expressions=[exp.Literal.string(v) for v in ("x.ranked", json.dumps(_YIELDS), "[]")],
+        expressions=[exp.Literal.string(v) for v in ("x.ranked", json.dumps(yields), "[]")],
     )
     alias = exp.TableAlias(
         this=exp.to_identifier("_c"),
-        columns=[exp.to_identifier(c, quoted=True) for c in _YIELDS],
+        columns=[exp.to_identifier(c, quoted=True) for c in yields],
     )
     return (
-        exp.select(*(exp.column(c, table="_c", quoted=True) for c in _YIELDS))
+        exp.select(*(exp.column(c, table="_c", quoted=True) for c in yields))
         .from_(exp.Table(this=marker, alias=alias))
         .where(
             exp.column("id", table="_c", quoted=True) > exp.Parameter(this=exp.Literal.number(1))
@@ -197,7 +203,7 @@ def _composed() -> exp.Select:
     )
 
 
-async def _put(rows, limit: int, monkeypatch, dialect: str = "duckdb"):
+async def _put(rows, limit: int, monkeypatch, dialect: str = "duckdb", yields=_YIELDS):
     async def invoke(name, args, state, role_id, *, capped=True):
         return rows
 
@@ -212,7 +218,7 @@ async def _put(rows, limit: int, monkeypatch, dialect: str = "duckdb"):
         federation_engine=SimpleNamespace(dialect=dialect),
     )
     bound = Bound(["least"], {"least": 2**41})
-    tree = await cypher_commands.put_command_rows(_composed(), "reader", state, bound=bound)
+    tree = await cypher_commands.put_command_rows(_composed(yields), "reader", state, bound=bound)
     return tree, bound
 
 
@@ -288,3 +294,200 @@ class TestComposedRows:
         assert "json_items" not in said.lower()
         assert ("json_parse" in said.lower()) == (dialect == "trino")
         assert sqlglot.parse_one(said, read=dialect) is not None
+
+
+class _Trino(RendersTrees):
+    """Trino's statements as they are sent over Flight, their values written in them; none is run."""
+
+    dialect = "trino"
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    def physical_tree(self, pg, *, generated: bool):
+        return trino_lowered(pg, generated=generated)
+
+    def bound(self, physical, values, *, wrap=None):
+        backend = cast("TrinoBackend", SimpleNamespace(dialect="trino"))
+        return TrinoBackend.bound_physical(backend, physical, values, wrap=wrap)
+
+    async def execute_engine(self, statement, params=None, **_):
+        self.sent.append(statement.text)
+        return SimpleNamespace(column_names=["id"], column_types=["BIGINT"], rows=[])
+
+
+_SHAPES = {
+    "name": ("varchar", lambda i: f"customer number {i:04d}"),
+    "wide": ("varchar", lambda i: "x" * 60),
+    "apostrophes": ("varchar", lambda i: "it's o'clock"),
+    "quotes": ("varchar", lambda i: '"a" and "b" or "c"'),
+    "a quote": ("varchar", lambda i: '5" pipe'),
+    "two quotes": ("varchar", lambda i: '"pipe"'),
+    "controls": ("varchar", lambda i: "\t\n\x01\\"),
+    "json": ("json", lambda i: {"city": "Oslo", "zip": "0150", "tags": ["a", "b"], "n": i}),
+    "double": ("double", lambda i: i / 7),
+    "boolean": ("boolean", lambda i: i % 2 == 0),
+    "nothing": ("bigint", lambda i: None),
+}
+
+
+class TestTheStatementTrinoIsSent:
+    """Trino refuses a statement over its ``query.max-length``, by default 1,000,000 characters."""
+
+    @pytest.mark.parametrize("shape", sorted(_SHAPES))
+    async def test_governed_rows_are_no_longer_bound_than_written(self, shape, monkeypatch):
+        kind, value = _SHAPES[shape]
+        fn = {
+            "name": "ranked",
+            "domain_id": "sales",
+            "visible_to": ["reader"],
+            "output_columns": [{"name": "id", "type": "bigint"}, {"name": "v", "type": kind}],
+        }
+        rows = [{"id": i, "v": value(i)} for i in range(10_000)]
+        sent = []
+        for limit in (10_000, 1000):
+            monkeypatch.setattr(given_rows, "LITERAL_ROWS", limit)
+            state = _state()
+            state.federation_engine = _Trino()
+            await govern_action_rows(rows, fn, "reader", state)
+            (text,) = state.federation_engine.sent
+            sent.append(len(text))
+        written, bound = sent
+        assert bound <= written
+
+    @pytest.mark.parametrize("shape", sorted(_SHAPES))
+    async def test_composed_rows_are_no_longer_bound_than_written(self, shape, monkeypatch):
+        kind, value = _SHAPES[shape]
+        columns = [{"name": "id", "type": "bigint"}, {"name": "held", "type": kind}]
+        monkeypatch.setitem(_COMMAND, "output_columns", columns)
+        rows = [{"id": i, "held": value(i)} for i in range(10_000)]
+        sent = []
+        for limit in (10_000, 1000):
+            tree, bound = await _put(
+                rows, limit, monkeypatch, dialect="trino", yields=["id", "held"]
+            )
+            engine = _Trino()
+            physical = engine.physical_tree(tree.sql(dialect="postgres"), generated=True)
+            sent.append(len(engine.bound(physical, bound.values()).text))
+        written, given = sent
+        assert given <= written
+
+    @pytest.mark.parametrize("nodes", ["ids", "lists"])
+    async def test_nodes_put_beside_them_are_no_longer_bound_than_written(self, nodes, monkeypatch):
+        """gds.util.asNode's, added to the rows as a JSON column."""
+        monkeypatch.setitem(_COMMAND, "output_columns", [{"name": "id", "type": "bigint"}])
+        rows = [{"id": i} for i in range(10_000)]
+        one = [{"id": i, "label": "Pet", "properties": {"name": f'"{i}"'}} for i in range(10_000)]
+        values = one if nodes == "ids" else [{"nodes": [n, n]} for n in one]
+        sent = []
+        for limit in (10_000, 1000):
+            tree, bound = await _put(rows, limit, monkeypatch, dialect="trino", yields=["id"])
+            source = tree.find(exp.Values) or tree.find(exp.Subquery)
+            held = exp.column("id", table="_c", quoted=True)
+            tree.append("expressions", as_node._added(held, source, "_node_id", values, bound))
+            engine = _Trino()
+            physical = engine.physical_tree(tree.sql(dialect="postgres"), generated=True)
+            sent.append(len(engine.bound(physical, bound.values()).text))
+            assert len(bound.rows) == (1 if limit == 1000 else 0)
+        written, given = sent
+        assert given <= written
+
+    async def test_a_value_is_written_once(self, monkeypatch):
+        tree, bound = await _put([_row(i) for i in range(1001)], 1000, monkeypatch, dialect="trino")
+        physical = _Trino().physical_tree(tree.sql(dialect="postgres"), generated=True)
+        text = _Trino().bound(physical, bound.values()).text
+        assert len(bound.rows) == 1 and text.count("555-7") == 0
+        assert text.count(f"[{7 * 2**40},") == 1
+
+    @pytest.mark.parametrize(
+        "held", ['1],["x"', "bare", "", {"k": math.nan}, '{"k": "\\ud800"}', "[1e999]"]
+    )
+    async def test_a_json_cell_that_is_no_document_is_written(self, held, monkeypatch):
+        """It is never read as more of the value it would stand in."""
+        rows = [*_ROWS, {**_ROWS[0], "held": held}]
+        _, bound = await _put(rows, 0, monkeypatch, dialect="trino")
+        assert bound.rows == {}
+
+    async def test_a_json_cell_is_given_as_the_document_it_is(self, monkeypatch):
+        rows = [{**_ROWS[0], "held": v} for v in (None, "null", {"k": ['"']}, "[1, 2]")]
+        tree, bound = await _put(rows, 0, monkeypatch, dialect="trino")
+        (text,) = bound.rows.values()
+        assert [row[4] for row in json.loads(text)] == [None, [None], [{"k": ['"']}], [[1, 2]]]
+        assert given_rows.cells(text, 4) == [None, "null", '{"k": ["\\""]}', "[1, 2]"]
+        said = trino_lowered(tree.sql(dialect="postgres"), generated=True).sql("trino")
+        assert "JSON_EXTRACT(JSON_EXTRACT(_given._row, '$[4]'), '$[0]')" in said
+
+
+#: Each rule the engine reads over a column with no value in any row, and the column's type.
+_ALL_NULL_RULES = [
+    ("bigint", "h IS NULL OR h > 5", True),
+    ("bigint", "coalesce(h, 0) + 1 = 1", True),
+    ("bigint", "h > 5", False),
+    ("integer", "h > 5", False),
+    ("double", "h > 5", False),
+    ("double", "h >= 0.1", False),
+    ("numeric", "h > 5", False),
+    ("numeric(10,2)", "h > 5", False),
+    ("date", "h > DATE '2026-06-01'", False),
+    ("boolean", "h IS NOT TRUE", True),
+    ("varchar", "h LIKE 'x%'", False),
+]
+
+
+class TestAColumnWithNoValue:
+    @pytest.mark.parametrize("count", [1000, 1001, 60_000])
+    @pytest.mark.parametrize("missing", [False, True])
+    @pytest.mark.parametrize(("kind", "rule", "kept"), _ALL_NULL_RULES)
+    async def test_a_rule_reads_it_as_the_null_it_is(self, kind, rule, kept, missing, count):
+        fn = {
+            "name": "ranked",
+            "domain_id": "sales",
+            "visible_to": ["reader"],
+            "output_columns": [
+                {"name": "id", "type": "bigint"},
+                {"name": "h", "type": kind, "visible_to": ["other"]},
+            ],
+        }
+        state = _state()
+        rules = RLSContext(rules={}, domain_rules={}, action_rules={"ranked": rule})
+        state.rls_contexts = {"reader": rules}
+        rows = [{"id": i} if missing else {"id": i, "h": None} for i in range(count)]
+        answered, _ = await govern_action_rows(rows, fn, "reader", state)
+        (ran,) = state.federation_engine.ran_statements
+        assert len(ran.values) == (1 if count > given_rows.LITERAL_ROWS else 0)
+        assert answered == ([{"id": i} for i in range(count)] if kept else [])
+
+
+class TestTheAuditRecord:
+    async def test_it_holds_none_of_the_rows(self, monkeypatch):
+        """Neither a value the role is shown nor one hidden or masked is in the record's text."""
+        recorded = []
+
+        async def write_audit(pending, status, state, **said):
+            recorded.append((pending, status, said))
+
+        monkeypatch.setattr(pipeline, "write_audit", write_audit)
+        fn = {
+            "name": "ranked",
+            "domain_id": "sales",
+            "visible_to": ["reader"],
+            "output_columns": [
+                {"name": "id", "type": "bigint"},
+                {"name": "shown", "type": "varchar"},
+                {"name": "hidden", "type": "varchar", "visible_to": ["other"]},
+                {"name": "ssn", "type": "varchar", "masks": [{"mask": _STARS}]},
+            ],
+        }
+        rows = [
+            {"id": i, "shown": f"seen-{i}", "hidden": f"secret-{i}", "ssn": f"number-{i}"}
+            for i in range(given_rows.LITERAL_ROWS + 1)
+        ]
+        state = _state()
+        with audit_identity_scope("alice", "http"):
+            answered, _ = await govern_action_rows(rows, fn, "reader", state)
+        assert answered[7] == {"id": 7, "shown": "seen-7", "ssn": "***"}
+        ((pending, status, said),) = recorded
+        assert status == 200 and said["row_count"] == len(rows)
+        assert "$1" in pending.query_text and "_action_ranked" in pending.query_text
+        for marker in ("seen-", "secret-", "number-"):
+            assert marker not in repr(pending) and marker not in repr(said)

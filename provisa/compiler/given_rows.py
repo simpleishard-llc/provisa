@@ -19,6 +19,10 @@ statement holds only a relation that reads them, whatever their number: the form
 
 Each column is cast to one type, so rows are given this way only where every value of a column is
 one that type holds as its text (:func:`given`); any others are written as literals, as are few.
+
+Trino alone is sent the value inside the statement, whose length it limits (``query.max-length``),
+so there the value is never longer than the literals: a JSON cell is the document itself, not a
+string of it, and rows whose strings JSON escapes past that are written as literals.
 """
 
 # Requirements: REQ-1679, REQ-2448
@@ -26,6 +30,7 @@ one that type holds as its text (:func:`given`); any others are written as liter
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -69,11 +74,13 @@ def _integer(bits: int) -> Callable[[object], int | None]:
     return cell
 
 
-def _float(value: object) -> str | None:  # object-ok: any value a command answers
-    # As its text, whose digits no JSON reader rounds; NaN and the infinities have no JSON number.
+def _float(value: object) -> float | str | None:  # object-ok: any value a command answers
+    # A number of its shortest exact digits; NaN and the infinities have no JSON number.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float_text(float(value)) if isinstance(value, float) or abs(value) < 2**53 else None
+    if isinstance(value, int):
+        return float(value) if abs(value) < 2**53 else None
+    return value if math.isfinite(value) else float_text(value)
 
 
 def _boolean(value: object) -> bool | None:  # object-ok: any value a command answers
@@ -86,24 +93,52 @@ def _json(value: object) -> str | None:  # object-ok: any value a command answer
     return _text(value)
 
 
-def _cell_of(kind: exp.DataType) -> Callable[[object], object] | None:
-    """How a value of a column of the type ``kind`` is given; None for a type given no way."""
+def _document(value: object) -> list[Any] | None:  # object-ok: any value a command answers
+    """A JSON value as the one item of a list, so that no value (null) is not JSON's null; None of
+    a text that is no JSON, or holds what UTF-8 or a JSON number does not."""
+    text = _json(value)
+    if text is None:
+        return None
+    try:
+        held = [json.loads(text)]
+        _written([held]).encode()
+    except (ValueError, RecursionError):  # written as literals, for the engine to answer of
+        return None
+    return held
+
+
+def _null(_value: object) -> None:  # object-ok: any value a command answers
+    """No value is one of a column that has none."""
+
+
+def _is_json(kind: exp.DataType) -> bool:
+    return kind.this in (exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+
+
+def _cell_of(kind: exp.DataType, dialect: str) -> Callable[[object], object] | None:
+    """How a value of a column of the type ``kind`` is given the engine of ``dialect``; None for a
+    type given no way."""
+    if kind.this == exp.DataType.Type.NULL:
+        return _null
     if kind.this in _INTEGERS:
         return _integer(_INTEGERS[kind.this])
     if kind.this == exp.DataType.Type.DOUBLE:
         return _float
     if kind.this == exp.DataType.Type.BOOLEAN:
         return _boolean
-    if kind.this in (exp.DataType.Type.JSON, exp.DataType.Type.JSONB):
-        return _json
+    if _is_json(kind):
+        return _document if dialect == "trino" else _json
     return _text if kind.this in exp.DataType.TEXT_TYPES else None
 
 
 def value_type(values: Sequence[Any]) -> exp.DataType | None:
     """The type an engine reads literals of ``values`` as, a column's: one of integers, of
-    numbers with a float among them, of truth values or of strings; None for any other."""
+    numbers with a float among them, of truth values or of strings; the null type of no value at
+    all, which a rule on the column reads as it does a literal NULL; None for any other."""
     kinds = {type(v) for v in values if v is not None}
-    if not kinds or kinds == {str}:
+    if not kinds:
+        return exp.DataType.build("NULL")
+    if kinds == {str}:
         return exp.DataType.build("VARCHAR")
     if kinds == {int}:
         return exp.DataType.build("BIGINT")
@@ -113,13 +148,17 @@ def value_type(values: Sequence[Any]) -> exp.DataType | None:
 
 
 def given(
-    rows: Sequence[Mapping[str, Any]], names: Sequence[str], types: Sequence[exp.DataType]
+    rows: Sequence[Mapping[str, Any]],
+    names: Sequence[str],
+    types: Sequence[exp.DataType],
+    dialect: str,
 ) -> str | None:
-    """The value ``rows`` are bound as, their columns ``names`` of ``types``; None where a value
-    is not one its column's type holds as its text, whose rows are written as literals."""
+    """The value ``rows`` are bound as for the engine of ``dialect``, their columns ``names`` of
+    ``types``; None where a value is not one its column's type holds as its text, or Trino's
+    statement is longer with it (:func:`_escaped`), whose rows are written as literals."""
     columns: list[list[object]] = []
     for name, kind in zip(names, types, strict=True):
-        cell = _cell_of(kind)
+        cell = _cell_of(kind, dialect)
         if cell is None:
             return None
         values = [row.get(name) for row in rows]
@@ -127,25 +166,41 @@ def given(
         if any(c is None and v is not None for c, v in zip(cells, values, strict=True)):
             return None
         columns.append(cells)
+    # A literal row has a character more for each cell than a JSON one; half of them outweigh the
+    # query that reads the value.
+    if dialect == "trino" and _escaped(columns) > len(rows) * len(names) // 2:
+        return None
     return _written([list(row) for row in zip(*columns, strict=True)])
 
 
-def _written(cells: list[list[Any]]) -> str:
-    return json.dumps(cells, ensure_ascii=False, separators=(",", ":"))
+def _escaped(columns: Sequence[Sequence[object]]) -> int:  # object-ok: any cell a value holds
+    """How many characters JSON adds to the strings of ``columns`` to escape them."""
+    texts = [c for column in columns for c in column if isinstance(c, str)]
+    return len(_written(texts)) - len("[]") - sum(len(t) + len('"",') for t in texts) + 1
+
+
+def _written(cells: Sequence[Any]) -> str:
+    return json.dumps(cells, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def _parsed(value: exp.Expression) -> exp.Anonymous:
     return exp.Anonymous(this="JSON_PARSE", expressions=[value])
 
 
-def _column(name: str, kind: exp.DataType, at: int) -> exp.Expr:
-    """The cell at ``at`` of each row, cast to ``kind``, as the column ``name``."""
+def _column(name: str, kind: exp.DataType, at: int, dialect: str) -> exp.Expr:
+    """The cell at ``at`` of each row, cast to ``kind``, as the column ``name``, as ``dialect`` is
+    given it (:func:`_cell_of`); of a column with no value, NULL."""
+    if kind.this == exp.DataType.Type.NULL:
+        return exp.alias_(exp.Null(), name, quoted=True)
     path = exp.JSONPath(expressions=[exp.JSONPathRoot(), exp.JSONPathSubscript(this=at)])
-    cell: exp.Expression = exp.JSONExtractScalar(
-        this=exp.column(_ROW, table=_ROWS), expression=path, only_json_types=True
-    )
-    if kind.this in (exp.DataType.Type.JSON, exp.DataType.Type.JSONB):
-        cell = _parsed(cell)
+    row = exp.column(_ROW, table=_ROWS)
+    cell: exp.Expression = exp.JSONExtractScalar(this=row, expression=path, only_json_types=True)
+    if _is_json(kind):
+        if dialect == "trino":
+            path.append("expressions", exp.JSONPathSubscript(this=0))
+            cell = exp.JSONExtract(this=row.copy(), expression=path.copy(), only_json_types=True)
+        else:
+            cell = _parsed(cell)
         if kind.this == exp.DataType.Type.JSONB:  # which PostgreSQL has an equality and order for
             cell = exp.Cast(this=cell, to=kind.copy())
     elif kind.this not in exp.DataType.TEXT_TYPES:
@@ -153,14 +208,17 @@ def _column(name: str, kind: exp.DataType, at: int) -> exp.Expr:
     return exp.alias_(cell, name, quoted=True)
 
 
-def relation(names: Sequence[str], types: Sequence[exp.DataType], number: int) -> exp.Select:
+def relation(
+    names: Sequence[str], types: Sequence[exp.DataType], number: int, dialect: str
+) -> exp.Select:
     """The rows bound to ``$number`` (:func:`given`), as a query of their columns."""
     value = exp.Parameter(this=exp.Literal.number(number))
     rows = exp.Unnest(
         expressions=[exp.Anonymous(this="json_items", expressions=[_parsed(value)])],
         alias=exp.TableAlias(this=exp.to_identifier(_ROWS), columns=[exp.to_identifier(_ROW)]),
     )
-    columns = [_column(n, t, at) for at, (n, t) in enumerate(zip(names, types, strict=True))]
+    typed = enumerate(zip(names, types, strict=True))
+    columns = [_column(n, t, at, dialect) for at, (n, t) in typed]
     return exp.select(*columns).from_(rows)
 
 
@@ -173,12 +231,15 @@ class Bound:
     params: Mapping[str, Any]
     #: The rows given to it, by the names their parameters have: none a client can write.
     rows: dict[str, str] = field(default_factory=dict)
+    #: The dialect of the engine they are given to.
+    dialect: str = ""
 
     def values(self) -> list[Any]:
         return [self.rows[n] if n in self.rows else self.params.get(n) for n in self.order]
 
-    def add(self, text: str) -> int:
+    def add(self, text: str, dialect: str) -> int:
         """``text`` (:func:`given`) bound to a parameter of its own; the parameter's number."""
+        self.dialect = dialect
         name = f"rows given {len(self.rows) + 1}"
         self.rows[name] = text
         self.order.append(name)
@@ -198,8 +259,9 @@ def number_of(source: exp.Expr) -> int | None:
 
 
 def cells(text: str, at: int) -> list[Any]:
-    """The column at ``at`` of the rows bound as ``text``."""
-    return [row[at] for row in json.loads(text)]
+    """The column at ``at`` of the rows bound as ``text``, a JSON cell as its text."""
+    held = (row[at] for row in json.loads(text))
+    return [json.dumps(c[0]) if isinstance(c, list) else c for c in held]
 
 
 def add_json(source: exp.Subquery, bound: Bound, name: str, values: Sequence[str | None]) -> None:
@@ -208,10 +270,13 @@ def add_json(source: exp.Subquery, bound: Bound, name: str, values: Sequence[str
     assert number is not None, "a column is added to given rows"
     held = bound.order[number - 1]
     rows = json.loads(bound.rows[held])
+    kind = exp.DataType.build("JSON")
+    cell = _cell_of(kind, bound.dialect)
+    assert cell is not None, "a JSON column is given to every engine"
     for row, value in zip(rows, values, strict=True):
-        row.append(value)
+        row.append(None if value is None else cell(value))
     bound.rows[held] = _written(rows)
     query = source.this
-    added = _column(name, exp.DataType.build("JSON"), len(query.expressions))
+    added = _column(name, kind, len(query.expressions), bound.dialect)
     query.append("expressions", added)
     source.args["alias"].append("columns", exp.to_identifier(name, quoted=True))

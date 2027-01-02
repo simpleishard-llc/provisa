@@ -371,7 +371,7 @@ async def govern_action_rows(
     values: tuple[str, ...] = ()
     if given_rows.many(inline.rows, state):
         # REQ-2448: on a thread, so that no other request waits for it.
-        bound = await asyncio.to_thread(_bound_rows, inline)
+        bound = await asyncio.to_thread(_bound_rows, inline, state.federation_engine.dialect)
         if bound is not None:
             inline, text = bound
             values = (text,)
@@ -414,7 +414,7 @@ async def govern_action_rows(
     return out, enforcement
 
 
-def _bound_rows(inline: "InlineRows") -> "tuple[InlineRows, str] | None":
+def _bound_rows(inline: "InlineRows", dialect: str) -> "tuple[InlineRows, str] | None":
     """``inline``'s rows as one bound value, ``$1``, the query that reads them in their place
     (:mod:`provisa.compiler.given_rows`): each column of the type the engine reads its literals
     as. None where they are written as literals."""
@@ -430,10 +430,10 @@ def _bound_rows(inline: "InlineRows") -> "tuple[InlineRows, str] | None":
         if kind is None:
             return None
         types.append(kind)
-    text = given_rows.given(inline.rows, inline.column_names, types)
+    text = given_rows.given(inline.rows, inline.column_names, types, dialect)
     if text is None:
         return None
-    reads = given_rows.relation(inline.column_names, types, 1)
+    reads = given_rows.relation(inline.column_names, types, 1, dialect)
     return dataclasses.replace(inline, rows=[], bound=reads), text
 
 

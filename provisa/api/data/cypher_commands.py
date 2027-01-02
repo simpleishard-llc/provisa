@@ -182,10 +182,11 @@ async def _put_rows(
     alias = table.args["alias"].copy()
     if bound is not None and given_rows.many(rows, state):
         types = _types(command, rows, yields)
+        dialect = state.federation_engine.dialect
         # On a thread, so that no other request waits for it.
-        text = await asyncio.to_thread(given_rows.given, rows, yields, types)
+        text = await asyncio.to_thread(given_rows.given, rows, yields, types, dialect)
         if text is not None:
-            reads = given_rows.relation(yields, types, bound.add(text))
+            reads = given_rows.relation(yields, types, bound.add(text, dialect), dialect)
             table.replace(exp.Subquery(this=reads, alias=alias))
             return
     table.replace(_relation(command, rows, yields, alias))
