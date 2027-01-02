@@ -102,3 +102,13 @@ async def test_greenplum_bulk_load_is_whole_or_not_at_all(pool):  # REQ-586
     from tests.integration.bulk_load_checks import load_and_fail
 
     await load_and_fail(pool, _SID, "public", "widgets", ("id", "name"), ["not a number", "x"])
+
+
+async def test_a_greenplum_function_is_called_as_the_command_registers_it(pool):  # REQ-870
+    from tests.integration.source_function_checks import CREATED, DROPPED, call_source_functions
+
+    await _seed([*DROPPED, *CREATED])
+    try:
+        await call_source_functions(pool, _SID)
+    finally:
+        await _seed(DROPPED)
