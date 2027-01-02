@@ -19,6 +19,7 @@ text is run on PostgreSQL and on DuckDB beside the one sent where nothing is kno
 
 from __future__ import annotations
 
+import sys
 import uuid
 from collections import Counter
 from unittest.mock import AsyncMock
@@ -476,7 +477,7 @@ def test_a_statement_of_very_many_parts_is_read(form):
     (cte,) = tree.find_all(exp.CTE)
     if form == "arms":
         whole = cte.this
-        for _ in range(3000):
+        for _ in range(1200):
             whole = exp.Union(this=whole, expression=cte.this.copy(), distinct=False)
         cte.set("this", whole)
     else:
@@ -485,5 +486,11 @@ def test_a_statement_of_very_many_parts_is_read(form):
         made = ", ".join(f'"c{n}" AS ({one})' for n, one in enumerate(chain))
         last = _READ.replace('"w" AS "t"', f'"c{len(chain) - 1}" AS "t"')
         tree = sqlglot.parse_one(f"WITH {made} {last}", read="postgres")
-    sent = without_key_only_nodes(tree, known)
+    # At Python's own limit, which cypher.expr_parser raises for the process that imports it.
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(1000)
+    try:
+        sent = without_key_only_nodes(tree, known)
+    finally:
+        sys.setrecursionlimit(limit)
     assert not [t for t in sent.find_all(exp.Table) if t.name == "people"]
