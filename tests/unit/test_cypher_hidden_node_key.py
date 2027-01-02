@@ -28,6 +28,7 @@ from hashlib import md5
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
+from graphql import parse
 
 from provisa.compiler.compiled_query_cache import compiled_query_cache_key
 from provisa.compiler.context import build_context
@@ -41,6 +42,7 @@ from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.node_keys import key_columns
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import NODE_NUMBER
+from provisa.graphql_front.lower import lower_root
 from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import governed_database
 from tests.unit.test_cypher_relationship_compared_directly import (
@@ -188,7 +190,12 @@ def answers(governed_in, pg):  # noqa: F811  # the imported fixture
         label_map = CypherLabelMap.from_schema(
             context, domain_access=["*"], all_tables=tables if registry else None, masked=masked
         )
-        sql, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
+        statement = (
+            lower_root(parse(query), 0, context, label_map, None).statement
+            if query.startswith("{")
+            else parse_cypher(query)
+        )
+        sql, _, graph_vars = cypher_to_sql(statement, label_map, {})
         ran = await governed_in(
             apply_graph_rewrites(sql, graph_vars, label_map),
             context,
@@ -407,6 +414,16 @@ async def test_a_model_with_no_relationship_tells_nodes_apart_by_the_key(answers
 async def test_nodes_are_joined_by_the_models_key(answers, query, served):
     expected = await answers(query, "plain", "relationship")
     assert expected
+    assert await answers(query, served, "relationship") == expected
+
+
+@pytest.mark.parametrize("served", _SERVED[1:])
+async def test_a_graphql_relationship_to_one_is_null_where_no_row_is_related(answers, served):
+    """Told by the node where the role reads no key of it: ann reports to no one."""
+    query = "{ people { name reports_to { name } } }"
+    expected = await answers(query, "plain", "relationship")
+    assert sum(expected.values()) == 5
+    assert sum(n for row, n in expected.items() if "null" in row) == 1
     assert await answers(query, served, "relationship") == expected
 
 
