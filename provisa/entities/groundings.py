@@ -354,14 +354,15 @@ def _grounding_select(term_ids: list[int]):
             # column is grounded elsewhere.
             & (g.c.term_id == glossary_term_refs.c.term_id),
         )
-        .where(glossary_term_refs.c.term_id.in_(term_ids))
+        # REQ-2248: a retired table keeps its refs, for its restore, and grounds nothing meanwhile.
+        .where(glossary_term_refs.c.term_id.in_(term_ids), registered_tables.c.retired.is_(False))
         .order_by(registered_tables.c.domain_id, registered_tables.c.table_name)
     )
 
 
 @once
 async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]:
-    """Every column grounding of ``term_ids``, with its table, its column's type and keys, and its
+    """Every column grounding of ``term_ids`` on a table in service, with its table, its column's type and keys, and its
     confirmed role (``role`` None while unconfirmed)."""
     if not term_ids:
         return []
