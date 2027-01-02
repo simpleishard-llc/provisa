@@ -25,13 +25,16 @@ from __future__ import annotations
 
 import asyncio
 import statistics
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
+
 from provisa.api.errors import ApiError
 from provisa.graph_analytics import algorithms, catalog, path_values, paths, similarity
-from provisa.graph_analytics.arrays import MISSING
+from provisa.graph_analytics.arrays import MISSING, View, off_the_loop
+from provisa.graph_analytics.catalog import Relationships
 from provisa.graph_analytics.modes import WEIGHTED, Call, Clock, Mode, opened
 from provisa.graph_analytics.path_values import Walk
 
@@ -40,14 +43,18 @@ from provisa.graph_analytics.path_values import Walk
 class Found:
     """What an algorithm found."""
 
-    #: The stream's rows, without their path.
-    rows: list[dict[str, Any]]
+    #: The stream's columns, each a value for each row; without the path.
+    columns: dict[str, np.ndarray | Sequence[Any]]
     #: The path of each row, where the stream answers one.
     walks: list[Walk] | None = None
     #: What mutate adds: two nodes and the value of the relationship between them.
-    relationships: list[tuple[int, int, float | None]] = field(default_factory=list)
+    relationships: Relationships = Relationships.of(())
     #: Columns of the stats and mutate row.
     summary: dict[str, Any] = field(default_factory=dict)
+
+    def rows(self) -> list[dict[str, Any]]:
+        held = [c.tolist() if isinstance(c, np.ndarray) else c for c in self.columns.values()]
+        return [dict(zip(self.columns, row)) for row in zip(*held, strict=True)]
 
 
 @dataclass(frozen=True)
@@ -80,15 +87,16 @@ class Relating:
             undirected_only=self.undirected_only,
         )
         with clock.phase("computeMillis"):
-            found = await asyncio.to_thread(self.compute, call)
+            found = await off_the_loop(lambda: self.compute(call), call.graph)
         return held, call, found, clock
 
     async def stream(self, args: dict, state: Any, role: str) -> list[dict]:
         _held, call, found, _clock = await self._run(args, state, "stream", {})
+        rows = await asyncio.to_thread(found.rows)
         if found.walks is None:
-            return found.rows
+            return rows
         walked = await path_values.paths_of(state, role, call.procedure, found.walks)
-        return [{**row, "path": path} for row, path in zip(found.rows, walked, strict=True)]
+        return [{**row, "path": path} for row, path in zip(rows, walked, strict=True)]
 
     def _summed(self, call: Call, found: Found, clock: Clock) -> dict[str, Any]:
         row = {**found.summary, "configuration": call.config}
@@ -135,7 +143,7 @@ def _node(call: Call, key: str, value: Any) -> int:
     """The node of the graph the call runs over that ``value``, given as ``key``, is the id of."""
     if not isinstance(value, int) or isinstance(value, bool):
         raise call.refused(key, "a node or its id")
-    if value not in call.graph:
+    if call.graph.position(value) is None:
         raise ApiError(
             400,
             "gds.node_not_projected",
@@ -163,16 +171,15 @@ def _targets(call: Call, key: str = "targetNodes") -> list[int]:
 
 
 def _searched(
-    walk: Callable[[paths.Neighbours, int, list[int], int], list[int]],
+    walk: Callable[[View, int, list[int], int], list[int]],
 ) -> Callable[[Call], Found]:
     def compute(call: Call) -> Found:
         source = _source(call)
-        leads = paths.neighbours(call.graph)
-        visited = walk(leads, source, _targets(call), call.whole("maxDepth", -1))
+        visited = walk(call.graph, source, _targets(call), call.whole("maxDepth", -1))
         return Found(
-            [{"sourceNode": source, "nodeIds": visited}],
+            {"sourceNode": [source], "nodeIds": [visited]},
             [Walk(visited, "NEXT")],
-            [(a, b, None) for a, b in zip(visited, visited[1:])],
+            Relationships.of([(a, b, None) for a, b in zip(visited, visited[1:])]),
         )
 
     return compute
@@ -190,25 +197,24 @@ def _shortest(call: Call) -> Found:
     key = "targetNode" if call.config["targetNode"] is not None else "targetNodes"
     if call.config[key] in (None, []):
         raise _missing(call, "targetNodes")
-    found = list(paths.shortest(paths.neighbours(call.graph), source, _targets(call, key)))
+    found = paths.shortest(call.graph, source, _targets(call, key))
     costs = [[float(n) for n in range(len(path))] for path in found]
     return Found(
-        [
-            {
-                "index": i,
-                "sourceNode": source,
-                "targetNode": path[-1],
-                "totalCost": cost[-1],
-                "nodeIds": path,
-                "costs": cost,
-            }
-            for i, (path, cost) in enumerate(zip(found, costs, strict=True))
-        ],
+        {
+            "index": range(len(found)),
+            "sourceNode": [source] * len(found),
+            "targetNode": [path[-1] for path in found],
+            "totalCost": [cost[-1] for cost in costs],
+            "nodeIds": found,
+            "costs": costs,
+        },
         [
             Walk(path, f"PATH_{i}", cost)
             for i, (path, cost) in enumerate(zip(found, costs, strict=True))
         ],
-        [(source, path[-1], cost[-1]) for path, cost in zip(found, costs, strict=True)],
+        Relationships.of(
+            [(source, path[-1], cost[-1]) for path, cost in zip(found, costs, strict=True)]
+        ),
     )
 
 
@@ -222,13 +228,31 @@ _DIJKSTRA = Relating(
 dijkstra_stream, dijkstra_mutate = _DIJKSTRA.stream, _DIJKSTRA.mutate
 
 
+#: The most pairs of nodes one call answers the distance of: every two of 3,000 nodes, and some.
+#: They are as many as the square of the nodes, 3.6 thousand million for 60,000, and are found
+#: faster than the memory of a server lasts.
+MOST_PAIRS = 10_000_000
+
+
 def _all_pairs(call: Call) -> Found:
     # Two nodes with no path between them have no row, as Neo4j answers none.
+    found = paths.distances(call.graph, MOST_PAIRS)
+    if found is None:
+        raise ApiError(
+            400,
+            "gds.too_many_pairs",
+            f"{call.procedure}: more than {MOST_PAIRS} pairs of nodes have a path between them, "
+            "the most one call answers: choose fewer nodes with nodeLabels or relationshipTypes, "
+            "or name the nodes to gds.shortestPath.dijkstra",
+            procedure=call.procedure,
+            most=MOST_PAIRS,
+        )
     return Found(
-        [
-            {"sourceNodeId": source, "targetNodeId": target, "distance": float(distance)}
-            for source, target, distance in paths.distances(paths.neighbours(call.graph))
-        ]
+        {
+            "sourceNodeId": found.sources,
+            "targetNodeId": found.targets,
+            "distance": found.distances,
+        }
     )
 
 
@@ -239,24 +263,13 @@ def _spanning_tree(call: Call) -> Found:
     if str(call.config["objective"]).lower() not in ("minimum", "maximum"):
         raise call.refused("objective", "'minimum' or 'maximum'")
     source = _source(call)
-    parents = paths.spanning_tree(paths.neighbours(call.graph), source)
-    joined: list[tuple[int, int, float | None]] = [
-        (parent, node, 1.0)
-        for node in call.graph
-        if (parent := parents.get(node)) is not None and node != source
-    ]
+    tree = paths.spanning_tree(call.graph, source)
+    weights = np.where(tree.nodes == source, 0.0, 1.0)
+    joined = tree.nodes != source
     return Found(
-        [
-            {
-                "nodeId": node,
-                "parentId": parents[node],
-                "weight": 0.0 if node == source else 1.0,
-            }
-            for node in call.graph
-            if node in parents
-        ],
-        relationships=joined,
-        summary={"effectiveNodeCount": len(parents), "totalWeight": float(len(joined))},
+        {"nodeId": tree.nodes, "parentId": tree.parents, "weight": weights},
+        relationships=Relationships(tree.parents[joined], tree.nodes[joined], weights[joined]),
+        summary={"effectiveNodeCount": len(tree.nodes), "totalWeight": float(weights.sum())},
     )
 
 
@@ -278,14 +291,18 @@ spanning_tree_mutate = _SPANNING_TREE.mutate
 
 def _alike(pairs: list[similarity.Pair], summary: dict[str, Any]) -> Found:
     return Found(
-        [{"node1": a, "node2": b, "similarity": alike} for a, b, alike in pairs],
-        relationships=list(pairs),
+        {
+            "node1": [a for a, _b, _alike in pairs],
+            "node2": [b for _a, b, _alike in pairs],
+            "similarity": [alike for _a, _b, alike in pairs],
+        },
+        relationships=Relationships.of(pairs),
         summary={**summary, "similarityPairs": len(pairs)},
     )
 
 
 def _similarities(found: Found) -> dict[str, Any]:
-    values = [value for _a, _b, value in found.relationships if value is not None]
+    values = found.columns["similarity"]
     held = algorithms.distribution(values, algorithms.SIMILARITY_PERCENTILES)
     if held:
         held["stdDev"] = statistics.pstdev(values)

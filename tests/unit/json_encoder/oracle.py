@@ -756,17 +756,21 @@ def row_to_resource(
     return resource
 
 
-def position_id(parent: str, n: int) -> str:
+def position_id(path: str | None, parent: str, n: int) -> str:
     """REQ-1929: a one-to-many include with no primary key names each child by its parent's id
-    (each ``:`` and ``\\`` escaped) and its position among that parent's included resources."""
-    return parent.replace("\\", "\\\\").replace(":", "\\:") + f":{n}"
+    (each ``:`` and ``\\`` escaped) and its position among that parent's included resources;
+    ``path``, its include path, first where another ends in the same relationship name."""
+    of = [p.replace("\\", "\\\\").replace(":", "\\:") for p in (path, parent) if p is not None]
+    return ":".join([*of, str(n)])
 
 
-def _included_id(item: dict[str, Any], keys: list[str] | None, parent: str, n: int) -> str:
+def _included_id(
+    item: dict[str, Any], keys: list[str] | None, path: str | None, parent: str, n: int
+) -> str:
     if keys is None:
         return _id_text(item["id"]) if "id" in item else ""
     if not keys:
-        return position_id(parent, n)
+        return position_id(path, parent, n)
     return resource_id(item, keys)
 
 
@@ -797,13 +801,14 @@ def extract_included(obj, oid, at, children, include_keys, include_names, bucket
         items = nested if isinstance(nested, list) else [nested] if nested else []
         bucket = buckets.setdefault(name, {"keys": include_keys.get(path), "items": {}})
         keys = include_keys.get(path)
+        shared = any(p != path and p.rsplit(".", 1)[-1] == name for p in children)
         identifiers = []
         for n, item in enumerate(items):
             if not isinstance(item, dict):
                 raise TypeError("an included value is not an object")
             if names:
                 item = {names[1].get(k, k): v for k, v in item.items()}
-            rid = _included_id(item, keys, oid, n)
+            rid = _included_id(item, keys, path if shared else None, oid, n)
             child_links = extract_included(
                 item, rid, children[path], children, include_keys, include_names, buckets
             )

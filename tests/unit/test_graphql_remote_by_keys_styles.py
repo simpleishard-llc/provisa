@@ -338,7 +338,11 @@ def _loaded(schema, field: str):
             table_name=table["sql_name"],
             columns=[
                 SimpleNamespace(
-                    name=c["name"], data_type=c["type"], native_filter_type=None, gql_selection=None
+                    name=c["name"],
+                    data_type=c["type"],
+                    native_filter_type=None,
+                    gql_selection=None,
+                    missing_at_source=False,
                 )
                 for c in table["columns"]
             ],

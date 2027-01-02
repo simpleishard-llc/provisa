@@ -17,13 +17,13 @@ graph in (``provisa._encoders.graph``, rust/ops/graph).
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import cached_property
 from typing import Any, NamedTuple
 
 import numpy as np
-from scipy.sparse import csr_array
 
 from provisa._encoders import graph as compiled
 
@@ -88,6 +88,22 @@ def column_of(values: Sequence[Any]) -> Column:
     return Column("json", held, b"".join(texts), _ends([len(t) for t in texts]))
 
 
+def numbers(values: np.ndarray) -> Column:
+    """``values``, whole numbers or floats of 64 bits, one for each, as a column."""
+    return Column("whole" if values.dtype == np.int64 else "real", None, values)
+
+
+async def off_the_loop[T](work: Callable[[], T], runs: View | compiled.Steps) -> T:
+    """What ``work``, which runs an algorithm over ``runs``, answers, on a thread of its own. A
+    call that is cancelled or outlives its deadline no longer waits for the thread, and its
+    algorithm is told to stop."""
+    try:
+        return await asyncio.to_thread(work)
+    except BaseException:
+        runs.stop()
+        raise
+
+
 def values_of(column: Column) -> list[Any]:
     """The values :func:`column_of` was given."""
     kind, held, values, ends = column
@@ -125,18 +141,25 @@ class View:
     def nodes(self) -> list[int]:
         return self.ids.tolist()
 
-    @cached_property
-    def _known(self) -> frozenset[int]:
-        return frozenset(self.nodes)
-
     def __len__(self) -> int:
         return len(self.ids)
 
     def __iter__(self) -> Iterator[int]:
         return iter(self.nodes)
 
-    def __contains__(self, node: object) -> bool:
-        return node in self._known
+    def position(self, node: int) -> int | None:
+        """Where ``node`` is among the nodes; None where it is none of them."""
+        found = np.flatnonzero(self.ids == node)
+        return int(found[0]) if len(found) else None
+
+    @property
+    def compiled(self) -> compiled.View:
+        """What the algorithms in Rust are methods of (rust/ops/graph): each answers by position."""
+        return self._view
+
+    def stop(self) -> None:
+        """End the algorithm that runs over it, and any begun after."""
+        self._view.stop()
 
     def _joined(self, *, by_position: bool) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Where the relationships of each node begin, the position of each node it leads to and
@@ -149,15 +172,11 @@ class View:
             np.frombuffer(counts, dtype=np.float64),
         )
 
-    @cached_property
-    def matrix(self) -> csr_array:
-        """How many relationships lead from each node (a row) to each (a column), by position."""
-        starts, targets, counts = self._joined(by_position=True)
-        return csr_array((counts, targets, starts), shape=(len(self), len(self)))
-
-    def degrees(self) -> list[float]:
-        """How many relationships lead from each node."""
-        return np.asarray(self.matrix.sum(axis=1)).tolist()
+    def degrees(self, orientation: str = "NATURAL") -> np.ndarray:
+        """Each node's relationships: the outgoing (``NATURAL``), the incoming (``REVERSE``) or
+        both (``UNDIRECTED``)."""
+        leaving, leading = orientation != "REVERSE", orientation != "NATURAL"
+        return np.frombuffer(self._view.degrees(leaving, leading), dtype=np.float64)
 
     def counted(self) -> list[dict[int, int]]:
         """Of each node, the position of each node it leads to, in the order it first led to them,

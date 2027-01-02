@@ -2,8 +2,9 @@
 // message as its client packed it, what its session may read by the database it names, and the rows
 // written as RECORD messages.
 //
-// It is called by the thread Python gives each connection, with the GIL let go. Python writes the
-// bytes, and says SUCCESS and FAILURE.
+// It is called by the thread Python gives each connection, with the GIL let go: by Python, which
+// writes the bytes and says SUCCESS and FAILURE, or while the connection's socket is lent
+// (lent.rs).
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -43,7 +44,7 @@ const REDIRECTS: &str = "provisa_redirect";
 
 /// PackStream, read where it is. Each part is None when it is not what a client sends.
 #[derive(Clone, Copy)]
-struct Packed<'m>(&'m [u8]);
+pub(crate) struct Packed<'m>(pub &'m [u8]);
 
 /// What a value's first bytes say of it.
 enum Head {
@@ -143,8 +144,25 @@ impl<'m> Packed<'m> {
         Some(Packed(&from[..from.len() - self.0.len()]))
     }
 
+    /// Whether each text in it, however deep, is UTF-8: Python reads them all.
+    pub fn legible(mut self) -> bool {
+        while let Some(head) = self.head() {
+            let read = match head {
+                Head::Text(length) => self.take(length).is_some_and(|text| std::str::from_utf8(text).is_ok()),
+                Head::Bytes(length) => self.take(length).is_some(),
+                Head::Structure(_) => self.take(1).is_some(),
+                // What is in a list or a map comes next.
+                _ => true,
+            };
+            if !read {
+                return false;
+            }
+        }
+        self.0.is_empty()
+    }
+
     /// The entries of the map that is next, by name; None when two have one name.
-    fn map(&mut self) -> Option<Vec<(&'m str, Packed<'m>)>> {
+    pub fn map(&mut self) -> Option<Vec<(&'m str, Packed<'m>)>> {
         let Head::Map(count) = self.head()? else { return None };
         // A count the message has no room for is not believed.
         let mut entries = Vec::with_capacity(count.min(self.0.len()));
@@ -153,6 +171,23 @@ impl<'m> Packed<'m> {
         }
         entries.sort_unstable_by_key(|(name, _)| *name);
         entries.windows(2).all(|two| two[0].0 != two[1].0).then_some(entries)
+    }
+
+    /// It as a whole number, and nothing after it.
+    pub fn int(mut self) -> Option<i64> {
+        match self.head()? {
+            Head::Int(whole) if self.0.is_empty() => Some(whole),
+            _ => None,
+        }
+    }
+
+    /// It as a text, or null (`Some(None)`).
+    pub fn text_or_null(mut self) -> Option<Option<&'m str>> {
+        match self.head()? {
+            Head::Null => Some(None),
+            Head::Text(length) => std::str::from_utf8(self.take(length)?).ok().map(Some),
+            _ => None,
+        }
     }
 
     /// It as a value the binder takes, and what kind; None for any other, which stays part of what
@@ -194,13 +229,7 @@ impl<'m> Run<'m> {
         let mut database = None;
         for (name, mut value) in packed.map()? {
             match name {
-                "db" => {
-                    database = Some(match value.head()? {
-                        Head::Null => None,
-                        Head::Text(length) => Some(std::str::from_utf8(value.take(length)?).ok()?),
-                        _ => return None,
-                    });
-                }
+                "db" => database = Some(value.text_or_null()?),
                 "tx_metadata" if value.0 != [0xC0] => {
                     if value.map()?.iter().any(|(name, _)| name.starts_with(REDIRECTS)) {
                         return None;
@@ -297,6 +326,17 @@ impl Inputs for Given<'_, '_> {
 
 // -- a kept read ------------------------------------------------------------------------------------
 
+/// What a session says of each answer of a kept read where Python does not (lent.rs), packed as
+/// Python packs it.
+pub struct Words {
+    /// The names of its columns, a list.
+    pub fields: Box<[u8]>,
+    /// The notifications of an answer its row limit cut, a list; None when it has no limit.
+    pub cut: Option<Box<[u8]>>,
+    /// Whether an answer is read whole, whoever else holds a connection.
+    pub whole: bool,
+}
+
 /// A kept RUN: its one statement, and how its rows are written.
 pub struct Read {
     pub template: Template,
@@ -304,6 +344,7 @@ pub struct Read {
     pub columns: Arc<Columns>,
     /// What Python says of each answer of it: the names its SUCCESS gives, and more.
     pub facts: Arc<dyn Any + Send + Sync>,
+    pub words: Arc<Words>,
     pub limit: Option<RowLimit>,
     pub replicas: Vec<Replica>,
     pub recorder: Option<Arc<dyn Recorder>>,
@@ -495,6 +536,7 @@ pub struct Asked<'a> {
 /// A RUN answered: what Python says of it, and its rows.
 pub struct Answered {
     pub facts: Arc<dyn Any + Send + Sync>,
+    pub words: Arc<Words>,
     pub answer: Answering,
 }
 
@@ -550,7 +592,7 @@ impl Adapter {
             stop: asked.stop,
         };
         let answer = call.answer(&Given { run: &run, grant, constants: &read.constants })?.begun();
-        Ok(Answered { facts: read.facts.clone(), answer })
+        Ok(Answered { facts: read.facts.clone(), words: read.words.clone(), answer })
     }
 }
 

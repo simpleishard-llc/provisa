@@ -47,6 +47,7 @@ from provisa.entities.text.matcher import TextScanUnavailable
 from provisa.entities.text.scanner import TextScanFailed
 from provisa.entities.text.ner import (
     DEFAULT_BUDGET,
+    DEFAULT_INTERVAL_MINUTES,
     HANDLINGS,
     PLACEMENTS,
     SETTINGS_KEY,
@@ -91,6 +92,7 @@ def _settings_view(settings: Any, names: list[str], can_edit: bool) -> dict:
         ],
         "placement": settings.placement,
         "budget": settings.budget,
+        "interval_minutes": settings.interval_minutes,
         "handlings": list(HANDLINGS),
         "placements": list(PLACEMENTS),
         "entities": names,
@@ -122,8 +124,11 @@ async def get_settings(request: Request) -> dict:
 @router.put("/settings")
 async def put_settings(request: Request) -> dict:
     """Replace the org's setting: each type's handling and the entity it also resolves against,
-    the placement and its budget. Refused by name when a part is not one the setting takes."""
+    the placement and its budget, and the minutes between scans, which the running schedule
+    takes at once. Refused by name when a part is not one the setting takes."""
+    from provisa.api.model_reload import reschedule_text_scan
     from provisa.core.org_settings import write_org_overrides
+    from provisa.core.request_context import active_env, require_current_org
     from provisa.entities import store
 
     require_active_org_id(request)
@@ -138,6 +143,7 @@ async def put_settings(request: Request) -> dict:
         "types": types,
         "placement": placement,
         "budget": {placement: body.get("budget", DEFAULT_BUDGET[placement])},
+        "interval_minutes": body.get("interval_minutes", DEFAULT_INTERVAL_MINUTES),
     }
     pool = await _pool()
     async with pool.acquire() as conn:
@@ -151,6 +157,7 @@ async def put_settings(request: Request) -> dict:
         error.params = dict(exc.params)
         raise error from exc
     await write_org_overrides(pool, {SETTINGS_KEY: block}, updated_by=_by(request) or "anonymous")
+    await reschedule_text_scan(require_current_org(), active_env())
     return _settings_view(settings, names, True)
 
 

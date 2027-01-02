@@ -35,6 +35,8 @@
     },
     "budgetLabel": "预算",
     "budgetHelp": "每个周期重新扫描的文本数。",
+    "intervalLabel": "扫描间隔（分钟）",
+    "intervalHelp": "扫描多久开始一次。触发器页面显示上次运行的时间和下次预定的时间。",
     "saved": "文本扫描设置已保存",
     "scanNow": "立即扫描"
   }

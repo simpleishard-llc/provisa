@@ -45,6 +45,8 @@ export interface TextScanSettings {
   placement: TextScanPlacement;
   /** Texts read afresh per cycle at the placement. */
   budget: number;
+  /** Minutes from one cycle's start to the next's. */
+  interval_minutes: number;
   /** The table-based entities a type may resolve against. */
   entities: string[];
   can_edit: boolean;
@@ -153,6 +155,7 @@ export const saveTextScanSettings = (body: {
   types: { type: string; handling: TextScanHandling; resolve_against: string[] }[];
   placement: TextScanPlacement;
   budget: number;
+  interval_minutes: number;
 }) =>
   changesTables(
     call<TextScanSettings>("saveTextScanSettings", "/admin/entity-text/settings", {

@@ -1,7 +1,6 @@
 //! `provisa._encoders.packstream`: Python's own values and rows written as Bolt's, read where they
 //! are, and a read's batches given to `records` with the GIL released.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 
 use pyo3::exceptions::{PyAssertionError, PyIndexError, PyOverflowError, PyRecursionError, PyTypeError, PyValueError};
@@ -13,7 +12,7 @@ use pyo3::types::{
     PyString, PyTime, PyTimeAccess, PyTuple, PyType, PyTzInfoAccess,
 };
 
-use encoder_cells::given::{Cells, Given};
+use encoder_cells::given::Given;
 use encoder_cells::pyval::{clock_us, days, DAY_US, P};
 use encoder_cells::shapes::{Held, Holds, Unwritten};
 use encoder_cells::source::Source;

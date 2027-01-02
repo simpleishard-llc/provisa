@@ -42,6 +42,7 @@ import psycopg2.pool
 
 from provisa.core import request_deadline, sync_pool
 from provisa.core.pg_range import RANGE_TYPES
+from provisa.core.pg_session import UNDO, taken_by
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
 from provisa.core.sync_pool import POOL_IDLE_S
@@ -135,18 +136,37 @@ _POOL_WAIT_S = 120.0
 _DROP_WAIT = "10s"
 
 
-# REQ-1895: what a statement can leave on its session, undone before the connection's next user, in
-# one round trip. DISCARD ALL without its DEALLOCATE ALL and DISCARD PLANS: the statements pgwire's
-# passthrough keeps prepared on the connection (_raw_handle) and their plans are why it is kept.
-_WIPE = (
-    "CLOSE ALL; SET SESSION AUTHORIZATION DEFAULT; RESET ALL; UNLISTEN *; "
-    "SELECT pg_advisory_unlock_all(); DISCARD TEMP; DISCARD SEQUENCES"
-)
-
-
 # psycopg2 reads dates in ISO form only, and sets it as it connects; RESET ALL undoes that.
-# REQ-913: writer, constant session statements; SQLGlot writes no UNLISTEN or DISCARD.
-_WIPE_PSYCOPG2 = f"{_WIPE}; SET DateStyle TO 'ISO'"
+# REQ-913: writer, a constant session statement.
+_UNDO_PSYCOPG2 = (*UNDO, "SET DateStyle TO 'ISO'")
+
+
+class _Wipe[E: Exception]:
+    """REQ-1895: what a statement can leave on its session, undone before the connection's next user
+    by those statements of ``undo`` the pool's server takes: learned from the first connection given
+    back, and sent together from then on."""
+
+    def __init__(
+        self, pool: str, undo: tuple[str, ...], error: type[E], sqlstate: Callable[[E], str | None]
+    ) -> None:
+        self._pool = pool
+        self._undo = undo
+        self._error = error
+        self._sqlstate = sqlstate
+        self._taken: tuple[str, ...] | None = None
+        self._learning = threading.Lock()
+
+    def send(self, send: Callable[[str], object]) -> None:
+        """Wipe the connection ``send`` sends a statement on. What it raises is the driver's."""
+        if self._taken is None:
+            with self._learning:
+                if self._taken is None:
+                    self._taken = taken_by(
+                        self._pool, self._undo, send, self._error, self._sqlstate
+                    )
+                    return  # each was sent
+        if self._taken:
+            send("; ".join(self._taken))
 
 
 def with_session_value(dsn: str, value: str) -> str:
@@ -168,7 +188,7 @@ def with_session_value(dsn: str, value: str) -> str:
     )
 
 
-def _wiped(con: Any) -> bool:
+def _wiped(con: Any, wipe: _Wipe[psycopg2.Error]) -> bool:
     """Whether the psycopg2 connection ``con`` is open and now carries no session state."""
     if con.closed:
         return False
@@ -177,7 +197,7 @@ def _wiped(con: Any) -> bool:
         con.autocommit = True  # the wipe opens no transaction: one round trip
         cur = con.cursor()
         try:
-            cur.execute(_WIPE_PSYCOPG2)
+            wipe.send(cur.execute)
         finally:
             cur.close()
         con.autocommit = False
@@ -264,6 +284,9 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
         self.minconn = maxconn
         self._since = {id(con): time.monotonic() for con in self._pool}
         self._on_close = on_close
+        self._wipe = _Wipe(
+            "the engine's pool", _UNDO_PSYCOPG2, psycopg2.Error, lambda refused: refused.pgcode
+        )
         self._slots = threading.BoundedSemaphore(maxconn)
         # REQ-986: the connections checked out when the startup options last changed (renew).
         self._stale: set[int] = set()
@@ -326,7 +349,7 @@ class _WaitingThreadedPool(_IdleClosing, psycopg2.pool.ThreadedConnectionPool):
             stale = id(conn) in self._stale
             self._stale.discard(id(conn))
             try:
-                keep = not close and not stale and _wiped(conn)
+                keep = not close and not stale and _wiped(conn, self._wipe)
             finally:
                 try:
                     if keep:
@@ -711,6 +734,9 @@ class _AdbcConnectionPool(_IdleClosing):
         self._out: set[int] = set()
         self._stale: set[int] = set()
         self._error = adbc_pg.Error
+        self._wipe = _Wipe(
+            "the engine's Arrow pool", UNDO, adbc_pg.Error, lambda refused: refused.sqlstate
+        )
         self._least = minconn
         self._maxconn = maxconn
         self._pool = [self._connect() for _ in range(minconn)]
@@ -730,7 +756,8 @@ class _AdbcConnectionPool(_IdleClosing):
         try:
             cur = con.cursor()
             try:
-                cur.executescript(_WIPE)  # execute() prepares, and takes one command
+                # execute() prepares, and takes one command
+                self._wipe.send(cur.executescript)
             finally:
                 cur.close()
         except self._error as exc:
@@ -2570,7 +2597,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 for key, value in conninfo_to_dict(self._session_dsn).items()
                 if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
             }
-            driver = PostgreSQLDriver(wipe=_WIPE)
+            driver = PostgreSQLDriver(undo=UNDO)
             _done(
                 driver.connect(
                     info.host,

@@ -25,11 +25,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from sqlalchemy import delete, insert, select, update
@@ -40,7 +40,7 @@ from provisa.api.errors import ApiError, refuse_shared_visitor
 from provisa.core.schema_org import graph_projections as rows
 from provisa.core.schema_org import graph_sessions
 from provisa.graph_analytics import kept
-from provisa.graph_analytics.arrays import column_of
+from provisa.graph_analytics.arrays import Column
 
 #: What a node of a projection with no label of its own carries, and a relationship with no type
 #: of its own, as Neo4j names them.
@@ -291,15 +291,12 @@ def _told(state: Any, user_id: str, name: str | None, version: str | None) -> An
     return notify_projection(state.tenant_db.search_path, user_id, name, version)
 
 
-def _ids(nodes: Any) -> np.ndarray:
-    return np.array(nodes, dtype=np.int64)
-
-
 async def mutate(
-    state: Any, procedure: str, held: Projection, prop: str, values: dict[int, Any]
+    state: Any, procedure: str, held: Projection, prop: str, ids: np.ndarray, values: Column
 ) -> int:
-    """Each of ``values`` set as node property ``prop`` of the projection ``held`` was read from;
-    refused by name when the projection holds that property already, as Neo4j refuses it."""
+    """Each of ``values`` set as property ``prop`` of its node of ``ids``, in the projection
+    ``held`` was read from; refused by name when the projection holds that property already, as
+    Neo4j refuses it."""
     async with _changing(state, held) as (conn, row):
         graph = await _held_by(state, row)
         if graph.has_property(prop):
@@ -310,13 +307,29 @@ async def mutate(
                 procedure=procedure,
                 property=prop,
             )
-        if values:
+        if len(ids):
+            given = await asyncio.to_thread(graph.with_property, prop, ids, values)
+            await _changed(state, conn, held, row.described, given)
+    return len(ids)
 
-            def given() -> compiled.Graph:
-                return graph.with_property(prop, _ids(list(values)), column_of([*values.values()]))
 
-            await _changed(state, conn, held, row.described, await asyncio.to_thread(given))
-    return len(values)
+class Relationships(NamedTuple):
+    """Relationships between nodes known by their ids, a place in each for each relationship."""
+
+    sources: np.ndarray
+    targets: np.ndarray
+    #: The value of each, where they hold one.
+    values: np.ndarray | None
+
+    @classmethod
+    def of(cls, found: Sequence[tuple[int, int, float | None]]) -> Relationships:
+        """Each of ``found``: its two nodes and its value, None where none holds one."""
+        values = [value for _source, _target, value in found]
+        return cls(
+            np.array([source for source, _target, _value in found], dtype=np.int64),
+            np.array([target for _source, target, _value in found], dtype=np.int64),
+            None if None in values else np.array(values, dtype=np.float64),
+        )
 
 
 async def mutate_relationships(
@@ -325,9 +338,9 @@ async def mutate_relationships(
     held: Projection,
     kind: str,
     prop: str | None,
-    found: list[tuple[int, int, float | None]],
+    found: Relationships,
 ) -> int:
-    """Each of ``found`` (its two nodes and its value) added as a relationship of type ``kind``,
+    """Each of ``found`` added as a relationship of type ``kind``,
     its value property ``prop``, to the projection ``held`` was read from; refused by name when
     the projection holds that type already, as Neo4j refuses it."""
     async with _changing(state, held) as (conn, row):
@@ -342,20 +355,14 @@ async def mutate_relationships(
             )
         graph = await _held_by(state, row)
 
-        def related() -> compiled.Graph:
-            return graph.with_relationships(
-                _ids([source for source, _target, _value in found]),
-                _ids([target for _source, target, _value in found]),
-                kind,
-                prop,
-                None if prop is None else np.array([value for _s, _t, value in found], dtype=float),
-            )
-
+        values = None if prop is None else found.values
         # Always directed, whatever it was computed over, as Neo4j adds it.
         oriented = {**described["orientations"], kind: "NATURAL"}
-        added = await asyncio.to_thread(related)
+        added = await asyncio.to_thread(
+            graph.with_relationships, found.sources, found.targets, kind, prop, values
+        )
         await _changed(state, conn, held, {**described, "orientations": oriented}, added)
-    return len(found)
+    return len(found.sources)
 
 
 async def drop(state: Any, name: str) -> Projection | None:

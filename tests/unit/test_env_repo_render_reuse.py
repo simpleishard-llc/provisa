@@ -298,3 +298,33 @@ async def test_a_sandbox_renders_none_of_its_templates_built_in_tables(emitted, 
     )
 
     assert emitted == []
+
+
+async def test_a_sandboxs_own_process_reuses_what_its_templates_process_rendered(
+    emitted, monkeypatch
+):
+    """REQ-2006: a sandbox's history is written in its own process, which has rendered nothing:
+    its template's rendering is another process's, and is read from the template's repository."""
+
+    async def _project(conn, schema):
+        return _in(schema)
+
+    monkeypatch.setattr(env_repo, "project", _project)
+    await env_repo.write_through("conn", "admin", "tpl", "prod", "org_tpl", "note", None)
+    emitted.clear()
+    monkeypatch.setattr(env_repo, "_rendered", {})  # the sandbox's process
+
+    changed = _in("org_sbx")
+    changed["meta/tables/m0.yaml"] = {**changed["meta/tables/m0.yaml"], "columns": []}
+
+    async def _changed(conn, schema):
+        return changed
+
+    monkeypatch.setattr(env_repo, "project", _changed)
+    sha = await env_repo.write_through(
+        "conn", "admin", "sbx", "prod", "org_sbx", "note", None, like=("tpl", "prod")
+    )
+
+    assert emitted == [changed["meta/tables/m0.yaml"]]
+    assert sha is not None
+    assert env_repo.files_at("sbx", sha) == env_files.dump(changed)

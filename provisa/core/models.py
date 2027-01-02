@@ -17,7 +17,7 @@
 import re
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Callable, Literal, Self, TypeVar
+from typing import Any, Callable, ClassVar, Literal, Self, TypeVar
 
 from pydantic import (
     AliasChoices,
@@ -1961,6 +1961,11 @@ class Column(
     gql_object_type: str | None = None
     gql_is_list: bool = False
     scope: str = "domain"  # "domain" | "listed" | "public" | "own-domain" (core/column_scope.py)
+    # REQ-1387: a column stated here is one its source has. That a registered column is missing at
+    # its source is found, never stated: it is kept in ``source_losses`` and carried by the registry
+    # row (registry_view), which a source's reader takes as well as this. No field, so no
+    # configuration sets it and no save or export writes it.
+    missing_at_source: ClassVar[bool] = False
 
     @field_validator("name")
     @classmethod
@@ -3917,6 +3922,11 @@ def trigger_refusal(
     return None
 
 
+#: REQ-2054, REQ-2282: what the scan of text for entities is listed and recorded as among the org's
+#: triggers. It is Provisa's own, so no trigger takes the id.
+SCAN_TRIGGER_ID = "entities:text_scan"
+
+
 class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
     """A trigger: WHEN something runs -- on a ``cron`` schedule, or ``on`` a table's change or
     event-loop event -- and WHAT runs: a webhook, a SQL statement, or a registered ``command``,
@@ -3966,6 +3976,8 @@ class ScheduledTrigger(BaseModel):  # REQ-1003, REQ-2054
     def _says_when_and_what(self) -> "ScheduledTrigger":  # REQ-2054
         """Exactly one of a schedule and a table says when; exactly one target says what; a
         command runs as a role, as a SQL statement does."""
+        if self.id == SCAN_TRIGGER_ID:
+            raise ValueError(f"trigger id {self.id!r} is the text scan's own: choose another")
         if (self.cron is None) == (self.on_table is None):
             raise ValueError(
                 f"trigger {self.id!r}: it fires on a 'cron' schedule or 'on' a table, one of them"

@@ -459,6 +459,7 @@ async def test_a_graphql_sources_refresh_keeps_what_an_admin_set_on_its_table(ed
             "name": "staff",
             "description": "The remote's.",
             "columns": [{"name": "id", "type": "integer"}],
+            "type_fields": ["id"],
         }
     ]
     await _upsert_tables_to_semantic_layer("pg", "sales", listed, editor.db, SERVICE_READER)

@@ -43,7 +43,7 @@ def test_a_pgwire_answer_ends_with_ready_for_query():
 
 
 def test_the_table_is_the_median_of_its_rounds():
-    cell = dict.fromkeys(("per_s", "pg_ms", "half_ms", "p99_ms", "kept", "busy_cpus"), 1)
+    cell = dict.fromkeys(("per_s", "pg_ms", "half_ms", "p99_ms", "kept", "lent", "busy_cpus"), 1)
     cells = [
         {"on": "source", "way": "bolt", "connections": 8, "server_ms": ms, **cell}
         for ms in (0.5, 0.2, 0.3)
@@ -61,6 +61,8 @@ def test_each_way_of_asking_is_answered(postgres, on):
     assert all(cell["reads"] > 0 for cell in cells.values())
     assert cells["bolt"]["kept"] > 0.9, cells["bolt"]
     assert cells["driver"]["kept"] > 0.9, cells["driver"]
+    assert cells["bolt"]["lent"] > 0.9, cells["bolt"]
+    assert cells["bolt, not lent"]["kept"] > 0.9 and not cells["bolt, not lent"]["lent"]
     assert cells["bolt, by Python"]["kept"] == 0
     if on == "source":  # a pgwire plan is kept for a read of its source alone
         assert cells["pgwire, one key"]["kept"] > 0.9

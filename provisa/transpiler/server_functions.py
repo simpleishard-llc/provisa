@@ -278,7 +278,8 @@ ACTS_WHERE_SENT = frozenset(
 
 #: Those that act on the server a statement's tables are on, refused in a statement that names one:
 #: the seed of every later random() on a source's connection, which the next caller is given. With
-#: no table the statement is the engine's, which answers it.
+#: no table the statement is the engine's, which answers it; the control plane, which answers one that
+#: calls a catalog function too, refuses it (``metadata_functions.refuse_server_reads``).
 ACTS_WHERE_THE_TABLE_IS = frozenset({"setseed"})
 
 #: What DuckDB ships that reads or acts on the engine: its settings (``getvariable`` one a

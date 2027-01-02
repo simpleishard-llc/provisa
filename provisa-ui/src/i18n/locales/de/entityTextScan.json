@@ -35,6 +35,8 @@
     },
     "budgetLabel": "Budget",
     "budgetHelp": "Pro Zyklus neu gescannte Texte.",
+    "intervalLabel": "Minuten zwischen Scans",
+    "intervalHelp": "Wie oft ein Scan startet. Die Seite Trigger zeigt, wann der letzte lief und wann der nächste fällig ist.",
     "saved": "Textscan-Einstellung gespeichert",
     "scanNow": "Jetzt scannen"
   }
