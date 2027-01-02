@@ -16,7 +16,8 @@ the routine it calls changes."""
 
 from __future__ import annotations
 
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -24,10 +25,23 @@ import pytest
 from provisa.api.admin import actions_router
 from provisa.api.admin.introspect import DiscoveredRoutine, RoutineArg
 from provisa.api.errors import ApiError
-from provisa.core.models import Function
+from provisa.core.config_loader import (
+    apply_config,
+    dry_run_config,
+    parse_config_dict,
+    seed_config,
+)
+from provisa.core.env_deploy import DeployError, deploy_tree
+from provisa.core.env_project import COMMANDS_DIR, kind_path, project
+from provisa.core.models import Function, ProvisaConfig, Source
 from provisa.core.procedure import ProcedureParameter, procedure_binding
 from provisa.core.repositories import function as function_repo
 from provisa.core.store_config import store_model
+from provisa.executor.function_dispatch import dispatch_function
+from provisa.executor.pool import SourcePool
+from provisa.executor.result import QueryResult
+from provisa.otel_compat import MemoryUdfTraceSink
+from provisa.transpiler.bind_style import QMARK
 from tests.unit.test_mask_rules import plane  # noqa: F401 -- the fixture
 
 _PARAMETERS = (
@@ -217,3 +231,219 @@ async def test_a_registration_startup_could_not_read_is_refused(saved):
     await _refused(actions_router.create_function(MagicMock(), body))
     async with plane.acquire() as conn:
         assert await function_repo.get_function(conn, "void_one") is None
+
+
+# -- a command a configuration brings ---------------------------------------------------------------
+
+#: The organization the test's store is of.
+ORG = "default"
+_SP_EXECUTESQL = {
+    "name": "run_any",
+    "schema_name": "dbo",
+    "function_name": "sp_executesql",
+    "arguments": [{"name": "stmt", "type": "String"}],
+    "binding": {"procedure": [{"name": "stmt", "mode": "in", "type": "nvarchar(max)"}]},
+}
+_NEW_ORDER = {
+    "name": "new_order",
+    "schema_name": "shop",
+    "function_name": "close_order",
+    "arguments": [{"name": "order_id", "type": "String"}],
+    "binding": _HOSTILE,
+}
+#: The connection the stored source has; a configuration that gives another reaches another database.
+_AS_STORED = {"id": "ms", "type": "sqlserver", "host": "h", "port": 1433, "database": "d"}
+
+
+class _Called:
+    """A connected driver that keeps the calls it is handed."""
+
+    bind_style = QMARK
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def call_procedure(self, call: Any) -> QueryResult:
+        self.calls.append(call.statement(QMARK).text)
+        return QueryResult(rows=[], column_names=[])
+
+
+@pytest.fixture
+async def loading(plane, monkeypatch):  # noqa: F811
+    """The store with a connected SQL Server source ``ms``; what its catalog lists, which a test
+    may make fail; and its driver."""
+    from provisa.api import app
+    from provisa.core.repositories import source as source_repo
+
+    pool, driver = SourcePool(), _Called()
+    await pool.add_driver("ms", cast(Any, driver), "tsql", made_at=0)
+    monkeypatch.setattr(app.state, "source_types", {"ms": "sqlserver"}, raising=False)
+    monkeypatch.setattr(app.state, "source_pools", pool, raising=False)
+    listing = AsyncMock(return_value=[_routine()])
+    monkeypatch.setattr("provisa.api.admin.introspect.native_routines", listing)
+    async with plane.acquire() as conn:
+        await source_repo.upsert(conn, Source.model_validate(_AS_STORED))
+    return plane, listing, driver
+
+
+def _config(command: dict, **source: Any) -> ProvisaConfig:
+    given = {"source_id": "ms", "returns": "", "domain_id": "sales", "visible_to": ["clerk"]}
+    return parse_config_dict(
+        {
+            "sources": [{**_AS_STORED, **source}],
+            "domains": [{"id": "sales"}],
+            "tables": [],
+            "roles": [],
+            "functions": [{**given, **command}],
+        }
+    )
+
+
+async def _applied(plane, command: dict, **source: Any) -> None:  # noqa: F811
+    async with plane.acquire() as conn:
+        await apply_config(_config(command, **source), conn)
+
+
+async def _call(stored: dict, pool: SourcePool, **args: Any) -> None:
+    state = SimpleNamespace(
+        roles={"clerk": {"id": "clerk", "capabilities": []}},
+        source_pools=pool,
+        source_types={"ms": "sqlserver"},
+        udf_trace_sink=MemoryUdfTraceSink(),
+        minted_sessions=[],
+    )
+    await dispatch_function(stored, args, state, "clerk")
+
+
+async def test_a_configuration_naming_a_system_routine_is_refused(loading):
+    plane, _listing, _driver = loading  # noqa: F811
+    with pytest.raises(ValueError, match="'run_any'.*dbo.sp_executesql"):
+        await _applied(plane, _SP_EXECUTESQL)
+    async with plane.acquire() as conn:
+        assert await function_repo.get_function(conn, "run_any") is None
+        with pytest.raises(ValueError, match="dbo.sp_executesql"):
+            await dry_run_config(_config(_SP_EXECUTESQL), conn, None, AsyncMock())
+
+
+async def test_the_databases_own_schema_is_refused_with_its_source_unread(loading):
+    plane, listing, _driver = loading  # noqa: F811
+    listing.side_effect = ConnectionError("the source is unreachable")
+    with pytest.raises(ValueError, match="sys.sp_executesql is the database's own"):
+        await _applied(plane, {**_SP_EXECUTESQL, "schema_name": "sys"})
+    async with plane.acquire() as conn:
+        with pytest.raises(ValueError, match="the database's own"):  # a first start
+            await seed_config(_config({**_SP_EXECUTESQL, "schema_name": "sys"}), conn)
+
+
+async def test_a_configurations_binding_is_replaced_by_the_catalogs(loading):
+    plane, _listing, _driver = loading  # noqa: F811
+    await _applied(plane, _NEW_ORDER)
+    stored = await _stored(plane, "new_order")
+    assert stored["binding"] == procedure_binding(_PARAMETERS)
+    assert [(a["name"], a["type"]) for a in stored["arguments"]] == [("order_id", "Int")]
+
+
+async def test_a_source_that_cannot_be_read_does_not_stop_the_load(loading):
+    """Its command is kept, and refused until the catalog lists its procedure."""
+    from provisa.api import app
+
+    plane, listing, driver = loading  # noqa: F811
+    listing.side_effect = ConnectionError("the source is unreachable")
+    await _applied(plane, _SP_EXECUTESQL)
+    await _applied(plane, _NEW_ORDER)
+    unlisted, order = await _stored(plane, "run_any"), await _stored(plane, "new_order")
+    pool = app.state.source_pools
+    for stored, given in ((unlisted, {"stmt": "SELECT 1"}), (order, {"order_id": "7"})):
+        with pytest.raises(ConnectionError):
+            await _call(stored, pool, **given)
+    listing.side_effect = None
+    with pytest.raises(ApiError) as refused:
+        await _call(unlisted, pool, stmt="SELECT 1")
+    assert (refused.value.status_code, refused.value.code) == (422, "actions.procedure_not_listed")
+    assert driver.calls == []
+    await _call(order, pool, order_id="7")
+    ((called),) = driver.calls
+    assert "[shop].[close_order]" in called and "DROP" not in called
+
+
+async def test_a_call_reads_the_catalog_once_for_a_connection(loading):
+    from provisa.api import app
+
+    plane, listing, driver = loading  # noqa: F811
+    await _applied(plane, _NEW_ORDER)
+    order = await _stored(plane, "new_order")
+    listing.reset_mock()
+    for _ in range(2):
+        await _call(order, app.state.source_pools, order_id=7)
+    assert (listing.await_count, len(driver.calls)) == (1, 2)
+
+
+async def test_a_source_the_load_reconnects_is_not_judged_by_its_old_connection(loading):
+    plane, listing, _driver = loading  # noqa: F811
+    listing.return_value = []
+    await _applied(plane, _NEW_ORDER, host="another")
+    listing.assert_not_awaited()
+    assert (await _stored(plane, "new_order"))["binding"] == _HOSTILE
+
+
+async def test_a_first_start_keeps_the_command_its_call_refuses(loading):
+    """A seed precedes its connections."""
+    from provisa.api import app
+
+    plane, listing, driver = loading  # noqa: F811
+    async with plane.acquire() as conn:
+        assert await seed_config(_config(_SP_EXECUTESQL), conn)
+    listing.assert_not_awaited()
+    with pytest.raises(ApiError) as refused:
+        await _call(await _stored(plane, "run_any"), app.state.source_pools, stmt="SELECT 1")
+    assert refused.value.code == "actions.procedure_not_listed"
+    assert driver.calls == []
+
+
+async def _deployed(plane, command: dict) -> None:  # noqa: F811
+    """A deploy, a merge, a pull and an undo load a tree by one way (``env_deploy.land``)."""
+    from provisa.api import app
+
+    runtime = app.state.org_registry.get(ORG)
+    assert runtime is not None and runtime.source_pools is app.state.source_pools
+    async with plane.acquire() as conn:
+        tree = await project(conn, plane.search_path)
+    (declared,) = _config(command).functions
+    body = declared.model_dump(
+        include={"source_id", "schema_name", "function_name", "visible_to", "domain_id"}
+        | {"kind", "impl_kind", "binding", "returns"}
+    )
+    body["arguments"] = [a.stored() for a in declared.arguments]
+    path = kind_path(COMMANDS_DIR, command["name"])
+    await deploy_tree(plane, ORG, None, {**tree, path: body}, ref="test")
+
+
+@pytest.mark.parametrize("load", [_applied, _deployed])
+async def test_a_default_the_catalogs_type_does_not_take_is_refused(loading, load):
+    plane, _listing, _driver = loading  # noqa: F811
+    given = [{"name": "order_id", "type": "String", "default": "x"}]
+    with pytest.raises((ValueError, DeployError), match="(?s)'new_order'.*order_id"):
+        await load(plane, {**_NEW_ORDER, "arguments": given})
+    async with plane.acquire() as conn:
+        assert await function_repo.get_function(conn, "new_order") is None
+
+
+async def test_a_tree_takes_the_catalogs_binding(loading):
+    plane, _listing, _driver = loading  # noqa: F811
+    await _deployed(plane, _NEW_ORDER)
+    stored = await _stored(plane, "new_order")
+    assert stored["binding"] == procedure_binding(_PARAMETERS)
+    assert [(a["name"], a["type"]) for a in stored["arguments"]] == [("order_id", "Int")]
+
+
+@pytest.mark.parametrize("reachable", [True, False])
+async def test_a_tree_loaded_into_an_environment_is_held_to_the_catalog(loading, reachable):
+    plane, listing, _driver = loading  # noqa: F811
+    if reachable:
+        with pytest.raises(DeployError, match="dbo.sp_executesql"):
+            await _deployed(plane, _SP_EXECUTESQL)
+    else:
+        listing.side_effect = ConnectionError("the source is unreachable")
+        await _deployed(plane, _SP_EXECUTESQL)
+    async with plane.acquire() as conn:
+        assert (await function_repo.get_function(conn, "run_any") is None) is reachable

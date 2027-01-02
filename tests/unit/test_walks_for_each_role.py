@@ -324,6 +324,58 @@ async def test_two_relationships_of_one_name_are_two(governed, pg, role, start):
         )
 
 
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("most", [1, 3, 5])
+@pytest.mark.parametrize("start", [None, "Ann", "Bo"])
+async def test_the_distinct_ends_of_a_walk_are_those_the_role_reaches(
+    governed, pg, role, most, start
+):
+    """Read by their keys alone (written_walk.walk_by_keys), past no person the role does not see."""
+    trails = _trails(_APART, role, PEOPLE, PEOPLE, 1, most, False)
+    ends = {(n[0], n[-1]) for n, _ in trails if start in (None, n[0])}
+    assert ends
+    where = "" if start is None else f" WHERE z.name = '{start}'"
+    walk = f"MATCH (z:People)-[:BOSS*1..{most}]->(g:People){where}"
+    await _holds(
+        governed,
+        pg,
+        f"{walk} RETURN DISTINCT z.name AS z, g.name AS g",
+        _APART,
+        role,
+        [list(e) for e in ends],
+    )
+
+
+async def test_a_key_read_masked_gives_no_walk_its_end(governed):
+    """Neither of its ends: the role may not filter by it, however the walk is read."""
+    model = Model((("BOSS", "boss_id", PEOPLE),))
+    for end in ("", " {id: 2}"):
+        query = f"MATCH (z:People {{id: 1}})-[:BOSS*1..3]->(g:People{end}) RETURN DISTINCT g.name"
+        with pytest.raises(GovernanceRefused, match="Column z.id is masked"):
+            await governed(query, model, "keys masked")
+
+
+@pytest.mark.parametrize("role", ["full", "part of the rows"])
+async def test_a_walk_between_two_keys_is_counted_as_the_role_sees_it(governed, pg, role):
+    """And its distinct ends from one key."""
+    model = Model((("BOSS", "boss_id", PEOPLE),))
+    names = {row[1]: row[0] for row in _ROWS[PEOPLE]}
+    trails = Counter((n[0], n[-1]) for n, _ in _trails(model, role, PEOPLE, PEOPLE, 1, 3, False))
+    assert trails
+    for z, a in names.items():
+        query = f"MATCH (z:People {{id: {a}}})-[:BOSS*1..3]->(g:People) RETURN DISTINCT g.name AS g"
+        await _holds(governed, pg, query, model, role, [[g] for s, g in trails if s == z])
+        for g, b in names.items():
+            for asked, held in (
+                ("count(*)", trails[z, g]),
+                ("count(DISTINCT g.id)", (z, g) in trails),
+            ):
+                query = f"MATCH (z:People {{id: {a}}})-[:BOSS*1..3]->(g:People {{id: {b}}})"
+                await _holds(
+                    governed, pg, f"{query} RETURN {asked} AS n", model, role, [[int(held)]]
+                )
+
+
 _WALKS: dict[str, tuple[int, int | None, int, int, bool]] = {
     "(z:People)-[*1..2]-(g:Pets)": (PEOPLE, PETS, 1, 2, True),
     "(z:People)-[*1..2]->(g:Pets)": (PEOPLE, PETS, 1, 2, False),

@@ -684,7 +684,7 @@ SPARQL beantwortet die Ontologie in den Standardvokabularen, sodass ein RDF-Werk
 - eine Art-von-Beziehung zwischen Eigenschaften ist `rdfs:subPropertyOf`;
 - jeder Begriff hat seinen Namen als `skos:prefLabel` und seine Definition als `skos:definition`.
 
-Ein Begriff wird über seine Vokabular-IRI benannt, `<your Provisa address>/vocab/term/<name>`, die IRI, die die Zeilen der Tabellen typisiert, die er verankert. Ein außer Dienst gestellter Begriff sagt nichts aus.
+Ein Begriff wird über seine Vokabular-IRI benannt, `<your Provisa address>/vocab/term/<name>`, die IRI, die die Zeilen der Tabellen typisiert, die er verankert. Ein außer Dienst gestellter Begriff ist dort keine Klasse und keine Eigenschaft mehr. Er behält seine Bezeichnung und seine Definition, gibt `owl:deprecated` mit dem Wert `true` an und verweist mit `dcterms:isReplacedBy` auf seinen Nachfolger, wenn ein Kurator einen genannt hat.
 
 ```sparql
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>

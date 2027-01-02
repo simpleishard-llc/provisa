@@ -534,7 +534,13 @@ async def _as_stored_procedure(body: FunctionInput, stored: dict | None = None) 
     shape, and its source is not asked. An edit's kind is kept as sent, for the save to refuse."""
     from provisa.api.admin.introspect import native_routines
     from provisa.api.app import state
-    from provisa.core.procedure import BINDING_KEY, procedure_binding
+    from provisa.core.procedure import (
+        BINDING_KEY,
+        RoutineNotListed,
+        RoutineRefused,
+        called_routine,
+        procedure_binding,
+    )
 
     if body.implKind != "source_procedure":
         return
@@ -553,35 +559,19 @@ async def _as_stored_procedure(body: FunctionInput, stored: dict | None = None) 
             body.schemaName,
             state.source_pools.now("registration reads a procedure's parameters"),
         )
-    named = [r for r in routines or [] if r.routine_name == body.functionName]
-    if not named:
-        if BINDING_KEY in body.binding:
-            raise ApiError(
-                422,
-                "actions.procedure_not_listed",
-                f"command {body.name!r}: source {body.sourceId!r} lists no stored procedure "
-                f"{body.schemaName}.{body.functionName} that a command may call",
-                name=body.name,
-                source=body.sourceId,
-                function=body.functionName,
-            )
-        return
-    if not any(r.procedure is not None for r in named):
-        body.binding = {k: v for k, v in body.binding.items() if k != BINDING_KEY}
-        return
-    if len(named) > 1:
-        sent = {a["name"] for a in body.arguments}
-        named = [r for r in named if {a.name for a in r.arguments} == sent]
-    if len(named) != 1:
-        raise ApiError(
-            422,
-            "actions.procedure_ambiguous",
-            f"command {body.name!r}: source {body.sourceId!r} has more than one routine named "
-            f"{body.functionName!r}; give the argument names of the one it calls",
-            name=body.name,
+    try:
+        found = called_routine(
+            routines,
+            command=body.name,
+            source=body.sourceId,
+            schema=body.schemaName,
             function=body.functionName,
+            arguments=[a["name"] for a in body.arguments],
         )
-    (found,) = named
+    except RoutineRefused as refused:
+        if isinstance(refused, RoutineNotListed) and BINDING_KEY not in body.binding:
+            return  # a function its source does not list
+        raise ApiError(422, refused.code, str(refused), **refused.params) from refused
     if found.procedure is None:
         body.binding = {k: v for k, v in body.binding.items() if k != BINDING_KEY}
         return
