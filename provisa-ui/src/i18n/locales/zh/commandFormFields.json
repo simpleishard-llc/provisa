@@ -58,6 +58,7 @@
     "routinesOffered_one": "此架构中有 {{count}} 个例程可供选择",
     "routinesOffered_other": "此架构中有 {{count}} 个例程可供选择",
     "outputColumnsTitle": "输出数据集的列",
+    "answersNothing": "{{name}} 会返回值，但此命令没有输出列。这样保存后，它不会返回任何内容。",
     "addOutputColumn": "+ 添加输出列",
     "removeOutputColumn": "移除输出列 {{name}}",
     "inputColumnsTitle": "输入数据集的列",

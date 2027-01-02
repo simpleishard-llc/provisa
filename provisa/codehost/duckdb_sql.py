@@ -20,7 +20,11 @@ attaches (codehost.residual).
   attached table's ORDER BY ... NULLS FIRST LIMIT n with rows missing (1.5.5); the orderings are
   the same. Nulls last is DuckDB's own order in either direction, and needs no key. Only a
   SELECT's own ORDER BY: a window's or an aggregate's is no scan's, and a UNION's orders the
-  union's rows, which no one scan answers (DuckDB takes no expression key there).
+  union's rows, which no one scan answers (DuckDB takes no expression key there). A key that is a
+  place counted over a ``*`` is left as written too: what it names is not in the statement.
+- A query in parentheses with its ORDER BY, LIMIT or OFFSET outside them, ``(SELECT ... LIMIT 2)
+  ORDER BY x``, is one query to PostgreSQL, ordered and then cut; DuckDB cut it first. The clauses
+  are written inside the parentheses.
 - A PostgreSQL array literal (``'{3,4}'::integer[]``, as postgres_fdw sends an IN list as
   ``x = ANY (...)``) is written as an array of its elements, each cast to the element type:
   DuckDB reads no ``{...}`` text as an array and refused the statement (REQ-2489).
@@ -88,7 +92,9 @@ def escape_likes(tree: exp.Expr) -> exp.Expr:
 
 def null_order_as_key(tree: exp.Expr) -> exp.Expr:
     """``tree`` with each ORDER BY key of a SELECT whose nulls come first written as a null-test
-    key and the key itself, each in DuckDB's own null order."""
+    key and the key itself, each in DuckDB's own null order, a parenthesised query's clauses
+    first written inside its parentheses."""
+    _clauses_inside(tree)
     for order in tree.find_all(exp.Order):
         select = order.parent
         if not isinstance(select, exp.Select):
@@ -98,8 +104,11 @@ def null_order_as_key(tree: exp.Expr) -> exp.Expr:
             if not isinstance(ordered, exp.Ordered) or not ordered.args.get("nulls_first"):
                 keys.append(ordered)
                 continue
-            desc = bool(ordered.args.get("desc"))
             key = _returned(ordered.this, select)
+            if key is None:
+                keys.append(ordered)
+                continue
+            desc = bool(ordered.args.get("desc"))
             is_null = exp.Paren(this=exp.Is(this=key.copy(), expression=exp.Null()))
             # A boolean key is never null: true (a null) first is its descending order.
             keys.append(exp.Ordered(this=is_null, desc=True, nulls_first=False))
@@ -108,18 +117,53 @@ def null_order_as_key(tree: exp.Expr) -> exp.Expr:
     return tree
 
 
-def _returned(key: exp.Expr, select: exp.Select) -> exp.Expr:
+_CLAUSES = ("order", "limit", "offset")
+
+
+def _clauses_inside(tree: exp.Expr) -> None:
+    """Each query of ``tree`` in parentheses that is ordered or cut outside them, its clauses moved
+    inside, IN PLACE: PostgreSQL reads the two as one query. One that has a clause on both sides
+    PostgreSQL refuses, and it is left as it is."""
+    for outer in list(tree.find_all(exp.Subquery)):  # outermost first: nested ones pass them on
+        said = [clause for clause in _CLAUSES if outer.args.get(clause)]
+        query = outer.this
+        if (
+            not said
+            or not isinstance(query, (exp.Select, exp.SetOperation, exp.Subquery))
+            or query.args.get("alias")
+            or (isinstance(query, exp.Subquery) and query.args.get("joins"))
+            or any(query.args.get(clause) for clause in said)
+        ):
+            continue
+        for clause in said:
+            held = outer.args[clause]
+            outer.set(clause, None)
+            query.set(clause, held)
+
+
+def _returned(key: exp.Expr, select: exp.Select) -> exp.Expr | None:
     """What an ORDER BY key orders by, as a null test can name it: an item the SELECT returns --
     by its position (``ORDER BY 2``) or its alias (``ORDER BY total``) -- is that item's own
     expression, since DuckDB binds an alias only as a whole key, never inside one (a SUM's alias
-    in ``(total IS NULL)`` is no column of the grouped rows)."""
+    in ``(total IS NULL)`` is no column of the grouped rows). None for a position the written items
+    do not tell: one counted over a ``*``, or one past them, which DuckDB refuses by name."""
     if isinstance(key, exp.Literal) and key.is_int:
-        return select.expressions[int(key.name) - 1].unalias()
+        place = int(key.name)
+        items = select.expressions[:place]
+        if place < 1 or len(items) < place or any(_is_star(item) for item in items):
+            return None
+        return items[-1].unalias()
     if isinstance(key, exp.Column) and not key.table:
         for item in select.expressions:
             if isinstance(item, exp.Alias) and item.alias == key.name:
                 return item.unalias()
     return key
+
+
+def _is_star(item: exp.Expr) -> bool:
+    """Whether a SELECT's item is as many columns as what it reads has: ``*``, ``t.*``,
+    ``(row).*``. A scalar subquery is one, whatever it selects."""
+    return item.is_star and not isinstance(item, exp.Query)
 
 
 class NotArrayLiteral(ValueError):

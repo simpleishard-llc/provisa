@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "Tags copiadas para as colunas",
+    "help": "Ao salvar, cada uma destas colunas recebe as tags das colunas de que é feita. Desmarque uma tag para não copiá-la. Ela não será copiada de novo.",
+    "from": "{{tag}} em {{column}}, de {{sources}}",
+    "ofEntity": "{{tag}} em {{column}}, conforme a definição da entidade",
+    "hidden": "colunas que você não pode ler",
+    "summary": "Tags copiadas para as colunas ao salvar: {{n}}",
+    "review": "Revisar",
+    "failed": "As tags a copiar ainda não podem ser listadas: {{error}}",
+    "was": "{{tag}} foi copiada de {{sources}}"
+  }
+}

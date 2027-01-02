@@ -12,6 +12,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor, within } from "../test-utils/render";
 import i18n from "../i18n";
 import { TagsTab } from "../components/admin/TagsTab";
+import type { TagFields } from "../hooks/useTagQueries";
 import type { Tag, TagAssignment } from "../types/admin";
 import { expectFilterFindsEveryCell } from "../test-utils/listFilter";
 
@@ -19,8 +20,8 @@ const t = i18n.getFixedT("en");
 // The tag id is required (REQ-1968): its label carries the required marker after its text.
 const idInput = () => screen.getByLabelText(new RegExp(`^${t("tagsTab.idLabel")}`));
 
-const upsertSpy = vi.fn(async (..._fields: unknown[]) => ({ success: true, message: "ok" }));
-const updateSpy = vi.fn(async (..._fields: unknown[]) => ({ success: true, message: "ok" }));
+const upsertSpy = vi.fn(async (_fields: TagFields) => ({ success: true, message: "ok" }));
+const updateSpy = vi.fn(async (_fields: TagFields) => ({ success: true, message: "ok" }));
 const deleteSpy = vi.fn(async () => ({ success: true, message: "ok" }));
 const upsertValueSpy = vi.fn(async () => ({ success: true, message: "ok" }));
 const deleteValueSpy = vi.fn(async () => ({ success: true, message: "ok" }));
@@ -113,6 +114,7 @@ const SYSTEM_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  copyToDerived: "never",
   sensitive: false,
   requiresCitation: false,
   required: false,
@@ -130,6 +132,7 @@ const USER_TAG: Tag = {
   reasonPolicy: "required",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  copyToDerived: "never",
   sensitive: false,
   requiresCitation: false,
   required: false,
@@ -148,6 +151,7 @@ const DERIVED_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  copyToDerived: "never",
   sensitive: false,
   requiresCitation: false,
   required: false,
@@ -166,6 +170,7 @@ const ENTITY_TAG: Tag = {
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "required",
+  copyToDerived: "never",
   sensitive: false,
   requiresCitation: false,
   required: false,
@@ -186,6 +191,7 @@ const COMMAND_TAG: Tag = {
   reasonPolicy: "optional",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  copyToDerived: "never",
   sensitive: false,
   requiresCitation: false,
   required: false,
@@ -362,19 +368,20 @@ describe("TagsTab", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: t("tagsTab.scope_column") }));
     fireEvent.click(screen.getByTestId("tags-save"));
     await waitFor(() =>
-      expect(upsertSpy).toHaveBeenCalledWith(
-        "gdpr",
-        "GDPR relevant",
-        ["source", "column"],
-        "optional",
-        "optional",
-        "none",
-        false,
-        false,
-        [],
-        [],
-        false,
-      ),
+      expect(upsertSpy).toHaveBeenCalledWith({
+        id: "gdpr",
+        description: "GDPR relevant",
+        appliesTo: ["source", "column"],
+        reasonPolicy: "optional",
+        expiresPolicy: "optional",
+        paramPolicy: "none",
+        requiresCitation: false,
+        required: false,
+        citations: [],
+        allowedDomains: [],
+        copyToDerived: "never",
+        sensitive: false,
+      }),
     );
   });
 
@@ -390,7 +397,11 @@ describe("TagsTab", () => {
     expect(screen.getByRole("checkbox", { name: "Domain" })).toBeChecked();
     fireEvent.click(screen.getByTestId("tags-save"));
     await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
-    expect(upsertSpy.mock.calls[0].slice(0, 3)).toEqual(["audited", "", ["domain"]]);
+    expect(upsertSpy.mock.calls[0][0]).toMatchObject({
+      id: "audited",
+      description: "",
+      appliesTo: ["domain"],
+    });
   });
 
   // REQ-1968: Save is never disabled by a missing id; pressing it marks the id and saves nothing.
@@ -409,7 +420,7 @@ describe("TagsTab", () => {
     openEdit("finance");
     fireEvent.click(screen.getByTestId("tags-save"));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-    expect(updateSpy.mock.calls[0][0]).toBe("finance");
+    expect(updateSpy.mock.calls[0][0].id).toBe("finance");
     expect(upsertSpy).not.toHaveBeenCalled();
   });
 
@@ -431,7 +442,7 @@ describe("TagsTab", () => {
       fireEvent.click(screen.getByTestId("tags-required"));
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
-      expect(upsertSpy.mock.calls[0][7]).toBe(true);
+      expect(upsertSpy.mock.calls[0][0].required).toBe(true);
     });
 
     it("shows the switch on when editing a required tag", () => {
@@ -466,7 +477,7 @@ describe("TagsTab", () => {
       pickDomain("finance");
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
-      expect(upsertSpy.mock.calls[0][9]).toEqual(["sales", "finance"]);
+      expect(upsertSpy.mock.calls[0][0].allowedDomains).toEqual(["sales", "finance"]);
     });
 
     it("says that none selected means all domains", () => {
@@ -487,7 +498,7 @@ describe("TagsTab", () => {
       expect(within(field).getByText("finance")).toBeInTheDocument();
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-      expect(updateSpy.mock.calls[0][9]).toEqual(["finance"]);
+      expect(updateSpy.mock.calls[0][0].allowedDomains).toEqual(["finance"]);
     });
 
     it("lists the assignments a narrowing save left outside the domains", async () => {
@@ -560,7 +571,7 @@ describe("TagsTab", () => {
       fireEvent.click(toggle);
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-      expect(updateSpy.mock.calls[0][6]).toBe(true);
+      expect(updateSpy.mock.calls[0][0].requiresCitation).toBe(true);
     });
 
     it("shows the saved switch of a tag that requires one", () => {
@@ -601,8 +612,8 @@ describe("TagsTab", () => {
       expect(upsertSpy).not.toHaveBeenCalled();
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
-      expect(upsertSpy.mock.calls[0][0]).toBe("gdpr");
-      expect(upsertSpy.mock.calls[0][8]).toEqual([place]);
+      expect(upsertSpy.mock.calls[0][0].id).toBe("gdpr");
+      expect(upsertSpy.mock.calls[0][0].citations).toEqual([place]);
       expect(updateSpy).not.toHaveBeenCalled();
       expect(citeSpy).not.toHaveBeenCalled();
     });
@@ -621,7 +632,7 @@ describe("TagsTab", () => {
       expect(unciteSpy).not.toHaveBeenCalled();
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-      expect(updateSpy.mock.calls[0][8]).toEqual([]);
+      expect(updateSpy.mock.calls[0][0].citations).toEqual([]);
       expect(unciteSpy).not.toHaveBeenCalled();
     });
 
@@ -631,7 +642,7 @@ describe("TagsTab", () => {
       edit("finance");
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-      expect(updateSpy.mock.calls[0][8]).toEqual([place]);
+      expect(updateSpy.mock.calls[0][0].citations).toEqual([place]);
     });
 
     it("confirms a changed citation in the form and keeps it in the saved set", async () => {
@@ -645,7 +656,7 @@ describe("TagsTab", () => {
       await waitFor(() => expect(within(list).queryByTestId("citation-state-drifted")).toBeNull());
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-      expect(updateSpy.mock.calls[0][8]).toEqual([place]);
+      expect(updateSpy.mock.calls[0][0].citations).toEqual([place]);
     });
   });
 
@@ -659,19 +670,20 @@ describe("TagsTab", () => {
     await pickPolicy("tags-expires-policy", t("tagsTab.policy_hidden"));
     fireEvent.click(screen.getByTestId("tags-save"));
     await waitFor(() =>
-      expect(upsertSpy).toHaveBeenCalledWith(
-        "gdpr",
-        "",
-        ["source"],
-        "required",
-        "hidden",
-        "none",
-        false,
-        false,
-        [],
-        [],
-        false,
-      ),
+      expect(upsertSpy).toHaveBeenCalledWith({
+        id: "gdpr",
+        description: "",
+        appliesTo: ["source"],
+        reasonPolicy: "required",
+        expiresPolicy: "hidden",
+        paramPolicy: "none",
+        requiresCitation: false,
+        required: false,
+        citations: [],
+        allowedDomains: [],
+        copyToDerived: "never",
+        sensitive: false,
+      }),
     );
   });
 
@@ -762,20 +774,33 @@ describe("TagsTab", () => {
     await pickPolicy("tags-param-policy", t("tagsTab.paramPolicy_required"));
     fireEvent.click(screen.getByTestId("tags-save"));
     await waitFor(() =>
-      expect(upsertSpy).toHaveBeenCalledWith(
-        "lifecycle",
-        "",
-        ["source"],
-        "optional",
-        "optional",
-        "required",
-        false,
-        false,
-        [],
-        [],
-        false,
-      ),
+      expect(upsertSpy).toHaveBeenCalledWith({
+        id: "lifecycle",
+        description: "",
+        appliesTo: ["source"],
+        reasonPolicy: "optional",
+        expiresPolicy: "optional",
+        paramPolicy: "required",
+        requiresCitation: false,
+        required: false,
+        citations: [],
+        allowedDomains: [],
+        copyToDerived: "never",
+        sensitive: false,
+      }),
     );
+  });
+
+  it("sets whether a tag on columns is copied to derived ones, and offers it on no other", async () => {
+    render(<TagsTab title="Tags" />);
+    fireEvent.click(screen.getByTestId("tags-create-button"));
+    fireEvent.change(idInput(), { target: { value: "confidential" } });
+    expect(screen.queryByTestId("tags-copy-to-derived")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: t("tagsTab.scope_column") }));
+    await pickPolicy("tags-copy-to-derived", t("tagsTab.copyToDerived_any_use"));
+    fireEvent.click(screen.getByTestId("tags-save"));
+    await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
+    expect(upsertSpy.mock.calls[0][0].copyToDerived).toBe("any_use");
   });
 
   it("shows a tag's Sensitive data option and saves it as it is, or as it is set", async () => {
@@ -787,7 +812,7 @@ describe("TagsTab", () => {
       expect(screen.getByTestId("tags-sensitive")).toBeChecked();
       fireEvent.click(screen.getByTestId("tags-save"));
       await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
-      expect(updateSpy.mock.calls[0][10]).toBe(true);
+      expect(updateSpy.mock.calls[0][0].sensitive).toBe(true);
     } finally {
       mockTags = held;
     }
@@ -801,8 +826,8 @@ describe("TagsTab", () => {
     expect(idInput()).not.toBeDisabled();
     fireEvent.click(screen.getByTestId("tags-save"));
     await waitFor(() => expect(upsertSpy).toHaveBeenCalledTimes(1));
-    expect(upsertSpy.mock.calls[0][0]).toBe("finance-copy");
-    expect(upsertSpy.mock.calls[0][2]).toEqual(["source", "table"]);
+    expect(upsertSpy.mock.calls[0][0].id).toBe("finance-copy");
+    expect(upsertSpy.mock.calls[0][0].appliesTo).toEqual(["source", "table"]);
     expect(updateSpy).not.toHaveBeenCalled();
   });
 

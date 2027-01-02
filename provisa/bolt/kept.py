@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -119,6 +120,8 @@ class Ran:
     message: bytes | None = None
     #: The numbers it is decided under (``http_graphql.under_now``), before anything was.
     under: tuple[int, int, int] = (0, 0, 0)
+    #: When it began (``time.monotonic``), before anything was decided.
+    began: float = field(default_factory=time.monotonic)
     #: The audit records written while it ran, but for the one its result owes.
     records: list[AuditRecord] = field(default_factory=list)
     #: The plan whose rows its client pulls (``_Plan.rows_pulled``).
@@ -185,7 +188,7 @@ class Ran:
             raise kept_reads.Pythons("the application is stopping")
         kept_reads.check_deployment(state)
         role = state.roles[caller.role_id]
-        kept_reads.check_org(state, caller.org_id, role, caller.role_id)
+        kept_reads.check_org(state, caller.org_id, role, caller.role_id, began=self.began)
         if self.under[0] != model_epochs.current():
             raise kept_reads.Pythons("a change overtook it")
         org = serving.org(caller.org_id)

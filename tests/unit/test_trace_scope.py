@@ -324,3 +324,18 @@ async def test_a_request_served_while_the_windows_are_read_again_is_kept_by_what
         ts._refreshing.release()
     # With no read of them under way, windows past the TTL are unread.
     assert ts.held_windows(db) is None
+
+
+def test_the_windows_a_request_was_served_under_are_those_fresh_as_it_began(monkeypatch):
+    """Unit run 53219982788: a request served the snapshot just before its TTL asked for the windows
+    just after it, and they were called unread (REQ-2404). One that began past the TTL was not
+    served by them."""
+    db = object()
+    held = _snapshot(_window("org", "acme"))
+    read_at = 1000.0
+    passed = read_at + ts.SNAPSHOT_TTL_SECONDS
+    monkeypatch.setattr(ts, "_monotonic", lambda: passed + 60)
+    monkeypatch.setattr(ts, "_held", (db, read_at, held))
+    assert ts.held_windows(db, passed - 0.01) == held.windows
+    assert ts.held_windows(db, passed) is None
+    assert ts.held_windows(db) is None

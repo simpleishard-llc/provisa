@@ -228,6 +228,7 @@ async def wire_row_materialize_background(
     longer be resolved is skipped and logged, never aborts wiring for every other table."""
     from apscheduler.triggers.interval import IntervalTrigger
 
+    from provisa.core.org_ids import runs_jobs_of
     from provisa.core.request_context import (
         require_current_org,
         reset_current_org,
@@ -240,6 +241,10 @@ async def wire_row_materialize_background(
     # it again -- a scheduled job fires with nothing bound -- and the job ids carry it, so one
     # org's wiring never replaces another's.
     org_id = require_current_org()
+    if not runs_jobs_of(org_id):
+        # REQ-2006: on the sandbox tier, the deployment's refresh queue and expired rows are its
+        # API's: drained here, a queued refresh would land in this tier's store.
+        return 0
     db = getattr(state, "tenant_db", None)
     engine = getattr(state, "federation_engine", None)
     if db is None or engine is None:

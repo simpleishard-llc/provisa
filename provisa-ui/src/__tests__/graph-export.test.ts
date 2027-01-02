@@ -30,6 +30,7 @@ const edge: GEdge = {
   endNode: nodeB,
 };
 
+const asker = { roleHeader: "analyst", domains: null };
 const conn = { url: "http://neo4j:7474", username: "neo4j", password: "pw", database: "neo4j" };
 
 // The Cypher itself is written by the server, for both exports (tests/unit/test_neo4j_statements.py).
@@ -52,7 +53,7 @@ describe("the Neo4j exports", () => {
 
   it("send one graph: each relationship with its identity, its properties and its ends", async () => {
     const back: GEdge = { ...edge, identity: "e2", properties: { since: "2021-01-01" } };
-    await fetchCypherScript([nodeA, nodeB], [edge, back]);
+    await fetchCypherScript({ nodes: [nodeA, nodeB], edges: [edge, back] }, asker);
     const { nodes, edges } = sent[0].body;
     const ends = {
       start: 1,
@@ -70,13 +71,13 @@ describe("the Neo4j exports", () => {
     expect(nodes).toEqual([nodeA, nodeB]);
 
     answer = new Response(JSON.stringify({ imported: 4, errors: [], kept_as_text: [] }));
-    await exportToNeo4j([nodeA, nodeB], [edge, back], conn);
+    await exportToNeo4j({ nodes: [nodeA, nodeB], edges: [edge, back] }, conn, asker);
     expect(sent.map((s) => s.url)).toEqual(["/data/neo4j-export/script", "/data/neo4j-export"]);
     expect(sent[1].body).toEqual({ ...conn, nodes, edges });
   });
 
   it("send no relationship when there is none", async () => {
-    await fetchCypherScript([nodeA], []);
+    await fetchCypherScript({ nodes: [nodeA], edges: [] }, asker);
     expect(sent[0].body.edges).toEqual([]);
   });
 
@@ -87,14 +88,17 @@ describe("the Neo4j exports", () => {
       tableLabel: "persons",
       properties: { name: "Carol", degIn: 5, degOut: 3, degTotal: 8, scl1: 0.5, l1Cluster: "A" },
     };
-    await fetchCypherScript([nodeWithInternals], []);
+    await fetchCypherScript({ nodes: [nodeWithInternals], edges: [] }, asker);
     expect(sent[0].body.nodes).toEqual([{ ...nodeWithInternals, properties: { name: "Carol" } }]);
   });
 
   it("say the server's reason when it refuses", async () => {
     answer = new Response(JSON.stringify({ detail: "Neo4j authentication failed" }), {
       status: 401,
+      headers: { "content-type": "application/json" },
     });
-    await expect(exportToNeo4j([nodeA], [], conn)).rejects.toThrow("Neo4j authentication failed");
+    await expect(exportToNeo4j({ nodes: [nodeA], edges: [] }, conn, asker)).rejects.toThrow(
+      "Neo4j authentication failed",
+    );
   });
 });

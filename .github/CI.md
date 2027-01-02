@@ -53,10 +53,11 @@ and passes each leg the same `version` and `publish`.
 
 | Trigger | Workflows |
 | --- | --- |
-| push to `main` | Unit Tests, UI Unit Tests, Lint, Requirements CI, CVE Audit, Docker Image, devcontainer-smoke (when the container changed), Deploy Site (when `docs/**`, `site/**` or the like changed), Demo bundles (when a named demo changed), Workers (when `workers/**` changed) |
+| push to `main` | UI Unit Tests, Lint, Requirements CI, CVE Audit, Docker Image, devcontainer-smoke (when the container changed), Deploy Site (when `docs/**`, `site/**` or the like changed), Demo bundles (when a named demo changed), Workers (when `workers/**` changed) |
 | pull request | Unit Tests, UI Unit Tests, Lint, Requirements CI, CVE Audit, devcontainer-smoke |
 | tag `v*` | nothing: a tag tracks the stage, and Release: cut starts the release workflows on it |
 | push to `release/**` | Everything that gates a release: Unit Tests, UI Unit Tests, Lint, Requirements CI, CVE Audit, Docker Image, devcontainer-smoke, Integration suite, UI E2E Core, UI E2E Trino, UI E2E Swap, every Conformance suite |
+| every three hours (schedule, from `main`) | Unit Tests. A run with only documentation changed since the newest finished run on `main` cancels itself, so it ends as cancelled and not as a success |
 | nightly | Integration suite, CVE Audit |
 | 02:00 UTC (schedule, from `main`), ahead of the nightly on `main` | Demo bundles (every published demo whose newest bundle is older than it; a push that changes a named demo builds these too) |
 | hourly, and a push to `main` that changes the pins of what it keeps | pgwire bundle, Trino plugin, Maven jar, JDBC driver Maven, Python runtime wheel and Rust toolchain cache (main's) |

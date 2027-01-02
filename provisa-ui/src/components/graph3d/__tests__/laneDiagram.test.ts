@@ -274,6 +274,7 @@ describe("the diagram as Mermaid", () => {
       title,
       more,
       (s) => s,
+      (g) => g,
     );
     const lines = text.split("\n");
     expect(lines[0]).toBe("flowchart LR");
@@ -295,7 +296,13 @@ describe("the diagram as Mermaid", () => {
       new Set(),
       ENGINE_SCOPE,
     );
-    const text = laneMermaid(laneDiagram(shown, DATA, new Set()), title, more, (s) => s);
+    const text = laneMermaid(
+      laneDiagram(shown, DATA, new Set()),
+      title,
+      more,
+      (s) => s,
+      (g) => g,
+    );
     expect(text.match(/subgraph/g)).toHaveLength(1);
   });
 
@@ -309,6 +316,7 @@ describe("the diagram as Mermaid", () => {
       title,
       more,
       (s) => s,
+      (g) => g,
     );
     await expect(mermaid.parse(text)).resolves.toBeTruthy();
   });

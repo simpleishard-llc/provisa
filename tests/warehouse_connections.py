@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The Fabric/Synapse runtime's pool over a test's own connection."""
+"""The Fabric/Synapse or Databricks runtime's pool over a test's own connection."""
 
 from __future__ import annotations
 

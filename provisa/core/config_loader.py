@@ -72,7 +72,7 @@ from provisa.core.repositories import (
 if TYPE_CHECKING:
     from provisa.compiler.rls_validate import RuleNaming
     from provisa.core.database import Connection
-    from provisa.core.freshness_contract import ContractRight
+    from provisa.core.freshness_contract import ContractRight, RunsAsRole
 
 log = logging.getLogger(__name__)
 
@@ -2527,7 +2527,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     ``recorded``: the built-in sources' mappings with their code recorded
     (:func:`_record_builtin_code`), stored in place of their mappings as declared.
 
-    ``contract_right`` is asked for every freshness contract the store did not hold (REQ-858).
+    ``contract_right`` is asked for every freshness contract the store did not hold (REQ-858), and
+    for every trigger that runs as a role (REQ-1003).
 
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
@@ -2538,6 +2539,9 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
 
     compiled = None if defer_unregistered else await MetricCheck.begin(conn)
     contracts = await function_repo.freshness_contracts(conn)
+    from provisa.core.repositories import scheduled_trigger as trigger_repo
+
+    triggers = await trigger_repo.run_as_role(conn)
 
     # REQ-1591: a term's domains are derived by joining its refs to registered_tables, so the
     # snapshot step 11's sweep needs is taken here — before the column replace in _upsert_tables
@@ -2638,10 +2642,11 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_replicate(config)
     _validate_landing_ttl(config)
     failed_feeds = await _check_change_feeds(config)
-    from provisa.mv import source_rules
+    from provisa.mv import source_rules, source_tags
 
     # REQ-1922: a demo rebuild makes its views anew, so none of their columns was there before.
     rules_before = source_rules.Stored() if replace else await source_rules.stored_rules(conn)
+    tags_before = {} if replace else await source_tags.derived_columns(conn)  # REQ-1375
     await _upsert_tables(conn, engine, config, openapi_specs, replace=replace)
     # REQ-1986 (amended 2026-12-08): a parameterized table with no read declared has its read
     # derived, named as the table as registered, and registered with the config's own commands.
@@ -2651,9 +2656,12 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     )
     # REQ-1922: once the tags and column rules its sources are masked by are in place.
     await source_rules.copy_source_rules(conn, rules_before, declared=config.tables)
+    # REQ-1375: after them, which register the views of an entity the file declares.
+    await source_tags.copy_source_tags(conn, tags_before, declared=config.tables)
     if compiled is not None:
         await compiled.require(conn, saved={m.name for m in config.metrics})
     await function_repo.ask_for_freshness_contracts(conn, contracts, contract_right)
+    await trigger_repo.ask_for_roles(conn, triggers, contract_right)
     return failed_feeds
 
 
@@ -3568,9 +3576,10 @@ async def rebuild_from_config(  # REQ-1919: DEMO ORGANISATIONS ARE THEIR CONFIG
     )
 
 
-def _operators_own(_command: str, _role: str) -> None:
+def _operators_own(_name: str, _role: str, _what: "RunsAsRole" = "command", /) -> None:
     """REQ-858: the right asked of the deployment's own file, read at start-up or by a demo's
-    rebuild: whoever writes it runs the deployment, and may have a command called as any role."""
+    rebuild: whoever writes it runs the deployment, and may have a command called, or a trigger
+    run (REQ-1003), as any role."""
 
 
 async def _apply(
@@ -3662,7 +3671,8 @@ async def apply_config(  # REQ-1919, REQ-164
     applying it to their org: the naming keys it declares are written into the org's settings, in
     the same transaction, and it is registered under the domain mode the org then has
     (``org_settings.declared_naming_applied``); None writes the model alone, under the file's mode.
-    ``contract_right`` is that person's, asked for every freshness contract the store did not hold.
+    ``contract_right`` is that person's, asked for every freshness contract, and every trigger that
+    runs as a role, the store did not hold.
     Returns the source ids whose change feed could not be reached.
     """
     _validate_destinations(config)

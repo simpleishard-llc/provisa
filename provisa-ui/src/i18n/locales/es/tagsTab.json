@@ -36,6 +36,11 @@
     "paramPolicyDesc": "Si una asignación indica un valor, como en entity:customer",
     "paramPolicy_none": "Ninguno",
     "paramPolicy_required": "Obligatorio",
+    "copyToDerivedLabel": "Copiar a columnas derivadas",
+    "copyToDerivedDesc": "Indica si una columna de vista o calculada, creada a partir de otra con esta etiqueta, también la recibe. Mismos valores: solo si contiene los valores del origen sin cambios. Cualquier uso: siempre que se calcule a partir del origen. Quien la crea puede quitar la etiqueta.",
+    "copyToDerived_never": "Nunca",
+    "copyToDerived_same_values": "Mismos valores",
+    "copyToDerived_any_use": "Cualquier uso",
     "editValues": "Editar los valores que acepta {{id}}",
     "deleteValue": "Quitar {{value}}",
     "noValues": "Aún no hay valores. Añada uno antes de hacer una asignación.",
@@ -45,8 +50,6 @@
     "policy_hidden": "Oculto",
     "policy_optional": "Opcional",
     "policy_required": "Obligatorio",
-    "sensitiveLabel": "Datos sensibles",
-    "sensitiveDesc": "Una columna con esta etiqueta es una columna sensible. Cambiar cómo se oculta requiere el derecho sensitive_data. Activar o desactivar esta opción requiere ese derecho en todos los dominios.",
     "requiredLabel": "Obligatoria",
     "requiredDesc": "Todo objeto de los tipos indicados en «Se aplica a» debe llevar esta etiqueta. Si falta, aparece como ausente en el informe de etiquetas.",
     "createButton": "Crear etiqueta",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, en {{domains}}",
     "templateSection": "Plantilla",
     "noMatch": "Ninguna etiqueta coincide con el filtro",
-    "scope_domain": "Dominio"
+    "scope_domain": "Dominio",
+    "sensitiveLabel": "Datos sensibles",
+    "sensitiveDesc": "Una columna con esta etiqueta es una columna sensible. Cambiar cómo se oculta requiere el derecho sensitive_data. Activar o desactivar esta opción requiere ese derecho en todos los dominios."
   }
 }

@@ -69,6 +69,8 @@ const NO_TABLE_WRITES: Readonly<Record<string, readonly string[]>> = {
   ],
   // A product's offers and bids.
   "api/dataProductOffers.ts": ["addOffer", "removeOffer", "bidForOffer", "acceptBid", "declineBid"],
+  // The questions a product's owner writes on it (REQ-2180).
+  "api/dataProductQuestions.ts": ["saveQuestions"],
   // Debug windows.
   "api/debugTrace.ts": ["startDebugWindow", "stopDebugWindow", "setDebugHintRole"],
   // Opens a live demo.

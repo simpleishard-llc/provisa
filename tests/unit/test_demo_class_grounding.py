@@ -29,7 +29,12 @@ import pytest
 import yaml
 from sqlalchemy import insert, select
 
-from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
+from provisa.core.config_loader import (
+    _operators_own,
+    apply_config,
+    parse_config_dict,
+    read_config_with_includes,
+)
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import glossary_terms, registered_tables, sources
@@ -140,7 +145,9 @@ async def test_a_demo_load_grounds_the_class_of_every_keyed_table(plane, monkeyp
     stated = {(t.get("alias") or t["table"]): t.get("class_term") for t in raw["tables"]}
     for _boot in range(2):  # the first start, then a restart reloading the same configuration
         async with plane.acquire() as conn:
-            await apply_config(parse_config_dict(read_config_with_includes(config)), conn)
+            # The deployment's own file, loaded as its operator's (REQ-1003).
+            declared = parse_config_dict(read_config_with_includes(config))
+            await apply_config(declared, conn, contract_right=_operators_own)
         async with plane.acquire() as conn:
             # A ``views:`` entry takes no class_term (config_loader._VIEW_KEYS): what a demo
             # config can ground is the keyed tables its ``tables:`` declares.

@@ -127,18 +127,21 @@ async def _reconcile_live_engine(conn: "Connection") -> None:  # REQ-565, REQ-81
 async def start_org_live_engine(scheduler: Any) -> None:  # REQ-286, REQ-1266
     """Start the bound org's live-query engine on its prod runtime and reconcile it from its
     model. Prod only: an environment's live config runs once promoted. A runtime that already
-    holds one keeps it."""
+    holds one keeps it. REQ-2006: none for the deployment's org on the sandbox tier, which would
+    deliver each of its live queries' outputs a second time."""
     from provisa.api.app import state
     from provisa.core.environments import PROD
+    from provisa.core.org_ids import runs_jobs_of
     from provisa.core.request_context import current_env, require_current_org
     from provisa.live.engine import LiveEngine
 
     env = current_env.get()
     if (env is not None and env != PROD) or state.live_engine is not None:
         return
-    engine = LiveEngine(
-        tenant_db=state.tenant_db, org_id=require_current_org(), scheduler=scheduler
-    )
+    org_id = require_current_org()
+    if not runs_jobs_of(org_id):
+        return
+    engine = LiveEngine(tenant_db=state.tenant_db, org_id=org_id, scheduler=scheduler)
     await engine.start()
     state.live_engine = engine
     assert state.model_db is not None, "the org's model store is bound with its runtime"

@@ -51,6 +51,10 @@ _SERVED = {
         "g MATCH (a:t)-[:r]->(b) COLUMNS (a.x)",
         "g MATCH (a IS t)-[IS r]->(b) COLUMNS (a.x)",
     ),
+    "label expressions": (
+        "g MATCH (a IS !t)-[IS r&!(s|u)]->(b IS %) COLUMNS (a.x)",
+        "g MATCH (a IS !t)-[IS r&!(s|u)]->(b IS %) COLUMNS (a.x)",
+    ),
 }
 
 
@@ -76,8 +80,6 @@ _NOT_SERVED = {
     "TRAIL": ("TRAIL (a)-[e]->(b)", "TRAIL"),
     "DIFFERENT EDGES": ("DIFFERENT EDGES (a)-[e]->(b)", "DIFFERENT EDGES"),
     "a parenthesised path": ("((a)-[e]->(b))", "parenthes"),
-    "a label negated": ("(a IS !t)", "!"),
-    "labels conjoined": ("(a IS t&u)", "&"),
 }
 
 
@@ -100,9 +102,15 @@ def test_each_step_that_reads_the_clients_statement_is_given_the_refusal():
             step()
 
 
-@pytest.mark.parametrize("verb", ["CREATE", "DROP", "ALTER"])
-def test_a_property_graph_is_not_defined_here_and_the_refusal_names_it(verb):
-    said = f"{verb} PROPERTY GRAPH shop VERTEX TABLES (sales.customers)"
+@pytest.mark.parametrize(
+    ("verb", "what"),
+    [("CREATE", "VERTEX TABLES (sales.customers)"), ("DROP", ""), ("ALTER", "ADD VERTEX TABLES")],
+)
+def test_a_property_graph_within_another_statement_is_refused_by_its_name(verb, what):
+    """A graph is made and dropped by a statement of its own (test_declared_graph_authoring);
+    wherever else its text is met -- an EXPLAIN, a batch's step, another language's surface -- it is
+    a definition, refused as any."""
+    said = f"{verb} PROPERTY GRAPH shop {what}"
     with pytest.raises(NotAvailableHere, match=f"^{verb} PROPERTY GRAPH "):
         refuse_definition(statement_tree(said))
     with pytest.raises(NotAvailableHere, match=f"^{verb} PROPERTY GRAPH "):

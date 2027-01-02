@@ -59,6 +59,7 @@
     "routinesOffered_two": "{{count}} שגרות בסכמה זו זמינות לבחירה",
     "routinesOffered_other": "{{count}} שגרות בסכמה זו זמינות לבחירה",
     "outputColumnsTitle": "עמודות מערך הנתונים של הפלט",
+    "answersNothing": "{{name}} מחזירה ערכים, אך לפקודה זו אין עמודות פלט. אם תישמר כך, היא לא תחזיר דבר.",
     "addOutputColumn": "+ הוספת עמודת פלט",
     "removeOutputColumn": "הסרת עמודת הפלט {{name}}",
     "inputColumnsTitle": "עמודות מערך הנתונים של הקלט",

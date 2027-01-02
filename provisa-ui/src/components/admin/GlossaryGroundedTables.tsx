@@ -126,7 +126,10 @@ export function GlossaryGroundedTables({
               {i > 0 && ", "}
               <EntityLink kind="table" id={g.table_id}>
                 {servedTable(g)}
-              </EntityLink>
+              </EntityLink>{" "}
+              <Text span size="xs" c="dimmed" data-testid={`glossary-table-edge-${g.table_id}`}>
+                {t(`glossaryTab.groundingEdge_${g.edge_kind}`)}
+              </Text>
             </Fragment>
           ))}
         </Text>

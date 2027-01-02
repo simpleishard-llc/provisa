@@ -243,3 +243,50 @@ def test_a_walk_between_labels_takes_each_of_two_relationships_of_one_type(monke
     s.run("CREATE (a:A), (b:B) CREATE (a)-[:T {n: 1}]->(b), (a)-[:T {n: 2}]->(b)")
     rows = s.run("MATCH (x:A)-[r:T*2..2]-(y:A) RETURN r")
     assert sorted([r["properties"]["n"] for r in row["r"]] for row in rows) == [[1, 2], [2, 1]]
+
+
+_TWO_HOPS = "CREATE (a:A {n: 1})-[:T]->(b:B {n: 2})-[:T]->(c:C {n: 3}), (:E {n: 8}), (:E {n: 9})"
+
+
+@pytest.mark.parametrize(
+    "walk, found",
+    [
+        ("(x)-[:T*1..2]->(y)", [(1, 2), (1, 3), (2, 3)]),
+        ("(x:A)-[:T*1..2]->(y)", [(1, 2), (1, 3)]),
+        ("(x)-[:T*1..2]->(y:C)", [(1, 3), (2, 3)]),
+        ("(x)-[:T*1..1]->()-[:T]->(y)", [(1, 3)]),
+        ("(x:B)-[:T*1..1]->()-[:T]->(y)", []),
+        ("(x:E)-[:T*1..2]->(y)", []),
+    ],
+)
+@pytest.mark.parametrize(
+    "between", [" MATCH ", ", ", " OPTIONAL MATCH ", " WITH e OPTIONAL MATCH "]
+)
+def test_a_walk_from_a_node_nothing_else_holds_is_beside_every_row(
+    monkeypatch, walk, found, between
+):
+    s = Session(monkeypatch, {})
+    s.run(_TWO_HOPS)
+    rows = s.run(f"MATCH (e:E){between}{walk} RETURN e.n AS e, x.n AS x, y.n AS y")
+    beside = found or ([(None, None)] if "OPTIONAL" in between else [])
+    assert sorted((r["e"], r["x"], r["y"]) for r in rows) == sorted(
+        (e, *row) for e in (8, 9) for row in beside
+    )
+
+
+def test_a_walk_to_a_node_held_starts_from_any_other(monkeypatch):
+    s = Session(monkeypatch, {})
+    s.run(_TWO_HOPS)
+    rows = s.run("MATCH (y:C) MATCH (x)-[:T*1..2]->(y) RETURN x.n AS x, y.n AS y")
+    assert sorted((r["x"], r["y"]) for r in rows) == [(1, 3), (2, 3)]
+    rows = s.run("MATCH (y:C) OPTIONAL MATCH (x:E)-[:T*1..2]->(y) RETURN x.n AS x, y.n AS y")
+    assert [(r["x"], r["y"]) for r in rows] == [(None, 3)]
+
+
+def test_two_walks_from_nodes_of_no_name_start_apart(monkeypatch):
+    s = Session(monkeypatch, {})
+    s.run(_TWO_HOPS)
+    rows = s.run("MATCH ()-[:T*1..2]->(x) MATCH ()-[:T*1..2]->(y) RETURN x.n AS x, y.n AS y")
+    assert sorted((r["x"], r["y"]) for r in rows) == sorted(
+        (x, y) for x in (2, 3, 3) for y in (2, 3, 3)
+    )

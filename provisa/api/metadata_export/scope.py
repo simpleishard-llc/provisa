@@ -38,7 +38,17 @@ def for_domains(snapshot: MetadataSnapshot, domains: Iterable[str]) -> MetadataS
     wanted = set(domains)
     tables = [t for t in snapshot.tables if t.domain_id in wanted]
     products = [p for p in snapshot.data_products if p.domain_id in wanted]
-    return _with_assets(snapshot, tables, products, [d for d in snapshot.domains if d.id in wanted])
+    # A retired domain is no longer in any catalog's list: its tables go where they were published.
+    placed = wanted | {d.id for d in snapshot.retired_domains}
+    return _with_assets(
+        replace(
+            snapshot,
+            retired_tables=[t for t in snapshot.retired_tables if t.domain_id in placed],
+        ),
+        tables,
+        products,
+        [d for d in snapshot.domains if d.id in wanted],
+    )
 
 
 def for_role(
@@ -52,6 +62,17 @@ def for_role(
     left but a retired one the role reaches, and every other fact goes only with the assets kept. A domain is published when the
     role reaches it (``reaches``), empty or not, or holds a kept table or product -- the admin
     catalog's rule (CatalogScope.lists_domain)."""
+    # REQ-1387: a retired table is served to no role; its ending is published within the role's
+    # reach, as a retired product's is. No role reaches a retired domain: what was published of one
+    # is what the role reached while it was in service.
+    ended = {d.id for d in snapshot.retired_domains}
+    endings = [
+        t
+        for t in snapshot.retired_tables
+        if t.domain_id is not None and (t.domain_id in ended or reaches(t.domain_id))
+    ]
+    if endings != snapshot.retired_tables:
+        snapshot = replace(snapshot, retired_tables=endings)
     tables = []
     for table in snapshot.tables:
         columns = served(table)

@@ -117,7 +117,17 @@ def table_form(table: "TableAsset", environment: "EnvironmentStage | None") -> d
     form: dict[str, Any] = {
         "provisaUri": table.semantic_uri,
         "address": table.ref.fqn(),
-        "columns": json.dumps([{"name": c.name, "type": c.data_type} for c in table.columns]),
+        "columns": json.dumps(
+            [
+                # REQ-1387: a retired column's entry says so.
+                {
+                    "name": c.name,
+                    "type": c.data_type,
+                    **({"retired": c.ending} if c.ending is not None else {}),
+                }
+                for c in table.columns
+            ]
+        ),
     }
     if table.cache_ttl is not None:
         form["freshnessSeconds"] = table.cache_ttl
@@ -164,7 +174,8 @@ class DataZoneExport(MetadataExport):  # REQ-2118
         )
 
     async def publish(self, snapshot: "MetadataSnapshot") -> PublishResult:
-        if not snapshot.data_products and not snapshot.glossary_terms:
+        ended = any(table.ending is not None for table in snapshot.tables)
+        if not snapshot.data_products and not snapshot.glossary_terms and not ended:
             return PublishResult(provider_name=self.provider_name)
         return await asyncio.to_thread(self._publish, snapshot)
 
@@ -178,10 +189,18 @@ class DataZoneExport(MetadataExport):  # REQ-2118
                 self._publish_glossary(client, snapshot, result)
             except (ClientError, BotoCoreError) as exc:
                 result.errors.append(AssetError(asset=AssetRefStub("glossary"), message=str(exc)))
-        if not snapshot.data_products:
+        retired = [table for table in snapshot.tables if table.ending is not None]
+        if not snapshot.data_products and not retired:
             return result
         tables = {t.ref.fqn(): t for t in snapshot.tables}
         types = self._types(client)
+        for table in retired:
+            try:
+                self._mark_retired(client, table, types, result, snapshot.environment)
+            except (ClientError, BotoCoreError) as exc:
+                result.errors.append(AssetError(asset=table.ref, message=str(exc)))
+        if not snapshot.data_products:
+            return result
         assets, products = self._known(client, snapshot, tables)
         for product in snapshot.data_products:
             try:
@@ -302,6 +321,64 @@ class DataZoneExport(MetadataExport):  # REQ-2118
                     found[entry[key]] = entry[value]
         return found
 
+    @staticmethod
+    def _table_forms(
+        table: "TableAsset", types: dict[str, str], environment: "EnvironmentStage | None"
+    ) -> list[dict[str, Any]]:
+        """The forms a table's asset carries."""
+        return [
+            {
+                "formName": TABLE_FORM,
+                "typeIdentifier": TABLE_FORM,
+                "typeRevision": types[TABLE_FORM],
+                "content": json.dumps(table_form(table, environment)),
+            }
+        ]
+
+    def _list_asset(
+        self, client: Any, table: "TableAsset", asset: dict[str, Any], result: PublishResult
+    ) -> None:
+        """Bind ``table`` to the revision ``asset`` of its asset, and publish that revision."""
+        # REQ-1389: the next publish revises this asset by its id, not by a search.
+        result.bindings[table.semantic_uri] = (asset["id"], table.semantic_uri)
+        # REQ-194: each column is an entry of the asset's ProvisaTableForm columns, named
+        # within it.
+        for column in table.columns:
+            result.bindings[column.semantic_uri] = (
+                f"{asset['id']}#{TABLE_FORM}.columns.{column.name}",
+                f"{table.semantic_uri}#{TABLE_FORM}.columns.{column.name}",
+            )
+        client.create_listing_change_set(
+            **self._scope(),
+            entityIdentifier=asset["id"],
+            entityType="ASSET",
+            entityRevision=asset["revision"],
+            action="PUBLISH",
+        )
+
+    def _mark_retired(
+        self,
+        client: Any,
+        table: "TableAsset",
+        types: dict[str, str],
+        result: PublishResult,
+        environment: "EnvironmentStage | None",
+    ) -> None:
+        """REQ-1387: a retired table's asset, revised to say so. DataZone has no deprecation of an
+        asset, so its description does. One deleted in DataZone has nothing to mark."""
+        try:
+            asset = client.create_asset_revision(
+                **self._scope(),
+                identifier=self.stored_bindings[table.semantic_uri][0],
+                name=table.aliases[0] if table.aliases else table.name,
+                description=table.description,
+                formsInput=self._table_forms(table, types, environment),
+            )
+        except client.exceptions.ResourceNotFoundException:
+            return
+        self._list_asset(client, table, asset, result)
+        result.published["retired_asset"] = result.published.get("retired_asset", 0) + 1
+
     def _publish_product(
         self,
         client: Any,
@@ -318,14 +395,7 @@ class DataZoneExport(MetadataExport):  # REQ-2118
         items = []
         for ref in product.members:
             table = tables[ref.fqn()]
-            forms = [
-                {
-                    "formName": TABLE_FORM,
-                    "typeIdentifier": TABLE_FORM,
-                    "typeRevision": types[TABLE_FORM],
-                    "content": json.dumps(table_form(table, environment)),
-                }
-            ]
+            forms = self._table_forms(table, types, environment)
             name = table.aliases[0] if table.aliases else table.name
             asset = self._revise(
                 client,
@@ -349,22 +419,7 @@ class DataZoneExport(MetadataExport):  # REQ-2118
                 ),
             )
             assets[table.semantic_uri] = asset["id"]
-            # REQ-1389: the next publish revises this asset by its id, not by a search.
-            result.bindings[table.semantic_uri] = (asset["id"], table.semantic_uri)
-            # REQ-194: each column is an entry of the asset's ProvisaTableForm columns, named
-            # within it.
-            for column in table.columns:
-                result.bindings[column.semantic_uri] = (
-                    f"{asset['id']}#{TABLE_FORM}.columns.{column.name}",
-                    f"{table.semantic_uri}#{TABLE_FORM}.columns.{column.name}",
-                )
-            client.create_listing_change_set(
-                **self._scope(),
-                entityIdentifier=asset["id"],
-                entityType="ASSET",
-                entityRevision=asset["revision"],
-                action="PUBLISH",
-            )
+            self._list_asset(client, table, asset, result)
             items.append({"itemType": "ASSET", "identifier": asset["id"]})
         forms = [
             {

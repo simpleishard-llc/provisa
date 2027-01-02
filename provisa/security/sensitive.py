@@ -180,7 +180,7 @@ async def config_changes(conn: "Connection", config: Any) -> list[str]:
     """What applying ``config`` (a configuration, which adds and updates and removes nothing,
     REQ-1919) would change about how sensitive columns are hidden: a tag whose Sensitive data
     option it sets or clears, a sensitive tag it adds to a column, and a sensitive column whose
-    hiding it changes."""
+    hiding it changes; and whether a sensitive tag is copied to derived columns (REQ-1375)."""
     from provisa.core.models import base_tag_id
     from provisa.core.repositories import tag as tag_repo
     from provisa.core.repositories.table import load_columns
@@ -194,6 +194,10 @@ async def config_changes(conn: "Connection", config: Any) -> list[str]:
         stored = await tag_repo.get(conn, tag.id)
         if tag.sensitive != bool(stored is not None and stored["sensitive"]):
             out.append(f"tag {tag.id} (sensitive)")
+        elif tag.sensitive and stored is not None:
+            stated = "copy_to_derived" in tag.model_fields_set  # left out, the stored one stands
+            if stated and tag.copy_to_derived != stored["copy_to_derived"]:  # REQ-1375
+                out.append(f"tag {tag.id} (copy_to_derived)")
         if tag.sensitive:
             ids.add(tag.id)
 
