@@ -26,7 +26,6 @@
     "queryLabel": "Query",
     "queryHint": "The server runs the query again and exports its whole answer, drawn or not.",
     "sessionHint": "Your session's nodes and relationships, and the model nodes it labels, changes or links.",
-    "cancel": "Cancel",
     "cancelled": "Export cancelled.",
     "exportCancelled": "Export cancelled. If Neo4j was already storing it, the data may have been stored there."
   }
