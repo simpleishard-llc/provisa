@@ -1667,7 +1667,15 @@
     by any one of these, on either end or on the relationship: a label, a relationship type, a filter, or
     a node an earlier clause matched. A walk of several hops with one of them runs, and a relationship type
     is enough by itself, as in ()-[:KNOWS*1..3]->(); with none of them, as in (a)-[*1..5]-(b), it is refused,
-    and the message names these four as what to add. shortestPath keeps the rule of REQ-348.'
+    and the message names these four as what to add. shortestPath keeps the rule of REQ-348. (Amended 2027-01-02,
+    maintainer, corrects WHAT AN ANCHOR IS for filters: "the problem with the filter is that its not really
+    a compile time anchor".) An anchor is what is known when the query is translated: the list of types
+    a node or relationship may have. A label, a relationship type or a node matched earlier gives it. A
+    filter gives it only through the property it names, never through its value: where only some types have
+    that property, those types are the list, as in (a {lei:''X''})-[*..6]-(b {lei:''Y''}), which runs; where
+    every type has it, or where a type without it can still match (IS NULL, NOT), the filter anchors nothing,
+    and a walk of several hops with no other anchor is refused. The value is a condition in the statement
+    and does not choose its form.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
