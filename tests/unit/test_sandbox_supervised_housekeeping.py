@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import threading
 import os
 import socket
 import sys
@@ -808,7 +809,15 @@ def startup(monkeypatch):
     async def _templates(_db: Any) -> dict:
         return {}
 
-    monkeypatch.setattr("threading.Thread", _Thread)
+    real = threading.Thread
+
+    def _thread(*args: Any, **kwargs: Any) -> Any:
+        # The seeding's own alone: the process's other threads (the request deadline's watchdog,
+        # started with the first request another test leaves waiting) run as they do.
+        ours = str(kwargs.get("name")).startswith("demo-")
+        return _Thread(*args, **kwargs) if ours else real(*args, **kwargs)
+
+    monkeypatch.setattr("threading.Thread", _thread)
     monkeypatch.setattr(demo_sandbox, "reap_visitors_of_another_release", _of_another_release)
     monkeypatch.setattr(demo_templates, "ensure_demo_templates", _templates)
     monkeypatch.setattr(state, "admin_db", _RegistryPool(), raising=False)
