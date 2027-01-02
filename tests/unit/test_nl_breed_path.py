@@ -35,6 +35,7 @@ from unittest.mock import patch
 
 import pytest
 
+from provisa.agents.contract import API, SQL_CYPHER
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
@@ -314,6 +315,7 @@ def test_the_sql_writer_is_told_when_to_read_a_table_that_needs_a_value(demo):
                 [],
                 {"assignments_by_breed": names},
                 check=_runs,
+                any_join=False,
                 scoped=False,
             )
         )
@@ -347,14 +349,14 @@ def _app_state(demo: SimpleNamespace) -> Any:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("strict", [True, False], ids=["strict", "not-strict"])
-async def test_the_job_answers_the_question_along_the_breed_path(demo, strict):
-    """run_nl_job, as the reported request asked it (two domains, Strict on, and off): the
+@pytest.mark.parametrize("choice", [API, SQL_CYPHER])
+async def test_the_job_answers_the_question_along_the_breed_path(demo, choice):
+    """run_nl_job, as the reported request asked it (two domains), by the API languages and by SQL / Cypher: the
     selection names both breed tables, pets and inquiries; the GraphQL generation is given the root
     that reaches all three and its query is the panel's, and the SQL is either compiled from it
-    (strict) or generated with the path inquiries -> pets -> animal_breeds."""
-    from provisa.nl.loop import LLMClient
+    (API) or generated with the path inquiries -> pets -> animal_breeds."""
     from provisa.nl.job import InMemoryJobStore, NlJob, new_job_id
+    from provisa.nl.loop import LLMClient
     from provisa.nl.runner import run_nl_job
 
     selected = set(_types(demo, *_SELECTED))
@@ -386,7 +388,7 @@ async def test_the_job_answers_the_question_along_the_breed_path(demo, strict):
             return _BREED_GRAPHQL if _ROOT in prompt else _TWO_ROOTS
 
     class _Provisa(_Model):
-        """Strict's GraphQL is written by the org's model client: the same stand-in."""
+        """The API choice's GraphQL is written by the org's model client: the same stand-in."""
 
         def __init__(self, operation: str, **_kw: Any) -> None:
             self.operation = operation
@@ -395,7 +397,7 @@ async def test_the_job_answers_the_question_along_the_breed_path(demo, strict):
             return await super().complete(prompt)
 
     async def _compiled(role: str, query: str, variables: dict) -> list[dict]:
-        """Strict's GraphQL compiled to its semantic SQL against the demo's own model."""
+        """The API choice's GraphQL compiled to its semantic SQL against the demo's own model."""
         import sqlglot
 
         from provisa.compiler.parser import parse_query
@@ -431,7 +433,7 @@ async def test_the_job_answers_the_question_along_the_breed_path(demo, strict):
             state,
             store,
             _Model(),
-            strict,
+            choice,
             deliver=None,
             scope=_SCOPE,
         )
@@ -445,8 +447,8 @@ async def test_the_job_answers_the_question_along_the_breed_path(demo, strict):
     assert "ps__pets.inquiries reaches ps__inquiries" in graphql_prompts[0]
     assert "ps__pets.animalBreed reaches s__animalBreeds" in graphql_prompts[0]
     assert job.branches["sql"].query is not None, job.branches["sql"].error
-    if strict:
-        # Strict's SQL is compiled from the one GraphQL query: it joins the three tables.
+    if choice == API:
+        # Its SQL is compiled from the one GraphQL query: it joins the three tables.
         assert sql_schemas == []
         assert "inquiries" in job.branches["sql"].query
         assert "animal_breeds" in job.branches["sql"].query

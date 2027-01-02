@@ -245,6 +245,7 @@ Released 2027-01-01.
 
 - The provisioning close joins the dataset along a relationship of its own
 - Count visits to the live demos by link and by first query
+- A build stages the newest bundle of the demo as it is, not the last one published
 
 #### deps
 
@@ -401,6 +402,10 @@ Released 2027-01-01.
 
 - Key the new translations by their locale in the translation memory
 
+#### image
+
+- The msodbcsql18 step retries what Microsoft refuses
+
 #### integrity
 
 - A view that reads by alias holds its table and column
@@ -409,6 +414,7 @@ Released 2027-01-01.
 #### jdbc
 
 - Dial Arrow Flight over TLS when the address is https
+- A write through a jdbc: URL is saved, and a read sees newer rows
 
 #### library
 
@@ -493,6 +499,10 @@ Released 2027-01-01.
 - A call a step of the product writes is told from its caller's
 - A statement written from a text that could not be read keeps no names
 - A column of NULLs an engine gives no type is described as its call returns, from an Arrow null too
+
+#### pgwire tests
+
+- The DuckDB attach state holds the registry its Describe is governed by
 
 #### pinot
 

@@ -32,7 +32,7 @@ A product's datasets are its member tables and views. A checker table the produc
 
 ### Bids
 
-A signed-in requester bids for an offer and states a reason. Provisa does not decide the bid: the bid fires the outbound request hook, and whatever receives it decides. If the offer changes after the bid, accepting is refused and the requester bids again. Declining states a reason. A requester may withdraw a pending bid or cancel an accepted one; either is a cancel, sent through the same hook.
+A signed-in requester bids for an offer and states a purpose. Provisa does not decide the bid: the bid fires the outbound request hook, and whatever receives it decides. If the offer changes after the bid, accepting is refused and the requester bids again. Declining states a reason. A requester may withdraw a pending bid or cancel an accepted one; either is a cancel, sent through the same hook.
 
 ### Request hooks
 
@@ -42,10 +42,10 @@ The org's request hook is a URL and a secret, set at `PUT /admin/data-products/r
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-A cancel carries the bid's terms, `"kind": "cancel"` and the id of the request it cancels in `cancels`.
+A cancel carries the bid's terms and `purpose`, `"kind": "cancel"`, its own `reason` and the id of the request it cancels in `cancels`.
 
 With no hook configured and no identity provider holding access, a request lands in the product's own queue: the owner role accepts or declines it there, and a cancel is applied at once. Where the identity provider holds access (`auth.assignments_source: claims`), a request with no hook configured is refused.
 
@@ -83,7 +83,7 @@ The contracts are derived from the offers. For every offer, each dataset has one
 
 What all of a product's contracts share is written once on the product: its owner, description (`purpose`, `usage`, `limitations`), `freshness` (seconds a read may trail its source; without it, each dataset's own cache freshness applies) and support.
 
-An offer's contracts are derived again whenever the offer is saved. A contract whose terms changed takes its next version: a breaking change (a column removed or masked, a row rule added, less data, data quality results or profiles withdrawn, a shorter duration) takes the next major version, and any other change the next minor one. Each version is kept with its differences from the one before.
+An offer's contracts are derived again whenever the offer is saved. A contract whose terms changed takes its next version: a breaking change (a column removed or masked, a row rule added, less data, data quality results or profiles withdrawn, a shorter duration, a changed limitation) takes the next major version, and any other change the next minor one. Each version is kept with its differences from the one before.
 
 The offer contracts supersede the per-table contracts written by hand.
 
@@ -96,13 +96,26 @@ The ODPS export writes one output port per offer and dataset, versioned by and n
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | The offers, each with its contracts and the caller's extension summary |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` in the domain | The roles the caller may put in an offer |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` in the domain, and the product's row rules | Add, change or remove an offer. Removing one declines its pending bids |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | a signed-in requester | Bid, stating `reason`; fires the request hook. Refused for an open offer (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | a signed-in requester | Bid, stating `purpose`; fires the request hook. Refused for an open offer (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | the owner role sees every bid, anyone else their own | The bids, newest first |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (with `reason`) | `data_product_read` and the product's owner role | Decide a bid in the local queue, through the decision hook |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (with `reason`) | `data_product_read`, as the requester | Cancel a pending or an accepted bid |
 | `POST /admin/data-products/decisions` | `data_product_read` and the product's owner role | The decision hook |
 | `GET`, `PUT /admin/data-products/request-hook` | org settings | The org's request hook |
 | `GET /admin/data-products/{id}/profiles` | `data_product_read` | Each dataset's latest profile, sanitized for the caller's role: a masked or PII-tagged column shows its type, null rate and distinct count, and no value |
+
+## Questions
+
+A product's **Ask** row holds questions its owner writes on the product, in the owner's order. Each has its words and, optionally, a saved SQL query.
+
+A reader sees every question with its query, and runs one with **Run**. The query runs as the reader's own role, through `/data/sql`, so masks and row rules apply as they do to any SQL of theirs. If that role may not run the query, the row says so and shows no rows. A question without a query opens in chat, unsent, for readers who hold the `chat` capability.
+
+Whoever may edit the product edits the list. A query can be typed or copied from the editor's own SQL favorites. A configuration file carries the list as `questions`. A file that leaves it out keeps the questions the product has, and an empty list clears them.
+
+| Method and path | Who | What |
+| --- | --- | --- |
+| `GET /admin/data-products/{id}/questions` | `data_product_read` | The questions, each `{question, query}`, in order |
+| `PUT /admin/data-products/{id}/questions` | `data_product_rw` in the domain, and the product's row rules | Replace the whole list |
 
 ## Detail panel sections
 
@@ -157,3 +170,4 @@ Only catalogs with a native data-product concept publish it as an entity of its 
 | `publish` | No | `true` to publish Horizon Catalog listings immediately; new listings default to DRAFT |
 | `custom_properties` | No | Arbitrary key-value metadata not covered by the standard fields |
 | `freshness` | No | Seconds a read may trail its source, promised by every contract of the product |
+| `questions` | No | The [questions](#questions) its owner writes, each with `question` and an optional SQL `query` |

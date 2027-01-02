@@ -185,7 +185,10 @@
       "statement_failed": "サーバー内でステートメントが失敗しました（{{kind}}）：{{error}}",
       "view_being_rebuilt": "ビュー {{view}} を再構築しています。行の構築後に、このビューまたはこのビューが読み取るビューが再定義されました。再構築が完了すると読み取れます。",
       "view_not_built": "ビュー {{view}} はまだ構築されていません。最初の構築が完了すると読み取れます。",
-      "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。"
+      "statement_not_served": "このステートメントは使用できません。使用できるのは、クエリ、データの書き込み (INSERT, UPDATE, DELETE, MERGE, TRUNCATE)、およびセッション自身の一時テーブルだけです。",
+      "question_not_answered": "回答できませんでした：{{reason}}",
+      "invalid_field_args": "フィールドの引数が無効です：{{error}}",
+      "not_an_object": "{{name}} はオブジェクトである必要があります"
     },
     "discovery": {
       "adapter_missing_discover_schema": "「{{source_type}}」のアダプターは discover_schema を実装していません",
@@ -652,7 +655,9 @@
       "view_sql_from_library": "ビュー '{{view}}' のSQLはリファレンスライブラリから生成されています。ライブラリの文書を変更するか、このビューを読み取る独自のビューを作成してください",
       "view_sql_from_metrics": "ビュー '{{view}}' のSQLはメトリクスから生成されています。メトリクスを変更するか、構成するメトリクスとディメンションを選び直すか、このビューを読み取る独自のビューを作成してください",
       "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "tag_bad_copy_rule": "派生列へのコピーに {{rule}} は指定できません",
+      "table_name_is_model_graph": "テーブル名 '{{table}}' は予約されています。これは登録済みモデル自体のグラフの名前で、GRAPH_TABLE が読み取ります。別の名前またはエイリアスでテーブルを登録してください。"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",
@@ -784,7 +789,20 @@
       "_modelPartKept": "このステートメントが失敗する前に書き込んだモデルデータは保持されます。グラフセッションに書き込んだ内容は元に戻されました。",
       "nested_too_deep": "このクエリはネストが深すぎるため、このエンジンでは実行計画を作成できません。パスのホップごとに階層が増えます。パスにホップ数の上限を設定するか、上限を下げてください。",
       "too_many_stages": "このクエリのステージ数は、このエンジンが 1 つのクエリで実行できる数を超えています。パスのホップごとにステージが増えます。パスのホップ数の上限を下げるか、指定するリレーションシップの種類を減らしてください。",
-      "relationship_kept_in_session": "リレーションシップ {{type}} はセッション内にのみ保持されました: {{reason}}"
+      "relationship_kept_in_session": "リレーションシップ {{type}} はセッション内にのみ保持されました: {{reason}}",
+      "export_over_limit": "エクスポートできるノードとリレーションシップは最大 {{limit}} 件で、これはそれを超えています。何もエクスポートされていません。対象を絞り込んでください。",
+      "export_cut": "エクスポートは全体が揃う場合にのみ行われますが、この結果は全体ではありません: {{reason}} 何もエクスポートされていません。",
+      "export_empty": "エクスポートするものがありません。ノードもリレーションシップも見つかりませんでした。",
+      "export_no_graph": "このクエリはノード、リレーションシップ、パスのいずれも返さないため、エクスポートするものがありません。いずれかを独立した列で返してください。",
+      "export_writes": "このステートメントはデータを変更しますが、エクスポートは読み取りのみを行います。書き込まれた内容を読み取るクエリをエクスポートしてください。",
+      "export_runs_command": "このクエリは、クエリではないコマンドを呼び出しますが、エクスポートは読み取りのみを行います。何も実行されませんでした。そのようなコマンドを呼び出さないクエリをエクスポートしてください。",
+      "export_call_blocks": "独立した CALL ブロックはそれぞれ 1 つのステートメントを実行します。個別にエクスポートしてください。",
+      "neo4j_unreachable": "Neo4j に接続できません: {{error}}",
+      "neo4j_timed_out": "Neo4j へのリクエストがタイムアウトしました",
+      "neo4j_commit_unanswered": "Neo4j が保存している間にエクスポートが終了したため、データが保存された可能性があります。再度エクスポートする前に Neo4j を確認してください。",
+      "neo4j_auth_failed": "Neo4j の認証に失敗しました",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j がエクスポートを拒否し、何も書き込まれませんでした: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "リレーションシップを承認するあなたの権限は、このリクエストが関わるドメイン ({{domains}}) のいずれにも及びません",
@@ -963,7 +981,8 @@
       "column_has_no_term": "列 {{column}} にはタグを付ける用語がありません。",
       "also_term_needs_column": "代わりに用語へタグを付けるには列が必要です。",
       "inherited_from_term": "この列は {{term}} を意味するため PII です。その意味のマークを外すか、別の意味であれば列を移動してください。",
-      "move_loses": "この移動により、列からタグが外れ、列はそのタグを持たなくなります。各タグの喪失を確認するか、列の移動先の用語にタグを引き継いでください。"
+      "move_loses": "この移動により、列からタグが外れ、列はそのタグを持たなくなります。各タグの喪失を確認するか、列の移動先の用語にタグを引き継いでください。",
+      "not_copied": "列 {{column}} には保存前からタグ {{tag}} が付いているため、この保存では外せません。列のタグから削除してください。"
     },
     "data_product": {
       "status": {
@@ -1073,7 +1092,11 @@
       "unknown_kind": "{{kind}} は差異の種類ではありません。",
       "unknown_choice": "{{choice}} は固定の選択ではありません。",
       "import_cron_not_importing": "{{entry}} はインポートしないため、インポートのスケジュールはありません。",
-      "import_cron_invalid": "{{cron}} は cron 式ではありません（例: 0 3 * * *）。"
+      "import_cron_invalid": "{{cron}} は cron 式ではありません（例: 0 3 * * *）。",
+      "new_term_not_exported": "Provisa には送信する用語 {{term}} がありません。",
+      "term_name_taken": "{{term}} という名前の用語が既にあるため、その名前の下書きは作成できません。代わりにその用語に統合してください。",
+      "merge_not_a_term": "{{difference}} は新しい用語ではないため、統合できません。",
+      "merge_not_proposed": "{{term}} は、候補として示された用語にのみ統合できます。一覧を読み込み直してください。"
     },
     "wikidata": {
       "no_credential": "Wikidata クエリサービスに認証情報は不要です",
@@ -1185,7 +1208,8 @@
       "text_type_taken": "テキストから検出された {{type}} タイプの名前は、既にエンティティ {{entity}} のレコードです。",
       "bad_hub_size_limit": "マージサイズの上限は 2 行以上の整数です。{{limit}} は指定できません。",
       "bad_held_decision": "保留中のマージは解放するか分離を維持します。{{decision}} は指定できません。",
-      "held_not_found": "{{entity}} には、あなたが決定できる保留中のマージ {{key}} がありません。"
+      "held_not_found": "{{entity}} には、あなたが決定できる保留中のマージ {{key}} がありません。",
+      "bad_golden_tags": "付けないタグのリストが正しくありません。それぞれに列とタグが必要です。"
     },
     "channel": {
       "already_invited": "{{invitee}} はすでに #{{channel}} への招待を受けています",

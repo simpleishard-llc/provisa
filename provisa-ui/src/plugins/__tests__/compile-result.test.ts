@@ -42,6 +42,12 @@ const base: CompileResult = {
   root_field: "orders",
   canonical_field: "orders",
   column_aliases: [],
+  apis: {
+    grpc: { query: null, clause: null, reason: "not under test" },
+    odata: { query: null, clause: null, reason: "not under test" },
+    jsonapi: { query: null, clause: null, reason: "not under test", first_page: null },
+    rest: { query: null, clause: null, reason: "not under test" },
+  },
 };
 
 describe("normalizeCompileResponse", () => {

@@ -18,15 +18,19 @@ outbound-only (REQ-1068). A catalog adapter that can read its glossary implement
 # Requirements: REQ-2247
 
 from provisa.api.catalog_import.reader import (
+    BroaderTerm,
     CatalogReader,
     CatalogTerm,
+    GlossaryListingFailed,
     GlossaryListingUnsupported,
 )
 from provisa.api.catalog_import.registry import catalog_reader
 
 __all__ = [
+    "BroaderTerm",
     "CatalogReader",
     "CatalogTerm",
+    "GlossaryListingFailed",
     "GlossaryListingUnsupported",
     "catalog_reader",
 ]

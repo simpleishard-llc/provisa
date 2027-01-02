@@ -22,8 +22,6 @@ intersects it with the role's authority.
 
 from __future__ import annotations
 
-from provisa.api import search_commands
-
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -31,11 +29,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from graphql import print_schema
 
+from provisa.agents.contract import API, SQL_CYPHER, QueryChoice
+from provisa.api import search_commands
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
-from provisa.nl.job import InMemoryJobStore, NlJob, new_job_id
 from provisa.core.models import Metric
+from provisa.nl.job import InMemoryJobStore, NlJob, new_job_id
 from provisa.nl.scope import metrics_within, schema_within, selected_scope
 from tests.role_state import RoleState
 
@@ -233,7 +233,7 @@ def test_schema_within_drops_every_type_of_an_unselected_domain():
 # --- /data/nl-to-sql ----------------------------------------------------------------------------
 
 
-async def _nl_to_sql(state, domains, strict: bool, cypher_refusal: Exception | None = None):
+async def _nl_to_sql(state, domains, choice: QueryChoice, cypher_refusal: Exception | None = None):
     from provisa.api.data import endpoint_dev
 
     captured: dict = {}
@@ -244,7 +244,7 @@ async def _nl_to_sql(state, domains, strict: bool, cypher_refusal: Exception | N
         return "SELECT 1", 1, ""
 
     raw: Any = SimpleNamespace(state=SimpleNamespace(role="analyst"))
-    body = endpoint_dev.NLToSQLRequest(question="total amount by manager", strict=strict)
+    body = endpoint_dev.NLToSQLRequest(question="total amount by manager", strict=choice)
     body.domains = domains
     with (
         patch("provisa.api.app.state", state, create=True),
@@ -270,7 +270,9 @@ async def test_nl_to_sql_reports_a_join_with_no_cypher_form_by_name():
 
     state, _schema, _ctx = _state()
     refusal = UnresolvedRelationship("Playgroups", "Enclosures")
-    response = (await _nl_to_sql(state, None, strict=False, cypher_refusal=refusal))["response"]
+    response = (await _nl_to_sql(state, None, choice=SQL_CYPHER, cypher_refusal=refusal))[
+        "response"
+    ]
 
     assert response["sql"] == "SELECT 1"
     assert response["cypher"] is None
@@ -280,7 +282,7 @@ async def test_nl_to_sql_reports_a_join_with_no_cypher_form_by_name():
 
 async def test_nl_to_sql_sends_no_table_of_an_unselected_domain():
     state, _schema, _ctx = _state()
-    captured = await _nl_to_sql(state, ["sales"], strict=False)
+    captured = await _nl_to_sql(state, ["sales"], choice=SQL_CYPHER)
 
     table_selection = "\n".join(_Recorder.sent)
     assert "orders" in table_selection and "customers" in table_selection
@@ -292,14 +294,14 @@ async def test_nl_to_sql_sends_no_table_of_an_unselected_domain():
 
 async def test_nl_to_sql_without_a_selection_keeps_the_role_s_surface():
     state, _schema, _ctx = _state()
-    captured = await _nl_to_sql(state, None, strict=False)
+    captured = await _nl_to_sql(state, None, choice=SQL_CYPHER)
 
     assert "employees" in "\n".join(_Recorder.sent)
     assert "employees" in captured["schema_block"]
     assert captured["scoped"] is False
 
 
-async def test_nl_to_sql_strict_sends_no_type_of_an_unselected_domain():
+async def test_nl_to_sql_by_the_api_languages_sends_no_type_of_an_unselected_domain():
     from provisa.api.data import endpoint_dev
 
     state, _schema, ctx = _state()
@@ -311,11 +313,11 @@ async def test_nl_to_sql_strict_sends_no_type_of_an_unselected_domain():
         return None, "stopped"
 
     raw: Any = SimpleNamespace(state=SimpleNamespace(role="analyst"))
-    body = endpoint_dev.NLToSQLRequest(question="total amount", strict=True, domains=["sales"])
+    body = endpoint_dev.NLToSQLRequest(question="total amount", strict=API, domains=["sales"])
     with (
         patch("provisa.api.app.state", state, create=True),
         patch("provisa.nl.runner.generation_loop", _gen),
-        pytest.raises(Exception, match="strict"),
+        pytest.raises(Exception, match="API languages"),
     ):
         await endpoint_dev.nl_to_sql_endpoint(raw, body, x_provisa_role=None)
     assert hr_type not in seen["sdl"] and "salary" not in seen["sdl"]
@@ -388,7 +390,7 @@ async def test_query_nl_without_a_selection_runs_unnarrowed(monkeypatch):
     assert await _post_nl(monkeypatch, state, {"q": "count"}) == [None]
 
 
-async def _run_job(state, scope, strict: bool = False):
+async def _run_job(state, scope, choice: QueryChoice = SQL_CYPHER):
     from provisa.nl.loop import LLMClient
     from provisa.nl.runner import run_nl_job
 
@@ -419,7 +421,7 @@ async def _run_job(state, scope, strict: bool = False):
             state,
             store,
             _LLM(),
-            strict,
+            choice,
             deliver=None,
             scope=scope,
         )
@@ -439,13 +441,13 @@ async def test_run_nl_job_sends_nothing_of_an_unselected_domain():
     assert "orders" in table_selection and "employees" not in table_selection
 
 
-async def test_run_nl_job_strict_sends_nothing_of_an_unselected_domain():
+async def test_run_nl_job_by_the_api_languages_sends_nothing_of_an_unselected_domain():
     state, _schema, ctx = _state()
     hr_type = next(tm.type_name for tm in ctx.tables.values() if tm.domain_id == "hr")
 
-    sdls = await _run_job(state, frozenset({"sales"}), strict=True)
+    sdls = await _run_job(state, frozenset({"sales"}), API)
 
-    assert sdls, "the strict chain did not reach the model"
+    assert sdls, "the API chain did not reach the model"
     for sdl in sdls:
         assert hr_type not in sdl and "salary" not in sdl
 
@@ -483,7 +485,7 @@ async def _mcp(state, domains):
         app_state,
         job_store,
         llm,
-        strict=False,
+        choice=API,
         *,
         deliver,
         scope,

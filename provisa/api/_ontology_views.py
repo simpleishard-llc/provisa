@@ -20,8 +20,9 @@ are from ``*_meta`` views. Dialect-neutral, as meta's are (provisa.api._meta_vie
 from __future__ import annotations
 
 from provisa.compiler.ontology_classes import DEFINITION_TABLES
+from provisa.core.glossary import OWN_EDGE, REF_EDGE
 from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, EXCLUDING_TAG
-from provisa.sparql_query.vocabulary import OWL, RDF, RDFS, SKOS, xsd_of_sql
+from provisa.sparql_query.vocabulary import DCTERMS, OWL, RDF, RDFS, SKOS, xsd_of_sql
 
 
 #: The definition tables, in the order their views are created (provisa.compiler.ontology_classes).
@@ -109,6 +110,41 @@ def _in_ontology_sql(term_id: str) -> str:
     return f"""(NOT EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id})
                  OR EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id}
                             AND NOT {_technical_domain_sql("xd.domain_id")}))"""
+
+
+def _in_key_sql(column: str, key: str) -> str:
+    """Whether ``column`` is one of the columns of ``key``, a stored key declaration: a
+    comma-separated list (provisa.compiler.sql_types.key_list). Written with REPLACE, since a LIKE
+    reads a column name's underscore as any character."""
+    key_sql = f"',' || REPLACE(REPLACE({key}, ', ', ','), ' ,', ',') || ','"
+    return f"REPLACE({key_sql}, ',' || {column} || ',', '') <> {key_sql}"
+
+
+#: REQ-2141 (amended 2026-12-05, NAMED GROUNDING EDGES): the name of the column grounding ``r``, of
+#: the table ``rt`` and the column ``tc`` -- provisa.core.glossary.grounding_edge_kind in SQL.
+GROUNDING_EDGE_KIND_SQL = f"""CASE
+                 WHEN rt.class_term_id = r.term_id THEN CASE
+                   WHEN tc.is_primary_key THEN '{OWN_EDGE}'
+                   WHEN EXISTS (
+                     SELECT 1 FROM relationships rel
+                     WHERE rel.source_table_id = r.table_id AND rel.target_table_id = r.table_id
+                       AND rel.via_table_id IS NULL AND NOT rel.retired
+                       AND rel.relation_kind <> 'identity'
+                       AND ((rel.cardinality = 'one-to-many'
+                             AND {_in_key_sql("r.column_name", "rel.target_column")})
+                         OR (rel.cardinality <> 'one-to-many'
+                             AND {_in_key_sql("r.column_name", "rel.source_column")})))
+                   THEN '{REF_EDGE}' ELSE '{OWN_EDGE}' END
+                 WHEN EXISTS (
+                   SELECT 1 FROM relationships rel
+                   JOIN registered_tables ot ON ot.class_term_id = r.term_id
+                   WHERE rel.via_table_id IS NULL AND NOT rel.retired
+                     AND rel.cardinality = 'one-to-one' AND rel.relation_kind = 'identity'
+                     AND ((rel.source_table_id = r.table_id AND rel.target_table_id = ot.id
+                           AND {_in_key_sql("r.column_name", "rel.source_column")})
+                       OR (rel.target_table_id = r.table_id AND rel.source_table_id = ot.id
+                           AND {_in_key_sql("r.column_name", "rel.target_column")})))
+                 THEN '{OWN_EDGE}' ELSE '{REF_EDGE}' END"""
 
 
 ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
@@ -237,7 +273,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                 WHERE e.term_id = t.id AND NOT e.retired) AS entity_kind
         FROM glossary_terms t
     """,
-    "_term_refs": """
+    "_term_refs": f"""
         CREATE OR REPLACE VIEW _term_refs_ontology AS
         SELECT r.id, r.term_id, r.table_id, r.column_name,
                CAST(r.table_id AS TEXT) || ':' || r.column_name AS column_key,
@@ -247,7 +283,9 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                -- The names SQL serves the table and the column by, NULL where none is set: read as
                -- table_name and column_name are, by whoever reads the ref. Last, so
                -- CREATE OR REPLACE VIEW only appends columns.
-               rt.alias AS table_alias, tc.alias AS column_alias
+               rt.alias AS table_alias, tc.alias AS column_alias,
+               -- own or ref, derived (a table grounding, class, is registered_tables.class_term_id).
+               {GROUNDING_EDGE_KIND_SQL} AS edge_kind
         FROM glossary_term_refs r
         JOIN registered_tables rt ON rt.id = r.table_id
         LEFT JOIN table_columns tc ON tc.table_id = r.table_id AND tc.column_name = r.column_name
@@ -278,8 +316,11 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # REQ-2163: the ontology stated as RDFS/OWL/SKOS, one triple a row, for SPARQL to lower its
     # RDFS/OWL/SKOS patterns to (SQL's alone: no GraphQL field, no Cypher label). A subject is a
     # term, named by its name (the answer writes its IRI); an object is a term, an IRI or a literal.
-    # A retired term states nothing, nor one the ontology leaves out (REQ-2141, amended
-    # 2026-12-08). Class terms are owl:Class and Property terms owl:*Property; a
+    # A term the ontology leaves out states nothing (REQ-2141, amended 2026-12-08). REQ-1387
+    # (ENDINGS ARE PUBLISHED): a retired term stays, marked owl:deprecated true, with its label, its
+    # definition and its imported IRI, and dcterms:isReplacedBy the successor a person named (the
+    # confirmed REPLACES edge its retirement wrote); it is no class or property, and no live term
+    # states it as its class, domain or range. Class terms are owl:Class and Property terms owl:*Property; a
     # kind-of edge from a Class is rdfs:subClassOf, from a Property rdfs:subPropertyOf. A
     # Property's rdfs:domain is the Class term of each table it binds a column of, and also (as
     # object_table_id, which SPARQL answers as the table's class IRI for the tables its role reads)
@@ -294,13 +335,14 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # gave it (glossary_terms.iri) is stated equivalent to it.
     "_axioms": f"""
         CREATE OR REPLACE VIEW _axioms_ontology AS
-        WITH t AS (
+        WITH stated AS (
             -- iri: the IRI an ontology import gave the term, stated equivalent below.
             SELECT o.id, o.name, o.definition, o.is_class, o.is_property, o.term_domains,
-                   o.tenant_id, g.iri
+                   o.tenant_id, g.iri, o.retired
             FROM _terms_ontology o JOIN glossary_terms g ON g.id = o.id
-            WHERE NOT o.retired AND {_in_ontology_sql("o.id")}
+            WHERE {_in_ontology_sql("o.id")}
         ),
+        t AS (SELECT * FROM stated WHERE NOT retired),
         bound AS (
             SELECT r.term_id, rt.class_term_id AS domain_term_id, tc.data_type,
                    r.table_id AS bound_table_id, r.column_name AS bound_column,
@@ -311,6 +353,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                       AND rel.cardinality = 'many-to-one' AND rel.via_table_id IS NULL
                       AND tt.class_term_id IS NOT NULL) AS range_term_id
             FROM glossary_term_refs r
+            JOIN t bt ON bt.id = r.term_id
             JOIN registered_tables rt ON rt.id = r.table_id
             LEFT JOIN table_columns tc
               ON tc.table_id = r.table_id AND tc.column_name = r.column_name
@@ -359,12 +402,19 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                         WHEN is_property THEN '{OWL}equivalentProperty'
                         ELSE '{SKOS}exactMatch' END,
                    NULL, iri, NULL, NULL
-            FROM t WHERE iri IS NOT NULL
+            FROM stated WHERE iri IS NOT NULL
             UNION
-            SELECT id, '{SKOS}prefLabel', NULL, NULL, name, NULL FROM t
+            SELECT id, '{SKOS}prefLabel', NULL, NULL, name, NULL FROM stated
             UNION
             SELECT id, '{SKOS}definition', NULL, NULL, definition, NULL
-            FROM t WHERE TRIM(COALESCE(definition, '')) <> ''
+            FROM stated WHERE TRIM(COALESCE(definition, '')) <> ''
+            UNION
+            SELECT id, '{OWL}deprecated', NULL, NULL, 'true', NULL FROM stated WHERE retired
+            UNION
+            SELECT r.id, '{DCTERMS}isReplacedBy', e.from_term_id, NULL, NULL, NULL
+            FROM glossary_term_edges e
+            JOIN stated r ON r.id = e.to_term_id
+            WHERE e.rel_type = 'REPLACES' AND e.status = 'confirmed' AND r.retired
         )
         SELECT CAST(x.subject_id AS TEXT) || ' ' || x.predicate || ' '
                    || COALESCE(CAST(x.object_id AS TEXT), x.object_iri, 'table ' || CAST(x.object_table_id AS TEXT),
@@ -374,9 +424,10 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                x.object_id AS object_term_id, o.name AS object, x.object_iri, x.object_literal,
                x.object_table_id, s.term_domains AS subject_domains, o.term_domains AS object_domains, s.tenant_id
         FROM x
-        JOIN t s ON s.id = x.subject_id
-        LEFT JOIN t o ON o.id = x.object_id
-        WHERE x.object_id IS NULL OR o.id IS NOT NULL
+        JOIN stated s ON s.id = x.subject_id
+        LEFT JOIN stated o ON o.id = x.object_id
+        -- Only a retired term's successor may itself be retired.
+        WHERE x.object_id IS NULL OR (o.id IS NOT NULL AND (s.retired OR NOT o.retired))
     """,
     # REQ-2163: rdfs:subClassOf and rdfs:subPropertyOf closed over, for SPARQL's * and + paths and
     # the instances of a class's sub-classes (SQL's alone, as _axioms is). One row per (predicate,

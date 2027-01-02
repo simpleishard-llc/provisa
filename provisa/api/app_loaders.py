@@ -661,7 +661,8 @@ async def apply_configuration(
     resolution and the schema rebuild. The naming keys it declares become the org's own
     settings, set by ``applied_by``; the org keeps its value of every other, its domain mode
     among them, and the configuration is registered under it. ``contract_right`` is theirs, asked
-    for each freshness contract the org's store did not hold (REQ-858)."""
+    for each freshness contract, and each trigger that runs as a role, the org's store did not hold
+    (REQ-858, REQ-1003)."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.api.org_runtime import count_source_moves, saved_to_its_end
@@ -2801,6 +2802,7 @@ _META_TABLES = [
     "derived_tags",  # REQ-1443: computed tags (core.models.DERIVED_TAGS); view-only
     "sensitive_coverage",  # REQ-2091: sensitive columns' fake coverage; view-only
     "effective_column_tags",  # REQ-2145: each column's tags with their provenance; view-only
+    "tagged",  # REQ-2268: the junction of the graph's TAGGED edge; view-only
     "data_products",  # REQ-2125: one row per product; its parts are reached by relationship
     # REQ-1634: data-product membership, one row per product and member; view-only
     "data_product_tables",

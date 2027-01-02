@@ -27,7 +27,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import insert, select
 
-from provisa.api.catalog_import.reader import CatalogReader
+from provisa.api.catalog_import.reader import CatalogReader, CatalogTerm
 from provisa.api.errors import ApiError
 from provisa.api.metadata_export import sync_values as sv
 from provisa.api.metadata_export.model import (
@@ -115,13 +115,20 @@ class _Catalog(CatalogReader):
 
     def __init__(self, values: dict, result: PublishResult | None = None):
         self.values = values
+        #: The catalog's whole glossary, Provisa's own terms in it included.
+        self.glossary: list[CatalogTerm] = []
+        self.listed = 0
         self.result = result or PublishResult(provider_name="openmetadata", published={"t": 1})
         self.published = 0
 
     provider_name = "openmetadata"
 
     async def list_glossary(self):
-        raise AssertionError("the review reads values, not the glossary")
+        self.listed += 1
+        return self.glossary
+
+    def publishes(self, org_id, term):
+        return term.ref.startswith(f"{org_id}:")
 
     async def read(self, snapshot):
         assert snapshot.tables[0].ref == TABLE, "read for what the entry is sent"
@@ -276,6 +283,23 @@ async def test_the_review_lists_differences_grouped_with_counts_and_last_exchang
     }
     tag = body["kinds"][2]["groups"][0]["rows"][0]
     assert (tag["provisa"], tag["catalog"], tag["last_exchanged"]) == ([], ["PII.Sensitive"], None)
+
+
+@pytest.mark.asyncio
+async def test_the_note_of_an_ending_is_provisas_own_and_never_a_difference(entry):
+    """REQ-1387: a table back in service still shows the note in the catalog until the next
+    publish. Listed as the catalog's edit, Import would take it for the table's description."""
+    from provisa.api.metadata_export.model import ending_note, noted
+
+    note = ending_note("Moved.\n\nSee crm.")
+    entry.catalog.values = _catalog_values(
+        description__wh_public_orders=noted(note, "Orders placed"),
+        column_description__wh_public_orders_total=noted(note, "Sum"),
+    )
+    (kind,) = (await _review())["kinds"]
+    (row,) = kind["groups"][0]["rows"]
+    # A person's own edit is still one, and is taken without the note.
+    assert (kind["kind"], row["catalog"]) == (sv.COLUMN_DESCRIPTION, "Sum")
 
 
 @pytest.mark.asyncio

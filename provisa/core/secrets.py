@@ -402,6 +402,14 @@ def resolve_secrets_in_dict(data: dict) -> dict:  # REQ-251, REQ-320
 # --- role constants (REQ-2086) -----------------------------------------------------------------
 
 
+class ResolvedReference(str):
+    """What a role constant's reference resolved to, with the constant as the role holds it
+    (``written``). A statement takes it as the text it is; where the statement or the rule is
+    shown, ``written`` stands for it (``core.session_terms.as_written``)."""
+
+    written: str
+
+
 def resolve_role_constant(name: str, value: str) -> str:
     """A role constant's value with its ``${env:...}`` and ``${secret:...}`` references resolved
     now, at use, through :func:`resolve_secrets`: the model holds the reference, never what it
@@ -410,6 +418,8 @@ def resolve_role_constant(name: str, value: str) -> str:
     if "${" not in value:
         return value
     try:
-        return resolve_secrets(value, providers=("env", "secret"))
+        resolved = ResolvedReference(resolve_secrets(value, providers=("env", "secret")))
     except (KeyError, ValueError) as exc:
         raise ValueError(f"role constant {name!r} ({value}) could not be resolved: {exc}") from exc
+    resolved.written = value
+    return resolved

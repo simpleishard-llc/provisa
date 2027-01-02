@@ -69,6 +69,7 @@ from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.view_builds import view_build_id
 from provisa.api.org_runtime import saved_to_its_end
 from provisa.entities.model import EntityRefused
+from provisa.mv.source_tags import TagNotCopied, declined_by_column
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.core.repositories.integrity import ViewCallsAgent
@@ -1073,6 +1074,7 @@ async def _save_tag(
     from provisa.core.models import (
         DERIVED_TAG_IDS,
         SYSTEM_TAG_IDS,
+        TAG_COPY_RULES,
         TAG_FIELD_POLICIES,
         TAG_OBJECT_TYPES,
         TAG_PARAM_POLICIES,
@@ -1148,6 +1150,15 @@ async def _save_tag(
             code="schema.tag_bad_param_policy",
             params={"tag": input.id, "policy": input.param_policy},
         )
+    if (
+        input.copy_to_derived is not None and input.copy_to_derived not in TAG_COPY_RULES
+    ):  # REQ-1375
+        return MutationResult(
+            success=False,
+            message=f"Copy to derived columns must be one of {list(TAG_COPY_RULES)}",
+            code="schema.tag_bad_copy_rule",
+            params={"tag": input.id, "rule": input.copy_to_derived},
+        )
     model = TagModel(
         id=input.id,
         description=input.description,
@@ -1186,7 +1197,14 @@ async def _save_tag(
             )
         was_sensitive = bool(existing is not None and existing["sensitive"])
         model.sensitive = was_sensitive if input.sensitive is None else input.sensitive
-        if model.sensitive != was_sensitive:
+        held_copy = "never" if existing is None else existing["copy_to_derived"]
+        model.copy_to_derived = (
+            held_copy if input.copy_to_derived is None else input.copy_to_derived
+        )
+        if model.sensitive != was_sensitive or (
+            # REQ-1375: which derived columns a sensitive tag reaches, as its option does.
+            model.sensitive and model.copy_to_derived != held_copy
+        ):
             # REQ-1943: setting or clearing the Sensitive data option reveals or hides every
             # column carrying the tag -- in every domain, so the right must reach them all
             # (REQ-1944).
@@ -1953,6 +1971,10 @@ async def perform_request_creation(info: StrawberryInfo, req: dict) -> MutationR
         return await materialize_view_request(info, req["payload"])
     if kind == "view":  # REQ-1327(5): on the approval's authority
         return await _ops.register_table(info, _rebuild_table_input(req["payload"]), approved=True)
+    if kind == "property_graph":  # REQ-2515: on the approval's authority
+        from provisa.api import property_graphs
+
+        return await property_graphs.carry_out(info, req["payload"])
     if kind == "table":  # REQ-1792: "table" is the MCP-proposal kind
         table = _rebuild_table_input(req["payload"])
         # Same strawberry-decorator signature limitation as the other in-module mutation calls.
@@ -2741,7 +2763,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
     """The DB is the source of truth for tags; mirror it into state.config for consumers
     (metadata export builder) that read the in-memory config."""
     from provisa.api.app import state
-    from provisa.core.models import Tag as TagModel, TagAssignment as TagAssignmentModel
+    from provisa.core.models import TagAssignment as TagAssignmentModel
     from provisa.core.repositories import tag as tag_repo
 
     if state.config is None:
@@ -2750,19 +2772,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
     async with pool.acquire() as conn:
         tag_rows = await tag_repo.list_all(cast("Connection", conn))
         assignment_rows = await tag_repo.list_assignments(cast("Connection", conn))
-    state.config.tags = [
-        TagModel(
-            id=r["id"],
-            description=r["description"],
-            applies_to=list(r["applies_to"] or []),
-            is_system=bool(r["is_system"]),
-            derived=bool(r["derived"]),
-            reason_policy=r["reason_policy"],
-            expires_policy=r["expires_policy"],
-            param_policy=r["param_policy"],  # REQ-1467
-        )
-        for r in tag_rows
-    ]
+    state.config.tags = [tag_repo.as_model(r) for r in tag_rows]
     state.config.tag_assignments = [
         TagAssignmentModel(
             tag_id=r["tag_id"],
@@ -6312,9 +6322,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
                         # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
                         # (amended 2026-12-09): a code table's tags with the code it was checked against.
-                        from provisa.mv import source_rules
+                        from provisa.mv import source_rules, source_tags
 
                         _rules_before = await source_rules.stored_rules(_conn)
+                        _tags_before = await source_tags.derived_columns(_conn)  # REQ-1375
                         table_id = await table_repo.upsert(
                             _conn,
                             model,
@@ -6327,6 +6338,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                         if table_id is not None:
                             await source_rules.copy_source_rules(
                                 _conn, _rules_before, only=table_id
+                            )
+                            await source_tags.copy_source_tags(
+                                _conn,
+                                _tags_before,
+                                only=table_id,
+                                declined=declined_by_column(input.declined_tags),
                             )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
@@ -6349,6 +6366,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 message=_said,
                                 code="glossary.term_is_class",
                                 params={"term": _class.term, "tables": _tables},
+                            )
+                        )
+                    except TagNotCopied as _tag:  # REQ-1375
+                        raise TableSaveRefused(
+                            MutationResult(
+                                success=False, message=str(_tag), code=_tag.code, params=_tag.params
                             )
                         )
                     except EntityRefused as _shape:
@@ -8643,10 +8666,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     code="schema.task_not_found",
                     params={"task": task_id},
                 )
-            if enabled and held["kind"] == "sql":
+            if enabled and held["kind"] in trigger_repo.RUN_AS_ROLE:
                 from provisa.api.admin.capabilities import require_trigger_role
 
-                # Enabling a SQL trigger sets it running as its role, so it is the same act
+                # Enabling such a trigger sets it running as its role, so it is the same act
                 # as saving one. Disabling one runs nothing and needs no role.
                 require_trigger_role(info.context["request"], held["role"])
             if enabled and held["kind"] == "agent":
@@ -8912,6 +8935,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     cypher_error=r.get("cypher_error"),
                     compiled_sparql=r.get("compiled_sparql"),
                     sparql_error=r.get("sparql_error"),
+                    apis=r["apis"],
                 )
             )
         return out

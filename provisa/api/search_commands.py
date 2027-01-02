@@ -172,12 +172,13 @@ _TERM_LISTS = (
 async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) -> list[dict]:
     """Business-ontology term lookup (REQ-1387): the vocabulary an agent may see.
 
-    Matches term names and definitions among approved terms on a path to data and defined drafts
-    on a path holding an approved term; each hit carries its status, grounding, physical refs,
-    experts and its paths down to data, an undefined term on them an anonymous hop, and its links
-    that conduct no grounding (REQ-2385) with the other term's grounding. ``commands`` are those
-    that carry it out and that the role may call (REQ-2178), by the names ``list_commands`` gives
-    them; an approved term with one is found whether or not it is on a path to data.
+    Matches term names and definitions among approved terms, whether or not any data is tied to
+    them, and defined drafts on a path to data holding an approved term; each hit carries its status,
+    grounding, physical refs, experts and its paths down to data, an undefined term on them an
+    anonymous hop, and its links that conduct no grounding (REQ-2385) with the other term's
+    grounding. ``commands`` are those that carry it out and that the role may call (REQ-2178), by
+    the names ``list_commands`` gives them. An approved term no data is tied to has grounding ``not_grounded`` and no refs, bindings
+    or paths.
     """
     from provisa.api.catalog_commands import list_commands
     from provisa.api.mcp.tools import require_role
@@ -300,8 +301,8 @@ async def _generated(
 ) -> "dict[NlTarget, BranchResult]":
     """What the one query generator made of ``question``: each language's query, run, or why it
     has none. An agent's settings that are the generator's own bind it
-    (``agents.contract.GENERATOR_SETTINGS``, REQ-2465): whether the model's definitions are
-    followed strictly, and the languages it writes."""
+    (``agents.contract.GENERATOR_SETTINGS``, REQ-2465): what its queries may use, and
+    the languages it writes them in."""
     from provisa.agents import mcp_address
     from provisa.api.mcp.tools import require_role
 
@@ -331,14 +332,15 @@ async def _generated(
 
     job_store = make_job_store()
     job_id = new_job_id()
-    from provisa.nl.runner import effective_strict
+    from provisa.agents.contract import ANY_JOIN, STRICT
+    from provisa.nl.runner import choice_in_force
 
     served = mcp_address.current()
     settings = {} if served is None else served.settings
-    # REQ-603: non-strict, as this tool asks unless the agent says otherwise, only for a role that
-    # may bypass the relationship guard; any other runs strict.
-    strict = effective_strict(settings.get("strict", False), role, state)
-    await job_store.put(NlJob(job_id=job_id, nl_query=question, role=role, strict=strict))
+    # REQ-603: the agent's choice. Where no agent has one nobody can change it, so the widest the
+    # role may use: a refusal would name a choice nobody can make.
+    choice = choice_in_force(settings.get(STRICT, ANY_JOIN), role, state)
+    await job_store.put(NlJob(job_id=job_id, nl_query=question, role=role, strict=choice))
 
     cfg = await resolve_org_config(state.model_db)
     api_keys = await read_org_api_keys(state.model_db)
@@ -359,7 +361,7 @@ async def _generated(
         state,
         job_store,
         llm,
-        strict=strict,
+        choice=choice,
         deliver=None,
         scope=scope,
         languages=settings.get("languages"),

@@ -230,6 +230,13 @@ body .graphiql-dialog {
   font-style: italic;
 }
 
+.provisa-tools-see-it-in {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
 .provisa-tools-code-header {
   display: flex;
   align-items: center;

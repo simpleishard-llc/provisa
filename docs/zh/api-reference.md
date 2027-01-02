@@ -290,11 +290,12 @@ Cypher 查询也可以提交到仅支持 Cypher 的 `POST /data/cypher` 端点�
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }
 ```
+
+`variables` 存放 GraphQL 查询的变量，或 Cypher 查询的参数（按名称索引，不带 `$`）。`POST /data/cypher` 以同样的方式接收它们。在这两个端点上，发送 `params` 的 Cypher 请求会被拒绝，返回 `400` 和代码 `cypher.refused`。
 
 GraphQL 返回 `{"data": ...}`，SQL 和 Cypher 返回 `{"columns": [...], "rows": [...]}`。
 
@@ -369,7 +370,9 @@ UI 会轮询该端点，在引擎冷启动期间显示启动横幅。它从不�
 - `offset` — 跳过的行数（≥ 0）
 - `fields` — 以逗号分隔的字段名，采用 GraphQL schema 的拼写，在默认命名约定下为 camelCase，例如 `?fields=orderId,amount`（默认：所有标量字段）。`filter` 和 `orderBy` 中的字段名遵循相同拼写。JSON:API 则接受物理列名（`fields[orders]=order_id`）。
 - `filter` — `{"field", "comparator", "value"}` 过滤对象的 JSON 数组。值按其列的类型读取，因此数值列上的 `"100"` 按 100 比较；列类型无法容纳的值返回 `400`。
-- `orderBy` — `{"field", "direction"}` 排序对象的 JSON 数组
+- `where` — 以一个 JSON 对象表示的完整条件，结构与 GraphQL 的 `where` 参数相同：`_and`、`_or`、`_not`、所有运算符，以及关系自身的条件，例如 `?where={"_or":[{"region":{"eq":"EU"}},{"customer":{"name":{"like":"A%"}}}]}`。名称采用 GraphQL 的拼写。一个请求只能给出 `filter` 或 `where`；两者同时给出返回 `400`。
+- `orderBy` — `{"field", "direction"}` 排序对象的 JSON 数组。`direction` 是 [`orderBy` 格式](#orderby-argument-format)的六个值之一。`field` 可以是经过对一关系的点分路径（`customer.name`）；与 `groupBy` 一起使用时，可以是 `aggregate.count` 或 `aggregate.<function>.<field>`。
+- `fieldArgs` — 所读取字段的参数，作为一个按字段点分路径索引的 JSON 对象，例如 `?fields=id,lines.sku&fieldArgs={"lines":{"order_by":[{"sku":"asc"}],"limit":2}}`。键 `""` 表示表本身，接收没有独立参数的那些参数，例如 `distinct_on` 或 `having`。请求未读取的路径返回 `400`。
 - `params` — 表的参数，作为一个按参数名索引的 JSON 对象，例如 `?params={"region":"EU"}`。基于 API 注册的表或查询表，其源接受的每个输入都有一个参数。缺少必填参数的读取返回 `400` 并指出其名称，表中没有的参数名同样如此。每个值都按其参数的类型检查。
 
 过滤值和参数值作为变量随端点构建的 GraphQL 文本一起传递，因此含引号的值按原样比较。
@@ -384,7 +387,7 @@ OpenAPI 浏览器页面（`/app/openapi`）在沙箱化的 iframe 中嵌入 Swag
 
 页面用 `fetch()` 加载规范 HTML，而不是直接设置 iframe 的 `src`。这样请求会携带会话的 bearer 令牌，Swagger UI 自身的相对请求也会基于同一源解析。
 
-从 NL 的“在 OpenAPI 中打开”链接进入时，页面会展开目标端点，用 NL 生成的 URL 填好查询参数（例如 `aggregate`、`groupBy`），然后点击 Execute，并轮询 DOM，确保每一步完成后才开始下一步。
+从 NL 的“在 OpenAPI 中打开”链接，或从 GraphQL 页面 Provisa 面板中的“在 OpenAPI 中查看”进入时，页面会展开目标端点，用传入的 URL 填好查询参数（例如 `aggregate`、`groupBy`），然后点击 Execute，并轮询 DOM，确保每一步完成后才开始下一步。
 
 ---
 
@@ -398,9 +401,12 @@ OpenAPI 浏览器页面（`/app/openapi`）在沙箱化的 iframe 中嵌入 Swag
 
 - `fields[<type>]` — 稀疏字段集，例如 `?fields[orders]=amount`。名称是物理列名，例如 `fields[orders]=order_id`，与 `filter[...]`、`sort` 以及返回属性的键相同。REST 则接受 GraphQL 拼写（`fields=orderId`）。
 - `filter[<col>]` / `filter[<col>][<op>]` — 例如 `?filter[region]=US`、`?filter[amount][gt]=100`。值按其列的类型读取；类型无法容纳的值返回 `400`。
+- `filter` — 以一个 JSON 对象表示的完整条件，与 REST 端点的 `where` 相同，使用物理名称：`?filter={"_or":[{"region":{"eq":"EU"}},{"order_total":{"gt":100}}]}`。
 - `params` — 表的参数，作为一个按参数名索引的 JSON 对象，例如 `?params={"region":"EU"}`，与 REST 端点相同。缺少必填参数返回 `400` 并指出其名称；未知名称或类型错误的值返回 `400`，`source.parameter` 为 `params`。分页链接保留该参数。
-- `sort` — 逗号分隔，`-` 前缀表示降序，例如 `?sort=-created_at,amount`
+- `sort` — 逗号分隔，`-` 前缀表示降序，例如 `?sort=-created_at,amount`。键可以是经过对一关系的点分路径（`customer.name`），并可以以 `:nulls_first` 或 `:nulls_last` 结尾。与 `groupBy` 一起使用时，可以是 `aggregate.count` 或 `aggregate.<function>.<column>`。
 - `page[number]` / `page[size]` — 分页
+- `page[offset]` — 第一页之前跳过的行数，用于起点不是 `page[size]` 整数倍的情况
+- `fieldArgs` — 所读取字段的参数，与 REST 端点相同，使用物理名称
 - `page[total]` — `true` 统计与过滤条件匹配的行数，并返回 `meta.total` 和 `links.last`。不带它时，响应只携带 `links.self`、`links.first`、`links.prev` 和 `links.next`，数据库不执行计数。`true` 或 `false` 以外的任何值返回 `400`。响应中的链接保留该参数。
 - `aggregate` — 逗号分隔的聚合函数，用于代替行检索：`count`、`sum`、`avg`、`stddev`、`variance`、`min`、`max`。使用 `?aggregate=count,sum` 请求子集。聚合响应返回 `data: null`，结果放在 `meta.aggregate` 中。
 - `groupBy` — 逗号分隔的列名；与 `?aggregate=` 一起使用以对结果分组。只有表的 `DistinctOnColumn` 枚举中的列有效；对角色不可见的列，服务器返回 `400`。
@@ -458,6 +464,8 @@ JSON:API 浏览器页面（`/app/jsonapi`）是这些端点之上的浏览器 UI
 ```json
 {"q": "How many orders were placed last month?", "role": "org_admin"}
 ```
+
+`strict` 设置生成的查询可以使用什么：`"api"`（默认）、`"sql_cypher"` 或 `"any_join"`。对于不能绕过已批准关系的角色，最后一项按 `"sql_cypher"` 处理。`GET /query/nl/mode` 以 `{"choices": [...]}` 列出当前角色可用的选项。旧值 `true` 和 `false` 仍然有效，分别相当于 `"api"` 和 `"any_join"`。
 
 返回 `{"job_id": "<id>"}`。超出每角色 NL 速率限制时返回带 `Retry-After` 请求头的 `429`。
 
@@ -1452,7 +1460,7 @@ mutation {
 
 查询和目录发现都在同一连接上可用。完整的治理管道（行级安全、脱敏、抽样）应用于每一个查询。
 
-目录发现（`list_flights`、`get_flight_info`、`get_schema` 以及不带 `query` 的 ticket）列出授予调用者角色的内容。启用身份验证时，这三个不带 ticket 的调用从调用标头 `authorization: Bearer` 获取凭据、从 `x-provisa-role` 获取角色，没有凭据时被拒绝；参见[集成](integrations.md)。
+目录发现（`list_flights`、`get_flight_info`、`get_schema` 以及不带 `query` 的 ticket）列出授予调用者角色的内容。启用身份验证时，这三个不带 ticket 的调用从调用标头 `authorization: Bearer` 获取凭据、从 `x-provisa-role` 获取角色，没有凭据时被拒绝；参见[集成](integrations.md#arrow-flight-clients)。ticket 自身在 `token` 字段中携带凭据。
 
 **票据格式**（JSON）：
 
@@ -1476,7 +1484,9 @@ for batch in client.do_get(ticket):
 table = client.do_get(ticket).read_all()
 ```
 
-当 Zaychik Flight SQL 代理可用时（端口 8480），记录批次会端到端流式传输，无需完全物化。 若 Zaychik 不可用，则回退到通过联邦查询层进行物化。
+大多数响应以流式传输：Provisa 每读取一个记录批次就发送一个。有些响应会在发送第一个批次之前全部读完，其中包括来自响应缓存的响应、命令的结果、SPARQL `SELECT`、由单个源直接响应的 GraphQL 查询，以及从驱动程序不支持流式传输的源进行的读取。
+
+当引擎为 Trino 时，其查询结果通过 Zaychik Flight SQL 代理到达 Provisa（`ZAYCHIK_HOST` 和 `ZAYCHIK_PORT`，后者默认为 8480）。没有其他途径。如果无法连接到代理，Provisa 会重试，最长持续 `PROVISA_RETRY_BUDGET_SECS`（默认 30 秒），之后请求以连接错误失败。
 
 **警告。** 响应关于自身报告的内容，在流中作为不带行的批次的 `app_metadata` 传递：`{"provisa_warnings": [{"code", "params", "message"}]}`。读取行之前已知的警告，在行之前的不带行批次中到达。只有读取行之后才知道的警告，在第二个不带行的批次中到达，它是流中的最后一批：`statement.rows_cut` 表示响应在行数上限处被截断，且还有更多行匹配。请读取每一批的 `app_metadata`，包括最后一批。
 
@@ -1500,6 +1510,8 @@ service ProvisaService {
 角色架构根部的每张表生成一个 `Query{TypeName}` 流式 RPC。这些就是该角色的 GraphQL `Query` 类型所列出的表。角色只能通过关系到达的表没有自己的 RPC，正如它在 GraphQL 中没有根字段。`Insert{TypeName}` RPC 是为架构对称性而存在，会以 `UNIMPLEMENTED` 中止。
 
 **参数。** 带参数的表（基于 API 注册的表或查询表）有一个 `{TypeName}Params` 消息，每个参数一个可选字段，名称去掉 `_nf_` 前缀，`Query{TypeName}Request` 以 `params` 携带它。其中设置的每个值作为参数到达源，绑定在语句中；不是该表参数的名称以 `INVALID_ARGUMENT` 拒绝，缺少必填参数的读取被拒绝并指出其名称。HTTP gRPC 代理以请求体的 `params` 对象接收相同的值（未知名称或 JSON 类型错误的值返回 HTTP 400，代码 `data.invalid_parameter`）。
+
+**条件、排序和字段参数。** `Query{TypeName}Request` 接收 `filter` 用于列的相等比较，接收 `where` 用于完整条件：一个结构与 GraphQL `where` 参数相同的 `google.protobuf.Struct`，使用消息的字段名。`order_by` 是 `{field, direction}` 的列表；`field` 可以是经过对一关系的点分路径。`field_args` 是一个 `Struct`，存放所读取字段的参数，按点分路径索引，`""` 表示表本身。聚合和分组请求也接收 `where` 和 `field_args`，HTTP gRPC 代理在其 JSON 请求体中接收所有这些参数。
 
 不属于调用方角色的服务的方法返回 `UNIMPLEMENTED`。
 
@@ -1763,7 +1775,7 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 search_terms(query, role=None, limit=25)
 ```
 
-以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果，范围是 AI 可以看到的术语：位于通往数据的路径上的已批准术语，以及位于通往已批准术语的路径上的已定义草稿。每条结果都有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每条路径从该术语向下到第一个持有绑定的术语。一个步骤要么是有名称的术语 `{term_id, name, status}`，要么是以匿名 `{hop}` 表示的未定义术语，每个术语各不相同；数据端还会列出它的 `bindings`。
+以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果，范围是已批准的术语（无论是否有数据与其关联），以及位于通往数据且包含已批准术语的路径上的已定义草稿。每条结果都有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded`、`grounded_pending`，或在没有数据与该术语关联时为 `not_grounded`，此时其引用、`bindings` 和 `paths` 均为空）、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每条路径从该术语向下到第一个持有绑定的术语。一个步骤要么是有名称的术语 `{term_id, name, status}`，要么是以匿名 `{hop}` 表示的未定义术语，每个术语各不相同；数据端还会列出它的 `bindings`。
 
 在编写 SQL 之前使用 `search_terms`，按名称查找代表某个概念的每一个物理字段。例如，搜索 `"order date"` 会返回该术语以及所有已注册表中的 `order_dt`、`orderDate`、`ORDER_DATE` 等列。
 

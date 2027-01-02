@@ -210,8 +210,12 @@ CREATE TABLE IF NOT EXISTS data_products (
     created_by    TEXT,
     -- REQ-2180: how fresh every contract of the product promises its data, written once on the
     -- product: a read trails its source by at most this many seconds; NULL: each dataset's own.
-    freshness     INTEGER
+    freshness     INTEGER,
+    -- REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    -- wrote on it, in order, each {question, query}.
+    questions     JSONB NOT NULL DEFAULT '[]'
 );
+ALTER TABLE data_products ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS freshness INTEGER;
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
@@ -297,7 +301,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     modeling_role TEXT,     -- REQ-1320: 'dimension' | 'fact' | NULL (entity/fact lowering metadata)
     modeling_history TEXT,  -- REQ-1320: originating entity history mode ('scd2' | 'snapshot' | NULL)
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
-    golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at} of a view adopting an entity's golden records
+    golden_record JSONB,    -- REQ-2281: {entity, made_by, made_at, columns} of a view adopting an entity's golden records
     granted_roles JSONB,    -- REQ-2281: the roles an entity view was granted at its last sync; NULL for every other table
     generated_kind TEXT,    -- REQ-1443: what Provisa generated the view as (core.derived_tags.GENERATED_KINDS); NULL for every other table
     -- REQ-1919: the rest of a table's settings, held here so the store alone owns the model.
@@ -927,6 +931,9 @@ CREATE TABLE IF NOT EXISTS tags (
     -- REQ-2208 (A TAG IS OFFERED BY DOMAIN): the domains whose objects the tag is offered on, as
     -- a source's allowed_domains; empty = every domain.
     allowed_domains JSONB NOT NULL DEFAULT '[]',
+    -- REQ-1375: whether a column derived from one carrying the tag is given it: never, when it
+    -- holds the source column's values unchanged, or whenever it is computed from it.
+    copy_to_derived TEXT NOT NULL DEFAULT 'never' CHECK (copy_to_derived IN ('never', 'same_values', 'any_use')),
     -- REQ-2248: deleting it retires it -- the row, its name and its file are kept, out of
     -- service, with why (status_reason), who (status_by) and when (status_at), as a term's.
     retired       BOOLEAN NOT NULL DEFAULT FALSE,
@@ -943,6 +950,8 @@ ALTER TABLE tags ADD COLUMN IF NOT EXISTS sensitive BOOLEAN NOT NULL DEFAULT FAL
 ALTER TABLE tags ADD COLUMN IF NOT EXISTS requires_citation BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE tags ADD COLUMN IF NOT EXISTS required BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE tags ADD COLUMN IF NOT EXISTS allowed_domains JSONB NOT NULL DEFAULT '[]';
+ALTER TABLE tags ADD COLUMN IF NOT EXISTS copy_to_derived TEXT NOT NULL DEFAULT 'never'
+    CHECK (copy_to_derived IN ('never', 'same_values', 'any_use'));
 
 -- REQ-1384: a row filter on a tag refers to the tag. No ON DELETE action: a tag that carries a
 -- filter is refused deletion (repositories.integrity), never taken with its filter.
@@ -1359,6 +1368,11 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLE
 -- {"table": [...], "columns": {"<column>": [...]}}, those removed before it included. One that is
 -- no longer assigned was removed, which a configuration export states.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags JSONB;
+-- REQ-1375 (amended 2026-12-30): what each derived column of the table was given of the tags of the
+-- columns it comes from, as {"<column>": {"sources": [address, ...], "tags": {"<tag>": [address,
+-- ...]}}}, an address being [source, schema, table, column]. A source is given its tags once, and
+-- a tag no longer assigned was taken off, which a configuration export states.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS copied_tags JSONB;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (
@@ -1440,8 +1454,10 @@ CREATE TABLE IF NOT EXISTS glossary_term_statements (
     UNIQUE (term_id, ordinal)
 );
 
--- REQ-2247: the catalogs a term was sourced from, one row a catalog: the catalog entry's id, the
+-- REQ-2247: the catalog terms a term was sourced from, one row each: the catalog entry's id, the
 -- catalog's own id for its term (an OpenMetadata entity id, a DataHub URN) and when it was taken.
+-- Several terms of one catalog may be merged into one term, and each keeps its row: it is the record
+-- of which term it became.
 CREATE TABLE IF NOT EXISTS glossary_term_sources (
     id          SERIAL PRIMARY KEY,
     term_id     INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
@@ -1449,8 +1465,15 @@ CREATE TABLE IF NOT EXISTS glossary_term_sources (
     catalog_ref TEXT NOT NULL,
     sourced_at  TIMESTAMPTZ NOT NULL,
     tenant_id   UUID,
-    UNIQUE (term_id, catalog)
+    CONSTRAINT glossary_term_sources_term_catalog_ref_key UNIQUE (term_id, catalog, catalog_ref)
 );
+-- The key was the term and the catalog alone, one catalog term a term; what it allowed this allows.
+ALTER TABLE glossary_term_sources DROP CONSTRAINT IF EXISTS glossary_term_sources_term_id_catalog_key;
+DO $$ BEGIN
+    ALTER TABLE glossary_term_sources ADD CONSTRAINT glossary_term_sources_term_catalog_ref_key
+        UNIQUE (term_id, catalog, catalog_ref);
+EXCEPTION WHEN duplicate_table THEN NULL;
+END $$;
 
 -- REQ-2178: the commands that carry a term out, linked by a steward. Kept apart from
 -- glossary_term_refs, which bind a term to data: this link grounds nothing. The command is held by
@@ -1923,6 +1946,15 @@ DO $$ BEGIN
         FOREIGN KEY (metric_name) REFERENCES metrics(name) ON DELETE CASCADE ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- REQ-2515: a property graph declared over the model (CREATE PROPERTY GRAPH), in one domain. It holds
+-- no data: its definition is its statement with every part written. Its name is the one SQL reads it
+-- by, its domain's SQL schema and its own. The domain it sits in is not removed while it stands.
+CREATE TABLE IF NOT EXISTS property_graphs (
+    name                TEXT PRIMARY KEY,
+    domain_id           TEXT NOT NULL REFERENCES domains(id),
+    definition          TEXT NOT NULL
+);
 
 -- REQ-2465: an agent, a named setup of the MCP server for one subject, in one domain. It names the
 -- other domains it works within, the roles granted its use, its featured commands and its skills; it
@@ -3030,8 +3062,10 @@ CREATE TABLE IF NOT EXISTS data_product_bids (
     offer_version  INTEGER NOT NULL,
     terms          JSONB NOT NULL,
     requester      TEXT NOT NULL,
-    -- A bid's purpose, or a cancel's reason.
-    reason         TEXT NOT NULL,
+    -- REQ-2180 (amended 2026-11-14, A BID STATES A PURPOSE): a bid's purpose (NULL on a cancel),
+    -- and a cancel's reason (NULL on a bid).
+    purpose        TEXT,
+    reason         TEXT,
     -- REQ-2180 (amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS): a bid's
     -- kind of consumer (person, team, data_product, agent), who it named as approving it (the
     -- product's owner role, or the host its hook reaches), and when its requester agreed to the
@@ -3052,6 +3086,8 @@ CREATE TABLE IF NOT EXISTS data_product_bids (
     granted        JSONB,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE data_product_bids ADD COLUMN IF NOT EXISTS purpose TEXT;
+ALTER TABLE data_product_bids ALTER COLUMN reason DROP NOT NULL;
 ALTER TABLE data_product_bids ADD COLUMN IF NOT EXISTS consumer_kind TEXT
     CONSTRAINT data_product_bids_consumer_kind_check
     CHECK (consumer_kind IN ('person', 'team', 'data_product', 'agent'));

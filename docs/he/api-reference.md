@@ -290,11 +290,12 @@ data: {"type":"done"}
 ```json
 {
   "query": "{ orders { id } }",
-  "params": {},
   "variables": {},
   "role": "org_admin"
 }
 ```
+
+`variables` מכיל את המשתנים של שאילתת GraphQL, או את הפרמטרים של שאילתת Cypher לפי שם, בלי ה-`$`. `POST /data/cypher` מקבל אותם באותה דרך. בשתי נקודות הקצה, בקשת Cypher ששולחת `params` נדחית עם `400` והקוד `cypher.refused`.
 
 מחזיר `{"data": ...}` עבור GraphQL, `{"columns": [...], "rows": [...]}` עבור SQL ו-Cypher.
 
@@ -369,7 +370,9 @@ data: {"type":"done"}
 - `offset` — דילוג שורות (≥ 0)
 - `fields` — שמות שדות מופרדים בפסיקים בכתיב של סכמת GraphQL, ב-camelCase תחת מוסכמת השמות ברירת המחדל, למשל `?fields=orderId,amount` (ברירת מחדל: כל השדות הסקלריים). שמות השדות ב-`filter` וב-`orderBy` עוקבים אחר אותו כתיב. JSON:API מקבל במקום זאת את שם העמודה הפיזי (`fields[orders]=order_id`).
 - `filter` — מערך JSON של אובייקטי סינון `{"field", "comparator", "value"}`. ערך נקרא לפי סוג העמודה שלו, כך ש-`"100"` בעמודה מספרית מושווה כ-100; ערך שסוג העמודה אינו יכול להכיל מחזיר `400`.
-- `orderBy` — מערך JSON של אובייקטי מיון `{"field", "direction"}`
+- `where` — תנאי שלם כאובייקט JSON אחד, במבנה של הארגומנט `where` ב-GraphQL: `_and`, `_or`, `_not`, כל אופרטור, והתנאי של קשר עצמו, למשל `?where={"_or":[{"region":{"eq":"EU"}},{"customer":{"name":{"like":"A%"}}}]}`. השמות הם בכתיב של GraphQL. בקשה נותנת `filter` או `where`; שניהם יחד מחזירים `400`.
+- `orderBy` — מערך JSON של אובייקטי מיון `{"field", "direction"}`. `direction` הוא אחד מששת הערכים של [פורמט `orderBy`](#orderby-argument-format). `field` יכול להיות נתיב נקודות דרך קשר ליחיד (`customer.name`); עם `groupBy` הוא יכול להיות `aggregate.count` או `aggregate.<function>.<field>`.
+- `fieldArgs` — הארגומנטים של השדות הנקראים, כאובייקט JSON אחד לפי נתיב הנקודות של השדה, למשל `?fields=id,lines.sku&fieldArgs={"lines":{"order_by":[{"sku":"asc"}],"limit":2}}`. המפתח `""` הוא הטבלה עצמה, והוא מקבל את הארגומנטים שאין להם פרמטר משלהם, כמו `distinct_on` או `having`. נתיב שהבקשה אינה קוראת מחזיר `400`.
 - `params` — הפרמטרים של הטבלה כאובייקט JSON אחד לפי שם פרמטר, למשל `?params={"region":"EU"}`. לטבלה שנרשמה מעל API, או לטבלת שאילתה, יש פרמטר לכל קלט שהמקור שלה מקבל. קריאה שחסר בה פרמטר חובה מחזירה `400` ומציינת את שמו, וכך גם שם שאין לטבלה פרמטר בשמו. כל ערך נבדק מול סוג הפרמטר שלו.
 
 ערכי סינון וערכי פרמטרים נשלחים כמשתנים לצד טקסט ה-GraphQL שנקודת הקצה בונה, ולכן ערך שמכיל מירכאות מושווה כפי שנכתב.
@@ -384,7 +387,7 @@ data: {"type":"done"}
 
 העמוד טוען את ה-HTML של המפרט עם `fetch()` במקום `src` ישיר של iframe. כך הבקשה נושאת את טוקן ה-bearer של הסשן, והבקשות היחסיות של Swagger UI נפתרות מול אותו מקור.
 
-כשהעמוד נפתח מקישור NL "פתיחה ב-OpenAPI", הוא פורש את נקודת הקצה של היעד, ממלא את פרמטרי השאילתה מה-URL שנוצר ב-NL (למשל `aggregate`, `groupBy`) ולוחץ על Execute, תוך תשאול ה-DOM כדי שכל שלב יסתיים לפני שהבא מתחיל.
+כשהעמוד נפתח מקישור NL "פתיחה ב-OpenAPI", או מ"הצגה ב-OpenAPI" בחלונית Provisa של עמוד GraphQL, הוא פורש את נקודת הקצה של היעד, ממלא את פרמטרי השאילתה מה-URL שנמסר לו (למשל `aggregate`, `groupBy`) ולוחץ על Execute, תוך תשאול ה-DOM כדי שכל שלב יסתיים לפני שהבא מתחיל.
 
 ---
 
@@ -398,9 +401,12 @@ data: {"type":"done"}
 
 - `fields[<type>]` — קבוצות שדות דלילות, למשל `?fields[orders]=amount`. השמות הם שמות העמודות הפיזיים, למשל `fields[orders]=order_id`, כמו ב-`filter[...]`, ב-`sort` ובמפתחות התכונות המוחזרות. REST מקבל במקום זאת את כתיב ה-GraphQL (`fields=orderId`).
 - `filter[<col>]` / `filter[<col>][<op>]` — למשל `?filter[region]=US`, `?filter[amount][gt]=100`. ערך נקרא לפי סוג העמודה שלו; ערך שהסוג אינו יכול להכיל מחזיר `400`.
+- `filter` — תנאי שלם כאובייקט JSON אחד, כמו `where` בנקודת הקצה של REST, בשמות פיזיים: `?filter={"_or":[{"region":{"eq":"EU"}},{"order_total":{"gt":100}}]}`.
 - `params` — הפרמטרים של הטבלה כאובייקט JSON אחד לפי שם פרמטר, למשל `?params={"region":"EU"}`, כמו בנקודת הקצה של REST. פרמטר חובה חסר מחזיר `400` ומציין את שמו; שם לא מוכר או ערך מסוג שגוי מחזיר `400` עם `source.parameter` שערכו `params`. קישורי העימוד שומרים על הפרמטר.
-- `sort` — מופרד בפסיק, קידומת `-` לסדר יורד, למשל `?sort=-created_at,amount`
+- `sort` — מופרד בפסיק, קידומת `-` לסדר יורד, למשל `?sort=-created_at,amount`. מפתח יכול להיות נתיב נקודות דרך קשר ליחיד (`customer.name`) ויכול להסתיים ב-`:nulls_first` או ב-`:nulls_last`. עם `groupBy` הוא יכול להיות `aggregate.count` או `aggregate.<function>.<column>`.
 - `page[number]` / `page[size]` — עימוד (Pagination)
+- `page[offset]` — השורות שמדלגים עליהן לפני העמוד הראשון, להתחלה שאינה כפולה של `page[size]`
+- `fieldArgs` — הארגומנטים של השדות הנקראים, כמו בנקודת הקצה של REST, בשמות פיזיים
 - `page[total]` — `true` סופר את השורות שתואמות למסנן ומחזיר `meta.total` ו-`links.last`. בלעדיו התגובה נושאת רק `links.self`, `links.first`, `links.prev` ו-`links.next`, ומסד הנתונים אינו מריץ ספירה. כל ערך שאינו `true` או `false` מחזיר `400`. הקישורים בתגובה שומרים על הפרמטר.
 - `aggregate` — פונקציות אגרגציה מופרדות בפסיק להרצה במקום שליפת שורות: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. השתמשו ב-`?aggregate=count,sum` לבקשת תת-קבוצה. תגובות אגרגציה מחזירות `data: null` עם תוצאות ב-`meta.aggregate`.
 - `groupBy` — שמות עמודות מופרדים בפסיק; משמש עם `?aggregate=` לקיבוץ תוצאות. רק עמודות ב-Enum `DistinctOnColumn` של הטבלה תקפות; השרת מחזיר `400` עבור כל עמודה שהתפקיד אינו יכול לראות.
@@ -458,6 +464,8 @@ data: {"type":"done"}
 ```json
 {"q": "How many orders were placed last month?", "role": "org_admin"}
 ```
+
+`strict` קובע במה השאילתות שנוצרות רשאיות להשתמש: `"api"` (ברירת המחדל), `"sql_cypher"` או `"any_join"`. לתפקיד שאינו רשאי לעקוף קשרים מאושרים, האחרון נענה כ-`"sql_cypher"`. `GET /query/nl/mode` מפרט את הבחירות שיש לתפקיד הפעיל, כ-`{"choices": [...]}`. הערכים הישנים `true` ו-`false` עדיין פועלים, כ-`"api"` וכ-`"any_join"`.
 
 מחזיר `{"job_id": "<id>"}`. חריגה ממגבלת קצב NL לתפקיד מחזירה `429` עם כותרת `Retry-After`.
 
@@ -1452,7 +1460,7 @@ mutation {
 
 שאילתות וגילוי קטלוג שניהם זמינים על אותו חיבור. Pipeline הממשל המלא (RLS, מיסוך, Sampling) מיושם על כל שאילתה.
 
-גילוי הקטלוג (`list_flights`, `get_flight_info`, `get_schema` וכרטיס בלי `query`) מפרט את מה שהוענק לתפקיד של הקורא. כשהאימות פעיל, שלוש הקריאות שבלי כרטיס לוקחות את האישורים מכותרת הקריאה `authorization: Bearer` ואת התפקיד מ-`x-provisa-role`, ונדחות בלי אישורים; ראו [אינטגרציות](integrations.md).
+גילוי הקטלוג (`list_flights`, `get_flight_info`, `get_schema` וכרטיס בלי `query`) מפרט את מה שהוענק לתפקיד של הקורא. כשהאימות פעיל, שלוש הקריאות שבלי כרטיס לוקחות את האישורים מכותרת הקריאה `authorization: Bearer` ואת התפקיד מ-`x-provisa-role`, ונדחות בלי אישורים; ראו [אינטגרציות](integrations.md#arrow-flight-clients). כרטיס נושא את האישורים בעצמו, בשדה `token`.
 
 **פורמט כרטיס (Ticket)** (JSON):
 
@@ -1476,7 +1484,9 @@ for batch in client.do_get(ticket):
 table = client.do_get(ticket).read_all()
 ```
 
-כאשר Proxy מסוג Zaychik Flight SQL זמין (פורט 8480), אצוות (Batches) של רשומות זורמות מקצה-לקצה ללא Materialization מלא. חוזר ל-Materializing דרך שכבת השאילתה הפדרטיבית כאשר Zaychik אינו זמין.
+רוב התשובות מוזרמות: Provisa שולחת כל אצוות רשומות מיד כשהיא קוראת אותה. חלקן נקראות במלואן לפני שליחת האצווה הראשונה, ובהן תשובה ממטמון התשובות, תוצאה של פקודה, `SELECT` של SPARQL, שאילתת GraphQL שנענית ישירות ממקור אחד, וקריאה ממקור שהדרייבר שלו אינו יכול להזרים.
+
+כאשר Trino הוא המנוע, תוצאות השאילתות שלו מגיעות ל-Provisa דרך ה-proxy של Zaychik Flight SQL (`ZAYCHIK_HOST` ו-`ZAYCHIK_PORT`, ברירת המחדל 8480). אין דרך אחרת. אם אי אפשר להגיע ל-proxy, Provisa מנסה שוב במשך עד `PROVISA_RETRY_BUDGET_SECS` (30 שניות כברירת מחדל), ואז הבקשה נכשלת עם שגיאת החיבור.
 
 **אזהרות.** מה שתגובה מדווחת על עצמה עובר בזרם כ-`app_metadata` של אצווה בלי שורות: `{"provisa_warnings": [{"code", "params", "message"}]}`. אזהרות שידועות לפני קריאת השורות מגיעות באצווה בלי שורות לפניהן. אזהרה שידועה רק אחרי קריאת השורות מגיעה באצווה שנייה בלי שורות, האחרונה בזרם: `statement.rows_cut` אומרת שהתגובה נקטעה במגבלת השורות ושורות נוספות תואמות. קראו את `app_metadata` בכל אצווה, כולל האחרונה.
 
@@ -1500,6 +1510,8 @@ service ProvisaService {
 כל טבלה בשורש הסכמה של התפקיד מייצרת RPC זורם `Query{TypeName}`. אלה הטבלאות שהטיפוס `Query` של GraphQL של התפקיד מפרט. לטבלה שהתפקיד מגיע אליה רק דרך קשר אין RPC משלה, כשם שאין לה שדה שורש ב-GraphQL. קריאות `Insert{TypeName}` קיימות לשם סימטריית הסכמה אך נכשלות עם `UNIMPLEMENTED`.
 
 **פרמטרים.** לטבלה עם פרמטרים (טבלה שנרשמה מעל API, או טבלת שאילתה) יש הודעה `{TypeName}Params`, שדה אופציונלי לכל פרמטר, בשמו ללא הקידומת `_nf_`, ו-`Query{TypeName}Request` נושא אותה כ-`params`. כל ערך שנקבע שם מגיע למקור כפרמטר, כשהוא קשור בהוראה; שם שאינו פרמטר של הטבלה נדחה עם `INVALID_ARGUMENT`, וקריאה שחסר בה פרמטר חובה נדחית ומציינת את שמו. ה-proxy של gRPC מעל HTTP מקבל את אותם ערכים באובייקט `params` של הגוף (HTTP 400, קוד `data.invalid_parameter`, לשם לא מוכר או לערך מסוג JSON שגוי).
+
+**תנאים, סדר וארגומנטים של שדות.** `Query{TypeName}Request` מקבל `filter` לשוויון על עמודות ו-`where` לתנאי שלם: `google.protobuf.Struct` במבנה של הארגומנט `where` ב-GraphQL, עם שמות השדות של ההודעה. `order_by` הוא רשימה של `{field, direction}`; `field` יכול להיות נתיב נקודות דרך קשר ליחיד. `field_args` הוא `Struct` שמכיל את הארגומנטים של השדות הנקראים, לפי נתיב נקודות, עם `""` לטבלה עצמה. גם בקשות הצבירה והקיבוץ מקבלות `where` ו-`field_args`, וה-proxy של gRPC מעל HTTP מקבל את כולם בגוף ה-JSON שלו.
 
 מתודה שאינה חלק מהשירות של תפקיד הקורא משיבה `UNIMPLEMENTED`.
 
@@ -1763,7 +1775,7 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 search_terms(query, role=None, limit=25)
 ```
 
-מחפש שמות והגדרות של מונחים עם התאמת תת-מחרוזת לא-תלוית-רישיות, עד `limit` תוצאות, בין המונחים ש-AI רשאי לראות: מונחים מאושרים על נתיב לנתונים, וטיוטות מוגדרות על נתיב שמחזיק מונח מאושר. לכל תוצאה יש `name`, `definition`, `status` (`approved` או `draft`), `grounding` (`grounded` או `grounded_pending`), Refs פיזיים (עם `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` ו-`paths`. כל נתיב רץ מהמונח למטה עד המונח הראשון שמחזיק קישור. צעד הוא מונח בעל שם, `{term_id, name, status}`, או מונח לא מוגדר כ-`{hop}` אנונימי, שונה לכל מונח; קצה הנתונים מפרט גם את ה-`bindings` שלו.
+מחפש שמות והגדרות של מונחים עם התאמת תת-מחרוזת לא-תלוית-רישיות, עד `limit` תוצאות, בין מונחים מאושרים, בין שקשורים אליהם נתונים ובין שלא, וטיוטות מוגדרות על נתיב לנתונים שמחזיק מונח מאושר. לכל תוצאה יש `name`, `definition`, `status` (`approved` או `draft`), `grounding` (`grounded`, `grounded_pending`, או `not_grounded` כאשר אין נתונים הקשורים למונח, ואז ה-Refs, ה-`bindings` וה-`paths` שלו ריקים), Refs פיזיים (עם `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` ו-`paths`. כל נתיב רץ מהמונח למטה עד המונח הראשון שמחזיק קישור. צעד הוא מונח בעל שם, `{term_id, name, status}`, או מונח לא מוגדר כ-`{hop}` אנונימי, שונה לכל מונח; קצה הנתונים מפרט גם את ה-`bindings` שלו.
 
 השתמשו ב-`search_terms` לפני כתיבת SQL כדי למצוא כל שדה פיזי המייצג מושג לפי שם. לדוגמה, חיפוש `"order date"` מחזיר את המונח וכל עמודות `order_dt`, `orderDate`, `ORDER_DATE` על-פני כל טבלה רשומה.
 

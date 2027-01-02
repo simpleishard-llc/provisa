@@ -173,6 +173,44 @@ async def _hub_rows(
     return listed, tuple((str(k), str(v)) for k, v in names)
 
 
+async def _identifiers(state: Any, name: str) -> tuple[tuple[str, str, str], ...]:
+    """REQ-2282: the identifiers entity ``name``'s in-service hub rows hold: hub key, kind, value."""
+    from provisa.api._entity_tables import entity_store
+    from provisa.entities.served import hub_table, values_table
+    from provisa.entities.sql_tree import (
+        and_all,
+        boolean,
+        c,
+        eq,
+        is_not_null,
+        lit,
+        select,
+        table_as,
+    )
+
+    writer = entity_store(state, f"text identifiers of {name}")
+    hub = hub_table(name)
+    if not await writer.exists(hub):
+        return ()
+    rows = await writer.read(
+        select(
+            [c("v.hub_key"), c("v.key_space"), c("v.value")],
+            table_as(writer.node(values_table(name)), "v"),
+            joins=[(table_as(writer.node(hub), "h"), eq(c("h.hub_key"), c("v.hub_key")))],
+            where=and_all(
+                [
+                    eq(c("v.role"), lit("identifier")),
+                    is_not_null(c("v.value")),
+                    eq(c("h.retired"), boolean(False)),
+                    eq(c("h.excluded"), boolean(False)),
+                ]
+            ),
+            distinct=True,
+        )
+    )
+    return tuple((str(key), str(kind), str(value)) for key, kind, value in rows)
+
+
 async def _guessed(state: Any, conn: "Connection", name: str) -> frozenset[str]:
     """REQ-2282 (amended 2026-12-27, SCANNING): the normalized names entity ``name`` holds only
     because a scan added them: no steward decided one, and no source but the text holds it."""
@@ -263,6 +301,7 @@ async def load_patterns(state: Any, conn: "Connection") -> "PatternList":
                     conn, e["name"], pl.unheld_names(rows, names, aliases)
                 ),
                 guessed=await _guessed(state, conn, e["name"]),
+                identifiers=await _identifiers(state, e["name"]),
             )
         )
     names = {

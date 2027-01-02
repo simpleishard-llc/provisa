@@ -17,6 +17,7 @@ the server or its data, a request to the same one that carries a ``baggage`` hea
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import threading
@@ -27,6 +28,8 @@ from typing import Any
 import psutil
 import pytest
 import sqlalchemy as sa
+
+from provisa_client import ProvisaClient
 
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit import test_http_sql_adapter as sql_adapter
@@ -163,7 +166,7 @@ def secured(postgres):  # noqa: F811
 def _sent(query: str, params: dict[str, Any] | None, more: dict[str, Any]) -> bytes:
     body: dict[str, Any] = {"query": query, **more}
     if params is not None:
-        body["params"] = params
+        body["variables"] = params
     return json.dumps(body).encode()
 
 
@@ -425,6 +428,39 @@ def test_a_parameters_other_values_are_answered_from_the_same_read(server, plain
         assert answer.status == 200
         assert answer == _ask(plain, query, {"v": value})
     assert _state(server)["kept"] == kept
+
+
+_BY_ID = "MATCH (o:Orders) WHERE o.id = $id RETURN o.id AS id"
+
+
+@pytest.mark.parametrize("path", ["/data/cypher", "/data/query"])
+def test_a_querys_parameters_are_its_variables_on_every_route(server, path):  # REQ-352
+    for value in (1, 2):
+        answer = _ask(server, _BY_ID, {"id": value}, path=path)
+        assert (answer.status, json.loads(answer.body)["rows"]) == (200, [{"id": value}]), answer
+    # None sent is none given, as with GraphQL's and a Flight ticket's.
+    answer = _ask(server, _ONE, path=path, body={"variables": None})
+    assert answer.status == 200, answer
+
+
+@pytest.mark.parametrize("path", ["/data/cypher", "/data/query"])
+@pytest.mark.parametrize(
+    "sent", [{"params": {}}, {"params": {"id": 1}}, {"params": {"id": 2}, "variables": {"id": 1}}]
+)
+def test_a_request_that_sends_params_is_refused_by_name(server, path, sent):  # REQ-352
+    """Of a read already kept too: the compiled adapter hands it to Python, which refuses it."""
+    _kept(server, _BY_ID, {"id": 1})
+    answer = _ask(server, _BY_ID, path=path, body=sent)
+    said = json.loads(answer.body)
+    assert (answer.status, said["code"]) == (400, "cypher.refused"), answer
+    assert "'params'" in said["detail"] and "'variables'" in said["detail"], said
+
+
+def test_the_python_client_passes_a_querys_parameters_over_http(server):  # issue 464
+    client = ProvisaClient(f"http://127.0.0.1:{server.ports['http']}", role="analyst")
+    assert client.query(_BY_ID, {"id": 2})["rows"] == [{"id": 2}]
+    assert client.query_df(_BY_ID, {"id": 2}).to_dict("records") == [{"id": 2}]
+    assert asyncio.run(client.aquery(_BY_ID, {"id": 2}))["rows"] == [{"id": 2}]
 
 
 @pytest.mark.parametrize(

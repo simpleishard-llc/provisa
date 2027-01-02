@@ -27,8 +27,10 @@ from graphql import (
     GraphQLList,
     GraphQLNonNull,
     OperationDefinitionNode,
+    SelectionSetNode,
     get_named_type,
     parse,
+    print_ast,
     validate,
 )
 
@@ -199,7 +201,8 @@ def _runner(db, built, *, rls=None, masking_rules=None):
     schema, ctx = built
     asked: list[str] = []
 
-    async def run(text: str) -> dict:
+    async def run(selection: SelectionSetNode) -> dict:
+        text = "query " + print_ast(selection)
         asked.append(text)
         doc = parse(text)
         errors = validate(schema, doc)
@@ -258,8 +261,8 @@ async def test_the_cursor_moves_on_so_a_new_row_arrives_in_the_next_batch(db):
     built = _built("hasura_graphql")
     run, asked = _runner(db, built)
 
-    async def run_then_insert(text: str) -> dict:
-        answer = await run(text)
+    async def run_then_insert(selection: SelectionSetNode) -> dict:
+        answer = await run(selection)
         if len(asked) == 2:
             db.execute("INSERT INTO public.order_lines VALUES (9, 'c9', 90)")
         return answer
@@ -482,10 +485,11 @@ async def test_the_subscription_transport_sends_each_batch_as_an_sse_frame(db):
     run, asked = _runner(db, built)
     roles: list[str] = []
 
-    async def answer(text, schema_, ctx_, state_, variables, role, role_id):
-        assert schema_ is schema and ctx_ is ctx
+    async def answer(document, ctx_, state_, variables, role, role_id):
+        assert ctx_ is ctx
         roles.append(role_id)
-        return await run(text)
+        (operation,) = document.definitions
+        return await run(operation.selection_set)
 
     doc = parse(
         "subscription { order_lines_stream(batch_size: 4,"

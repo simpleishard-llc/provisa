@@ -50,9 +50,17 @@ if TYPE_CHECKING:
 #: On a check of whether a search stopped short (translator._cut_checks): the hops it searched.
 SEARCHED = "searched"
 
-#: The reads one search's steps may be written in: the hops each takes, and for each hop the nearer
-#: steps it leaves out, so they grow by the square of the hop limit. This many take half a second to
-#: compile; a search of more is the recursive walk's, which names each relationship once.
+#: Ends the name of a CTE of what a step and those before it reached (_Search.reached).
+REACHED = "_all"
+
+#: A step's column of the node it stands at, as its JSON object, and of the node its last hop left:
+#: each object is written once a way, and the lists and the relationship read it.
+AT_NODE, LEFT_NODE = "_at_node", "_left_node"
+
+#: The longest search written in steps, counted as the hops each step takes and, for each hop, the
+#: nearer steps it leaves out (``step_reads``). The steps read those as one (``reached``), so what is
+#: written grows by the hop limit, not by this count. A search past it is the recursive walk's,
+#: which names each relationship once.
 _MOST_READS = 180
 
 _FUNCTIONS = frozenset({"shortestpath", "allshortestpaths"})
@@ -95,6 +103,16 @@ def _union(queries: list[exp.Select]) -> Any:
     for query in queries[1:]:
         result = exp.Union(this=result, expression=query, distinct=False)
     return result
+
+
+def _derived(query: Any, alias: str) -> Any:
+    return exp.alias_(exp.Subquery(this=query), alias, table=True)
+
+
+def _object(keys: tuple[str, ...], said: dict[str, Any]) -> Any:
+    """The JSON object of ``keys``, each saying what ``said`` holds for it."""
+    pairs = [e for key in keys for e in (exp.Literal.string(key), said[key].copy())]
+    return exp.Anonymous(this="JSON_OBJECT", expressions=pairs)
 
 
 def _reads(value: object, names: set[str]) -> bool:
@@ -205,6 +223,8 @@ class _Search:
     ctes: list[tuple[str, Any]] = dataclasses.field(default_factory=list)
     #: The hops into each step, by its CTE's name.
     into: dict[str, Any] = dataclasses.field(default_factory=dict)
+    #: The CTEs ``reached`` has written.
+    held: set[str] = dataclasses.field(default_factory=set)
 
     def reads(self, side: _Side, count: int) -> Iterator[int]:
         """What each of ``side``'s steps up to ``count`` reads, told before any is written."""
@@ -224,26 +244,61 @@ class _Search:
             nearer = 0 if self.trails else sum(label in side.at[before] for before in range(n))
             yield len(hops.rels) * (1 + nearer)
 
-    def add(self, name: str, rows: Any, by: tuple[str, ...], keep: tuple[str, ...]) -> None:
-        """``rows`` as the CTE ``name``: every one, or one for each value of ``by``."""
-        if not (self.every or self.trails):
-            numbered = exp.select(
-                exp.Star(),
-                exp.alias_(
-                    exp.Window(
-                        this=exp.RowNumber(),
-                        partition_by=[_col(c, "_w") for c in by],
-                        order=exp.Order(expressions=[exp.Ordered(this=_col("_by", "_w"))]),
-                    ),
-                    "_n",
-                ),
-            ).from_(exp.alias_(exp.Subquery(this=rows), "_w", table=True))
-            rows = (
-                exp.select(*(_col(c, "_r") for c in keep))
-                .from_(exp.alias_(exp.Subquery(this=numbered), "_r", table=True))
-                .where(_eq(_col("_n", "_r"), exp.Literal.number(1)))
-            )
-        self.ctes.append((name, rows))
+    def reached(self, steps: list[str], keys: tuple[str, str]) -> str:
+        """The CTE of the ``keys`` of every row of ``steps``: the one there is, or those of all but
+        the last and the last's. What each step, and each length, leaves out is then one read, not
+        one of each before it: a search's reads grow by its hops, not by their square."""
+        if len(steps) == 1:
+            return steps[0]
+        name = f"{steps[-1]}{REACHED}"
+        if name not in self.held:
+            self.held.add(name)
+            before = self.reached(steps[:-1], keys)
+            rows = [
+                exp.select(*(_col(c, "_s") for c in keys)).from_(_read(cte, "_s"))
+                for cte in (before, steps[-1])
+            ]
+            self.ctes.append((name, _union(rows)))
+        return name
+
+    def add(
+        self,
+        name: str,
+        ways: list[exp.Select],
+        by: tuple[str, ...],
+        keep: list[exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    ) -> None:
+        """The rows of ``ways`` as the CTE ``name``, ``keep`` read of each (``_r``): every one, or
+        one for each value of ``by``."""
+        if self.every or self.trails:
+            if all(isinstance(e, exp.Column) for e in keep):
+                rows: Any = _union(ways)
+            else:
+                rows = exp.select(*keep).from_(_derived(_union(ways), "_r"))
+            self.ctes.append((name, rows))
+            return
+        if len(ways) == 1:
+            held = {e.alias_or_name: e.unalias() for e in ways[0].expressions}
+            rows = [e for e in ways[0].expressions if e.alias != "_by"]
+            numbered = ways[0].select(*rows, append=False, copy=False)
+            if not any(e.alias_or_name == "nodes" for e in keep):
+                # Rows of one value of ``by`` are the same row: no way is chosen of them.
+                self.ctes.append((name, numbered.distinct(copy=False)))
+                return
+        else:
+            held = {c: _col(c, "_w") for c in (*by, "_by")}
+            numbered = exp.select(exp.Star()).from_(_derived(_union(ways), "_w"))
+        number = exp.Window(
+            this=exp.RowNumber(),
+            partition_by=[held[c].copy() for c in by],
+            order=exp.Order(expressions=[exp.Ordered(this=held["_by"].copy())]),
+        )
+        one = (
+            exp.select(*keep)
+            .from_(_derived(numbered.select(exp.alias_(number, "_n"), copy=False), "_r"))
+            .where(_eq(_col("_n", "_r"), exp.Literal.number(1)))
+        )
+        self.ctes.append((name, one))
 
     def walk(self, side: _Side, count: int) -> None:
         """Write ``side``'s steps, up to ``count``."""
@@ -259,8 +314,12 @@ class _Search:
         columns: tuple[str, ...] = ("end_id", "cur_id")
         if side.trail is not None:
             held = [node_json("_seed", side.start)] if side.holds_reached else []
-            seed.select(_as(_json_list(held), "nodes"), _as(_json_list([]), "rels"), copy=False)
-            columns += ("nodes", "rels")
+            seed.select(
+                _as(_json_list(held), "nodes"),
+                _as(_json_list([]), "rels"),
+                _as(node_json("_seed", side.start), AT_NODE),
+                copy=False,
+            )
         if self.trails:
             seed.select(_as(exp.Literal.string("|"), "trail"), copy=False)
             columns += ("trail",)
@@ -268,12 +327,15 @@ class _Search:
         for n, label in ((n, label) for n in range(1, count + 1) for label in sorted(side.at[n])):
             hops = self.into[side.step(n, label)]
             sources = len({r.source_label for r in hops.rels})
-            rows = _union([self.way(side, n, rel, hops, sources) for rel in hops.rels])
-            self.add(side.step(n, label), rows, ("end_id", "cur_id"), columns)
+            ways = [self.way(side, n, rel, hops, sources) for rel in hops.rels]
+            keep: list[Any] = [_col(c, "_r") for c in columns]
+            if side.trail is not None:
+                keep += self.taken(side, hops, ways)
+            self.add(side.step(n, label), ways, ("end_id", "cur_id"), keep)
 
     def way(self, side: _Side, n: int, rel: RelationshipMapping, hops: Any, sources: int) -> Any:
         """The rows of ``side``'s step ``n`` that come by ``rel``."""
-        from provisa.gql.path_functions import _apply_hop, _hop_objects, _trail_with, _untaken
+        from provisa.gql.path_functions import _apply_hop, _untaken
         from provisa.gql.select_builder import node_json
 
         nodes = self.translator._lm.nodes
@@ -307,32 +369,103 @@ class _Search:
                 forward = self.edge(rel, hops, near, far, turned=True)
                 taken = concat(taken, forward, exp.Literal.string("|"))
             way.where(_untaken(taken, edge_key.copy()), copy=False)
-        for before in () if self.trails else range(n):
+        label = rel.target_label
+        before = [side.step(i, label) for i in range(n) if label in side.at[i]]
+        if before and not self.trails:
             # A node reached in fewer hops is on no shortest path at this many.
-            if rel.target_label in side.at[before]:
-                nearer = _none_in(
-                    side.step(before, rel.target_label),
-                    _eq(_col("end_id", "_s"), _col("end_id", "_a")),
-                    _eq(_col("cur_id", "_s"), _key(far, "_nxt")),
-                )
-                way.where(nearer, copy=False)
-        if side.trail is not None:
-            reached, edge = _hop_objects(
-                rel,
-                hops.type_of(rel),
-                "_cur",
-                near,
-                far,
-                id(rel) in hops.against_stored,
-                self.translator._one_shape,
+            nearer = _none_in(
+                self.reached(before, ("end_id", "cur_id")),
+                _eq(_col("end_id", "_s"), _col("end_id", "_a")),
+                _eq(_col("cur_id", "_s"), _key(far, "_nxt")),
             )
-            node = reached if side.holds_reached else node_json("_cur", near)
+            way.where(nearer, copy=False)
+        if side.trail is not None:
             way.select(
-                _as(_trail_with(_col("nodes", "_a"), node, side.trail), "nodes"),
-                _as(_trail_with(_col("rels", "_a"), edge, side.trail), "rels"),
+                _col("nodes", "_a"),
+                _col("rels", "_a"),
+                _as(_col(AT_NODE, "_a"), LEFT_NODE),
+                _as(node_json("_nxt", far), AT_NODE),
                 copy=False,
             )
         return way if self.every or self.trails else way.select(_by(sources), copy=False)
+
+    def taken(self, side: _Side, hops: Any, ways: list[exp.Select]) -> list[Any]:
+        """The path's nodes and relationships with the hop of ``ways`` taken, and the node it
+        reaches, read of the row ``_r`` of any of them. A relationship's ends are the nodes the row
+        holds; what else its object says that is not the same of every way is given each way's
+        rows as a column."""
+        from provisa.gql.path_functions import _trail_with
+
+        edges = [self.relationship(rel, hops) for rel in hops.rels]
+        backward = [id(rel) in hops.against_stored for rel in hops.rels]
+        at, left = _col(AT_NODE, "_r"), _col(LEFT_NODE, "_r")
+        said: dict[str, Any] = {}
+        for key in dict.fromkeys(key for edge in edges for key in edge):
+            if key in ("startNode", "endNode"):
+                continue
+            of_each = [edge.get(key) for edge in edges]
+            first = of_each[0]
+            if (
+                first is not None
+                and first.find(exp.Column) is None
+                and all(value == first for value in of_each)
+            ):
+                said[key] = first
+                continue
+            for way, value in zip(ways, of_each, strict=True):
+                way.select(_as(exp.null() if value is None else value, f"_edge_{key}"), copy=False)
+            said[key] = _col(f"_edge_{key}", "_r")
+        if len(set(backward)) == 1:
+            start, end = (at, left) if backward[0] else (left, at)
+        else:
+            for way, back in zip(ways, backward, strict=True):
+                way.select(_as(exp.Literal.number(int(back)), "_back"), copy=False)
+            back = _eq(_col("_back", "_r"), exp.Literal.number(1))
+            start, end = (
+                exp.Case(ifs=[exp.If(this=back.copy(), true=one)], default=other)
+                for one, other in ((at, left), (left, at))
+            )
+        said |= {"startNode": start, "endNode": end}
+        shapes = list(dict.fromkeys(tuple(edge) for edge in edges))
+        objects = [_object(shape, said) for shape in shapes]
+        taken = objects[0]
+        if len(shapes) > 1:
+            # A relationship read of a junction names its table, and one of a key has none.
+            for way, edge in zip(ways, edges, strict=True):
+                shape = exp.Literal.number(shapes.index(tuple(edge)))
+                way.select(_as(shape, "_shape"), copy=False)
+            taken = exp.Case(
+                ifs=[
+                    exp.If(this=_eq(_col("_shape", "_r"), exp.Literal.number(i)), true=built)
+                    for i, built in enumerate(objects[:-1])
+                ],
+                default=objects[-1],
+            )
+        node = at if side.holds_reached else left
+        assert side.trail is not None  # the caller's: only a carried path has objects
+        return [
+            _as(_trail_with(_col("nodes", "_r"), node.copy(), side.trail), "nodes"),
+            _as(_trail_with(_col("rels", "_r"), taken, side.trail), "rels"),
+            at.copy(),
+        ]
+
+    def relationship(self, rel: RelationshipMapping, hops: Any) -> dict[str, Any]:
+        """What a flat path's object of the relationship a hop takes says, by its keys, each read
+        where the hop is joined (select_builder.path_edge_json)."""
+        from provisa.gql.path_functions import _hop_objects
+
+        nodes = self.translator._lm.nodes
+        _, edge = _hop_objects(
+            rel,
+            hops.type_of(rel),
+            "_cur",
+            nodes[rel.source_label],
+            nodes[rel.target_label],
+            id(rel) in hops.against_stored,
+            self.translator._one_shape,
+        )
+        pairs = edge.expressions
+        return {key.name: value for key, value in zip(pairs[::2], pairs[1::2], strict=True)}
 
     def edge(
         self,
@@ -573,11 +706,12 @@ def shortest_by_length(
                         copy=False,
                     )
                 )
-                for shorter in found:
+                if found:
                     pair = (
                         _eq(_col("src_id", "_s"), _col("end_id", "_a")),
                         _eq(_col("cur_id", "_s"), _col("end_id", "_b")),
                     )
+                    shorter = search.reached(found, ("src_id", "cur_id"))
                     way.where(_none_in(shorter, *(() if one_pair else pair)), copy=False)
                 if named:
                     way.select(
@@ -591,7 +725,7 @@ def shortest_by_length(
             if not ways:
                 continue
             met = f"_met{walk}_{length}"
-            search.add(met, _union(ways), ("src_id", "cur_id"), columns)
+            search.add(met, ways, ("src_id", "cur_id"), [_col(c, "_r") for c in columns])
             found.append(met)
             if length >= least:
                 answers.append(

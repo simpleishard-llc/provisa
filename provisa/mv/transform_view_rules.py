@@ -59,7 +59,7 @@ from provisa.compiler.sql_types import key_list
 from provisa.compiler.stage2 import ITEMS_NAME
 from provisa.compiler.view_expand import parsed_view, view_of
 from provisa.core.read_refusal import ReadRefused
-from provisa.mv.item_columns import gives_one_column, is_quantifier
+from provisa.mv.item_columns import gives_one_column
 from provisa.mv.item_names import may_be_an_engine_s, name_given, name_passed_up, named_items
 
 if TYPE_CHECKING:
@@ -559,6 +559,8 @@ class _Lineage:
         self.expands = expands
         self.chosen: set[tuple[int, str]] = set()  # what every WHERE and HAVING read tests
         self.read_views: dict[str, _Relation] = {}
+        #: Whether a name read is of no registered table, or of no column of what it is read of.
+        self.met_unregistered = False
         self.computing = 0  # the recursive queries whose rows are being found
         self.within: _Within | None = None  # the queries inside the select item being read
         #: The named queries each query in parentheses reads, by its node.
@@ -571,7 +573,7 @@ class _Lineage:
 
     # --- what is read ---
 
-    def of_definition(self, definition: str) -> _Relation:
+    def of_definition(self, definition: str | exp.Expr) -> _Relation:
         """The columns of ``definition``. A column or a star no case here read, wherever it stands,
         is of every column it could mean (:meth:`_may_mean`): a form not known tells more, never
         less. An item of it that says no name, which one read from its stored rows has none of
@@ -992,6 +994,10 @@ class _Lineage:
         for table in command_table_arguments(call, command) if self.given else ():
             if (view := view_of(table, self.views, self.view_names)) is not None:
                 inputs |= self._of_view(view).everything
+                # Its rows, and which there are, tell of every column of what it reads.
+                body = self.views[view]
+                for read in tables_read(body, self.table_map, self.views, self.commands):
+                    inputs |= {(read, c) for c in self.columns_of(read).values()}
             elif (table_id := table_id_of(table, self.table_map)) is not None:
                 inputs |= {(table_id, c) for c in self.columns_of(table_id).values()}
         for argument in call.this.expressions if self.given else ():
@@ -1012,6 +1018,7 @@ class _Lineage:
 
     def _not_registered(self) -> Lineage:
         """The mark of a table or a column named that is not registered."""
+        self.met_unregistered = True
         return frozenset({UNREGISTERED}) if self.marked else _NOTHING
 
     def _given_arguments(self, relation: exp.Table) -> _Relation | None:
@@ -1475,7 +1482,7 @@ def _command_of(relation: exp.Table, commands: Mapping[str, dict]) -> dict | Non
 
 
 def output_lineage(
-    definition: str,
+    definition: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     table_map: Mapping[str, int],
     columns_of: Callable[[int], Mapping[str, str]],
     column_read: Callable[[int, exp.Column], str],
@@ -1786,14 +1793,10 @@ def _only(node: exp.Expr, *parts: str) -> bool:  # pyright: ignore[reportPrivate
     return all(name in parts for name, value in node.args.items() if value)
 
 
-def _grouped(definition: str, gov: "GovernanceContext") -> _Grouped | None:
-    """:class:`_Grouped` of ``definition``: one SELECT over one registered table, written with
-    :data:`_GROUPED_FORMS` alone and grouped by plain columns it outputs, its rows neither chosen
-    nor computed across groups (no HAVING, DISTINCT, LIMIT, window, ROLLUP or subquery); None for
-    any other."""
-    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
-    from provisa.compiler.stage2 import stored_view_column  # noqa: PLC0415
-
+def grouped_select(definition: str) -> exp.Select | None:
+    """``definition`` where it is one SELECT over one table, written with :data:`_GROUPED_FORMS`
+    alone and grouped, its rows neither chosen nor computed across groups (no HAVING, DISTINCT,
+    LIMIT, window, ROLLUP or subquery); None for any other."""
     select = parsed_view(definition)
     if not isinstance(select, exp.Select) or not _only(
         select, "expressions", "from_", "where", "group", "order"
@@ -1815,6 +1818,19 @@ def _grouped(definition: str, gov: "GovernanceContext") -> _Grouped | None:
         for node in select.walk()
     ):
         return None
+    return select
+
+
+def _grouped(definition: str, gov: "GovernanceContext") -> _Grouped | None:
+    """:class:`_Grouped` of ``definition``: a :func:`grouped_select` of one registered table,
+    grouped by plain columns it outputs; None for any other."""
+    from provisa.compiler.naming import table_id_of  # noqa: PLC0415
+    from provisa.compiler.stage2 import stored_view_column  # noqa: PLC0415
+
+    select = grouped_select(definition)
+    if select is None:
+        return None
+    group, table = select.args["group"], select.args["from_"].this
     table_id = table_id_of(table, gov.table_map)
     if table_id is None:
         return None
@@ -1891,35 +1907,6 @@ def _refuse_one_name(view: str, outputs: Iterable[_Output]) -> None:
                     "stored rows"
                 )
             said[name.casefold()] = name
-
-
-def _refuse_untraced(
-    view: str, definition: str, transforms: Mapping[str, dict], commands: Mapping[str, dict]
-) -> None:
-    """Refuse a history whose definition calls a function that is neither registered nor
-    PostgreSQL's own, or one of those that runs SQL it is given: it may read any table, whose rules
-    would not be applied (REQ-2131, amended 2026-12-22)."""
-    from provisa.pgcatalog_core.pg17 import FUNCTION_RETURNS  # noqa: PLC0415
-    from provisa.transpiler.server_functions import (  # noqa: PLC0415
-        refused_in_a_governed_statement,
-    )
-
-    registered = {name.lower() for name in (*transforms, *commands)}
-    for call in parsed_view(definition).find_all(exp.Anonymous):
-        if is_quantifier(call):
-            continue
-        name, parent = call.name.lower(), call.parent
-        schema = parent.this.name.lower() if isinstance(parent, exp.Dot) else "pg_catalog"
-        own = (
-            schema == "pg_catalog"
-            and name in FUNCTION_RETURNS
-            and refused_in_a_governed_statement(name, True) is None
-        )
-        if not own and name not in registered:
-            raise RowRuleUnheld(
-                f"[V003] View {view!r} calls {call.name!r}, whose reads cannot be told: this "
-                "role's rules on them cannot be applied to its stored rows"
-            )
 
 
 def _refuse_hidden_keys(
@@ -2169,13 +2156,14 @@ def _given_to_keyed_call(
     commands: Mapping[str, dict],
     transforms: Mapping[str, dict],
     expands: bool = True,
+    itself: bool = False,
 ) -> set[int]:
     """The registered tables given to the call of a code command whose column the output ``key``
     of ``definition`` is, in each row the column of the very row of the call the rest of the row
     was made from: only then does a filter on ``key`` hold the call's rows. The call is a FROM
     item of the definition itself, a projection (:func:`_projection`), and ``key`` is a column of
     it, or one an inner join or the WHERE keeps equal to a column of it. None (the empty set)
-    where that is not told."""
+    where that is not told. ``itself``: ``key`` is the call's own column of that name alone."""
     from provisa.compiler.naming import table_id_of  # noqa: PLC0415
     from provisa.compiler.sql_validator import command_table_arguments  # noqa: PLC0415
 
@@ -2225,6 +2213,8 @@ def _given_to_keyed_call(
     keyed = [value for name, value in outputs if _key(name) == _key(key)]
     if len(keyed) != 1 or not isinstance(keyed[0], exp.Column):
         return set()
+    if itself and _key(keyed[0].name) != _key(key):
+        return set()
 
     held = [select.args["where"].this] if select.args.get("where") else []
     held += [
@@ -2235,7 +2225,7 @@ def _given_to_keyed_call(
         and (j.args.get("kind") or "INNER").upper() == "INNER"
     ]
     same: list[exp.Expr] = [keyed[0]]  # pyright: ignore[reportPrivateImportUsage]
-    for condition in held:
+    for condition in () if itself else held:
         plain = condition.unnest()
         for test in plain.flatten() if isinstance(plain, exp.And) else [plain]:
             if not isinstance(test, exp.EQ):
@@ -2299,6 +2289,148 @@ def _table_name(table_id: int, gov: "GovernanceContext") -> str:
     return (qualified or names)[0]
 
 
+def _as_stored(
+    definition: str,
+    gov: "GovernanceContext",
+    state: Any,
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+) -> tuple[Any, ...]:
+    """What :func:`output_lineage` reads ``definition`` by, its names those of its build."""
+    from provisa.compiler.stage2 import stored_view_column, stored_view_names  # noqa: PLC0415
+
+    return (
+        definition,
+        gov.table_map,
+        lambda table_id: stored_view_names(gov, table_id),
+        lambda table_id, column: stored_view_column(gov, table_id, column),
+        views,
+        getattr(state, "column_transforms", None) or {},
+        commands,
+    )
+
+
+def _with_inputs(lineage: Lineage, gov: "GovernanceContext") -> Lineage:
+    """``lineage`` with the columns each computed column in it is computed from (REQ-2378)."""
+    return lineage.union(
+        (table_id, read.name)
+        for table_id, column in lineage
+        for name, expression in gov.computed_columns.get(table_id, [])
+        if name == column
+        for read in expression.find_all(exp.Column)
+    )
+
+
+def _backed_keys(
+    definition: str,
+    keys: Mapping[int, tuple[str, str, str]],
+    gov: "GovernanceContext",
+    commands: Mapping[str, dict],
+    transforms: Mapping[str, dict],
+    expands: bool,
+) -> dict[str, set[tuple[int, str]]]:
+    """The columns of a stored view that are, as the command gives them, the key of a table its
+    call is given, of its relationship ``keys`` (:func:`view_keys`)."""
+    backed: dict[str, set[tuple[int, str]]] = {}
+    for table_id, (_, input_column, view_column) in keys.items():
+        if table_id in _given_to_keyed_call(
+            definition, view_column, gov, commands, transforms, expands, itself=True
+        ):
+            backed.setdefault(view_column, set()).add((table_id, input_column))
+    return backed
+
+
+def _derived_from(
+    outputs: Collection[str],
+    lineage: _Relation,
+    named_lineage: _Relation,
+    backed: Mapping[str, set[tuple[int, str]]],
+    tested_whole: Lineage,
+    gov: "GovernanceContext",
+) -> dict[str, Lineage]:
+    """The columns each registered column of a stored view (``outputs``) is read under the reader's
+    masks of: what it derives from (``lineage``). One that is a given table's relationship key
+    (``backed``) derives from that key column only, of what the command is given, and from what the
+    definition reads beside it by name (``named_lineage``). Each derives too from what the tests
+    that chose the rows read of a command (``tested_whole``)."""
+    held_as = _held_as(outputs, {o.name for o in lineage.outputs})
+    derived = {c: _with_inputs(seen, gov) for c, seen in _by_column(outputs, lineage).items()}
+    by_name = _by_column(outputs, named_lineage)
+    for view_column, key_columns in backed.items():
+        for c, name in held_as.items():
+            if name == view_column and key_columns & derived[c]:
+                derived[c] = _with_inputs(by_name[c], gov) | frozenset(key_columns)
+    return {c: seen | _with_inputs(tested_whole, gov) for c, seen in derived.items()}
+
+
+def read_lineage(
+    view_table_id: int,
+    definition: str,
+    gov: "GovernanceContext",
+    state: Any,
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    *,
+    bodies: Collection[exp.Select],
+    expands: bool,
+) -> dict[str, Lineage]:  # REQ-259
+    """The columns each registered column of a stored view is read under the reader's masks of, as
+    :func:`reader_rows` puts them over its rows. ``bodies``: the SELECTs whose conditions choose
+    the rows the reader is given (``plain_form.require_plain``)."""
+    from provisa.compiler.stage2 import approved_join_key  # noqa: PLC0415
+
+    read_by = _as_stored(definition, gov, state, views, commands)
+
+    def joined_by(column: exp.Column) -> bool:
+        return approved_join_key(column, gov)
+
+    given = command_inputs(definition, gov.table_map, commands)
+    keys = view_keys(view_table_id, given, state.relationships)
+    transforms = getattr(state, "column_transforms", None) or {}
+    backed = _backed_keys(definition, keys, gov, commands, transforms, expands)
+    _, tested_whole = _tested_by(bodies, read_by, joined_by, expands, backed)
+    derived = _derived_from(
+        [c for c, _ in gov.all_columns.get(view_table_id, [])],
+        # Marked: a name that is no column of what it is read of is known for one.
+        output_lineage(*read_by, joined_by=joined_by, expands=expands, marked=True),
+        output_lineage(*read_by, given=False, joined_by=joined_by, expands=expands, marked=True),
+        backed,
+        tested_whole,
+        gov,
+    )
+    return {c: seen - {COMPUTED} for c, seen in derived.items()}
+
+
+def named_lineage(
+    view_table_id: int,
+    definition: str | exp.Expr,
+    gov: "GovernanceContext",
+    state: Any,
+    commands: Mapping[str, dict],
+) -> dict[str, Lineage]:  # REQ-259
+    """The columns each registered column of a view that is expanded derives from, of the tables and
+    the views its own SQL reads, each found as governance reads it. Of a name that is no column of
+    what it is read of it holds :data:`UNREGISTERED`."""
+    from provisa.compiler.stage2 import column_read, exposed_names  # noqa: PLC0415
+
+    def read(table_id: int, column: exp.Column) -> str:
+        found = column_read(gov, table_id, column.this)
+        return column.name if found is None else found
+
+    found = output_lineage(
+        definition,
+        gov.table_map,
+        lambda table_id: {name: c for c, name in exposed_names(gov, table_id).items()},
+        read,
+        {},
+        getattr(state, "column_transforms", None) or {},
+        commands,
+        marked=True,
+    )
+    outputs = [c for c, _ in gov.all_columns.get(view_table_id, [])]
+    return {c: seen - {COMPUTED} for c, seen in _by_column(outputs, found).items()}
+
+
 def reader_rows(
     view: str,
     view_table_id: int,
@@ -2314,12 +2446,12 @@ def reader_rows(
     key: Collection[str] = (),
     without: Collection[str] = (),
     expands: bool = True,
+    as_written: Callable[[str | None], str | None] = lambda _view: None,
 ) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]
     """The reader's read of stored view ``view``'s rows, through ``reference`` (the view's
     reference in the governed statement, which optimization answers from its stored table): the
     view's own columns, its row rules applied over the kept input columns and each output computed
-    from a column masked for it masked with that column's mask, a view whose rows a masked column
-    chooses refused (V005), one computed from a column another
+    from a column masked for it masked with that column's mask, one computed from a column another
     view hides from it refused, as one a base table hides is by the V-rules. A reader whose rules
     narrow none of the view's inputs reads the stored rows as they are. The kept input columns are Provisa's
     own, offered to no reader: every read names the view's columns, so a star over the view
@@ -2349,6 +2481,12 @@ def reader_rows(
     ``without``: the columns of the view its caller has refused the reader, left out of the read.
     ``expands``: whether an item of the definition may be several columns where the view is built
     (``item_names.expands_items``).
+    ``as_written``: the SQL a view's author wrote (``plain_form.Reading``).
+
+    A reader narrowed on anything the view reads reads it only where its definition is in the plain
+    form (``plain_form.require_plain``; amended 2026-12-24), and never where a WHERE or an ON of it,
+    or of a view it reads, tests a column masked for the reader or hidden from it: the rows there
+    are would tell its values. One that tests what a code command gives is masked as that is.
 
     REQ-2281 (amended 2026-12-23): a hub or values table the reader reads every source of whole
     (``governance.read_whole_by``) narrows nothing the stored rows fold together. To any other,
@@ -2357,33 +2495,24 @@ def reader_rows(
     from provisa.compiler.stage2 import (  # noqa: PLC0415
         approved_join_key,
         rule_column,
-        stored_view_column,
-        stored_view_names,
         view_table_ids,
     )
     from provisa.entities.governance import held_names, read_whole_by  # noqa: PLC0415
-    from provisa.security.masking import MaskType, mask_expression, withholds  # noqa: PLC0415
-
-    transforms = getattr(state, "column_transforms", None) or {}
-    read_by = (
-        definition,
-        gov.table_map,
-        lambda table_id: stored_view_names(gov, table_id),
-        lambda table_id, column: stored_view_column(gov, table_id, column),
-        views,
-        transforms,
-        commands,
+    from provisa.mv.plain_form import Reading, narrowed_anywhere, require_plain  # noqa: PLC0415
+    from provisa.security.masking import (  # noqa: PLC0415
+        MaskingRule,
+        MaskType,
+        mask_expression,
+        withholds,
     )
 
+    reading = Reading(gov, state, view_table_id, views, commands, as_written, history, expands)
+    bodies = require_plain(view, definition, reading)
+    transforms = getattr(state, "column_transforms", None) or {}
+    read_by = _as_stored(definition, gov, state, views, commands)
+
     def with_inputs(lineage: Lineage) -> Lineage:
-        """``lineage`` with the columns each computed column in it is computed from (REQ-2378)."""
-        return lineage.union(
-            (table_id, read.name)
-            for table_id, column in lineage
-            for name, expression in gov.computed_columns.get(table_id, [])
-            if name == column
-            for read in expression.find_all(exp.Column)
-        )
+        return _with_inputs(lineage, gov)
 
     def joined_by(column: exp.Column) -> bool:
         return approved_join_key(column, gov)
@@ -2527,32 +2656,26 @@ def reader_rows(
             )
 
     if history:
-        _refuse_untraced(view, definition, transforms, commands)
-        reading = _Lineage(*read_by[1:], given=True, joined_by=joined_by, expands=expands)
-        _refuse_hidden_keys(view, definition, reading, with_inputs, gov, transforms)
-    chosen = rows_chosen_by(*read_by, joined_by=joined_by, expands=expands)
+        keys_read = _Lineage(*read_by[1:], given=True, joined_by=joined_by, expands=expands)
+        _refuse_hidden_keys(view, definition, keys_read, with_inputs, gov, transforms)
+    backed = _backed_keys(definition, keys, gov, commands, transforms, expands)
+    tested, tested_whole = _tested_by(bodies, read_by, joined_by, expands, backed)
+    chosen = tested | rows_chosen_by(*read_by, joined_by=joined_by, expands=expands)
     for table_id, column in sorted(with_inputs(chosen)):
         # The rows were chosen as they were stored, by the column itself and by no fake of it. A
         # name shown by its source is judged with the rows it is stored in (REQ-2281).
         entry = gov.masking_rules.get((table_id, column))
         if entry and not withholds(entry[0]):
             raise PermissionError(
-                f"[V005] Column {column!r} is masked and may not appear in a WHERE or HAVING "
-                f"clause of view {view!r}"
+                f"[V005] Column {column!r} is masked and may not appear in a WHERE, ON or "
+                f"HAVING clause of view {view!r}"
             )
     # What the outputs derive from by name: less what a code command is given with a whole table.
     named_lineage = output_lineage(*read_by, given=False, joined_by=joined_by, expands=expands)
-    by_name = with_inputs(named_lineage.everything)
+    by_name = with_inputs(named_lineage.everything | tested)
     outputs = [c for c, _ in gov.all_columns.get(view_table_id, [])]
     held_as = _held_as(outputs, {o.name for o in lineage.outputs})
-    derived = {c: with_inputs(seen) for c, seen in _by_column(outputs, lineage).items()}
-    derived_by_name = _by_column(outputs, named_lineage)
-    for table_id, (_, input_column, view_column) in keys.items():
-        # An output that is a given table's relationship key derives from that key column only, of
-        # what the command is given, and from what the definition reads beside it by name.
-        for c, name in held_as.items():
-            if name == view_column and (table_id, input_column) in derived[c]:
-                derived[c] = with_inputs(derived_by_name[c]) | {(table_id, input_column)}
+    derived = _derived_from(outputs, lineage, named_lineage, backed, tested_whole, gov)
     read_views = set(view_table_ids(gov.table_map, views).values())
 
     def hidden(table_id: int, column: str) -> bool:
@@ -2568,10 +2691,21 @@ def reader_rows(
         registered = any(c == column for c, _ in gov.all_columns.get(table_id, []))
         return table_id in read_views or (registered and (table_id, column) in by_name)
 
-    narrowed = bool(gov.masking_rules or gov.rls_rules) or any(
-        visible is not None and any(c not in visible for c, _ in gov.all_columns.get(table_id, []))
-        for table_id, visible in gov.visible_columns.items()
-    )
+    def given_hidden(table_id: int, column: str) -> bool:
+        """Whether a table a code command is given whole holds ``column``, hidden from the reader:
+        what the command gives may tell its values."""
+        visible = gov.visible_columns.get(table_id)
+        return (
+            visible is not None
+            and column not in visible
+            and any(c == column for c, _ in gov.all_columns.get(table_id, []))
+        )
+
+    for table_id, column in sorted(with_inputs(tested)):
+        if hidden(table_id, column):
+            raise PermissionError(f"[V003] Column {column!r} is not visible to this role")
+
+    narrowed = bool(bodies) or narrowed_anywhere(reading)
     items: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     for physical, dtype in gov.all_columns.get(view_table_id, []):
         name = held_as[physical]
@@ -2587,6 +2721,9 @@ def reader_rows(
         for table_id, column in sorted(derived_from):
             if hidden(table_id, column):
                 raise PermissionError(f"[V003] Column {column!r} is not visible to this role")
+            if given_hidden(table_id, column):
+                value = mask_expression(MaskingRule(MaskType.constant, value=None), value, dtype)
+                continue
             members = gov.member_reads.get(table_id)
             if members is not None and column in members.columns:
                 if members.resolved(column) is None:
@@ -2639,6 +2776,60 @@ def reader_rows(
     read = exp.select(*items).from_(stored_table)
     where = all_of(filters)
     return _read_as_stored(read if where is None else read.where(where), held)
+
+
+def _tested_by(
+    bodies: Iterable[exp.Select],
+    read_by: tuple[Any, ...],
+    joined_by: Callable[[exp.Column], bool],
+    expands: bool,
+    backed: Mapping[str, Collection[tuple[int, str]]],
+) -> tuple[Lineage, Lineage]:
+    """What the WHERE and each ON of ``bodies`` (``plain_form.require_plain``) test: the registered
+    columns they read by name, and what is read of a code command, which is of every column of what
+    it is given; less the keys of registered relationships (``joined_by``). ``read_by``: what
+    :func:`output_lineage` reads a definition by. ``backed``: the keys a command gives by name."""
+    from provisa.mv.plain_form import conditions  # noqa: PLC0415
+
+    by_name, whole = _NOTHING, _NOTHING
+    for at, body in enumerate(bodies):
+        keys = {}
+        for item in body.expressions if at == 0 else ():
+            if item.is_star or isinstance(item.unalias(), exp.Column):
+                said = [*backed] if item.is_star else [n for n in backed if n == _said(item)]
+                keys |= {_key(n): (item, backed[n]) for n in said}
+        tested: list[exp.Column] = []
+        of_rows: list[exp.Column] = []
+        for column in (c for test in conditions(body) for c in test.find_all(exp.Column)):
+            if joined_by(column):
+                continue
+            tested.append(column)
+            item, key = keys.get(_key(column.name), (None, ()))
+            if item is not None and (item.is_star or item.unalias() == column):
+                whole |= frozenset(key)
+            else:
+                of_rows.append(column)
+        for columns, given in ((tested, False), (of_rows, True)):
+            if not columns:
+                continue
+            read = body.copy()
+            for clause in ("where", "group", "order"):
+                read.set(clause, None)
+            read.set(
+                "expressions",
+                [exp.alias_(c.copy(), f"tested_{i}", quoted=True) for i, c in enumerate(columns)],
+            )
+            found = output_lineage(
+                read,
+                *read_by[1:],
+                given=given,
+                expands=expands,
+            ).everything
+            if given:
+                whole |= found
+            else:
+                by_name |= found
+    return by_name, whole - by_name
 
 
 def _read_as_stored(read: exp.Select, held: str) -> exp.Select:  # pyright: ignore[reportPrivateImportUsage]

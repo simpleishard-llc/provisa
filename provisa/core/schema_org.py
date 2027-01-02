@@ -259,6 +259,9 @@ data_products = Table(  # REQ-1634
     Column("created_by", Text),
     # REQ-2180: the freshness every contract of the product promises, in seconds.
     Column("freshness", Integer),
+    # REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    # wrote on it, in order, each {question, query} (models.ProductQuestion).
+    Column("questions", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 naming_rules = Table(
@@ -353,6 +356,9 @@ registered_tables = Table(
     # REQ-1375, REQ-2282: the tags the source supplied, {table: [...], columns: {name: [...]}}:
     # one no longer held was removed. NULL: none recorded (schema.sql).
     Column("source_tags", JSON(none_as_null=True)),
+    # REQ-1375 (amended 2026-12-30): the tags its derived columns were given of their sources, and
+    # which sources (provisa.mv.source_tags, schema.sql). NULL: none recorded.
+    Column("copied_tags", JSON(none_as_null=True)),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since
@@ -628,6 +634,18 @@ agents = Table(
     Column("sites", JSON, nullable=False, default=list, server_default="[]"),
 )
 
+# REQ-2515: a property graph declared over the model (CREATE PROPERTY GRAPH), in one domain. It holds
+# no data: ``definition`` is its statement with every part written, by the names SQL serves. ``name``
+# is the name SQL reads it by, its domain's SQL schema and its own. See the matching block in
+# schema.sql.
+property_graphs = Table(
+    "property_graphs",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("domain_id", Text, ForeignKey("domains.id"), nullable=False),
+    Column("definition", Text, nullable=False),
+)
+
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
 # schema.sql.
 agent_setting_values = Table(
@@ -867,6 +885,8 @@ tags = Table(
     # REQ-2208 (A TAG IS OFFERED BY DOMAIN): offered on objects of these domains, as a source's
     # allowed_domains; empty = every domain.
     Column("allowed_domains", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-1375: whether a derived column is given it (models.TAG_COPY_RULES).
+    Column("copy_to_derived", Text, nullable=False, server_default="never"),
     # REQ-2248: deleting it retires it, as a term is retired: why, who, when (schema.sql).
     *_retirement(),
     Column("tenant_id", Uuid),
@@ -881,6 +901,10 @@ tags = Table(
     CheckConstraint(
         "param_policy IN ('none', 'required')",
         name="tags_param_policy_check",
+    ),
+    CheckConstraint(
+        "copy_to_derived IN ('never', 'same_values', 'any_use')",
+        name="tags_copy_to_derived_check",
     ),
 )
 
@@ -1221,7 +1245,7 @@ glossary_term_statements = Table(
     UniqueConstraint("term_id", "ordinal"),
 )
 
-# REQ-2247: the catalogs a term was sourced from, one row a catalog. See schema.sql.
+# REQ-2247: the catalog terms a term was sourced from, one row each. See schema.sql.
 glossary_term_sources = Table(
     "glossary_term_sources",
     metadata,
@@ -1231,7 +1255,9 @@ glossary_term_sources = Table(
     Column("catalog_ref", Text, nullable=False),
     Column("sourced_at", DateTime(timezone=True), nullable=False),
     Column("tenant_id", Uuid),
-    UniqueConstraint("term_id", "catalog"),
+    UniqueConstraint(
+        "term_id", "catalog", "catalog_ref", name="glossary_term_sources_term_catalog_ref_key"
+    ),
 )
 
 # REQ-2178: the commands that carry a term out, by name; it grounds nothing. See schema.sql.
@@ -2266,7 +2292,9 @@ data_product_bids = Table(
     Column("offer_version", Integer, nullable=False),
     Column("terms", JSON, nullable=False),
     Column("requester", Text, nullable=False),
-    Column("reason", Text, nullable=False),
+    # A bid states its purpose, a cancel its reason; the other is NULL.
+    Column("purpose", Text),
+    Column("reason", Text),
     # REQ-2180 (amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS).
     Column("consumer_kind", Text),
     Column("approver", Text),

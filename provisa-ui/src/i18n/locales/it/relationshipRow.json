@@ -92,6 +92,11 @@
         "jsonapi": "Conta {{name}} in JSON:API",
         "mcp": "Conta {{name}} in MCP"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} è il lato \"uno\" di questa relazione, ma {{count}} dei suoi valori compare in più di una riga.",
+    "oneSideRepeats_many": "{{column}} è il lato \"uno\" di questa relazione, ma {{count}} dei suoi valori compaiono in più di una riga.",
+    "oneSideRepeats_other": "{{column}} è il lato \"uno\" di questa relazione, ma {{count}} dei suoi valori compaiono in più di una riga.",
+    "oneSideRepeatsFix": "Correggi la cardinalità oppure rendi la relazione molti-a-molti tramite una tabella di giunzione.",
+    "oneSideUnread": "Valori ripetuti non verificati: non puoi leggere la colonna del lato \"uno\" oppure la leggi mascherata."
   }
 }

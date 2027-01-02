@@ -350,6 +350,8 @@ class TagType:  # REQ-1373, REQ-1375
     # REQ-2208 (A TAG IS OFFERED BY DOMAIN): the domains whose objects it is offered on; none
     # names every domain, as a source's allowed_domains does.
     allowed_domains: list[str] = strawberry.field(default_factory=list)
+    # REQ-1375: whether a derived column is given it: never | same_values | any_use.
+    copy_to_derived: str = "never"
     # REQ-2208: the sections that define the tag, and whether one of them changed or is gone.
     citations: list[LibraryCitationType] = strawberry.field(default_factory=list)
     needs_review: bool = False
@@ -609,6 +611,9 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     )  # REQ-1093
     # REQ-2378: its computed columns, each a scalar SQL expression over the row's own columns.
     computed_columns: list[ComputedColumnType] = strawberry.field(default_factory=list)
+    # REQ-1375 (amended 2026-12-30): the tags its derived columns were given of the columns they
+    # come from, one since taken off among them; withheld as masks_copied_from is.
+    copied_tags: list[CopiedTagType] | None = strawberry.field(default_factory=list)
     api_endpoint: str | None = None
     # Why the table's OpenAPI source names no endpoint: its document could not be read.
     api_endpoint_error: str | None = None
@@ -992,6 +997,12 @@ class ImportSetType:  # REQ-1954
 
 
 @strawberry.type
+class RoutineOutputType:  # REQ-205
+    name: str
+    type: str  # IR type name, as a command's output columns are declared (REQ-1159)
+
+
+@strawberry.type
 class AvailableTableType:  # REQ-533
     name: str
     comment: str | None
@@ -1013,6 +1024,12 @@ class AvailableTableType:  # REQ-533
     # source, registered only under the source's name for it; the Commands page fills that name
     # in and it cannot be edited.
     source_read: bool = False
+    # REQ-205: a database routine's OUT and INOUT values, which the Commands form fills in as the
+    # command's output columns. Empty for a routine that lists none, and for anything else.
+    outputs: list[RoutineOutputType] = strawberry.field(default_factory=list)
+    # Whether the routine has OUT or INOUT values, listed in ``outputs`` or not: a cursor's columns
+    # are in no catalog. The form warns when a save would answer none of them.
+    gives_values: bool = False
 
 
 @strawberry.type
@@ -1574,6 +1591,9 @@ class TagInput:  # REQ-1373
     # REQ-2208 (A TAG IS OFFERED BY DOMAIN): the domains whose objects the tag is offered on, none
     # meaning every domain. Left out (None), a saved tag keeps the list it has; a new one names none.
     allowed_domains: list[str] | None = None
+    # REQ-1375: whether a column derived from one carrying the tag is given it: never | same_values
+    # | any_use. Left out (None), a saved tag keeps what it has; a new one is never copied.
+    copy_to_derived: str | None = None
 
 
 @strawberry.input
@@ -1789,6 +1809,31 @@ class DeltaConfigInput:  # REQ-874
 
 
 @strawberry.input
+class DeclinedTagInput:  # REQ-1375 (amended 2026-12-30)
+    """A tag the save would copy to a derived column that its creator takes off it."""
+
+    column: str
+    tag_id: str
+
+
+@strawberry.type
+class CopiedTagType:  # REQ-1375 (amended 2026-12-30)
+    """A tag a derived column is given of the columns it comes from."""
+
+    column: str
+    tag_id: str
+    #: Those of its source columns the caller reads, each source.schema.table.column.
+    sources: list[str]
+    #: How many more there are.
+    hidden: int
+    #: Each of ``sources`` by its table's id (None: no table in service) and column, for a listing
+    #: to leave out those its caller does not read.
+    read_from: strawberry.Private[list[tuple[int | None, str]]] = strawberry.field(
+        default_factory=list
+    )
+
+
+@strawberry.input
 class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     source_id: str
     domain_id: str
@@ -1948,6 +1993,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     # REQ-1934, REQ-2109: row rules of this table (table_id is the table being saved), saved with
     # it: a profiler result table is registered with the rules its profiled table has.
     row_rules: list[RLSRuleInput] | None = strawberry.UNSET
+    # REQ-1375 (amended 2026-12-30): the tags the save would copy to its derived columns
+    # (copiedTags lists them) that it leaves off. They stay off.
+    declined_tags: list[DeclinedTagInput] | None = None
 
 
 @strawberry.type
@@ -2940,6 +2988,9 @@ class CompileQueryResult:  # REQ-262, REQ-263, REQ-267
     cypher_error: str | None
     compiled_sparql: str | None
     sparql_error: str | None
+    # REQ-062, REQ-2136: the same read on "grpc", "jsonapi", "rest" and "odata", each as POST
+    # /data/sql/convert answers it: {query, clause, reason}, and JSON:API's first_page.
+    apis: JsonScalar
 
 
 @strawberry.input

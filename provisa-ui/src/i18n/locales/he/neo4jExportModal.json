@@ -22,6 +22,15 @@
     "errorsSuffix_one": " ({{count}} שגיאה: {{first}})",
     "errorsSuffix_two": " ({{count}} שגיאות: {{first}})",
     "errorsSuffix_other": " ({{count}} שגיאות: {{first}})",
-    "keptAsText": "נשמרו כטקסט, כי ל-Neo4j אין טיפוס עבורן: {{names}}"
+    "keptAsText": "נשמרו כטקסט, כי ל-Neo4j אין טיפוס עבורן: {{names}}",
+    "what": "מה לייצא",
+    "drawn": "מה שמצויר",
+    "query": "השאילתה הזו",
+    "session": "המפגש שלי",
+    "queryLabel": "שאילתה",
+    "queryHint": "השרת מריץ שוב את השאילתה ומייצא את כל התשובה שלה, בין שהיא מצוירת ובין שלא.",
+    "sessionHint": "הצמתים והקשרים של המפגש שלך, וצמתי המודל שהוא מתייג, משנה או מקשר.",
+    "cancelled": "הייצוא בוטל.",
+    "exportCancelled": "הייצוא בוטל. אם Neo4j כבר החל לשמור אותו, ייתכן שהנתונים נשמרו שם."
   }
 }

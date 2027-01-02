@@ -185,7 +185,10 @@
       "statement_failed": "L'istruzione è fallita all'interno del server ({{kind}}): {{error}}",
       "view_being_rebuilt": "La vista {{view}} è in fase di ricostruzione: essa, o una vista che legge, è stata ridefinita dopo la costruzione delle sue righe. Potrà essere letta al termine della ricostruzione.",
       "view_not_built": "La vista {{view}} non è ancora stata costruita. Potrà essere letta al termine della sua prima costruzione.",
-      "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione."
+      "statement_not_served": "Questa istruzione non è supportata: lo sono solo una query, una scrittura di dati (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) e le tabelle temporanee proprie della sessione.",
+      "question_not_answered": "Senza risposta: {{reason}}",
+      "invalid_field_args": "argomenti dei campi non validi: {{error}}",
+      "not_an_object": "{{name}} deve essere un oggetto"
     },
     "discovery": {
       "adapter_missing_discover_schema": "L'adattatore per '{{source_type}}' non implementa discover_schema",
@@ -652,7 +655,9 @@
       "view_sql_from_library": "L'SQL della vista '{{view}}' è generato dalla biblioteca di riferimento: modifica i suoi documenti o crea una tua vista che la legga",
       "view_sql_from_metrics": "L'SQL della vista '{{view}}' è generato dalle sue metriche: modificale, cambia le metriche e le dimensioni che la compongono o crea una tua vista che la legga",
       "golden_record_materialized": "La vista '{{view}}' contiene i golden record dell'entità '{{entity}}', quindi resta materializzata; rimuovi la vista per smettere di adottarli",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "tag_bad_copy_rule": "Copia nelle colonne derivate non può essere {{rule}}",
+      "table_name_is_model_graph": "Il nome di tabella '{{table}}' è riservato: è il grafo proprio del modello registrato, letto da GRAPH_TABLE. Registra la tabella con un altro nome o alias."
     },
     "secrets": {
       "env_reference_object_locked": "Questo oggetto è dell'operatore: legge l'ambiente proprio del server e non può essere modificato qui. Aggiungine invece uno tuo.",
@@ -784,7 +789,20 @@
       "_modelPartKept": "I dati del modello scritti da questa istruzione prima dell'errore sono conservati; ciò che ha scritto nella sessione del grafo è stato annullato.",
       "nested_too_deep": "La query è annidata troppo in profondità perché questo motore possa pianificarla. Ogni salto di un percorso aggiunge un livello: dai al percorso un limite di salti, o uno più basso.",
       "too_many_stages": "La query ha più fasi di quante questo motore ne esegua in una query. Ogni salto di un percorso aggiunge fasi: dai al percorso un limite di salti più basso o indica meno tipi di relazione.",
-      "relationship_kept_in_session": "La relazione {{type}} è stata mantenuta solo nella sessione: {{reason}}"
+      "relationship_kept_in_session": "La relazione {{type}} è stata mantenuta solo nella sessione: {{reason}}",
+      "export_over_limit": "Un'esportazione contiene al massimo {{limit}} nodi e relazioni, e questa ne ha di più. Non è stato esportato nulla. Restringa ciò che viene esportato.",
+      "export_cut": "Un'esportazione è completa o non viene fatta, e questa risposta non è completa: {{reason}} Non è stato esportato nulla.",
+      "export_empty": "Non c'è nulla da esportare: non è stato trovato alcun nodo né alcuna relazione.",
+      "export_no_graph": "Questa query non restituisce alcun nodo, relazione o percorso, quindi non c'è nulla da esportare. Ne restituisca uno in una colonna propria.",
+      "export_writes": "Questa istruzione modifica i dati, e un'esportazione si limita a leggere. Esporti una query che legga ciò che ha scritto.",
+      "export_runs_command": "Questa query chiama un comando che non è una query, e un'esportazione si limita a leggere. Non è stato eseguito nulla. Esporti una query che non chiami comandi di questo tipo.",
+      "export_call_blocks": "I blocchi CALL indipendenti eseguono un'istruzione ciascuno: esporti ognuna separatamente.",
+      "neo4j_unreachable": "Impossibile connettersi a Neo4j: {{error}}",
+      "neo4j_timed_out": "La richiesta a Neo4j è scaduta",
+      "neo4j_commit_unanswered": "L'esportazione è terminata mentre Neo4j la stava salvando, quindi i dati potrebbero essere stati salvati. Controlli in Neo4j prima di esportare di nuovo.",
+      "neo4j_auth_failed": "Autenticazione a Neo4j non riuscita",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j ha rifiutato l'esportazione e non è stato scritto nulla: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Il tuo diritto di approvare relazioni non raggiunge alcun dominio toccato da questa richiesta ({{domains}})",
@@ -963,7 +981,8 @@
       "column_has_no_term": "La colonna {{column}} non ha un termine a cui applicare il tag.",
       "also_term_needs_column": "Applicare il tag al termine richiede una colonna.",
       "inherited_from_term": "Questa colonna è PII perché significa {{term}}. Togli il contrassegno da quel significato, oppure sposta la colonna se significa altro.",
-      "move_loses": "Questo spostamento toglie tag a colonne che non li avrebbero più. Conferma la perdita di ogni tag, oppure porta i tag sul termine verso cui si spostano le colonne."
+      "move_loses": "Questo spostamento toglie tag a colonne che non li avrebbero più. Conferma la perdita di ogni tag, oppure porta i tag sul termine verso cui si spostano le colonne.",
+      "not_copied": "La colonna {{column}} aveva già il tag {{tag}} prima di questo salvataggio, che quindi non può escluderlo. Rimuovilo dai tag della colonna."
     },
     "data_product": {
       "status": {
@@ -1073,7 +1092,11 @@
       "unknown_kind": "{{kind}} non è un tipo di differenza.",
       "unknown_choice": "{{choice}} non è una scelta fissa.",
       "import_cron_not_importing": "{{entry}} non importa, quindi non ha una pianificazione dell'importazione.",
-      "import_cron_invalid": "{{cron}} non è un'espressione cron, come 0 3 * * *."
+      "import_cron_invalid": "{{cron}} non è un'espressione cron, come 0 3 * * *.",
+      "new_term_not_exported": "Provisa non contiene alcun termine {{term}} da inviare.",
+      "term_name_taken": "Esiste già un termine di nome {{term}}, quindi non è possibile creare una bozza con quel nome. Uniscilo a quel termine.",
+      "merge_not_a_term": "{{difference}} non è un termine nuovo, quindi non può essere unito.",
+      "merge_not_proposed": "{{term}} può essere unito solo a un termine proposto. Rileggi l'elenco."
     },
     "wikidata": {
       "no_credential": "Il servizio di query di Wikidata non richiede credenziali",
@@ -1185,7 +1208,8 @@
       "text_type_taken": "I nomi di tipo {{type}} trovati nel testo sono già record dell'entità {{entity}}.",
       "bad_hub_size_limit": "Un limite di dimensione dell'unione è un numero intero di almeno 2 righe, non {{limit}}.",
       "bad_held_decision": "Un'unione trattenuta viene rilasciata o tenuta separata, non {{decision}}.",
-      "held_not_found": "{{entity}} non ha alcuna unione trattenuta {{key}} su cui possiate decidere."
+      "held_not_found": "{{entity}} non ha alcuna unione trattenuta {{key}} su cui possiate decidere.",
+      "bad_golden_tags": "L’elenco dei tag da omettere non è valido. Ognuno richiede una colonna e un tag."
     },
     "channel": {
       "already_invited": "{{invitee}} ha già un invito a #{{channel}}",

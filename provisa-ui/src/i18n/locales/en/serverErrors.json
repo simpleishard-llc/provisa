@@ -185,7 +185,10 @@
       "statement_failed": "The statement failed inside the server ({{kind}}): {{error}}",
       "view_being_rebuilt": "The view {{view}} is being rebuilt: it, or a view it reads, was redefined since its rows were built. It can be read once that rebuild has finished.",
       "view_not_built": "The view {{view}} has not been built yet. It can be read once its first build has finished.",
-      "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are."
+      "statement_not_served": "This statement is not served: only a query, a data write (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) and a session's own temporary tables are.",
+      "question_not_answered": "Not answered: {{reason}}",
+      "invalid_field_args": "invalid field arguments: {{error}}",
+      "not_an_object": "{{name}} must be an object"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter for '{{source_type}}' does not implement discover_schema",
@@ -652,7 +655,9 @@
       "view_sql_from_library": "The SQL of view '{{view}}' is generated from the reference library: change its documents, or make a view of your own that reads it",
       "view_sql_from_metrics": "The SQL of view '{{view}}' is generated from its metrics: change them, or which of them and which dimensions it is composed of, or make a view of your own that reads it",
       "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "tag_bad_copy_rule": "Copy to derived columns cannot be {{rule}}",
+      "table_name_is_model_graph": "Table name '{{table}}' is reserved: it is the registered model's own graph, which GRAPH_TABLE reads. Register the table under another name or alias."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",
@@ -784,7 +789,20 @@
       "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone.",
       "nested_too_deep": "The query is nested too deeply for this engine to plan. Each hop of a path adds a level: give the path a hop limit, or a lower one.",
       "too_many_stages": "The query has more stages than this engine runs in one query. Each hop of a path adds stages: give the path a lower hop limit, or name fewer relationship types.",
-      "relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}"
+      "relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}",
+      "export_over_limit": "An export holds at most {{limit}} nodes and relationships, and this one has more. Nothing was exported. Narrow what is exported.",
+      "export_cut": "An export is whole or not made, and this answer is not whole: {{reason}} Nothing was exported.",
+      "export_empty": "There is nothing to export: no node or relationship was found.",
+      "export_no_graph": "This query returns no node, relationship or path, so there is nothing to export. Return one of them in a column of its own.",
+      "export_writes": "This statement changes data, and an export only reads. Export a query that reads what it wrote.",
+      "export_runs_command": "This query calls a command that is not a query, and an export only reads. Nothing was run. Export a query that calls no such command.",
+      "export_call_blocks": "Independent CALL blocks run one statement each: export each on its own.",
+      "neo4j_unreachable": "Cannot connect to Neo4j: {{error}}",
+      "neo4j_timed_out": "Neo4j request timed out",
+      "neo4j_commit_unanswered": "The export ended while Neo4j was storing it, so the data may have been stored. Look in Neo4j before you export it again.",
+      "neo4j_auth_failed": "Neo4j authentication failed",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j rejected the export, and nothing was written: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",
@@ -963,7 +981,8 @@
       "column_has_no_term": "Column {{column}} has no term to tag.",
       "also_term_needs_column": "Tagging the term instead takes a column.",
       "inherited_from_term": "This column is PII because it means {{term}}. Unmark that meaning, or move the column if it means something else.",
-      "move_loses": "This move takes tags off columns that would no longer carry them. Confirm the loss of each tag, or carry the tags to the term the columns move to."
+      "move_loses": "This move takes tags off columns that would no longer carry them. Confirm the loss of each tag, or carry the tags to the term the columns move to.",
+      "not_copied": "Column {{column}} has tag {{tag}} from before this save, so this save cannot leave it off. Remove it from the column's tags."
     },
     "data_product": {
       "status": {
@@ -1073,7 +1092,11 @@
       "unknown_kind": "{{kind}} is not a kind of difference.",
       "unknown_choice": "{{choice}} is not a standing choice.",
       "import_cron_not_importing": "{{entry}} does not import, so it has no import schedule.",
-      "import_cron_invalid": "{{cron}} is not a cron expression, such as 0 3 * * *."
+      "import_cron_invalid": "{{cron}} is not a cron expression, such as 0 3 * * *.",
+      "new_term_not_exported": "Provisa holds no term {{term}} to send.",
+      "term_name_taken": "A term named {{term}} exists, so a draft of that name cannot be made. Merge into it instead.",
+      "merge_not_a_term": "{{difference}} is not a new term, so it cannot be merged.",
+      "merge_not_proposed": "{{term}} can be merged only into a term proposed for it. Read the list again."
     },
     "wikidata": {
       "no_credential": "The Wikidata query service takes no credential",
@@ -1185,7 +1208,8 @@
       "text_type_taken": "Names found in text of type {{type}} are already records of entity {{entity}}.",
       "bad_hub_size_limit": "A merge size limit is a whole number of rows of at least 2, not {{limit}}.",
       "bad_held_decision": "A held merge is released or kept apart, not {{decision}}.",
-      "held_not_found": "{{entity}} has no held merge {{key}} that you may decide."
+      "held_not_found": "{{entity}} has no held merge {{key}} that you may decide.",
+      "bad_golden_tags": "The list of tags to leave off is not valid. Each one needs a column and a tag."
     },
     "channel": {
       "already_invited": "{{invitee}} already has an invitation to #{{channel}}",

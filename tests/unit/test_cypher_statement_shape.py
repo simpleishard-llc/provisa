@@ -75,7 +75,7 @@ async def _http(_pipe, cypher, params):
     request = MagicMock()
     request.state.role = "analyst"
     request.headers = {}
-    body = CypherRequest(query=cypher, params=params)
+    body = CypherRequest(query=cypher, variables=params)
     response = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
     assert response.status_code == 200, response.body
 

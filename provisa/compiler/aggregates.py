@@ -26,6 +26,7 @@ from graphql import FieldNode  # noqa: F401
 
 from provisa.compiler import names_table
 from provisa.compiler import sql_where as _sw
+from provisa.compiler.conditional_selection import is_emptied
 from provisa.compiler.metric_where import with_metric_condition
 from provisa.compiler.params import ParamCollector, whole_number  # noqa: F401
 from provisa.compiler.sql_nodes import (
@@ -219,6 +220,38 @@ def _build_agg_func_parts(
     return select_parts, columns
 
 
+def _row_identity(value: exp.Expr, columns: list[ColumnRef]) -> exp.Expr:
+    """``value`` as the identity of a row whose every field was left out (REQ-2405): carried by
+    the statement, in no answer. Its column is added to ``columns``."""
+    from provisa.compiler.sql_selection import ROW_ID
+
+    columns.append(
+        ColumnRef(alias=None, column=ROW_ID, field_name=ROW_ID, nested_in=None, row_id="number")
+    )
+    return as_(value, ROW_ID)
+
+
+def _emptied_functions(
+    field_node: FieldNode,
+    agg_key: str,
+    func_aliases: dict[str, str],
+    select_parts: list[exp.Expr],
+    columns: list[ColumnRef],
+) -> None:
+    """``{}`` for each function of the ``aggregate`` selection whose every column was left out."""
+    from provisa.compiler.sql_selection import emptied_field
+
+    assert field_node.selection_set is not None
+    for sel in field_node.selection_set.selections:
+        if not isinstance(sel, FieldNode) or sel.name.value != "aggregate":
+            continue
+        for function in sel.selection_set.selections if sel.selection_set is not None else ():
+            if isinstance(function, FieldNode) and is_emptied(function):
+                name = function.name.value
+                key = func_aliases.get(name, name)
+                emptied_field(key, agg_key, None, None, select_parts, columns)
+
+
 #: An _aggregate / _group_by field's arguments that are not a table's parameters (REQ-1986).
 _AGGREGATE_ARGS = frozenset({"where"})
 _GROUP_BY_ARGS = frozenset({"by", "where", "order_by", "limit", "offset", "distinct_on", "having"})
@@ -332,7 +365,7 @@ def _nodes_column(
             if holds_decimals(ctx, table.table_id, phys):
                 built.decimals.add(key)
             pairs.append(key_value(key, value))
-    if not pairs:
+    if not pairs and not is_emptied(nodes_sel):
         return None
     nodes_key = nodes_sel.alias.value if nodes_sel.alias else "nodes"
     objects = exp.JSONArrayAgg(this=json_object(pairs))
@@ -648,6 +681,23 @@ def _compile_group_by_field(  # REQ-196, REQ-197, REQ-213
             )
         )
 
+    _emptied_functions(field_node, "aggregate", {}, select_parts, columns)
+    assert field_node.selection_set is not None
+    if any(
+        isinstance(s, FieldNode) and s.name.value == "aggregate" and is_emptied(s)
+        for s in field_node.selection_set.selections
+    ):
+        from provisa.compiler.sql_selection import emptied_field
+
+        emptied_field("aggregate", None, None, None, select_parts, columns)
+
+    if is_emptied(field_node):
+        # Each group is an object with no field.
+        from provisa.compiler.sql_selection import row_number
+
+        columns.clear()
+        select_parts = [_row_identity(row_number(), columns)]
+
     # Each group's rows, a column of the group's own row.
     nodes = _nodes_column(field_node, ctx, table, variables, use_catalog, collector)
     if nodes is not None:
@@ -777,6 +827,8 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
             )
         )
 
+    _emptied_functions(field_node, agg_key, func_aliases, select_parts, columns)
+
     # The rows it aggregates, a column of its one row.
     nodes = (
         _nodes_column(field_node, ctx, table, variables, use_catalog, collector)
@@ -788,7 +840,11 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
         columns.append(nodes[1])
         sources.merge(nodes[4])
 
-    if not select_parts:
+    emptied = is_emptied(field_node)
+    if emptied:
+        # Its one row is an object with no field, answered as a row with a row's identity alone.
+        select_parts.append(_row_identity(_count_all(), columns))
+    elif not select_parts:
         select_parts.append(exp.Literal.number(1))
 
     # Process arguments (where)
@@ -817,7 +873,9 @@ def _compile_aggregate_field(  # REQ-196, REQ-197, REQ-198, REQ-199
         sources=set(sources),
         table_ids=frozenset(sources.table_ids),
         has_nodes=nodes is not None,
-        is_aggregate=True,  # REQ-196: answered as {aggregate, nodes}, nodes selected or not
+        # REQ-196: answered as {aggregate, nodes}, nodes selected or not
+        is_aggregate=not emptied,
+        single_row=emptied,
         agg_alias=agg_key,
         api_args=api_args,
     )

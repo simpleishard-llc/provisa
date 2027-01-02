@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "クラス",
+    "section_class": "プロパティと関連クラス",
+    "classes": "所属クラス",
+    "noClass": "クラスなし",
+    "properties": "プロパティ",
+    "noProperties": "プロパティなし",
+    "refersTo": "参照先",
+    "referredToBy": "参照元",
+    "more": "他 {{count}} 件"
+  }
+}

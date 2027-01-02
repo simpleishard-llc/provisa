@@ -164,11 +164,18 @@ def server(postgres, on):
 def _keep(boot: WorkerBoot, keep: bool) -> int:
     """Have the reads that follow kept and answered from kept reads, or by Python alone; how many
     RUNs were answered from one since the last call."""
+    return _counts(boot, keep).get("kept", 0)
+
+
+def _counts(boot: WorkerBoot, keep: bool, *, late: bool = False) -> dict[str, int]:
+    """As :func:`_keep`; what was counted since the last call: of RUNs, the ``kept`` and those left
+    to Python (``pythons``). ``late``: the debug-trace windows that served a read have passed their
+    time (``trace_scope.SNAPSHOT_TTL_SECONDS``) once it is to be kept."""
     with _connect(boot) as sock:
-        body = json.dumps({"rows": False, "keep": keep}).encode()
+        body = json.dumps({"rows": False, "keep": keep, "late": late}).encode()
         answer = _send(sock, "PUT", "/test/bolt", body, {})
     assert answer.status == 200
-    return json.loads(answer.body).get("kept", 0)
+    return json.loads(answer.body)
 
 
 def _whole(client: Client, query: str, given: dict[str, Any], *, ordered: bool = True) -> Any:
@@ -380,6 +387,19 @@ def test_an_answer_half_read_gives_its_connection_back_and_records_what_was_give
     assert recorded[1]["row_count"] == 10
     with psycopg.connect(postgres.dsn(_database(on)), autocommit=True) as conn:
         assert _running(conn) == []
+
+
+def test_a_read_is_kept_though_the_trace_windows_passed_their_time_as_it_was_answered(server):
+    """Unit run 53219982788: a person's first read was served under windows read almost 5 s before,
+    which had passed their time once it was to be kept. It was not, nor was its session granted the
+    reads kept for its role, and Python answered the next read too (REQ-2404, REQ-1910)."""
+    with Client(server, "org_admin", (5, 4)) as client:
+        _made_kept(server, client, _MANY)
+    with Client(server, "org_admin", (5, 4)) as client:
+        _counts(server, True, late=True)
+        for _ in range(2):
+            _whole(client, _MANY, {})
+        assert _keep(server, False) == 1, _state(server)["why"]
 
 
 def test_only_a_clients_statement_is_taken_for_a_read_that_runs_on():

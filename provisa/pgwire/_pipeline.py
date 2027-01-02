@@ -42,7 +42,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import sqlglot
 
@@ -166,6 +166,26 @@ class ExplainStages:  # REQ-2222
     governed: str
     optimized: str
     native: str
+
+
+class _Shown(NamedTuple):
+    """A statement's governed and routed trees as an EXPLAIN shows them (:func:`_as_shown`)."""
+
+    governed: sqlglot.exp.Expr
+    routed: sqlglot.exp.Expr
+
+
+def _as_shown(
+    explain: bool | None, governed: sqlglot.exp.Expr, routed: sqlglot.exp.Expr
+) -> _Shown | None:
+    """Copies of an EXPLAINed statement's trees with each role constant's reference as the role
+    holds it (REQ-2086), for its stages to be written from: what the reference resolved to is in
+    the statement that runs and in no text shown. None for a statement that holds none."""
+    from provisa.core.session_terms import as_written, holds_reference
+
+    if explain is None or not holds_reference(governed):
+        return None
+    return _Shown(as_written(governed), as_written(routed))
 
 
 @dataclass
@@ -2385,8 +2405,14 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     # catalog statement is answered uncapped (REQ-2190), so the command's rows stay capped there.
     capped = current_catalog_request.get() is not None or not capped_by_its_statement(tree)
 
+    from provisa.api.data.argument_literals import UnknownLiteral
+    from provisa.pgwire.function_call import typed_arguments
+
     async def _run(name: str, args: dict) -> list[dict]:
-        return await invoke_tracked_function(name, args, state, role_id, capped=capped)
+        # Each argument is read as a call on its own reads it: a quoted one as its declared type.
+        values = [UnknownLiteral(v) if isinstance(v, str) else v for v in args.values()]
+        given = typed_arguments(name, values, state, role_id)
+        return await invoke_tracked_function(name, given, state, role_id, capped=capped)
 
     from provisa.api.mcp.polly_helpers import one_budget
 
@@ -2869,6 +2895,9 @@ async def _govern_and_route_planned(
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
     if params and "=>" in sql:  # REQ-913: walk-test, only a named argument takes a bound time
         sql, params, parsed = _bind_travel_params(sql, params, parsed)
+    # REQ-1159: a command called in the statement runs before it is governed, with its values.
+    if params:
+        sql, params, parsed = _bind_command_params(sql, params, parsed, role_id)
     # REQ-2396: governed and routed in work bound once to the model of the role's surface; each
     # stage still refuses a role the model in force no longer has.
     with _role_model_held(role_id, sql):
@@ -2941,6 +2970,45 @@ def _bind_travel_params(
     # written, or a quoted lower-case name would be written upper-case. The text is the governed
     # statement's identity (its kept plan's key); the tree is what governance reads.
     return tree.sql(dialect="postgres", normalize_functions=False), rest, tree.copy
+
+
+def _bind_command_params(
+    sql: str, params: list, parsed: Callable[[], Any] | None, role_id: str
+) -> tuple[str, list | None, Callable[[], Any] | None]:  # REQ-1159, REQ-913
+    """``sql`` with the bound values its command calls take given to them
+    (:func:`provisa.executor.command_localize.bind_call_arguments`), the values left and the
+    reading of the tree governance takes, as :func:`_bind_travel_params` answers them. All are
+    unchanged when no command the role may call takes a bound value. A source operation's function
+    runs nothing here: it is its table, its values bound as any read's (REQ-1986)."""
+    import sqlglot
+    from sqlglot.errors import SqlglotError
+
+    from provisa.api.app import state
+    from provisa.api.data.action_exec import usable_commands
+    from provisa.compiler.operation_function import is_operation_function
+    from provisa.compiler.params import line_comments
+    from provisa.compiler.sql_validator import READ
+    from provisa.executor.command_localize import bind_call_arguments
+
+    usable = usable_commands(state, role_id, webhooks=False)
+    commands = frozenset(name for name, c in usable.items() if not is_operation_function(c))
+    text = sql.lower()
+    # REQ-913: walk-test, decides only whether the statement's tree is read
+    if not any(name.lower() in text for name in commands):
+        return sql, params, parsed
+    tree = None if parsed is None else parsed()
+    if tree is None:
+        try:
+            # REQ-913: client-statement -- the client's statement, read where it enters the pipeline.
+            tree = sqlglot.parse_one(sql, read=READ)
+        except SqlglotError:
+            return sql, params, parsed  # refused in PostgreSQL's words where it is governed
+    rest = bind_call_arguments(tree, commands, params)
+    if rest is params:
+        return sql, params, tree.copy
+    # The statement's directives are its line comments, which a rendered tree holds as block ones.
+    written = [*line_comments(sql), tree.sql(dialect="postgres", normalize_functions=False)]
+    return "\n".join(written), rest, tree.copy
 
 
 class _KeptResultShape:
@@ -3743,7 +3811,12 @@ async def _govern_anew(
         try:
             # Off the loop (REQ-1882): a pattern's every way is told and lowered here.
             _written_out = await _off_loop(
-                pgq.rewrite, _parsed_input, _graph, ctx, state.class_tables.values()
+                pgq.rewrite,
+                _parsed_input,
+                _graph,
+                ctx,
+                state.class_tables.values(),
+                pgq.for_reader(state, _model.role["domain_access"]),
             )
         except pgq.NotInGraph as refused:
             # REQ-1386: recorded as the same read by hand is, with the tables the name is of.
@@ -5476,14 +5549,14 @@ async def route_governed(
     _raw_cacheable = not _is_mutation and explain is None and deliver is None
     # REQ-544 (amended 2026-09-30): the response cache is per-request opt-in — a `-- @provisa
     # cache=true` / `cache_ttl=N` comment on the statement; without one no read and no write.
-    from provisa.compiler.directives import cache_hint_for, extract_directives_from_sql_comments
+    from provisa.compiler.directives import cache_hint_for, sql_statement_directives
 
     _cache_hint = cache_hint_for("sql", sql)
     # REQ-030: the statement's own `-- @provisa route=...` comment, read from the text its cache
     # comment is read from; a caller's route_hint (a view's build asks for the engine) applies
     # in its place.
     if route_hint is None:
-        route_hint = extract_directives_from_sql_comments(sql).steward_hint
+        route_hint = sql_statement_directives(sql).steward_hint
     # REQ-1910: resolved per EXECUTION, not only when the statement was governed — a prepared
     # statement is governed once and executed many times, across windows opening and closing.
     await resolve_trace_scope(state, role_id, hint=_cache_hint.debug_trace)
@@ -5808,6 +5881,7 @@ async def route_governed(
             | set(region_table_catalogs().values())
         )
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql
+        from provisa.api.data.materialization import read_apis_by_stored_names
         import sqlglot.expressions as _exp
 
         _name_kept_copies_by_schema(_tree, _known_cats_pgwire, state.federation_engine)
@@ -5874,6 +5948,15 @@ async def route_governed(
 
                     wrap_lowcardinality_columns(_tree, _affected_lowcard_cols)
             await _read_document_paths(_tree, state)
+        if state.federation_engine.dialect == "clickhouse":
+            # REQ-2267: ClickHouse materialises governed inner subqueries without the outer WHERE's
+            # _nf_* conditions.  Push them in so the sidecar receives them on its PostgreSQL COPY
+            # and calls the function with the right arguments.
+            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
+
+            push_nf_into_subqueries(_tree)
+        # REQ-301: after the push above, whose conditions read a column as governance does.
+        read_apis_by_stored_names(state, _tree)
         # REQ-1730: this ENGINE route's own catalog-qualification (unlike Route.DIRECT's own
         # `strip_catalog`, applied unconditionally a few lines below in the other branch) was never
         # engine-aware — every engine got a catalog.schema.table physical reference regardless of
@@ -5888,13 +5971,6 @@ async def route_governed(
             from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
             catalog_folded_into_schema(_tree)
-        if state.federation_engine.dialect == "clickhouse":
-            # REQ-2267: ClickHouse materialises governed inner subqueries without the outer WHERE's
-            # _nf_* conditions.  Push them in so the sidecar receives them on its PostgreSQL COPY
-            # and calls the function with the right arguments.
-            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
-
-            push_nf_into_subqueries(_tree)
         # REQ-910: a write on this route (a source the engine writes through its connector) loses
         # the target alias the engine's write grammar does not take.
         from provisa.compiler.sql_rewrite import write_target_unaliased
@@ -5960,6 +6036,8 @@ async def route_governed(
             _kept_lowering_text(governed.memo) if _unchanged else _qualified.sql(dialect="postgres")
         )
         _routed = _qualified
+        # Taken before the engine's form is made of it, in place.
+        _shown = _as_shown(explain, governed.tree, _routed)
         physical_tree, physical_sql = await _kept_physical(
             governed.memo,
             _routed_sql,
@@ -5975,6 +6053,13 @@ async def route_governed(
             _stages = ExplainStages(  # REQ-2222
                 governed.memo["semantic_statement"], governed_semantic, _routed_sql, physical_sql
             )
+            if _shown is not None:
+                _stages = ExplainStages(
+                    _stages.semantic,
+                    _shown.governed.sql(dialect="postgres"),
+                    _shown.routed.sql(dialect="postgres"),
+                    state.federation_engine.render(await _engine_physical(_shown.routed)),
+                )
             physical_sql = wrap_explain(
                 physical_sql, state.federation_engine.dialect, analyze=explain
             )
@@ -6067,20 +6152,22 @@ async def route_governed(
             if _optimized and _qualified is _routed_out
             else None
         )
-        if _hot_direct is not None:
-            _kept_direct = _hot_direct.cached()
-        else:
-            _kept_direct = None if _optimized else governed.memo.get(_direct_key)
-        if _kept_direct is None:
+
+        from provisa.transpiler.transpile import lowered_statement
+
+        def _to_lower(governed_tree: Any, routed_tree: Any) -> tuple[Any, dict[str, Any]]:
+            """What ``lowered_statement`` lowers for the source, and how: the physical statement
+            of the governed tree or, where the optimization stage changed it, of the routed one;
+            neither is changed."""
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
 
                 # A copy: the routed tree is the engine landing's, below, as it is.
-                _physical = strip_catalog_tree(_qualified.copy())
+                _physical = strip_catalog_tree(routed_tree.copy())
             else:
                 from provisa.compiler.sql_rewrite import lowered_to_physical
 
-                _physical = lowered_to_physical(governed.tree.copy(), ctx)
+                _physical = lowered_to_physical(governed_tree.copy(), ctx)
             if _flat:
                 _physical = strip_schema_tree(_physical)
             if _cap is not None:
@@ -6089,14 +6176,11 @@ async def route_governed(
                 _physical = apply_row_cap(_physical, _cap)
             # REQ-913: the statement lowered once for the source's dialect, kept as its tree.
             from provisa.transpiler.null_order import mark_required
-            from provisa.transpiler.transpile import lowered_statement
 
             # REQ-2404: a key its source never holds a null in is ordered by alone.
             mark_required(_physical, source_indexes.required_of(state, _direct_sid))
             mark_file_columns(_physical, state, _direct_sid, decision.declared)  # REQ-1660
-            _lowered_direct = lowered_statement(
-                _physical,
-                dialect,
+            return _physical, dict(
                 pgvector=_similarity.mentions(governed_semantic)
                 and state.source_pools.vector_capability(_direct_sid) == "pgvector",
                 quote_identifiers=_quoted,
@@ -6108,6 +6192,14 @@ async def route_governed(
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
             )
+
+        if _hot_direct is not None:
+            _kept_direct = _hot_direct.cached()
+        else:
+            _kept_direct = None if _optimized else governed.memo.get(_direct_key)
+        if _kept_direct is None:
+            _physical, _how = _to_lower(governed.tree, _qualified)
+            _lowered_direct = lowered_statement(_physical, dialect, **_how)
             _kept_direct = (_lowered_direct, _lowered_direct.text())
             if not _optimized:
                 governed.memo[_direct_key] = _kept_direct
@@ -6140,6 +6232,15 @@ async def route_governed(
                 _qualified.sql(dialect="postgres"),
                 sql_to_run,
             )
+            _shown = _as_shown(explain, governed.tree, _qualified)
+            if _shown is not None:
+                _physical, _how = _to_lower(*_shown)
+                _stages = ExplainStages(
+                    _stages.semantic,
+                    _shown.governed.sql(dialect="postgres"),
+                    _shown.routed.sql(dialect="postgres"),
+                    lowered_statement(_physical, dialect, **_how).text(),
+                )
             sql_to_run = wrap_explain(sql_to_run, dialect, analyze=explain)
         return _Plan(
             route=decision.route,
@@ -8922,7 +9023,7 @@ async def _run_statements(
 
     async def one(stmt: str, answered: bool) -> QueryResult:
         # REQ-913: each statement of the batch, read where the batch is split into them
-        cmd = await maybe_invoke_registered_function(ClientStatement(stmt), role_id, state)
+        cmd = await maybe_invoke_registered_function(ClientStatement(stmt), role_id, state, params)
         if cmd is not None:
             return cmd
         # Bound values are handed on only when the caller sent some: a statement sent without
@@ -9309,6 +9410,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     _key = (
         sdl_joins,
         statement.implied,  # as validated: the text does not say it (EntryStatement)
+        statement.opts_out,  # likewise
         as_of or "",
         temp_tables.plan_key(),
     )
@@ -10048,7 +10150,9 @@ async def _govern_compiled(
     from provisa.compiler.sql_validator import validate_sql
 
     _role = view.role
-    _reader_bypass = relationship_guard_bypassed(_role, state, statement_opts_out=False)
+    _reader_bypass = relationship_guard_bypassed(
+        _role, state, statement_opts_out=statement.opts_out
+    )
     violations = validate_sql(
         _validated if _views_expanded else _compiled_tree,
         ctx,
@@ -10570,6 +10674,7 @@ async def _route_compiled(
         )
         import sqlglot.expressions as _exp2
         from provisa.api.data.materialization import _lookup_gql_remote_table as _lookup_gql2
+        from provisa.api.data.materialization import read_apis_by_stored_names
 
         _name_kept_copies_by_schema(_tree2, _known_cats, state.federation_engine)
         try:
@@ -10591,6 +10696,16 @@ async def _route_compiled(
             # REQ-039, REQ-151: the raw-SQL path's same read of a MongoDB path column at its path
             # in the document Trino's live catalog holds (one helper, both paths).
             await _read_document_paths(_tree2, state)
+        if state.federation_engine.dialect == "clickhouse":
+            # REQ-2267: same push the raw-SQL/pgwire path applies in route_governed — the
+            # compiled path (GraphQL, Cypher, REST, gRPC, Flight SQL) also runs through
+            # _engine_form, so without this call every non-pgwire front door returned zero rows
+            # from a ClickHouse code source.  One helper (_push_nf_into_select), both paths.
+            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
+
+            push_nf_into_subqueries(_tree2)
+        # REQ-301: after the push above, whose conditions read a column as governance does.
+        read_apis_by_stored_names(state, _tree2)
         # REQ-1730: mirrors _govern_and_route_planned's identical fold — PostgreSQL cannot express
         # a catalog.schema.table reference (no cross-database queries), so an engine that declares
         # catalog_qualified=False needs the catalog folded into the schema name here too, or a
@@ -10602,14 +10717,6 @@ async def _route_compiled(
             from provisa.compiler.sql_rewrite import catalog_folded_into_schema
 
             catalog_folded_into_schema(_tree2)
-        if state.federation_engine.dialect == "clickhouse":
-            # REQ-2267: same push the raw-SQL/pgwire path applies in route_governed — the
-            # compiled path (GraphQL, Cypher, REST, gRPC, Flight SQL) also runs through
-            # _engine_form, so without this call every non-pgwire front door returned zero rows
-            # from a ClickHouse code source.  One helper (_push_nf_into_select), both paths.
-            from provisa.compiler.sql_rewrite import push_nf_into_subqueries
-
-            push_nf_into_subqueries(_tree2)
         # REQ-913: written once, for the plan's exec_sql; the tree goes on to the engine.
         _exec_sql = _tree2.sql(dialect="postgres")
         # REQ-2236: the compiled path's statement is Provisa's own, from a graph IR. REQ-913: the
@@ -10665,6 +10772,7 @@ async def _route_compiled(
         )
         # Before the engine's form is made of it, in place.
         _stored = _stored_views_read(memo, _exec_tree, state, kept=_exec_tree is _kept)
+        _shown = _as_shown(explain, governed_tree, _exec_tree)
         _exec_sql, physical_tree, physical_sql = await _engine_forms(_exec_tree)
         _hints = _engine_session_hints(
             state, sources, session_props, _exec_sql, writes=_is_write, tree=_compiled_tree
@@ -10674,6 +10782,11 @@ async def _route_compiled(
             from provisa.executor.explain import wrap_explain
 
             _stages = ExplainStages(sql, governed_sql, _exec_sql, physical_sql)  # REQ-2222
+            if _shown is not None:
+                _shown_sql, _, _shown_physical = await _engine_form(_shown.routed)
+                _stages = ExplainStages(
+                    sql, _shown.governed.sql(dialect="postgres"), _shown_sql, _shown_physical
+                )
             physical_sql = wrap_explain(
                 physical_sql, state.federation_engine.dialect, analyze=explain
             )
@@ -10754,18 +10867,20 @@ async def _route_compiled(
             if _optimized and _exec_tree is _routed_out
             else None
         )
-        if _hot_direct is not None:
-            _direct = _hot_direct.cached()
-        else:
-            _direct = None if _optimized else memo.get(_direct_key)
-        if _direct is None:
+
+        from provisa.transpiler.transpile import lowered_statement
+
+        def _to_lower(governed: Any, routed_tree: Any) -> tuple[Any, dict[str, Any]]:
+            """What ``lowered_statement`` lowers for the source, and how: the physical statement
+            of the governed tree or, where the optimization stage changed it, of the routed one
+            (its text is ``written``); neither is changed."""
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
 
                 # A copy: the routed tree is the engine landing's, below, as it is.
-                physical = strip_catalog_tree(_exec_tree.copy())
+                physical = strip_catalog_tree(routed_tree.copy())
             else:
-                physical = lowered_to_physical(governed_tree.copy(), ctx)
+                physical = lowered_to_physical(governed.copy(), ctx)
             if _flat:
                 strip_schema_tree(physical)
             if _cap is not None:
@@ -10786,7 +10901,6 @@ async def _route_compiled(
             physical_sql = physical.sql(dialect="postgres")
             from provisa.transpiler.nested_reads import mark_indexes, mark_values
             from provisa.transpiler.null_order import mark_required
-            from provisa.transpiler.transpile import lowered_statement
 
             # REQ-2404: each nested read is stated by the indexes its table has at the source.
             mark_indexes(physical, source_indexes.of_source(state, _direct_sid))
@@ -10797,9 +10911,7 @@ async def _route_compiled(
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).
-            _lowered_direct = lowered_statement(
-                physical,
-                dialect,
+            return physical, dict(
                 pgvector=_similarity.mentions(physical_sql)
                 and state.source_pools.vector_capability(_direct_sid) == "pgvector",
                 quote_identifiers=_quoted,
@@ -10815,7 +10927,15 @@ async def _route_compiled(
                 # tables' meta, which no text holds.
                 written=physical_sql,
             )
-            _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
+
+        if _hot_direct is not None:
+            _direct = _hot_direct.cached()
+        else:
+            _direct = None if _optimized else memo.get(_direct_key)
+        if _direct is None:
+            _physical, _how = _to_lower(governed_tree, _exec_tree)
+            _lowered_direct = lowered_statement(_physical, dialect, **_how)
+            _direct = (_lowered_direct, _lowered_direct.text(), _how["written"])
             if not _optimized:
                 memo[_direct_key] = _direct
             elif _hot_direct is not None:
@@ -10832,6 +10952,15 @@ async def _route_compiled(
             _stages = ExplainStages(  # REQ-2222
                 sql, governed_sql, _exec_tree.sql(dialect="postgres"), sql_to_run
             )
+            _shown = _as_shown(explain, governed_tree, _exec_tree)
+            if _shown is not None:
+                _physical, _how = _to_lower(*_shown)
+                _stages = ExplainStages(
+                    sql,
+                    _shown.governed.sql(dialect="postgres"),
+                    _shown.routed.sql(dialect="postgres"),
+                    lowered_statement(_physical, dialect, **_how).text(),
+                )
             sql_to_run = wrap_explain(sql_to_run, dialect, analyze=explain)
         return _Plan(
             route=decision.route,
@@ -11105,7 +11234,11 @@ async def describe_pgwire_statement(  # REQ-589
     call = standalone_call(statement, state, role_id)
     if call is not None:
         return _Described(_function_call_shape(call[0], state), None)
+    from provisa.api import property_graphs
     from provisa.compiler import temp_tables
+
+    if property_graphs.statement_of(statement) is not None:
+        return _Described([], None)  # REQ-2515: it answers no rows; its Execute changes the model
 
     if temp_tables.action_of(sql) is not None:
         # REQ-615: a statement that writes a temporary table of the session answers no rows;

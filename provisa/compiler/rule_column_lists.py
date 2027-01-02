@@ -21,7 +21,8 @@ Without the list, a name the rule leaves to be found may be found elsewhere. So 
 is taken only where each name inside its subqueries is known to read one column: every bare one is
 qualified, and one whose reading is not certain -- a nearer relation gives outputs of unknown name,
 two give the name, the one that gives it has no name -- refuses the rule
-(:class:`RuleNameUnanswered`). A rule with no list is not touched."""
+(:class:`RuleNameUnanswered`). Of a rule with no list, a table whose columns are reached other
+than by name is read as a projection of its registered ones (:func:`_read_registered`)."""
 
 # Requirements: REQ-039, REQ-263, REQ-1676
 
@@ -44,9 +45,10 @@ from provisa.compiler.cte_utils import (
     relation_name,
     relations_around,
     relations_given,
+    relations_of,
     relations_starred,
-    shown_to,
 )
+from provisa.core.domain_policy import trusted_mark
 from provisa.compiler.rls import (
     RELATION_SAID,
     SAID,
@@ -100,10 +102,17 @@ _WRITTEN_TWICE = (
 )
 #: In place of the names of columns that cannot be counted.
 _UNCOUNTED = "*"
+#: The meta of an output written in place of a ``*``, which the rule's author did not name.
+WRITTEN_FOR_A_STAR = trusted_mark("provisa_written_for_a_star")
 
 #: The names of a relation's columns, in order; None for one whose name is not known, and
 #: :data:`_UNCOUNTED` for any number of them.
 Names = list[str | None]
+
+
+#: The columns a ``*`` gives: each as its name and the relations it is read of. The first value
+#: among theirs that is not null is its own: a FULL join merges the columns of two.
+Columns = list[tuple[str, tuple[exp.Expr, ...]]]
 
 
 def _all_known(names: Names) -> bool:
@@ -222,7 +231,8 @@ def _stored_columns(table: exp.Table, in_order: InOrder) -> Sequence[str]:
     if not stored:
         _refuse(
             f"the model registers no columns for {table.name!r}, so a rule with a column alias "
-            "list cannot be read against it. Read its columns by their own names"
+            "list, or a * that is counted, cannot be read against it. Read its columns by their "
+            "own names"
         )
     return stored
 
@@ -249,6 +259,27 @@ def _joins_of(statement: exp.Expr | None) -> list[exp.Join]:
 
 def _using(join: exp.Join) -> list[str]:
     return [folded_identifier(name) for name in join.args.get("using") or []]
+
+
+def _is_natural(join: exp.Join) -> bool:
+    return (join.args.get("method") or "").upper() == "NATURAL"
+
+
+def _matches_by_name(join: exp.Join) -> bool:
+    return bool(join.args.get("using")) or _is_natural(join)
+
+
+def _in_common(columns: Columns, joined: Columns) -> list[str]:
+    """The names a NATURAL join matches: those both sides give, in the order of the first."""
+    names = {name for name, _ in joined}
+    any_case = {name.lower() for name in names}
+    for name, _ in columns:
+        if name not in names and name.lower() in any_case:
+            _refuse(
+                f"a NATURAL join of columns whose names differ only in letter case ({name!r}), "
+                "which an engine may match. Join ON the columns instead"
+            )
+    return [name for name, _ in columns if name in names]
 
 
 def _name(relation: exp.Expr) -> exp.Identifier | None:
@@ -375,6 +406,14 @@ class _Reading:
                 )
         return names
 
+    def repeats_past_its_list(self, relation: exp.Expr) -> bool:
+        """Whether a column past ``relation``'s list goes by a name its query gives twice, though
+        the list names the other: DuckDB calls the later one apart, so no name reads it there."""
+        if _is_registered(relation) or not _list_of(relation):
+            return False
+        given = self._own_names(relation, frozenset())
+        return any(given.count(name) > 1 for name in given[len(_list_of(relation)) :])
+
     def _own_names(self, relation: exp.Expr, read: frozenset[int]) -> Names:
         """:meth:`names_of` before ``relation``'s own list. A relation whose columns cannot be
         counted ends in :data:`_UNCOUNTED`, past its list: what else it gives is not known."""
@@ -434,46 +473,53 @@ class _Reading:
 
     def merged_order(
         self, select: exp.Select, read: frozenset[int] = frozenset()
-    ) -> list[tuple[str, exp.Expr]] | None:
-        """Each column a ``*`` of ``select``, which has a USING join, gives as (its name, the
-        relation it is read of), in PostgreSQL's order: those a join merges first, once, each as
-        the relation before the join holds it. None where that is not known: a name is not, or a
-        RIGHT or FULL join merges."""
-
-        def given(item: exp.Expr) -> list[tuple[str, exp.Expr]] | None:
-            columns: list[tuple[str, exp.Expr]] = []
-            for relation in relations_given(item):
-                if not shown_to(relation, select):
-                    continue
-                names = self.names_of(relation, read)
-                known = [name for name in names if name is not None]
-                if not _all_known(names) or len(set(known)) < len(known):
-                    return None
-                columns += [(name, relation) for name in known]
-            return columns
-
-        ordered: list[tuple[str, exp.Expr]] = []
+    ) -> Columns | None:
+        """Each column a ``*`` of ``select``, whose joins match columns by name, gives, in
+        PostgreSQL's order: those a join merges first, once. None where that is not known, as a
+        name is not."""
+        ordered: Columns = []
         for first, joins in _comma_items(select):
-            columns = given(first.this)
-            for join in joins:
-                joined = given(join.this)
-                if columns is None or joined is None:
-                    return None
-                using = _using(join)
-                if not using or not gives_columns(join):
-                    columns = [*columns, *joined]
-                    continue
-                merged = [next((c for c in columns if c[0] == name), None) for name in using]
-                if (join.args.get("side") or "").upper() in ("RIGHT", "FULL") or None in merged:
-                    return None
-                columns = [
-                    *(column for column in merged if column is not None),
-                    *(column for column in [*columns, *joined] if column[0] not in using),
-                ]
+            columns = self._with_joins(self._item_order(first.this, read), joins, read)
             if columns is None:
                 return None
             ordered += columns
         return ordered
+
+    def _item_order(self, item: exp.Expr, read: frozenset[int]) -> Columns | None:
+        """:meth:`merged_order` of one item of a FROM, with the joins written on it."""
+        if isinstance(item, exp.Subquery) and not item.args.get("alias") and is_a_group(item.this):
+            columns = self._item_order(item.this, read)
+        else:
+            names = self.names_of(item, read)
+            known = [name for name in names if name is not None]
+            if not _all_known(names) or len(set(known)) < len(known):
+                return None
+            columns = [(name, (item,)) for name in known]
+        return self._with_joins(columns, item.args.get("joins") or [], read)
+
+    def _with_joins(
+        self, columns: Columns | None, joins: list[exp.Join], read: frozenset[int]
+    ) -> Columns | None:
+        """``columns``, those of the items before ``joins``, and those the joins add."""
+        for join in joins:
+            if not gives_columns(join):
+                continue
+            joined = self._item_order(join.this, read)
+            if columns is None or joined is None:
+                return None
+            using = _in_common(columns, joined) if _is_natural(join) else _using(join)
+            merged: Columns = []
+            for name in using:
+                left = next((of for said, of in columns if said == name), None)
+                right = next((of for said, of in joined if said == name), None)
+                if left is None or right is None:
+                    return None
+                side = (join.args.get("side") or "").upper()
+                either = (*left, *right) if side == "FULL" else right if side == "RIGHT" else left
+                merged.append((name, either))
+            rest = [column for column in [*columns, *joined] if column[0] not in using]
+            columns = [*merged, *rest]
+        return columns
 
     def read(self, column: exp.Column) -> None:
         """Judge ``column``, one inside a subquery of the rule: its relation, or its output."""
@@ -665,7 +711,9 @@ def _repeats(output: exp.Expr, clause: str) -> bool:
 
 
 def _merges(select: exp.Select) -> bool:
-    return any(join.args.get("using") for join in _joins_of(select))
+    """Whether a join of ``select``, at whatever depth of its FROM, matches columns by name."""
+    joins = (join for join in select.find_all(exp.Join) if _statement(join) is select)
+    return any(map(_matches_by_name, joins))
 
 
 def _merged(name: str, found: list[exp.Expr]) -> bool:
@@ -681,6 +729,7 @@ def _merged(name: str, found: list[exp.Expr]) -> bool:
 def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
     """Rewrite ``rule``, its names written out (:func:`names_written_out`), IN PLACE to read each
     registered table it reads through a column alias list by its stored columns, without the list.
+    A rule with none is left as it is but for :func:`_read_registered`.
     A column selected bare keeps the listed name as its output's. Where the rule names columns by
     place at all -- a derived table's list or a CTE's too -- each ``*`` over a registered table is
     its registered columns, in order (``in_order``): over the physical table it would count
@@ -694,6 +743,7 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
     name not known to be one column of each side, or that a list gives another column."""
     by_place = _by_place(rule)
     if not by_place:
+        _read_registered(rule, _Reading({}, in_order, bound))
         return
     listed = {
         id(relation): _listed(relation, number, in_order)
@@ -748,6 +798,204 @@ def read_by_place(rule: Rule, in_order: InOrder, *, bound: bool = True) -> None:
         _refuse_shadowed(column, relation)
 
 
+def _read_registered(rule: Rule, reading: _Reading) -> None:
+    """Rewrite ``rule``, which has no column alias list, IN PLACE: each registered table whose
+    columns something in it reaches other than by name (:func:`_reached_whole`) is read as a
+    projection of its registered columns, in registered order. A ``*``, a place in an ORDER BY or a
+    GROUP BY, a set operation, a row compared and a NATURAL join then see those columns alone, as
+    PostgreSQL would of a table that holds no other.
+
+    A table every column of which is read by name stays as it is: the projection would change no
+    answer, and it would read columns the rule does not -- one whose type drifted, which is
+    refused, and every one a write may not set.
+
+    Each ``*`` is written out too, where its columns are known: an engine gives those of a join
+    that matches by name in an order of its own, and DuckDB's writer names what an ORDER BY's place
+    counts to by the SELECT's own items (``duckdb_sql.null_order_as_key``). Of the columns written
+    so, one that nothing reads is left out again (:func:`_drop_unread`)."""
+    _refuse_whole_rows(rule)
+    _write_orders_in_selects(rule)
+    reached = _reached_whole(rule)
+    for select in _selects_starred(rule):
+        for group in _named_groups(select):
+            # ``(a JOIN b ON ..) AS g`` is ``(SELECT * FROM a JOIN b ON ..) AS g``.
+            query = exp.Select(expressions=[exp.Star()])
+            query.set("from_", exp.From(this=group.this))
+            group.set("this", query)
+    for table in reached:
+        table.replace(_projected(table, reading.in_order))
+    for natural in filter(_is_natural, rule.find_all(exp.Join)):
+        select = _statement(natural)
+        if isinstance(select, exp.Select):
+            reading.merged_order(select)  # refuses one whose names an engine may not tell apart
+    stars = [(select, _spelled_out(select, reading)) for select in _selects_starred(rule)]
+    for select, projections in stars:
+        if projections is not None:
+            select.set("expressions", projections)
+    _drop_unread(rule)
+
+
+def _refuse_whole_rows(rule: Rule) -> None:
+    """Refused: a ``t.*`` inside a subquery that is neither an item of a SELECT nor what a count
+    counts. It is a whole row to PostgreSQL; DuckDB and ClickHouse refuse it or read it as so many
+    columns (DuckDB groups by none of them), whatever columns the relation holds. Outside a
+    subquery a ``*`` is the row's (``COLUMNS(*)``)."""
+    for column in _columns_inside(rule):
+        if column.is_star and not isinstance(column.parent, (exp.Select, exp.Count)):
+            _refuse(
+                f"{_said(column)!r} reads a relation as whole rows, which an engine may not "
+                "compare as PostgreSQL does. Read its columns by name instead"
+            )
+
+
+def _write_orders_in_selects(rule: Rule) -> None:
+    """Each query in parentheses that is ordered or cut outside them, ``(SELECT ..) ORDER BY 2``,
+    as ``SELECT * FROM (SELECT ..) ORDER BY 2``, IN PLACE: ClickHouse has no such form, and
+    DuckDB's writer states where an ORDER BY puts its nulls in a SELECT's alone."""
+    clauses = ("with_", "order", "limit", "offset")
+    queries = [
+        query
+        for query in rule.find_all(exp.Subquery)
+        if not query.args.get("alias")
+        and not is_a_group(query.this)
+        and any(query.args.get(clause) for clause in clauses)
+    ]
+    for number, query in enumerate(queries):
+        name = exp.to_identifier(f"{LISTED_RELATION}_{number}", quoted=True)
+        ordered = exp.Select(expressions=[exp.Star()])
+        for clause in clauses:
+            ordered.set(clause, query.args.get(clause))
+            query.set(clause, None)
+        query.replace(ordered)
+        query.set("alias", exp.TableAlias(this=name))
+        ordered.set("from_", exp.From(this=query))
+
+
+def _reached_whole(rule: Rule) -> list[exp.Table]:
+    """The registered tables of ``rule`` whose columns are reached other than by name: by a ``*``,
+    or by a NATURAL join. Only a ``*`` no answer turns on is passed over: that of ``count(*)``, and
+    that of an EXISTS (:func:`_is_unread`)."""
+    reached: dict[int, exp.Table] = {}
+
+    def reach(items: list[exp.Expr]) -> None:
+        for item in items:
+            group = isinstance(item, exp.Subquery) and is_a_group(item.this)
+            if group:
+                reach(relations_given(item.this))
+            elif isinstance(item, exp.Table) and _is_registered(item):
+                reached[id(item)] = item
+
+    for star in rule.find_all(exp.Star):
+        column = star.parent if isinstance(star.parent, exp.Column) else star
+        select = column.find_ancestor(exp.Select)
+        if select is None or (column is star and isinstance(star.parent, exp.Count)):
+            continue
+        if column.parent is select and _is_unread(select):
+            continue
+        if isinstance(column, exp.Column):
+            named = relation_of(column)
+            reach([named] if named is not None else [])
+        else:
+            reach(relations_starred(select))
+    for join in rule.find_all(exp.Join):
+        select = join.find_ancestor(exp.Select)
+        if _is_natural(join) and select is not None:
+            reach(relations_of(select))
+    return list(reached.values())
+
+
+def _is_unread(select: exp.Select) -> bool:
+    """Whether no output of ``select`` is read: an EXISTS asks for its rows, and nothing tells
+    them apart, groups or orders them by an output."""
+    return isinstance(select.parent, exp.Exists) and not any(
+        select.args.get(clause) for clause in ("distinct", "group", "order")
+    )
+
+
+def _selects_starred(rule: Rule) -> list[exp.Select]:
+    """The SELECTs of ``rule`` that give a ``*`` something may read."""
+    return [s for s in rule.find_all(exp.Select) if s.is_star and not _is_unread(s)]
+
+
+def _named_groups(select: exp.Select) -> list[exp.Subquery]:
+    """The joins in parentheses with an alias, of ``select``'s FROM."""
+    return [
+        item
+        for item in relations_of(select)
+        if isinstance(item, exp.Subquery) and is_a_group(item.this)
+    ]
+
+
+def _drop_unread(rule: Rule) -> None:
+    """Leave out, IN PLACE, each column :func:`_read_registered` wrote in a derived table or a CTE
+    that nothing in the rule reads: the rule does not turn on it, so a write may set it and its
+    drift refuses nothing. Kept wherever it is not certain: its name is said anywhere else, the
+    SELECT tells its rows apart or counts a place, or a ``*`` or a NATURAL join is left, which
+    reads columns it does not name."""
+    whole = any(
+        not isinstance(star.parent, exp.Count)
+        and not (isinstance(star.parent, exp.Select) and _is_unread(star.parent))
+        for star in rule.find_all(exp.Star)
+    )
+    if whole or any(map(_is_natural, rule.find_all(exp.Join))):
+        return
+    dropped = True
+    while dropped:
+        dropped = False
+        for select in rule.find_all(exp.Select):
+            if not _gives_by_name(select):
+                continue
+            inside = {id(node) for node in select.walk()}
+            said = {
+                column.name.lower()
+                for column in rule.find_all(exp.Column)
+                if id(column) not in inside
+            } | {name.lower() for join in rule.find_all(exp.Join) for name in _using(join)}
+            kept = [
+                item
+                for item in select.expressions
+                if WRITTEN_FOR_A_STAR not in item.meta or item.alias.lower() in said
+            ]
+            kept = kept or select.expressions[:1]  # a SELECT gives one column at least
+            if len(kept) < len(select.expressions):
+                select.set("expressions", kept)
+                dropped = True
+
+
+def _gives_by_name(select: exp.Select) -> bool:
+    """Whether the outputs of ``select`` are read by their names alone: it is the whole of a derived
+    table or a CTE with no column alias list, and nothing in it compares, groups or orders by its
+    outputs."""
+    relation = select.parent
+    if not isinstance(relation, (exp.Subquery, exp.CTE)):
+        return False
+    # A subquery elsewhere is a value: of as many columns as it gives, or refused.
+    if not isinstance(relation.parent, (exp.From, exp.Join, exp.With)):
+        return False
+    counted = any(select.args.get(clause) for clause in ("distinct", "group", "order"))
+    return not counted and not _list_of(relation)
+
+
+def _projected(table: exp.Table, in_order: InOrder) -> exp.Subquery:
+    """``table`` read as a projection of its registered columns, under the name it goes by. The
+    joins written on it stay beside it."""
+    name = _name(table)
+    assert name is not None  # a registered table has at least its own
+    source = table.copy()
+    source.set("joins", None)
+    source.set("alias", exp.TableAlias(this=name.copy()))
+    columns = [
+        _for_a_star(exp.column(exp.to_identifier(stored, quoted=True), table=name.copy()), stored)
+        for stored in _stored_columns(table, in_order)
+    ]
+    query = exp.Select(expressions=columns)
+    query.set("from_", exp.From(this=source))
+    derived = exp.Subquery(this=query, alias=exp.TableAlias(this=name.copy()))
+    derived.set("joins", table.args.get("joins"))
+    derived.meta[RELATION_SAID] = relation_said(table)
+    return derived
+
+
 def _columns_inside(rule: Rule) -> Iterator[exp.Column]:
     return (c for c in rule.find_all(exp.Column) if c.find_ancestor(exp.Query) is not None)
 
@@ -759,7 +1007,7 @@ def _refuse_groups(rule: Rule, *, registered: bool) -> None:
     And a NATURAL join anywhere: it matches the columns the physical tables hold, which the model
     may not register."""
     for join in rule.find_all(exp.Join):
-        if (join.args.get("method") or "").upper() == "NATURAL":
+        if _is_natural(join):
             _refuse(
                 "a NATURAL join cannot be read in a rule with a column alias list: which columns it "
                 "matches is not the model's to say. Join ON the columns instead"
@@ -839,18 +1087,16 @@ def _refuse_shadowed(column: exp.Column, relation: exp.Expr) -> None:
 
 
 def _spelled_out(select: exp.Select, reading: _Reading) -> list[exp.Expr] | None:
-    """``select``'s projections with each ``*`` over a registered table given as its registered
-    columns, and one over a USING join as the columns PostgreSQL gives, in its order; or None where
-    it has no such star. EXISTS reads no output, so any star does there, unless a DISTINCT compares
-    the rows it gives."""
+    """``select``'s projections with each ``*`` given as the columns it gives, in PostgreSQL's
+    order: a registered table's registered ones, and a derived table's or a CTE's where each is
+    known by a name of its own, else its own ``*``; or None where it has no star. Any star does
+    where no output is read (:func:`_is_unread`)."""
     if not any(p.is_star for p in select.expressions):
         return None
-    if isinstance(select.parent, exp.Exists) and not select.args.get("distinct"):
+    if _is_unread(select):
         return [exp.Star() if p.is_star else p for p in select.expressions]
     starred = relations_starred(select)
     merges = _merges(select)
-    if not merges and not any(_is_registered(relation) for relation in starred):
-        return None
     projections: list[exp.Expr] = []
     for projection in select.expressions:
         if not projection.is_star:
@@ -863,8 +1109,8 @@ def _spelled_out(select: exp.Select, reading: _Reading) -> list[exp.Expr] | None
             of = [relation] if relation is not None else []
         if not of or any(star.args.values()) or any(_name(relation) is None for relation in of):
             _refuse(
-                f"{projection.sql(dialect='postgres')!r} cannot be read against a column "
-                "alias list. Name the columns instead"
+                f"{projection.sql(dialect='postgres')!r} gives columns that cannot be told here. "
+                "Name the columns instead"
             )
         if merges:
             projections += _columns_merged(select, projection, of, reading)
@@ -877,6 +1123,7 @@ def _spelled_out(select: exp.Select, reading: _Reading) -> list[exp.Expr] | None
                 continue
             # By name too where each is known: a column a list renamed may share its stored name.
             named_once = _all_known(names) and len({*names}) == len(names)
+            named_once = named_once and not reading.repeats_past_its_list(relation)
             if _is_registered(relation) or (named_once and _NO_NAME not in names):
                 projections += [_column_given(str(name), relation, reading) for name in names]
             else:
@@ -888,19 +1135,27 @@ def _columns_merged(
     select: exp.Select, star: exp.Expr, of: list[exp.Expr], reading: _Reading
 ) -> list[exp.Expr]:
     """The columns ``star``, over ``of``, gives in ``select``, which has a USING join, by name."""
-    given: list[tuple[str | None, exp.Expr]] | None
-    if isinstance(star, exp.Column):
-        given = [(name, relation) for relation in of for name in reading.names_of(relation)]
+    if not isinstance(star, exp.Column):
+        given = reading.merged_order(select)
     else:
-        merged = reading.merged_order(select)
-        given = None if merged is None else [*merged]
-    names = None if given is None else [name for name, _ in given]
-    if given is None or names is None or not _all_known(names):
+        names = [(name, relation) for relation in of for name in reading.names_of(relation)]
+        known = _all_known([name for name, _ in names])
+        given = [(str(name), (relation,)) for name, relation in names] if known else None
+    if given is None:
         _refuse(
-            "a * over a USING join gives columns that are not all known by one name each. Name "
-            "the columns instead"
+            "a * over a join that matches columns by name gives columns that are not all known by "
+            "one name each. Name the columns instead"
         )
-    return [_column_given(str(name), relation, reading) for name, relation in given]
+    return [_column_merged(name, relations, reading) for name, relations in given]
+
+
+def _column_merged(name: str, relations: tuple[exp.Expr, ...], reading: _Reading) -> exp.Expr:
+    """The column ``name`` a join gives of ``relations``: the first value that is not null."""
+    each = [_column_given(name, relation, reading) for relation in relations]
+    if len(each) == 1:
+        return each[0]
+    first, *others = (column.unalias() for column in each)
+    return _for_a_star(exp.Coalesce(this=first, expressions=others), name)
 
 
 def _column_given(name: str, relation: exp.Expr, reading: _Reading) -> exp.Expr:
@@ -912,5 +1167,11 @@ def _column_given(name: str, relation: exp.Expr, reading: _Reading) -> exp.Expr:
 def _column_of(relation: exp.Expr, name: str, stored: str, reading: _Reading) -> exp.Expr:
     """``relation``'s column ``stored`` as an output called ``name``."""
     table = reading.read_as(relation)
-    column = exp.column(exp.to_identifier(stored, quoted=True), table=table)
-    return exp.alias_(column, name, quoted=True)
+    return _for_a_star(exp.column(exp.to_identifier(stored, quoted=True), table=table), name)
+
+
+def _for_a_star(value: exp.Expr, name: str) -> exp.Expr:
+    """``value`` as an output called ``name``, one of those a ``*`` gives."""
+    output = exp.alias_(value, name, quoted=True)
+    output.meta[WRITTEN_FOR_A_STAR] = True
+    return output

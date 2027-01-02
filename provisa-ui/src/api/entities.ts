@@ -14,6 +14,7 @@
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { selectedDomainsQuery } from "./selectedDomains";
 import { changesTables } from "./servedTables";
+import type { CopiedTag } from "../types/admin";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -473,6 +474,11 @@ export interface GoldenRecordView {
   refresh_interval: number;
   /** REQ-2281 (amended 2026-12-25): the relationships made with it that the caller reads. */
   relationships: GoldenRelationship[];
+  /** REQ-2281: the columns the entity no longer has, kept empty for what uses them; `others` counts
+   * the users the caller may not read. */
+  kept: { column: string; used_by: string[]; others: number }[];
+  /** How many more it keeps that the caller is not served (REQ-2152). */
+  kept_hidden: number;
 }
 
 /** A generated relationship of an adopted view: its Cypher type and the tables it joins. */
@@ -498,9 +504,22 @@ export interface GoldenRecords {
 export const fetchGoldenRecords = (name: string) =>
   call<GoldenRecords>("fetchGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`);
 
+/** REQ-1375: the tags adopting the records in the domain would put on their columns. */
+export const fetchGoldenTags = (name: string, domain: string) =>
+  call<{ tags: CopiedTag[] }>(
+    "fetchGoldenTags",
+    `/admin/entities/${encodeURIComponent(name)}/golden/tags?domain_id=${encodeURIComponent(domain)}`,
+  );
+
 export const adoptGoldenRecords = (
   name: string,
-  body: { domain_id: string; table_name: string; refresh_interval: number },
+  body: {
+    domain_id: string;
+    table_name: string;
+    refresh_interval: number;
+    /** The tags left off: `fetchGoldenTags` lists them. */
+    declined_tags: { column: string; tag_id: string }[];
+  },
 ) =>
   changesTables(
     call<{

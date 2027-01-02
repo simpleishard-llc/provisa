@@ -20,7 +20,8 @@ queues a metadata publish after every mutation because the term graph exports.
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from provisa.core.repositories.identity import TableInIdentity
@@ -47,11 +48,15 @@ from provisa.discovery.analyzer import read_answer_list
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from collections.abc import Set as AbstractSet
+
     from provisa.api.admin.definition_context import BoundColumn
     from provisa.api.admin.read_rights import DependentsReader
     from provisa.llm.client import Completion
     from datetime import date as _date
 
+    from provisa.core.class_attributes import PropertyClass, RelatedClass
     from provisa.core.database import Connection, Database
 
 # REQ-2253: the navbar filter's selection, as repeated ``domains=`` parameters (see _view_scope).
@@ -226,7 +231,13 @@ async def _require_term_curatable(conn: "Connection", term_id: int, request: Req
         raise refusal
 
 
-async def _curation_refusal(conn: "Connection", term_id: int, request: Request) -> ApiError | None:
+async def _curation_refusal(
+    conn: "Connection",
+    term_id: int,
+    request: Request,
+    *,
+    unscoped_as: "AbstractSet[str]" = frozenset(),
+) -> ApiError | None:
     """May this caller CHANGE this term? (REQ-1592) The refusal when not, else ``None``.
 
     Three ways in, in this order:
@@ -246,6 +257,9 @@ async def _curation_refusal(conn: "Connection", term_id: int, request: Request) 
 
     A term whose authors have all left the org is frozen to everyone but ``org_glossary_rw``. That
     is the intended cost of rule 2 and the reason the override exists.
+
+    ``unscoped_as`` is the scope a term of no domain is judged by: the one it had before the act
+    being asked about took its last.
     """
     from provisa.core.glossary import ENTERPRISE_DOMAIN, within_domains
 
@@ -261,7 +275,7 @@ async def _curation_refusal(conn: "Connection", term_id: int, request: Request) 
             "glossary.term_claimed",
             f"term {term_id} is authored by {', '.join(sorted(authors))}",
         )
-    scope = (await glossary_repo.term_domains(conn)).get(term_id, set())
+    scope = (await glossary_repo.term_domains(conn)).get(term_id, set()) or unscoped_as
     if ENTERPRISE_DOMAIN in scope:
         return ApiError(
             403,
@@ -411,6 +425,8 @@ def _with_class_refusal(term: dict) -> dict:
 
 @router.get("/terms/{term_id}")
 async def get_term(request: Request, term_id: int) -> dict:
+    from provisa.api.admin.read_rights import reader_for_request
+
     _require_glossary_read(request)
     require_active_org_id(request)
     pool = await _pool()
@@ -426,7 +442,6 @@ async def get_term(request: Request, term_id: int) -> dict:
         if term is None:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
         await _require_term_readable(_conn, term_id, request)
-        grounds = await glossary_repo.term_tables(_conn, term_id)
         # REQ-2281 (THE TABLES SAY HOW THEY CONNECT): what its tables' relationships say.
         table_relationships = await glossary_repo.table_relationships(_conn, term_id)
         scopes = await glossary_repo.term_domains(_conn)
@@ -445,13 +460,8 @@ async def get_term(request: Request, term_id: int) -> dict:
         )
         term["can_make_entity"] = _is_entity_steward(request)
         metrics = await metric_repo.list_all(_conn)
-        # REQ-1387 (amended 2026-12-19): the metrics grounding the term, read for their rights.
-        grounding_names = set(term["grounding_metrics"])
-        grounding_metrics = [m for m in metrics if m["name"] in grounding_names]
-    from provisa.api.admin.read_rights import reader_for_request
-
-    # REQ-2152: the refs, and the counts, of the columns and tables its caller is served.
-    reader = reader_for_request(request)
+        reader = reader_for_request(request)
+        term = await _term_as_served(_conn, term, metrics, reader)
     # REQ-2243 (amended 2026-12-19, MEASURED BY): the metrics that name the term, as its caller
     # may read metrics. The link is the metric's own; the term holds no metric field.
     term["measured_by"] = [
@@ -459,18 +469,31 @@ async def get_term(request: Request, term_id: int) -> dict:
         for m in metrics
         if m["term_id"] == term_id and reader.metric(m)
     ]
-    term["refs"] = [r for r in term["refs"] if reader.column(r["table_id"], r["column_name"])]
-    term["ref_count"] = len(term["refs"])
-    # REQ-1159: and the command output columns of the commands it reads.
-    term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
-    # REQ-2178: and of the commands that carry it out, those its caller's role may call.
-    term["commands"] = [name for name in term["commands"] if reader.command(name)]
-    term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
-    # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
-    term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
     term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
     term["table_relationships"] = _table_relationships_read(table_relationships, scopes, reader)
     return _with_class_refusal(term)
+
+
+async def _term_as_served(
+    conn: "Connection", term: dict, metrics: list[dict], reader: "DependentsReader"
+) -> dict:
+    """``term`` (``glossary_repo.get_term``) naming and counting only what its caller is told of
+    (REQ-2152): the columns it is bound to and the tables it grounds, as the caller is served
+    them; of ``metrics``, those grounding it that the caller may read (REQ-1387, amended
+    2026-12-19); and, of the commands its role may call, the output columns it is the meaning of
+    (REQ-1159) and the ones that carry it out (REQ-2178). One step for the term's detail and a
+    column's term, so the two tell the same."""
+    refs = [r for r in term["refs"] if reader.column(r["table_id"], r["column_name"])]
+    grounds = await glossary_repo.term_tables(conn, term["id"])
+    readable = {m["name"] for m in metrics if reader.metric(m)}
+    return term | {
+        "refs": refs,
+        "ref_count": len(refs),
+        "table_count": sum(1 for t in grounds if reader.column(t["table_id"], None)),
+        "grounding_metrics": [name for name in term["grounding_metrics"] if name in readable],
+        "command_refs": [r for r in term["command_refs"] if reader.command(r["command_name"])],
+        "commands": [name for name in term["commands"] if reader.command(name)],
+    }
 
 
 def _table_relationships_read(
@@ -666,8 +689,11 @@ async def term_for_ref(
     consumer view, REQ-2158 amended 2026-11-25). Exactly one is given.
 
     Gated on table_registration rather than org_settings: it serves the Tables surface
-    read-only, and a term summary reveals nothing the column list doesn't already.
+    read-only. What the term names beyond that column is narrowed to what the caller is served, as
+    the term's detail is (REQ-2152).
     """
+    from provisa.api.admin.read_rights import reader_for_request
+
     if (column_name is None) == (query_name is None):
         raise ApiError(400, "glossary.invalid", "give exactly one of column_name and query_name")
     _require_table_registration(request)
@@ -690,14 +716,11 @@ async def term_for_ref(
             if physical is None
             else await glossary_repo.get_term_by_ref(_conn, table_id, physical)
         )
-    from provisa.api.admin.read_rights import reader_for_request
-
-    # REQ-2152: a column the caller is not served is answered as one no term is bound to.
-    reader = reader_for_request(request)
-    if term is None or not reader.column(table_id, physical):
-        raise ApiError(404, "glossary.ref_not_found", "no term for that column")
-    # REQ-2178: only the commands its caller's role may call.
-    return term | {"commands": [name for name in term["commands"] if reader.command(name)]}
+        # REQ-2152: a column the caller is not served is answered as one no term is bound to.
+        reader = reader_for_request(request)
+        if term is None or not reader.column(table_id, physical):
+            raise ApiError(404, "glossary.ref_not_found", "no term for that column")
+        return await _term_as_served(_conn, term, await metric_repo.list_all(_conn), reader)
 
 
 @router.get("/related-to-tables")
@@ -1472,6 +1495,24 @@ async def unlink_term_command(request: Request, term_id: int, name: str) -> dict
     return {"ok": True}
 
 
+@asynccontextmanager
+async def _leaves_command_column(
+    conn: "Connection", term_id: int, request: Request
+) -> AsyncGenerator[None]:
+    """Around the write that takes ``term_id`` off a command's output column: the caller must be
+    one who may change the term (REQ-1593), or the write is undone.
+
+    Asked once the column has let the term go, as putting it on is asked before it holds it: the
+    command's domain stands in place of the term's own while it does. A term left with no domain
+    had none but the command's, and is judged by what it had."""
+    held = (await glossary_repo.term_domains(conn)).get(term_id, set())
+    async with conn.transaction():
+        yield
+        refusal = await _curation_refusal(conn, term_id, request, unscoped_as=held)
+        if refusal is not None:
+            raise refusal
+
+
 @router.put("/commands/{name}/columns/{column}/term")
 async def ground_command_column(request: Request, name: str, column: str) -> dict:
     """Make a term the meaning of one of the command's output columns."""
@@ -1487,7 +1528,12 @@ async def ground_command_column(request: Request, name: str, column: str) -> dic
         term_id = int(body["term_id"])
         await _require_term_curatable(_conn, term_id, request)
         try:
-            await glossary_repo.ground_command_column(_conn, term_id, name, column)
+            held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
+            if held is None or held["id"] == term_id:
+                await glossary_repo.ground_command_column(_conn, term_id, name, column)
+            else:
+                async with _leaves_command_column(_conn, held["id"], request):
+                    await glossary_repo.ground_command_column(_conn, term_id, name, column)
         except glossary_repo.TermIsClass as exc:
             from provisa.api.admin.read_rights import reader_for_request, told_glossary_refusal
 
@@ -1510,8 +1556,11 @@ async def unground_command_column(request: Request, name: str, column: str) -> d
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         await _readable_command(request, _conn, name)
-        if not await glossary_repo.unground_command_column(_conn, name, column):
+        held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
+        if held is None:
             raise ApiError(404, "glossary.ref_not_found", "no term for that column")
+        async with _leaves_command_column(_conn, held["id"], request):
+            await glossary_repo.unground_command_column(_conn, name, column)
         ruled = await term_ref_ruled(_conn)  # REQ-2278
     await rebuild_if(ruled)
     await _notify(org_id, "ontology command column ungrounded")
@@ -2342,6 +2391,77 @@ async def list_class_tables(request: Request, term_id: int) -> list[dict]:
             }
         )
     return out
+
+
+@router.get("/terms/{term_id}/class-properties")
+async def class_properties(request: Request, term_id: int) -> dict:
+    """REQ-2141 (amended 2026-12-07, CLASSES AND PROPERTIES SHOWN): what a term's card and its page
+    list. ``classes``: the Classes a Property is a Property of. ``properties``: a Class's Properties,
+    each the Property term naming it (``term_id``) or, where none does, its column. ``refers_to`` and
+    ``referred_to_by``: the Classes related to it. Whole lists, of what the caller reads (REQ-2152):
+    a column it is not served lists nothing, a Class it does not read is left out, and a Property
+    term it does not read is named by its column."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.core.class_attributes import (
+        class_attribute_columns,
+        property_classes,
+        related_classes,
+    )
+
+    reader = reader_for_request(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        if not await glossary_repo.term_exists(_conn, term_id):
+            raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
+        await _require_term_readable(_conn, term_id, request)
+        scopes = await glossary_repo.term_domains(_conn)
+        attributes = await class_attribute_columns(_conn, term_id)
+        classes = await property_classes(_conn, term_id)
+        related = await related_classes(_conn, term_id)
+
+    def reads(term: int) -> bool:
+        return reader.term(scopes.get(term, set()))
+
+    properties: dict[object, dict] = {}
+    for a in attributes:
+        if not reader.column(a.table_id, a.column_name):
+            continue
+        named = a.property_term_id is not None and reads(a.property_term_id)
+        # One Property over several of the Class's tables is one entry.
+        properties.setdefault(
+            a.property_term_id if named else (a.table_id, a.column_name),
+            {
+                "term_id": a.property_term_id if named else None,
+                "name": a.property_term if named else None,
+                "table_id": a.table_id,
+                "table_name": a.table_name,
+                "alias": a.table_alias,
+                "domain_id": a.domain_id,
+                "column_name": a.column_name,
+                "column_alias": a.column_alias,
+            },
+        )
+
+    def once(found: "Iterable[PropertyClass | RelatedClass]") -> list[dict]:
+        return [
+            {"term_id": i, "name": n}
+            for i, n in dict.fromkeys(
+                (c.term_id, c.name)
+                for c in found
+                if reads(c.term_id) and reader.column(c.table_id, c.column_name)
+            )
+        ]
+
+    shown = [r for r in related if reader.column(r.target_table_id, None)]
+    return {
+        "classes": once(classes),
+        "properties": list(properties.values()),
+        "refers_to": once(r for r in shown if r.direction == "refers_to"),
+        "referred_to_by": once(r for r in shown if r.direction == "referred_to_by"),
+    }
 
 
 @router.post("/terms/{term_id}/tables")

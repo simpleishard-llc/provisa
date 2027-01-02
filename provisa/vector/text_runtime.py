@@ -814,6 +814,7 @@ async def _searchable(
     from provisa.compiler.sql_rewrite import semantic_table_name
     from provisa.entities.text.scope import load_targets
     from provisa.security.selected_domains import admits, wildcard_admits
+    from provisa.vector.text_reader import TextReader
     from provisa.vector.text_search import NotSearched, SearchColumn
 
     async with state.model_db.acquire() as conn:
@@ -826,6 +827,7 @@ async def _searchable(
         keys = await declared_keys(conn, sorted({t.table_id for t in targets}))
     ctx = state.contexts[role]
     gov = _role_governance(state, role)
+    reader = TextReader(state, gov)
     metas = {m.table_id: m for m in ctx.tables.values() if admits(m.domain_id)}
     # REQ-2281 (amended 2026-12-01): each domain's built link view, by its registration's id.
     link_ids = await _built_links(state)
@@ -845,7 +847,9 @@ async def _searchable(
         # named in ``tables`` is an explicit reference, governed by the role alone.
         if tables is None and not wildcard_admits(meta.domain_id):
             continue
-        state_of = column_state(gov, meta.table_id, target.column_name)
+        # Its companion holds the text as the system reads it: a view's column is read as what it
+        # is computed from is, and one several roles read differently as the strictest reads it.
+        state_of = reader.reads(meta.table_id, target.column_name)
         column = ctx.physical_to_sql.get((meta.table_id, target.column_name))
         if state_of == "hidden" or column is None:
             continue
@@ -1271,7 +1275,8 @@ async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
 def as_rows(found: dict) -> list[dict]:
     """:func:`search_as`'s answer as search_text's rows (:data:`ROW_COLUMNS`): each hit, then
     each column not searched, then each word corrected with a name it was searched for as well.
-    A hit's mentions are a JSON array, its ranking ``meaning+keyword`` or ``keyword``."""
+    A hit's mentions are a JSON array; its ``ranked_by`` is what matched that row: ``meaning``,
+    ``keyword`` or ``meaning+keyword``."""
     import json
 
     rows = []

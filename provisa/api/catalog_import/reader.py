@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from provisa.api.metadata_export.model import MetadataSnapshot
@@ -37,20 +37,35 @@ class GlossaryListingUnsupported(NotImplementedError):  # REQ-2247
         super().__init__(f"catalog provider {provider!r} is not supported for reading yet")
 
 
+class GlossaryListingFailed(RuntimeError):  # REQ-2247
+    """A catalog answered a glossary listing with an error, or with a term that cannot be read
+    whole: never an empty or a shortened glossary."""
+
+
+class BroaderTerm(NamedTuple):  # REQ-2247
+    """A term another is a kind of in the catalog: its name, to show, and the catalog's own id for
+    it, which says which term it is where two share a name."""
+
+    name: str
+    ref: str
+
+
 @dataclass(frozen=True)
 class CatalogTerm:  # REQ-2247
     """One term of a catalog's business glossary, as the catalog holds it.
 
     ``ref`` is the catalog's own id for the term (an OpenMetadata entity id, a DataHub URN), kept
-    as the provenance of a term made from it. ``broader`` names the terms it is a kind of in the
+    as the provenance of a term made from it. ``broader`` are the terms it is a kind of in the
     catalog: OpenMetadata's parent term, DataHub's IsA (Inherits) terms. ``definition`` is None
-    when the catalog holds none.
+    when the catalog holds none. ``glossary`` names the glossary holding it in a catalog that has
+    several (OpenMetadata); None in one whose ``ref`` says where the term is (a DataHub URN).
     """
 
     name: str
     definition: str | None
-    broader: tuple[str, ...]
+    broader: tuple[BroaderTerm, ...]
     ref: str
+    glossary: str | None = None
 
 
 class CatalogReader(ABC):  # REQ-2247
@@ -62,6 +77,12 @@ class CatalogReader(ABC):  # REQ-2247
     @abstractmethod
     async def list_glossary(self) -> list[CatalogTerm]:
         """Every term of the catalog's business glossary, all pages read."""
+        ...
+
+    @abstractmethod
+    def publishes(self, org_id: str, term: CatalogTerm) -> bool:
+        """Whether ``term`` is in the glossary Provisa publishes ``org_id``'s terms in, a group
+        term of it included: one Provisa put there, so never new from the catalog (REQ-2247)."""
         ...
 
     @abstractmethod

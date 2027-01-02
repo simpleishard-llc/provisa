@@ -703,7 +703,7 @@ async def test_independent_call_blocks_answer_a_node_by_its_number(ask, cypher, 
     answer = await cypher_router._execute_multi_call(
         [SimpleNamespace(body=None)],
         cypher.graphs["analyst"],
-        cast(Any, SimpleNamespace(params={})),
+        cypher_router.CypherRequest(query="a call"),
         cast(Any, state),
         "analyst",
         SimpleNamespace(context=SimpleNamespace(number_columns=frozenset())),

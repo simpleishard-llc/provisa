@@ -228,7 +228,8 @@ async def _compile_and_execute_graphql(
 
     from provisa.audit.graphql import unoffered_writes_recorded
     from provisa.compiler.directives import NO_CACHE_HINT
-    from provisa.compiler.parser import parse_query
+    from provisa.compiler.conditional_selection import selected
+    from provisa.compiler.parser import coerce_variable_defaults, parse_query
     from provisa.compiler.sql_gen import compile_query
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
@@ -238,6 +239,7 @@ async def _compile_and_execute_graphql(
     ctx = _get_ctx(app_state, role)
     with unoffered_writes_recorded(query, role, ctx, app_state):  # REQ-1386
         document = parse_query(schema, query, {}, ctx=ctx)
+        document = selected(document, coerce_variable_defaults(document, {}))
     compiled_queries = compile_query(document, ctx, {})
     if not compiled_queries:
         raise RuntimeError("No query fields found")
@@ -319,7 +321,7 @@ async def _execute_sql(query: str, role: str, app_state: Any, deliver: "Delivery
 async def execute_own_sql(
     tree: Any, role: str, app_state: Any, *, shown: str, deliver: "Delivery | None"
 ) -> dict:  # REQ-266, REQ-357
-    """Run ``tree``, a SQL statement Provisa wrote from a request it judged (strict NL's compiled
+    """Run ``tree``, a SQL statement Provisa wrote from a request it judged (the API choice's compiled
     GraphQL, REQ-603), as :func:`execute` runs the SQL branch's text: governed as ``role`` in the
     one pipeline, its rows the answer. It is governed as Provisa's own statement, so the names
     governance wrote into it (its governed relations' ``_provisa_source``) are not refused as a

@@ -128,7 +128,7 @@ def _each_worker(boot: WorkerBoot) -> Iterator[list[Worker]]:
 
 def _regions(worker: Worker) -> dict[int, str]:
     resp, body = worker._post(
-        "/data/cypher", {"query": _CYPHER, "params": {}}, {"x-provisa-role": "org_admin"}
+        "/data/cypher", {"query": _CYPHER, "variables": {}}, {"x-provisa-role": "org_admin"}
     )
     assert resp.status == 200, body
     return {row["id"]: row["region"] for row in body["rows"]}

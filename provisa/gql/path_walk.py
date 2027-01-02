@@ -31,13 +31,29 @@ unlabelled end here.
 from __future__ import annotations
 
 import dataclasses
+import itertools
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
-from provisa.gql.expr_ast import CypherExpr, FunctionCall, Variable
-from provisa.gql.ir import MatchClause, NodePattern, PathFunction, PathPattern, RelPattern
+from provisa.gql.expr_ast import (
+    CypherExpr,
+    FunctionCall,
+    PatternComprehension,
+    SubqueryExpr,
+    Variable,
+)
+from provisa.gql.group_by import AGGREGATES
+from provisa.gql.ir import (
+    CypherAST,
+    MatchClause,
+    MatchStep,
+    NodePattern,
+    PathFunction,
+    PathPattern,
+    RelPattern,
+)
 from provisa.gql.label_map import (
     GRAPH_ID,
     LABELS_COLUMN,
@@ -304,6 +320,40 @@ def reads_trail(statement: object, var: str) -> bool:
     return refs > lengths
 
 
+#: The aggregates whose value is the same whether a row is there once or several times.
+_OF_A_SET = frozenset({"min", "max"})
+#: The functions that give each row a value of its own, so that no two rows are the same.
+_BY_ROW = frozenset({"rand", "randomuuid"})
+
+
+def asks_distinct_ends(ast: CypherAST, names: set[str]) -> bool:
+    """Whether ``ast`` answers the same however many walks join two nodes, so that a walk may give
+    each node it reaches once (REQ-603, REQ-348): it is MATCHes and a RETURN of distinct rows, or
+    of aggregates of distinct values alone, and names neither the walk's path nor its relationships
+    (``names``). One with a statement or a pattern among its expressions is not read into: a walk
+    of theirs is counted there."""
+    returned = ast.return_clause
+    if returned is None or ast.call_subqueries or ast.parts is not None or ast.construct:
+        return False
+    if not all(isinstance(step, MatchStep) for step in ast.pipeline):
+        return False
+    aggregates = False
+    for e in _expressions(ast):
+        if isinstance(e, (SubqueryExpr, PatternComprehension)):
+            return False
+        if isinstance(e, Variable) and e.name in names:
+            return False
+        if isinstance(e, FunctionCall):
+            called = e.name.lower()
+            if called in _BY_ROW:
+                return False
+            if called in AGGREGATES:
+                if not (e.distinct or called in _OF_A_SET):
+                    return False
+                aggregates = True
+    return returned.distinct or aggregates
+
+
 def _distinct(
     mine: tuple[str, exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     other: tuple[str, exp.Expression],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -372,6 +422,62 @@ class SessionWalkMixin:  # REQ-348
             and self._var_table.get(var, (None, None))[1] is None
         )
 
+    def _walk_named_apart(self, clause: MatchClause, reads: bool) -> MatchClause:
+        """``clause``, where it is one walk or path function from a node the statement does not
+        hold, beside what it ``reads`` already, with its unnamed ends named: one read under its
+        table's own name would be the row another unnamed end is. On the model graph a walk goes on
+        from whichever end is held, and an end of no label it does not start from is not read."""
+        pattern = clause.pattern
+        path = pattern.pattern if isinstance(pattern, PathFunction) else pattern
+        if not reads or not isinstance(path, PathPattern) or len(path.rels) != 1:
+            return clause
+        if path is pattern and not path.rels[0].variable_length:
+            return clause
+        start, end = path.nodes[0], path.nodes[-1]
+        if path.rels[0].direction == "left":
+            start, end = end, start
+        in_session = self._lm.session_walk is not None
+        taken: set[str | None] = {*self._held_before_walk()}
+        if any(
+            n.variable and n.variable in taken for n in ([start] if in_session else [start, end])
+        ):
+            return clause
+        taken |= {start.variable, end.variable}
+        every = in_session or not (start.labels or end.labels)
+        nodes = []
+        for node in path.nodes:
+            if not node.variable and (node.labels or every):
+                name = next(n for i in itertools.count() if (n := f"_walk_end{i}") not in taken)
+                taken.add(name)
+                node = dataclasses.replace(node, variable=name)
+            nodes.append(node)
+        named: PathPattern | PathFunction = dataclasses.replace(path, nodes=nodes)
+        if isinstance(pattern, PathFunction):
+            named = dataclasses.replace(pattern, pattern=named)
+        return dataclasses.replace(clause, pattern=named)
+
+    def _held_before_walk(self) -> set[str]:
+        """The variables the statement, or the one it is a part of, holds now."""
+        return {*self._var_table, *self._lateral_bound}  # type: ignore[attr-defined]
+
+    def _read_walk_start(
+        self,
+        start: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        held: set[str],
+        optional: bool,
+        joins: list[dict],
+    ) -> None:
+        """Read ``start``, the relation the walk about to be joined starts from, beside every row
+        the statement has (REQ-348), unless it is of a node in ``held``, which the walk goes on
+        from. An OPTIONAL MATCH keeps a row no walk is beside: its start is null where the walk is
+        (translator_helpers._optional_step_matches_whole)."""
+        name = start.alias_or_name
+        # A start held as a value has no relation of its own (_walk_end).
+        if not name or name in held:
+            return
+        on, join_type = (exp.true(), "LEFT") if optional else (None, "CROSS")
+        joins.append({"table": start.copy(), "on": on, "join_type": join_type})
+
     def _walk_end(
         self, node: NodePattern, alias: str, walk: SessionWalk, CypherTranslateError: type
     ) -> tuple[exp.Expression, exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -384,7 +490,7 @@ class SessionWalkMixin:  # REQ-348
             # A node a hop of the pattern holds as its value (_build_session_hop): its graph
             # identity, which the node carries.
             assert var is not None
-            held = exp.column(var, table=self._all_rels_var_alias.get(var))
+            held = self._value_column(var, self._all_rels_var_alias.get(var))  # type: ignore[attr-defined]
             graph_id = exp.Anonymous(
                 this="JSON_EXTRACT_SCALAR", expressions=[held, exp.Literal.string("$.graphId")]
             )
@@ -857,7 +963,7 @@ class SessionWalkMixin:  # REQ-348
                 if replaced:
                     from_expr = src_from
                 elif src.variable not in held:
-                    joins.append({"table": src_from, "on": None, "join_type": "CROSS"})
+                    self._read_walk_start(src_from, held, clause.optional, joins)
                 mine = ("trail", _col("trail", alias))
                 distinct = [_distinct(mine, other) for other in taken]
                 if distinct:

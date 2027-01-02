@@ -4,6 +4,7 @@
     "expandBox": "Développer {{name}} en ses tables",
     "collapseBox": "Réduire {{name}}",
     "hint": "Glisser pour déplacer · défiler pour parcourir · Ctrl/⌘ + défilement pour zoomer",
+    "keys": "Les touches fléchées parcourent les termes ; Entrée ouvre l’accès à la fiche d’un terme, Échap la ferme.",
     "layingOut": "Disposition en cours…",
     "type": {
       "product": "Produit de données",

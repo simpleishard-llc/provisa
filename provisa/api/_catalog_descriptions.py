@@ -112,6 +112,9 @@ _META: dict[str, str] = {
     # REQ-2145
     "effective_column_tags": "Every tag each column carries, its own and those on the glossary "
     "term it means, each saying where it comes from",
+    # REQ-2268
+    "tagged": "Every tag on a table or a column, one row per object and tag, with who applied it, "
+    "when, its origin and the glossary term it came from — the graph's TAGGED edge",
     # REQ-2190
     "table_details": "Each registered table's catalog entry — its modeling role and history and "
     "its comment, for a SQL catalog to present",
@@ -135,7 +138,7 @@ _META: dict[str, str] = {
     # REQ-2163
     "_axioms": "The ontology stated as RDFS, OWL and SKOS triples, one a row: each term's class "
     "or property kind, its super-classes and super-properties, a property's domain and range, "
-    "and each term's label and definition",
+    "each term's label and definition, and a retired term's ending and successor",
     "_closure": "Each term with every term it is a kind of, as a class or as a property, "
     "through one or more kind-of relationships, and itself",
     # REQ-1386 (ONTOLOGY QUALITY IS A STANDARD REPORT): ops reports over the glossary, so they say
@@ -757,6 +760,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "param_policy": "Whether assignments carry a parameter, attached as 'tag:value' — "
         "'entity:customer' names the entity type the column's values are",
         "tenant_id": _TENANT,
+        "name": "Tag name, the same as id",  # REQ-2268
     },
     "tag_param_values": {
         "tag_id": "Parameterized tag the value belongs to",
@@ -809,6 +813,24 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "term": "That term's name",
         "reason": "Justification recorded with the assignment",
         "tenant_id": _TENANT,
+    },
+    # REQ-2268
+    "tagged": {
+        "id": "Identity of the row: the assignment, and for a term's tag the column it reaches",
+        "object_type": "Kind of object tagged: table or column",
+        "table_id": "Tagged table, or the table owning the tagged column",
+        "column_key": "Synthesized column identity (table_id:column_name) of the tagged column",
+        "tag_id": "Tag attached, with its parameter when it has one (e.g. entity:customer)",
+        "base_tag_id": "Tag attached, parameter stripped — the registry id",
+        "applied_by": "Who applied the tag, or last changed its assignment; null when not recorded",
+        "applied_at": "When the tag was applied, or its assignment last changed; null when not "
+        "recorded",
+        "origin": "Who the tag came from: person, model (applied at the table's first "
+        "registration) or source (supplied by the table's source)",
+        "term_id": "The glossary term the column has the tag through; null for a tag of its own",
+        "term": "That term's name",
+        "object_key": "Canonical key of the tagged object, unique across kinds",
+        **_TAGGED_OBJECT_COLUMNS,
     },
     "model_names": {
         "id": "Synthesized row identity (kind:object:surface)",
@@ -953,6 +975,9 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "table_alias": "Name the bound column's table is exposed under, when it differs from the "
         "source name",
         "column_alias": "Name the bound column is exposed under, when it differs from the source name",
+        # REQ-2141
+        "edge_kind": "Derived: own when the column belongs to a table the term is the class of, ref "
+        "when it belongs to any other table",
     },
     "_term_edges": {
         "id": "Edge identifier",
@@ -971,11 +996,12 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "id": "The triple: its subject's id, predicate and object",
         "subject_term_id": "The term the triple is about",
         "subject": "That term's name; its IRI is its vocabulary IRI",
-        "predicate": "The RDF, RDFS, OWL or SKOS property stated",
+        "predicate": "The RDF, RDFS, OWL, SKOS or Dublin Core property stated",
         "object_term_id": "The term the triple points at, when its object is a term",
         "object": "That term's name",
         "object_iri": "The object when it is an IRI: an OWL class or an XML Schema datatype",
-        "object_literal": "The object when it is a literal: a label or a definition",
+        "object_literal": "The object when it is a literal: a label, a definition, or true for "
+        "a retired term's owl:deprecated",
         "object_table_id": "The registered table whose class is the object, for an rdfs:domain "
         "of a table a Property term's column binds; its class IRI is built from the table",
         "subject_domains": "Synthesized: the subject term's domains as |a|b| — what its "
@@ -1357,7 +1383,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "requests": {
         "id": "The request's number",
-        "request_type": "What is asked for: view, relationship, webhook, source or table",
+        "request_type": "What is asked for: view, property_graph, relationship, webhook, source or table",
         "capability": "The right that decides it",
         "payload": "What was asked, as submitted",
         "requested_by": "User id of the person who asked",

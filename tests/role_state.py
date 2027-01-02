@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from provisa.api.role_surface import RoleSurface, SurfacePart, set_part
+from provisa.gql.pgq.declared import DeclaredGraphs
 
 _PARTS = {
     "schemas": "schema",
@@ -64,10 +65,14 @@ class RoleState(SimpleNamespace):
         attrs.setdefault("entity_value_inputs", {})
         attrs.setdefault("entity_held_inputs", [])
         attrs.setdefault("entity_held_whole", frozenset())
+        # As the real state: the model always holds its declared graphs, none until one is made.
+        attrs.setdefault("property_graphs", DeclaredGraphs())
         # As the real state: the runtime always holds the masks it loaded, none until a column has one.
         attrs.setdefault("masking_rules", {})
         # As the real state of an org with no tag- or classification-keyed column rule (REQ-2278).
         attrs.setdefault("ruled_columns", {})
+        # As the real state of an org with no column transform registered (REQ-2131).
+        attrs.setdefault("column_transforms", {})
         # As the real state bound to no org: no control plane (AppState.model_db).
         attrs.setdefault("model_db", None)
         # As the real state before startup: no gRPC server started and no HTTP surface mounted.

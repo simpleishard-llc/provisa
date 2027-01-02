@@ -44,6 +44,8 @@ _LIB = _REPO / "scripts" / "cloud-node-lib.sh"
 _TF = _REPO / "terraform" / "gcp-saas"
 _TAG = "v0.1.0-alpha.519"
 _SLOT = "v0-1-0-alpha-519"
+#: The new slot as the slots file keeps it once it is live.
+_NEW_SLOT = {"provisa_version": _TAG, "engine_namespace": f"provisa-engines-{_SLOT}"}
 
 
 def _source() -> str:
@@ -218,6 +220,9 @@ def _run_release_arm(tmp_path: Path, fail: str) -> tuple[subprocess.CompletedPro
         "release_start_demo_stores",
         "release_reset_demo_tier",
         *_VERIFIES,
+        "release_engines_apart",
+        "mail_key",
+        "verify_engine_namespace",
     ]
     script = "\n".join(
         [
@@ -235,7 +240,7 @@ def _run_release_arm(tmp_path: Path, fail: str) -> tuple[subprocess.CompletedPro
             _assignment("RELEASE_KEYS"),
             _assignment("RELEASE_PHASES"),
             f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
-            f"TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 PHASE=created CUTOVER_AT='' TIER_RESET=''",
+            f"TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base OLD_NAMESPACE=provisa-engines CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 PHASE=created CUTOVER_AT='' TIER_RESET=''",
             "SITE_CONNECT=''",
             _function("phase_index"),
             _function("phase_reached"),
@@ -301,7 +306,7 @@ def _run_finish(
     slots.write_text(
         json.dumps(
             {
-                "coordinator_slots": {"base": {}, _SLOT: {"provisa_version": _TAG}},
+                "coordinator_slots": {"base": {}, _SLOT: _NEW_SLOT},
                 "active_slot": "base" if phase == "rolled-back" else _SLOT,
             }
         )
@@ -315,7 +320,7 @@ def _run_finish(
             "ROLLBACK_WINDOW_SECONDS=7200",
             _assignment("RELEASE_KEYS"),
             f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
-            f"TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base HAS_SANDBOX=1 PHASE={phase}",
+            f"TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base OLD_NAMESPACE=provisa-engines HAS_SANDBOX=1 PHASE={phase}",
             "CTL_COPY=provisa-saas-control-db-test-1 OBJ_COPY=provisa-saas-coordinator-data-test-1",
             f"CUTOVER_AT={now - cutover_ago} TIER_RESET=live",
             _function("clock_time"),
@@ -326,12 +331,16 @@ def _run_finish(
             _function("slot_coordinator_address"),
             _function("slot_sandbox_address"),
             _function("slot_actions"),
+            _function("slot_namespace"),
+            _function("engine_actions"),
+            _function("old_namespace_recorded"),
             _function("test_copy_snapshot"),
             f'disk_user() {{ echo "disk_user $1" >> "$LOG"; echo {disks_on}; }}',
             'release_module() { [ "$1" = "$TAG" ]; }',
             "release_variables_set() { :; }",
             'release_apply() { echo "tf_apply $*" >> "$LOG"; }',
             'require_gone() { echo "require_gone $*" >> "$LOG"; }',
+            'require_namespace_gone() { echo "namespace_gone $*" >> "$LOG"; }',
             'delete_test_copy() { echo "delete_test_copy $*" >> "$LOG"; }',
             _function("release_finish"),
             "release_finish",
@@ -375,10 +384,11 @@ def test_after_the_window_the_old_pair_is_deleted_and_read_back_gone(tmp_path):
         "require_gone addresses provisa-saas-sandbox-internal --region us-central1",
     ]
     assert log.index(applies[0]) < log.index(gone[0])
+    assert "namespace_gone provisa-engines" in log
     # The disks were read on the active coordinator before anything was deleted.
     assert log[0].startswith("disk_user ")
     assert json.loads((tmp_path / "slots.json").read_text())["coordinator_slots"] == {
-        _SLOT: {"provisa_version": _TAG}
+        _SLOT: _NEW_SLOT
     }
     assert "PHASE=finished" in (tmp_path / "state").read_text()
 
@@ -566,7 +576,7 @@ def test_with_no_slots_file_the_base_slot_is_active(tmp_path):
 
 
 def test_a_release_slot_is_added_on_its_copies_and_activated_on_the_disks(tmp_path):
-    done = _slots(tmp_path, f"add {_SLOT} {_TAG} ctl-copy obj-copy")
+    done = _slots(tmp_path, f"add {_SLOT} {_TAG} ctl-copy obj-copy provisa-engines-{_SLOT}")
     assert done.returncode == 0, done.stderr
     data = json.loads((tmp_path / "slots.json").read_text())
     assert data == {
@@ -574,7 +584,7 @@ def test_a_release_slot_is_added_on_its_copies_and_activated_on_the_disks(tmp_pa
         "coordinator_slots": {
             "base": {},
             _SLOT: {
-                "provisa_version": _TAG,
+                **_NEW_SLOT,
                 "control_db_disk": "ctl-copy",
                 "object_store_disk": "obj-copy",
             },
@@ -584,7 +594,7 @@ def test_a_release_slot_is_added_on_its_copies_and_activated_on_the_disks(tmp_pa
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{_SLOT}\n"
     data = json.loads((tmp_path / "slots.json").read_text())
-    assert data == {"active_slot": _SLOT, "coordinator_slots": {_SLOT: {"provisa_version": _TAG}}}
+    assert data == {"active_slot": _SLOT, "coordinator_slots": {_SLOT: _NEW_SLOT}}
 
 
 def test_the_active_slot_is_never_removed(tmp_path):
@@ -597,7 +607,7 @@ def test_the_slots_file_holds_the_variables_terraform_declares():
     variables = (_TF / "variables.tf").read_text()
     assert 'variable "coordinator_slots"' in variables
     assert 'variable "active_slot"' in variables
-    for field in ("provisa_version", "control_db_disk", "object_store_disk"):
+    for field in ("provisa_version", "control_db_disk", "object_store_disk", "engine_namespace"):
         assert re.search(rf"^\s+{field}\s+= optional\(string\)$", variables, re.M), field
     assert re.search(
         r'^SLOTS_FILE="\$CLOUD_TF_DIR/blue-green\.auto\.tfvars\.json"$', _SCRIPT.read_text(), re.M
@@ -735,6 +745,7 @@ _DOOR = {
 _GUARD = {
     "front_door": "provisa-saas-front-door",
     "coordinator": "provisa-saas-coordinator",
+    "engine_namespace": "provisa-engines",
     "daily_max_hours": {"provisa-saas-coordinator": 8, "provisa-saas-sandbox": 6},
     "other_max_hours": 4,
 }
@@ -742,7 +753,9 @@ _GUARD = {
 
 def test_the_switch_moves_the_front_door_and_the_cost_guard_to_the_new_pair_together(tmp_path):
     new_c, new_s = f"provisa-saas-coordinator-{_SLOT}", f"provisa-saas-sandbox-{_SLOT}"
-    done = _switch(tmp_path, _DOOR, _GUARD, new_c, "10.10.0.9", new_s)
+    done = _switch(
+        tmp_path, _DOOR, _GUARD, new_c, "10.10.0.9", new_s, _NEW_SLOT["engine_namespace"]
+    )
     assert done.returncode == 0, done.stderr
     door = json.loads((tmp_path / "config.json").read_text())
     guard = json.loads((tmp_path / "cost-guard.json").read_text())
@@ -752,7 +765,12 @@ def test_the_switch_moves_the_front_door_and_the_cost_guard_to_the_new_pair_toge
         "sandbox_instance": new_s,
         "backend_host": "10.10.0.9",
     }
-    assert guard == {**_GUARD, "coordinator": new_c, "daily_max_hours": {new_c: 8, new_s: 6}}
+    assert guard == {
+        **_GUARD,
+        "coordinator": new_c,
+        "engine_namespace": _NEW_SLOT["engine_namespace"],
+        "daily_max_hours": {new_c: 8, new_s: 6},
+    }
     assert not list(tmp_path.glob("*.new"))
 
 
@@ -772,7 +790,7 @@ def test_the_switch_writes_the_fields_terraform_renders_from_the_active_slot():
 
 
 def test_a_switch_that_disagrees_about_the_sandbox_vm_changes_nothing(tmp_path):
-    done = _switch(tmp_path, _DOOR, _GUARD, "provisa-saas-coordinator-x", "10.10.0.9", "")
+    done = _switch(tmp_path, _DOOR, _GUARD, "provisa-saas-coordinator-x", "10.10.0.9", "", "ns")
     assert done.returncode != 0
     assert "its sandbox VM is" in done.stderr
     assert json.loads((tmp_path / "config.json").read_text()) == _DOOR

@@ -269,6 +269,6 @@ async def test_a_document_reaches_its_relevant_columns_over_cypher(server, role,
         "-[:COLUMN]->(c:Meta:TableColumns) WHERE d.id = $policy "
         "RETURN DISTINCT c.columnKey AS column_key"
     )
-    body = await _post(srv, "/data/cypher", {"query": query, "params": {"policy": policy}}, role)
+    body = await _post(srv, "/data/cypher", {"query": query, "variables": {"policy": policy}}, role)
     keys = [row["column_key"] for row in body["rows"]]
     assert sorted(keys) == sorted(columns[c] for c in reached), body

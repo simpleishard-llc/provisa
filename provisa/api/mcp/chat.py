@@ -88,7 +88,7 @@ from provisa.api.mcp import (
 )
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
-from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
+from provisa.api.mcp.polly_pages import BUILD_AGENTS, EXPLORE, EXPLORE_PAGES
 from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
 from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, Guide, about, whole
 from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
@@ -2140,7 +2140,8 @@ def _guide() -> Guide:
     """The guidance and the names that decide its sections: every tool, and every admin query and
     mutation whose name is not also an ordinary word (createSource, not tables)."""
     fields = {f for kind in ("query", "mutation") for f in admin_api.root_fields(kind)}
-    return Guide(_GUIDANCE, _TOOL_NAMES | {f for f in fields if f != f.lower()} | {EXPLORE})
+    actions = {f for f in fields if f != f.lower()}
+    return Guide(_GUIDANCE, _TOOL_NAMES | actions | {EXPLORE, BUILD_AGENTS})
 
 
 _ANSWER_HERE = (
@@ -2163,8 +2164,11 @@ _ON_ITS_OWN_PAGE = (
     "in the chat, with the rows themselves or a picture of them, and never open, link to or name "
     "an Explore page, or hand them a query to run. For aggregation, a business-term filter or a "
     "question spanning more than one table, call generate_explore_queries with the question: it "
-    "writes the query, runs it and returns the rows, which are the answer. Read other data with "
-    "run_sql, whose names are the ones list_tables and describe_table give."
+    "writes the query, runs it and returns the rows, which are the answer."
+)
+# REQ-1400: not said to an agent whose answers are of the API languages alone.
+_READS_WITH_SQL = (
+    " Read other data with run_sql, whose names are the ones list_tables and describe_table give."
 )
 # REQ-2478: an agent called as a command answers a program, which reads its results alone.
 _CALLED_AS_A_COMMAND = (
@@ -2273,11 +2277,15 @@ def _system_prompt(
         guidance = _guidance_for(available.difference(chat_page.ONLY_READS))
         rules = f"{agent.who()}{guidance.removeprefix(_WHO_POLLY_IS)}"
         place = _CALLED_AS_A_COMMAND if agent.called else _ON_ITS_OWN_PAGE
+        if not agent.called and not agent.of_api_alone():
+            place += _READS_WITH_SQL
         system = agent.instructions(f"{rules}\n\n{profile(person)}\n\n{place}")
     else:
         available |= person.queries | person.mutations
         if person.explores():
             available |= {EXPLORE}
+        if person.builds_agents():
+            available |= {BUILD_AGENTS}
         system = f"{_guidance_for(available)}\n\n{profile(person)}"
         if not person.explores():
             system = f"{system}\n\n{_CANNOT_EXPLORE}"
@@ -5099,7 +5107,24 @@ async def run_chat(
                 ):
                     if asking is None:
                         raise RuntimeError("an agent's answer that pauses names its reader")
-                    event = await paused.held(state, event, **asking)
+                    # REQ-2467: what an improvement request says was run stays here with the rest.
+                    event = await paused.held(
+                        state,
+                        event,
+                        requests=improvement_tools.what_ran(event["pending"]),
+                        **asking,
+                    )
+                    [mark] = event["assistant_content"]
+                    event["pending"] = [
+                        improvement_tools.without_what_ran(call, mark["id"])
+                        for call in event["pending"]
+                    ]
+                elif (
+                    event["type"] == "tool_use"
+                    and event.get("client")
+                    and _statements_withheld(agent, person)
+                ):
+                    event = improvement_tools.without_what_ran(event)
                 yield event
     except BaseException as failure:
         turn_log.finish(failure)

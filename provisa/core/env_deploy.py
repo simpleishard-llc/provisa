@@ -290,7 +290,8 @@ async def deploy_tree(
 
     ``agent_right`` is asked for every agent the load changes (:func:`_ask_for_agents`), and
     ``view_right`` for the views it materializes (:func:`_ask_for_views`), and ``contract_right``
-    for every freshness contract it stores that the environment did not hold (REQ-858).
+    for every freshness contract, and every trigger that runs as a role, it stores that the
+    environment did not hold (REQ-858, REQ-1003).
     """
     async with db.acquire() as conn, conn.transaction():
         return await _load(
@@ -472,6 +473,7 @@ async def land(
         _moved_ids(await _existing_ids(conn, schema), moves),
         await _roles_after(conn, schema, incoming),
     )
+    await _check_procedures(org_id, env, rows, delta)
     if "roles" not in scope:
         # REQ-2208: a load that leaves the environment's roles as they are (REQ-1539) leaves the
         # tags on them too; the tree's role files, and so their tags, are out of its scope.
@@ -492,6 +494,7 @@ async def land(
     from provisa.api.admin.materialize_right import views_held
     from provisa.compiler.metric_expand import MetricNotCompiled
     from provisa.core.repositories import function as function_repo
+    from provisa.core.repositories import scheduled_trigger as trigger_repo
     from provisa.entitlements.dropped import drop_agent, drop_agent_from_role_defaults
 
     brought = {_name_of(p)[0] for p in [*delta.added, *delta.changed] if table_of(p) == "metrics"}
@@ -511,6 +514,7 @@ async def land(
                 compiled = await MetricCheck.begin(conn)
                 views = await views_held(conn)
                 contracts = await function_repo.freshness_contracts(conn)
+                triggers = await trigger_repo.run_as_role(conn)
                 generated = await GeneratedViews.begin(conn)
                 await _remove_parts_of_agents(conn, incoming, current)
             await _apply(conn, ordered, schema, rows, delta)
@@ -532,6 +536,7 @@ async def land(
                 if apply:
                     await _ask_for_views(conn, views, view_right)
                     await function_repo.ask_for_freshness_contracts(conn, contracts, contract_right)
+                    await trigger_repo.ask_for_roles(conn, triggers, contract_right)
             if not apply:
                 raise _TakenBack
     except _TakenBack:
@@ -550,6 +555,50 @@ async def land(
     return DeployReport(
         env or "prod", ref, seed, delta, base_sha, conflicts, regenerated, kept_generated
     )
+
+
+#: What the store holds of a command whose file leaves these out: ``tracked_functions``' defaults.
+_COMMAND_DEFAULTS = {
+    "source_id": "",
+    "schema_name": "public",
+    "function_name": "",
+    "kind": "mutation",
+}
+
+
+async def _check_procedures(
+    org_id: str, env: str | None, rows: dict[str, list[dict[str, Any]]], delta: DeployDelta
+) -> None:  # REQ-205
+    """Hold each command this load brings or changes that calls a stored procedure to its source's
+    catalog, as its registration is (``executor.procedure_catalog.checked``), ``rows`` taking the
+    catalog's binding. :class:`DeployError` naming each that is refused. An environment with no
+    runtime here, or a source it cannot read, keeps its commands, held to the catalog when called."""
+    from provisa.core.procedure import BINDING_KEY
+
+    touched = [*delta.added, *delta.changed]
+    names = {_name_of(p)[0] for p in touched if table_of(p) == COMMANDS_DIR}
+    calling = {
+        row["name"]: row
+        for row in rows["tracked_functions"]
+        if row["name"] in names and BINDING_KEY in (row.get("binding") or {})
+    }
+    if not calling:
+        return
+    from provisa.api.app import state
+    from provisa.api.org_runtime import runtime_key
+    from provisa.executor.procedure_catalog import checked
+
+    runtime = state.org_registry.get(runtime_key(org_id, env))
+    found, problems = await checked(
+        [{**_COMMAND_DEFAULTS, **row} for row in calling.values()],
+        {row["id"]: row["type"] for row in rows["sources"]},
+        None if runtime is None else runtime.source_pools.now("a load checks its procedures"),
+        {_name_of(p)[0] for p in touched if table_of(p) == "sources"},
+    )
+    if problems:
+        raise DeployError(problems)
+    for name, held in found.items():
+        calling[name].update(binding=held.binding, arguments=held.arguments)
 
 
 async def _leave_classes(conn: "Connection") -> None:
@@ -1234,9 +1283,9 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
             rows["tag_assignments"].extend(_tags(nested["tags"], path, problems, agent_name=name))
 
         else:
-            # metrics, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
+            # metrics, property_graphs, roles, materialized_views, stores, regions, triggers -- a flat kind keyed
             # by its path.
-            key = "name" if table == "metrics" else "id"
+            key = "name" if table in ("metrics", "property_graphs") else "id"
             own, nested = (body, {"tags": []})
             if table in ("metrics", "roles"):  # REQ-2208: a metric's and a role's tags
                 own, nested = _split(body, "tags")
@@ -1262,6 +1311,15 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                     f"{path!r} is a trigger that acts for a person, and only that person saves "
                     "one, in the environment it runs in"
                 )
+            elif table == "property_graphs":  # REQ-2515
+                from provisa.gql.pgq.declaring import declaration_problem
+
+                named(path, "domain", entry.get("domain_id"), known_domains)
+                why = declaration_problem(
+                    entry["name"], str(entry.get("domain_id")), str(entry.get("definition"))
+                )
+                if why is not None:
+                    problems.append(f"{path!r} holds no property graph: {why}")
             rows[table].append(entry)
 
     # REQ-1363: the domain files state a tree. A parent that is no domain of this tree, or a

@@ -185,7 +185,10 @@
       "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
       "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
       "view_not_built": "Die Ansicht {{view}} wurde noch nicht erstellt. Sie kann gelesen werden, sobald ihr erster Build abgeschlossen ist.",
-      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt."
+      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt.",
+      "question_not_answered": "Nicht beantwortet: {{reason}}",
+      "invalid_field_args": "ungültige Feldargumente: {{error}}",
+      "not_an_object": "{{name}} muss ein Objekt sein"
     },
     "discovery": {
       "adapter_missing_discover_schema": "Adapter für '{{source_type}}' implementiert discover_schema nicht",
@@ -652,7 +655,9 @@
       "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
       "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "tag_bad_copy_rule": "Auf abgeleitete Spalten kopieren kann nicht {{rule}} sein",
+      "table_name_is_model_graph": "Der Tabellenname '{{table}}' ist reserviert: Er bezeichnet den eigenen Graphen des registrierten Modells, den GRAPH_TABLE liest. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -784,7 +789,20 @@
       "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht.",
       "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
       "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
-      "relationship_kept_in_session": "Die Beziehung {{type}} wurde nur in der Sitzung behalten: {{reason}}"
+      "relationship_kept_in_session": "Die Beziehung {{type}} wurde nur in der Sitzung behalten: {{reason}}",
+      "export_over_limit": "Ein Export umfasst höchstens {{limit}} Knoten und Beziehungen, dieser enthält mehr. Es wurde nichts exportiert. Schränken Sie ein, was exportiert wird.",
+      "export_cut": "Ein Export ist vollständig oder findet nicht statt, und diese Antwort ist nicht vollständig: {{reason}} Es wurde nichts exportiert.",
+      "export_empty": "Es gibt nichts zu exportieren: Es wurde kein Knoten und keine Beziehung gefunden.",
+      "export_no_graph": "Diese Abfrage gibt keinen Knoten, keine Beziehung und keinen Pfad zurück, es gibt also nichts zu exportieren. Geben Sie eines davon in einer eigenen Spalte zurück.",
+      "export_writes": "Diese Anweisung ändert Daten, und ein Export liest nur. Exportieren Sie eine Abfrage, die liest, was sie geschrieben hat.",
+      "export_runs_command": "Diese Abfrage ruft einen Befehl auf, der keine Abfrage ist, und ein Export liest nur. Es wurde nichts ausgeführt. Exportieren Sie eine Abfrage, die keinen solchen Befehl aufruft.",
+      "export_call_blocks": "Unabhängige CALL-Blöcke führen je eine Anweisung aus: Exportieren Sie jede einzeln.",
+      "neo4j_unreachable": "Neo4j ist nicht erreichbar: {{error}}",
+      "neo4j_timed_out": "Die Anfrage an Neo4j hat zu lange gedauert",
+      "neo4j_commit_unanswered": "Der Export endete, während Neo4j ihn speicherte; die Daten wurden also möglicherweise gespeichert. Sehen Sie in Neo4j nach, bevor Sie erneut exportieren.",
+      "neo4j_auth_failed": "Die Anmeldung bei Neo4j ist fehlgeschlagen",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j hat den Export abgelehnt, und es wurde nichts geschrieben: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Ihr Recht, Beziehungen zu genehmigen, reicht in keine Domäne, die dieser Antrag berührt ({{domains}})",
@@ -963,7 +981,8 @@
       "column_has_no_term": "Die Spalte {{column}} hat keinen Begriff, der getaggt werden kann.",
       "also_term_needs_column": "Statt der Spalte den Begriff zu taggen, setzt eine Spalte voraus.",
       "inherited_from_term": "Diese Spalte ist PII, weil sie {{term}} bedeutet. Entfernen Sie die Markierung dieser Bedeutung, oder verschieben Sie die Spalte, wenn sie etwas anderes bedeutet.",
-      "move_loses": "Diese Verschiebung nimmt Spalten Tags weg, die sie danach nicht mehr tragen. Bestätigen Sie den Verlust jedes Tags, oder übertragen Sie die Tags auf den Begriff, zu dem die Spalten verschoben werden."
+      "move_loses": "Diese Verschiebung nimmt Spalten Tags weg, die sie danach nicht mehr tragen. Bestätigen Sie den Verlust jedes Tags, oder übertragen Sie die Tags auf den Begriff, zu dem die Spalten verschoben werden.",
+      "not_copied": "Spalte {{column}} hatte den Tag {{tag}} schon vor diesem Speichern, daher kann er hier nicht weggelassen werden. Entfernen Sie ihn bei den Tags der Spalte."
     },
     "data_product": {
       "status": {
@@ -1073,7 +1092,11 @@
       "unknown_kind": "{{kind}} ist keine Art von Unterschied.",
       "unknown_choice": "{{choice}} ist keine feste Wahl.",
       "import_cron_not_importing": "{{entry}} importiert nicht und hat daher keinen Importzeitplan.",
-      "import_cron_invalid": "{{cron}} ist kein Cron-Ausdruck wie 0 3 * * *."
+      "import_cron_invalid": "{{cron}} ist kein Cron-Ausdruck wie 0 3 * * *.",
+      "new_term_not_exported": "Provisa enthält keinen Begriff {{term}}, der gesendet werden könnte.",
+      "term_name_taken": "Ein Begriff namens {{term}} ist bereits vorhanden, daher kann kein Entwurf mit diesem Namen angelegt werden. Führen Sie ihn stattdessen damit zusammen.",
+      "merge_not_a_term": "{{difference}} ist kein neuer Begriff und kann daher nicht zusammengeführt werden.",
+      "merge_not_proposed": "{{term}} kann nur mit einem dafür vorgeschlagenen Begriff zusammengeführt werden. Lesen Sie die Liste erneut."
     },
     "wikidata": {
       "no_credential": "Der Wikidata-Abfragedienst benötigt keine Anmeldedaten",
@@ -1185,7 +1208,8 @@
       "text_type_taken": "Im Text gefundene Namen des Typs {{type}} sind bereits Datensätze der Entität {{entity}}.",
       "bad_hub_size_limit": "Eine Grenze für Zusammenführungen ist eine ganze Zahl von mindestens 2 Zeilen, nicht {{limit}}.",
       "bad_held_decision": "Eine zurückgehaltene Zusammenführung wird freigegeben oder getrennt gehalten, nicht {{decision}}.",
-      "held_not_found": "{{entity}} hat keine zurückgehaltene Zusammenführung {{key}}, über die Sie entscheiden dürfen."
+      "held_not_found": "{{entity}} hat keine zurückgehaltene Zusammenführung {{key}}, über die Sie entscheiden dürfen.",
+      "bad_golden_tags": "Die Liste der wegzulassenden Tags ist ungültig. Jeder Eintrag braucht eine Spalte und ein Tag."
     },
     "channel": {
       "already_invited": "{{invitee}} hat bereits eine Einladung zu #{{channel}}",

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from tests.bound_statements import duck
 import pyarrow as pa
+from tests.warehouse_connections import pool_over
 import pytest
 from tests.bound_statements import ch_authored  # noqa: E402
 
@@ -116,7 +117,7 @@ def test_databricks_run_arrow_stream_is_lazy():
 
     cur = _Cursor()
     rt = object.__new__(DatabricksFederationRuntime)
-    rt._conn = type("C", (), {"cursor": lambda self: cur})()  # type: ignore[assignment]
+    rt._pool = pool_over(type("C", (), {"cursor": lambda self: cur})())
 
     schema, gen = rt.run_arrow_stream("SELECT n FROM t")
     assert schema.names == ["n"]
@@ -196,7 +197,7 @@ def test_mssql_run_arrow_stream_is_lazy(monkeypatch):
 
     cur = _Cursor()
     rt = object.__new__(mod.MssqlWarehouseRuntime)
-    rt._conn = type("C", (), {"cursor": lambda self: cur})()
+    rt._pool = pool_over(type("C", (), {"cursor": lambda self: cur})())
 
     schema, gen = rt.run_arrow_stream("SELECT n FROM t")
     assert schema.names == ["n"]
@@ -260,7 +261,7 @@ def test_databricks_run_sync_streams_lazily():
 
     cur = _Cursor()
     rt = object.__new__(DatabricksFederationRuntime)
-    rt._conn = type("C", (), {"cursor": lambda self: cur})()  # type: ignore[assignment]
+    rt._pool = pool_over(type("C", (), {"cursor": lambda self: cur})())
 
     rs = rt.run_sync("SELECT n FROM t")
     assert isinstance(rs, StreamingQueryResult)
@@ -304,7 +305,7 @@ def test_mssql_run_sync_streams_lazily(monkeypatch):
 
     cur = _Cursor()
     rt = object.__new__(mod.MssqlWarehouseRuntime)
-    rt._conn = type("C", (), {"cursor": lambda self: cur})()  # type: ignore[assignment]
+    rt._pool = pool_over(type("C", (), {"cursor": lambda self: cur})())
 
     rs = rt.run_sync("SELECT n FROM t")
     assert isinstance(rs, StreamingQueryResult)
@@ -348,7 +349,7 @@ def test_mssql_run_arrow_builds_table_from_stream(monkeypatch):
 
     cur = _Cursor()
     rt = object.__new__(mod.MssqlWarehouseRuntime)
-    rt._conn = type("C", (), {"cursor": lambda self: cur})()  # type: ignore[assignment]
+    rt._pool = pool_over(type("C", (), {"cursor": lambda self: cur})())
 
     table = rt.run_arrow("SELECT n FROM t")
     assert isinstance(table, pa.Table)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import collections
 import contextlib
 import json
+import re
 import socket
 import struct
 import threading
@@ -35,12 +36,14 @@ from neo4j.exceptions import DriverError, Neo4jError
 
 from provisa.bolt import messages as msg
 from provisa.bolt.packstream import pack_message, unpack
+from tests.embedded_pg import start_local_postgres
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit.test_bolt_answer import _table
 from tests.unit.test_bolt_answer import postgres as postgres  # noqa: PLC0414 -- its fixture
 from tests.unit.test_bolt_kept_reads import (
     _MANY,
     _ONE,
+    _counts,
     _keep,
     _made_kept,
     _reads_wait,
@@ -109,6 +112,20 @@ def _comes(boot: WorkerBoot, holds: Callable[[], bool], within: float = 60) -> N
             told = "\n\n".join(f"{count} connections:\n{at}" for at, count in where)
             raise AssertionError(f"not within {within:g} s; the server's are at\n{told}")
         time.sleep(0.05)
+
+
+def _all_kept(boot: WorkerBoot, more_than: int, within: float = 60) -> None:
+    """Wait until more than ``more_than`` RUNs in a row were answered from a kept read and none by
+    Python, however few a second the machine answers. A write of anyone's access has every open
+    session sign in again, and Python answers each one's next RUN (REQ-2404): the people a test
+    makes are such writes, and a worker reads of them up to a second later."""
+    in_a_row, seen = 0, []
+    deadline = time.monotonic() + within
+    while in_a_row <= more_than:
+        assert time.monotonic() < deadline, (more_than, seen[-20:], _state(boot)["why"])
+        time.sleep(0.1)
+        seen.append(_counts(boot, True))
+        in_a_row = 0 if "pythons" in seen[-1] else in_a_row + seen[-1].get("kept", 0)
 
 
 def _faults(boot: WorkerBoot) -> str:
@@ -224,9 +241,8 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
         assert half_read.said(msg.RUN, _MANY, {}, {})[-1][1] == msg.SUCCESS
         assert len(half_read.said(msg.PULL, {"n": 10})) == 11
         _keep(loaded, True)
-        time.sleep(0.5)
         # The load is on the kept read when the access goes.
-        assert _keep(loaded, True) > len(everyone), _state(loaded)["why"]
+        _all_kept(loaded, len(everyone))
 
         _write(loaded, gone.format(leaver))
         saved = time.monotonic()
@@ -240,8 +256,15 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
                 assert "the server closed the connection" in str(closed)  # noqa: PT017
         then = [reader.answered for reader in readers[stayer]]
         _keep(loaded, True)
-        time.sleep(1)
-        assert _keep(loaded, False) > 0  # a colleague's reads are the kept one's still
+        _all_kept(loaded, len(then))  # a colleague's reads are the kept one's still
+        _comes(
+            loaded,
+            lambda: all(
+                reader.answered > before or reader.refused
+                for reader, before in zip(readers[stayer], then, strict=True)
+            ),
+        )
+        _keep(loaded, False)
     late = [reader.last_asked - saved for reader in readers[leaver]]
     assert max(late) < 5, sorted(late)
     assert [reader.refused for reader in readers[stayer]] == [None] * len(then)
@@ -254,14 +277,59 @@ def test_access_withdrawn_under_load_ends_every_connection_of_who_lost_it(loaded
 # -- a connection closed with rows left -----------------------------------------------------------
 
 
-def _begun(postgres: Any, database: str) -> int:
-    """The statements that read ``wide`` and have not ended."""
+def _begun(postgres: Any, database: str) -> list[tuple[str, str, str]]:
+    """The statements of clients that read ``wide`` and have not ended: whose each is, its state and
+    its text. The server's own vacuum of the table names it too and is no client's."""
     with psycopg.connect(postgres.dsn(database), autocommit=True) as conn:
-        (count,) = conn.execute(
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+        return conn.execute(
+            "SELECT backend_type, state, query FROM pg_stat_activity "
+            "WHERE datname = current_database() AND backend_type = 'client backend' "
             "AND state <> 'idle' AND query LIKE '%wide%' AND pid <> pg_backend_pid()"
-        ).fetchone()
-    return count
+        ).fetchall()
+
+
+def _all_end(postgres: Any, database: str, within: float = 20) -> None:
+    """Wait until no client's statement reads ``wide``; or say which do."""
+    deadline = time.monotonic() + within
+    while begun := _begun(postgres, database):
+        assert time.monotonic() < deadline, begun
+        time.sleep(0.05)
+
+
+def test_only_a_clients_statement_is_taken_for_a_read_that_has_not_ended():
+    """The server vacuums a table that was just filled, and lists the worker that does as active on
+    a statement that names the table. Here one is kept at it while a client's read is not over."""
+    with contextlib.ExitStack() as stack:
+        pg = start_local_postgres(settings={"autovacuum_naptime": "1s"})
+        stack.callback(pg.stop)
+        watch = stack.enter_context(psycopg.connect(pg.dsn(), autocommit=True))
+        database = watch.info.dbname
+        # It sleeps after each page it reads, and starts for any row inserted.
+        watch.execute(
+            "CREATE TABLE wide (id integer, label text) WITH (autovacuum_vacuum_cost_limit = 1, "
+            "autovacuum_vacuum_cost_delay = 100, autovacuum_vacuum_insert_threshold = 0, "
+            "autovacuum_vacuum_insert_scale_factor = 0)"
+        )
+        watch.execute("INSERT INTO wide SELECT n, repeat('x', 500) FROM generate_series(1, 5000) n")
+
+        def vacuumed() -> bool:
+            return bool(
+                watch.execute(
+                    "SELECT FROM pg_stat_activity WHERE backend_type = 'autovacuum worker' "
+                    "AND state = 'active' AND query LIKE '%wide%'"
+                ).fetchall()
+            )
+
+        _until(vacuumed)
+        assert _begun(pg, database) == []
+        reader = stack.enter_context(psycopg.connect(pg.dsn()))
+        read = "SELECT id FROM wide LIMIT 1"
+        reader.execute(read)  # its transaction is open still
+        begun = [("client backend", "idle in transaction", read)]
+        assert _begun(pg, database) == begun
+        with pytest.raises(AssertionError, match=re.escape(read)):
+            _all_end(pg, database, within=0)
+        assert vacuumed(), "the vacuum ended before the client's read was looked for"
 
 
 def _framed(tag: int, *fields: Any) -> bytes:
@@ -289,7 +357,7 @@ def test_connections_closed_with_rows_left_give_everything_back(loaded, postgres
     """More of them than may keep a connection, three times over. Each one's audit record says
     how many rows it was given (REQ-074); as many large answers can be begun after as before."""
 
-    def held_by_large_answers() -> int:
+    def held_by_large_answers() -> list[tuple[str, str, str]]:
         with contextlib.ExitStack() as stack:
             for _ in range(_HALF + 1):
                 client = stack.enter_context(_SignedIn(loaded, "load-admin", (5, 4)))
@@ -301,8 +369,8 @@ def test_connections_closed_with_rows_left_give_everything_back(loaded, postgres
     with _SignedIn(loaded, "load-admin", (5, 4)) as client:
         _made_kept(loaded, client, _WIDE)
     before = held_by_large_answers()
-    _until(lambda: _begun(postgres, database) == 0)
-    assert before == _HALF  # half of the pool waits for clients, and no more
+    _all_end(postgres, database)
+    assert len(before) == _HALF, before  # half of the pool waits for clients, and no more
     for _ in range(3):
         records = Records(loaded)
         with contextlib.ExitStack() as stack:
@@ -317,14 +385,15 @@ def test_connections_closed_with_rows_left_give_everything_back(loaded, postgres
             for n, client in enumerate(clients):
                 _abandoned(client, _LEFT[n % 3])
             assert _keep(loaded, True) == len(clients), _state(loaded)["why"]
-        _until(lambda: _begun(postgres, database) == 0)
+        _all_end(postgres, database)
         given = [record["row_count"] for record in records.take(len(clients))]
         counted = collections.Counter(given)
         assert counted[0] >= len(clients) // 3
         assert counted[10] == len(clients) // 3
         assert max(given) < _WIDE_ROWS
-    assert held_by_large_answers() == before
-    _until(lambda: _begun(postgres, database) == 0)
+    after = held_by_large_answers()
+    assert len(after) == _HALF, after
+    _all_end(postgres, database)
     with _SignedIn(loaded, "load-admin", (5, 4)) as client:
         _made_kept(loaded, client, _WIDE)
         _, rows, _ = _whole(client, _WIDE, {})
@@ -351,11 +420,11 @@ def test_the_driver_leaves_an_answer_half_read(loaded, postgres, database):
             elif how == "session closed":
                 session.close()
             if how != "driver closed":
-                _until(lambda: _begun(postgres, database) == 0)
+                _all_end(postgres, database)
                 with driver.session() as again:
                     assert again.run(_ONE, id=7).single(strict=True)["label"] == "row 7"
             session.close()
-        _until(lambda: _begun(postgres, database) == 0)
+        _all_end(postgres, database)
     _keep(loaded, False)
 
 
@@ -419,8 +488,9 @@ def test_an_answer_its_client_leaves_waiting_ends_at_its_deadline(loaded, postgr
         else:
             assert len(client.said(msg.PULL, {"n": 10})) == 11
         assert _keep(loaded, True) == 1, _state(loaded)["why"]
-        assert _begun(postgres, database) == 1
-        _until(lambda: _begun(postgres, database) == 0)
+        begun = _begun(postgres, database)
+        assert len(begun) == 1, begun
+        _all_end(postgres, database)
         if how == "stops reading":
             while size := struct.unpack("!H", client._head())[0]:
                 said = client._file.read(size)

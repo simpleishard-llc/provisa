@@ -142,6 +142,7 @@ export function buildTableUpdateInput(t: RegisteredTable): Record<string, unknow
       .map((u) => ({ name: u.name.trim(), columns: u.columns })),
     // REQ-2378: the computed columns as the form holds them; [] clears them.
     computedColumns: t.computedColumns.map((c) => ({ name: c.name, expression: c.expression })),
+    declinedTags: t.declinedTags, // REQ-1375: left off the columns this save derives
     columns: t.columns.map((c) => ({
       name: c.columnName,
       ...governanceInput(c, withheld),

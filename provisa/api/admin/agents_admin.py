@@ -78,7 +78,9 @@ from pydantic.alias_generators import to_camel
 from provisa.agents import ask_your_data, widgets
 from provisa.agents.as_command import command_of, withheld
 from provisa.agents.contract import (
+    ANY_JOIN,
     LANGUAGES,
+    SQL_CYPHER,
     STRICT,
     WIDGETS,
     AgentContract,
@@ -91,6 +93,7 @@ from provisa.agents.contract import (
     is_headless,
     plain_layout,
     setting_refusal,
+    settings_for,
     settings_of,
     values_in_force,
 )
@@ -159,6 +162,14 @@ class AgentBody(BaseModel):
     sites: list[str] = Field(default_factory=list)  # REQ-2468
     # Its steps (agents.plan); left out, those of an agent that reasons.
     plan: list[Any] = Field(default_factory=lambda: [step.model_dump() for step in reasoning()])
+
+    @classmethod
+    def checked_as(cls) -> "type[Agent]":
+        """The model that checks what is sent (:func:`_checked`), whose fields say what each list
+        here holds (``mcp.admin_api.rest_routes``)."""
+        from provisa.core.models import Agent
+
+        return Agent
 
 
 class FixPlanBody(BaseModel):
@@ -243,18 +254,19 @@ def _offer_answer(request: Request, offer: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _fixed(request: Request) -> dict[str, Any]:
-    """The setting values the caller's role leaves no choice of: a role that may not bypass the
-    relationship guard follows the model's definitions strictly (REQ-603), and no query is written
-    beside the one that answers for a role that is shown none (REQ-2469)."""
+    """The setting values the caller's role leaves no choice of: no query is written beside the
+    one that answers for a role that is shown none (REQ-2469)."""
+    if has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
+        return {}
+    return {LANGUAGES: []}
+
+
+def _settings(request: Request, held: Mapping[str, Any]) -> list[AgentSetting]:
+    """The settings of the stored agent ``held`` as the caller's role is offered them (REQ-603)."""
     from provisa.api.app import state
     from provisa.nl.runner import nl_may_bypass
 
-    fixed: dict[str, Any] = {}
-    if not nl_may_bypass(acting_role_of_request(request), state):
-        fixed[STRICT] = True
-    if not has_capability_request(request, Capability.QUERY_DEVELOPMENT.value):
-        fixed[LANGUAGES] = []
-    return fixed
+    return settings_for(settings_of(held), nl_may_bypass(acting_role_of_request(request), state))
 
 
 def _reach(request: Request) -> Reach:
@@ -358,7 +370,7 @@ async def _served(request: Request, held: dict[str, Any]) -> ServedAgent:
         agent=held,
         domains=tuple(offer["domains"]),
         commands=commands,
-        settings=values_in_force(settings_of(held), offer["domains"], kept, _fixed(request)),
+        settings=values_in_force(_settings(request, held), offer["domains"], kept, _fixed(request)),
     )
 
 
@@ -381,6 +393,7 @@ async def agent_to_chat_with(request: Request, name: str) -> ServedAgent:
 
 @router.get("/agents")
 async def list_agents(request: Request) -> dict:
+    """The agents with a page that the caller may use, each as it is offered to them."""
     from provisa.api.app import state
 
     _require_user(request)
@@ -394,6 +407,7 @@ async def list_agents(request: Request) -> dict:
 
 @router.get("/agents/{name}")
 async def get_agent(request: Request, name: str) -> dict:
+    """One agent the caller may use, as it is offered to them."""
     _require_user(request)
     held = await agent_to_use(acting_role_of_request(request), name)
     _require_site(request, held)
@@ -497,6 +511,10 @@ def _checked(name: str, body: AgentBody) -> "Agent":
 
 @router.put("/agent-definitions/{name}")
 async def save_definition(request: Request, name: str, body: AgentBody) -> dict:
+    """Create the agent, or replace its whole definition: what is left out is empty or off,
+    so to change one, send what GET gives with the change, without name, uri and mcpAddress.
+    domain_id and roles are required, and an agent of that name already there is replaced. A layout
+    block's widget and parameters are those GET /admin/agent-widgets lists."""
     from provisa.api.mcp.tool_groups import check_command_names
     from provisa.core.repositories import agent as agent_repo
 
@@ -587,6 +605,8 @@ async def fix_plan(request: Request, name: str, body: FixPlanBody) -> dict:
 
 @router.delete("/agent-definitions/{name}")
 async def delete_definition(request: Request, name: str) -> dict:
+    """Delete an agent: its chat page and its MCP address stop working. Refused while another agent
+    uses it."""
     from provisa.core.repositories import agent as agent_repo
 
     require_capability_request(request, AGENT_RW)
@@ -739,7 +759,7 @@ async def _offered_parts(conn: "Connection", request: Request, name: str) -> _Of
         layout = [b for b in layout if not _of_queries(b)]
     return _Offered(
         contract_of(held),
-        settings_of(held),
+        _settings(request, held),
         layout,
         held["views"],
         offer["domains"],
@@ -758,18 +778,22 @@ async def _offered_and_kept(request: Request, name: str) -> tuple[_Offered, dict
 
 @router.get("/agents/{name}/contract")
 async def get_contract(request: Request, name: str) -> dict:
+    """What a call of an agent takes and the results it returns."""
     parts, kept = await _offered_and_kept(request, name)
     return describe(parts.contract, parts.settings, parts.domains, kept, parts.fixed)
 
 
 @router.get("/agents/{name}/page")
 async def get_page(request: Request, name: str) -> dict:
+    """An agent's page: its layout, and each setting with its value for the caller."""
     parts, kept = await _offered_and_kept(request, name)
     return parts.page(name, kept)
 
 
 @router.put("/agents/{name}/settings")
 async def save_setting_values(request: Request, name: str, body: SettingValuesBody) -> dict:
+    """Save the caller's own values of an agent's settings, all of them: one left out goes back to
+    its default."""
     from provisa.core.repositories import agent as agent_repo
 
     person = _agent_user(request)
@@ -792,6 +816,15 @@ async def save_setting_values(request: Request, name: str, body: SettingValuesBo
             values = {k: v for k, v in before.items() if k in parts.fixed} | {
                 k: v for k, v in body.values.items() if k not in parts.fixed
             }
+            # REQ-603: likewise any join, which a role that may not use it is shown as the choice
+            # below it: saved unchanged, it is still what they chose.
+            offered_it = any(ANY_JOIN in s.options for s in parts.settings if s.name == STRICT)
+            if (before.get(STRICT), values.get(STRICT), offered_it) == (
+                ANY_JOIN,
+                SQL_CYPHER,
+                False,
+            ):
+                values[STRICT] = ANY_JOIN
             await agent_repo.keep_values(conn, name, person, values)
     return parts.page(name, values)
 
@@ -932,6 +965,8 @@ async def _approval(request: Request, name: str) -> dict:
 
 @router.get("/agents/{name}/approval")
 async def get_approval(request: Request, name: str) -> dict:  # REQ-2471
+    """What the caller approved an agent to do without asking, what it did by itself for them, and
+    the questions that wait for them."""
     _agent_user(request)
     await agent_to_use(acting_role_of_request(request), name)
     return await _approval(request, name)
@@ -939,6 +974,7 @@ async def get_approval(request: Request, name: str) -> dict:  # REQ-2471
 
 @router.put("/agents/{name}/approval")
 async def give_approval(request: Request, name: str, body: ApprovalBody) -> dict:  # REQ-2471
+    """Give or edit the caller's approval of what an agent may do without asking, in their words."""
     from provisa.agents import approvals
     from provisa.api.app import state
     from provisa.api.mcp.standing_approval import roles_named
@@ -958,7 +994,9 @@ async def give_approval(request: Request, name: str, body: ApprovalBody) -> dict
 
 @router.delete("/agents/{name}/approval")
 async def withdraw_approval(request: Request, name: str) -> dict:  # REQ-2471
-    """Open to whoever gave one, entitled to the agent still or not: a person can always take back
+    """Withdraw the caller's approval of what an agent may do without asking.
+
+    Open to whoever gave one, entitled to the agent still or not: a person can always take back
     what they approved."""
     from provisa.agents import approvals
 
@@ -972,7 +1010,9 @@ async def withdraw_approval(request: Request, name: str) -> dict:  # REQ-2471
 async def answer_question(
     request: Request, name: str, question_id: str, body: AnswerBody
 ) -> dict:  # REQ-2471
-    """The change runs as the caller, within the agent's domains; how it ended is on its row, a
+    """Answer a question an agent left waiting for the caller: have its change made, or dismiss it.
+
+    The change runs as the caller, within the agent's domains; how it ended is on its row, a
     refusal of the caller's own rights among it."""
     from provisa.agents import approvals, mcp_address
     from provisa.api.app import state
@@ -1022,5 +1062,7 @@ async def answer_question(
 
 @router.get("/agent-widgets")
 async def list_widgets(request: Request) -> dict:
+    """The widgets a block of an agent's layout may be, each with what it shows and its
+    parameters."""
     _require_user(request)
     return {"widgets": [w.model_dump(mode="json") for w in WIDGETS]}

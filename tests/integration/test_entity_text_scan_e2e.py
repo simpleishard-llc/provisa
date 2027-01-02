@@ -55,6 +55,10 @@ _POLICY = f"Customer email must be encrypted at rest, by order of {_NORTHGATE}."
 _FIRST_BUILD_SECONDS = 180
 #: REQ-2281 rule 13: a document's text, and what it says of the product.
 _MANUAL = "Before first use, charge the Widget Pro fully."
+#: REQ-2282: a text that holds a record's identifier, as it is filed and not as it is stored, and
+#: never its name; the same digits with nothing naming them are an order number.
+_MEMO = "Hold payments to CIK 0000320193 until review."
+_ORDER = "Order 320193 shipped."
 
 
 def _config(sqlite_path: str) -> dict:
@@ -83,6 +87,7 @@ def _config(sqlite_path: str) -> dict:
             {"id": "sales", "description": "Sales notes"},
             {"id": "crm", "description": "Customers"},
             {"id": "policy", "description": "Policies"},
+            {"id": "finance", "description": "Issuers"},
         ],
         "sources": [{"id": "shop", "type": "sqlite", "path": sqlite_path}],
         "tables": [
@@ -121,6 +126,24 @@ def _config(sqlite_path: str) -> dict:
                     col("id", "integer", everyone),
                     col("customer_email", "varchar", everyone),
                 ],
+            },
+            {
+                "source_id": "shop",
+                "table": "issuers",
+                "schema": "default",
+                "domain_id": "finance",
+                "columns": [
+                    col("id", "integer", everyone),
+                    col("name", "varchar", everyone),
+                    col("cik", "varchar", everyone),
+                ],
+            },
+            {
+                "source_id": "shop",
+                "table": "memos",
+                "schema": "default",
+                "domain_id": "finance",
+                "columns": [col("id", "integer", everyone), col("body", "varchar", everyone)],
             },
         ],
         "roles": [
@@ -311,6 +334,10 @@ async def scanned(tmp_path_factory):
         )
         conn.execute("CREATE TABLE sales_notes (id INTEGER PRIMARY KEY, body TEXT)")
         conn.execute("INSERT INTO sales_notes VALUES (1, ?)", (_NOTE,))
+        conn.execute("CREATE TABLE issuers (id INTEGER PRIMARY KEY, name TEXT, cik TEXT)")
+        conn.execute("INSERT INTO issuers VALUES (1, 'Orchard Holdings', '320193')")
+        conn.execute("CREATE TABLE memos (id INTEGER PRIMARY KEY, body TEXT)")
+        conn.executemany("INSERT INTO memos VALUES (?, ?)", [(1, _MEMO), (2, _ORDER)])
         conn.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, customer_email TEXT)")
         conn.execute("INSERT INTO customers VALUES (1, 'ann@example.com')")
     config = work / "entity_text_scan.yaml"
@@ -330,9 +357,11 @@ async def scanned(tmp_path_factory):
         # grounded to the products' Class term, product, and follows it, never moved by hand
         # (REQ-2141, amended 2026-12-07); its name role is confirmed as the entity is made.
         terms = {t["name"]: t["id"] for t in await _send(srv, "GET", "/admin/glossary/terms")}
-        for name, table, rules in (
-            ("product", "products", {}),
-            ("manual", "manuals", {"fuzzy_threshold": 0.8}),
+        cik = {"column_name": "cik", "role": "identifier", "key_space": "cik"}
+        for name, table, rules, more, identifiers in (
+            ("product", "products", {}, [], {}),
+            ("manual", "manuals", {"fuzzy_threshold": 0.8}, [], {}),
+            ("issuer", "issuers", {}, [cik], {"identifier": {"cik": ["digits_only"]}}),
         ):
             created = await _send(
                 srv,
@@ -340,8 +369,11 @@ async def scanned(tmp_path_factory):
                 "/admin/entities",
                 {
                     "term_id": terms[name],
-                    "sources": [{"table_id": ids[table], "column_name": "name", "role": "name"}],
-                    "normalization": {"name": ["trim", "lowercase"]},
+                    "sources": [
+                        {"table_id": ids[table], **s}
+                        for s in ({"column_name": "name", "role": "name"}, *more)
+                    ],
+                    "normalization": {"name": ["trim", "lowercase"], **identifiers},
                     **rules,
                 },
             )
@@ -359,6 +391,7 @@ async def scanned(tmp_path_factory):
         ids = await _table_ids(srv)
         await _tag(srv, "natural_language:product", ids["sales_notes"], "body")
         await _tag(srv, "natural_language:product", ids["manuals"], "body")
+        await _tag(srv, "natural_language:issuer", ids["memos"], "body")
         # REQ-2282 (amended 2026-12-02): organization, person, place and product add by default,
         # which runs the statistical model; this scenario is the phrase matching, so every type is
         # ignored and no model is loaded (the types' handling is covered with the model stubbed,
@@ -377,7 +410,7 @@ async def scanned(tmp_path_factory):
         assert scan["everyMinutes"] == 45 and scan["nextRunAt"] is not None, scan
         status = await _send(srv, "POST", "/admin/entity-text/scan", {})
         assert status["items"] and all(i["current"] for i in status["items"]), status
-        for domain in ("sales", "policy", "crm"):
+        for domain in ("sales", "policy", "crm", "finance"):
             await _links_built(srv, domain)
         yield srv, ids
     finally:
@@ -408,6 +441,15 @@ async def test_widget_pro_in_a_sales_note_is_a_scored_link_to_its_hub_row(scanne
         "norm_value": "widget pro",
         "score": 1.0,
     }
+
+
+async def test_an_identifier_in_a_memo_links_to_the_record_holding_it(scanned):
+    srv, _ids = scanned
+    [issuer] = await _sql(srv, "SELECT hub_key FROM entities.issuer")
+    links = await _links(srv, "finance")
+    assert [(r["entity"], r["hub_key"], r["raw_value"], r["norm_value"]) for r in links] == [
+        ("text:entity:issuer", issuer["hub_key"], _MEMO, "0000320193")
+    ]
 
 
 async def test_the_date_in_the_note_produces_no_link(scanned):
@@ -467,7 +509,7 @@ async def test_a_manual_naming_widget_pro_has_a_mentions_edge_to_its_hub_row(sca
         {
             "query": "MATCH (m:Manual)-[:MENTIONS]->(p:Product) "
             "RETURN m.displayName AS manual, p.displayName AS product",
-            "params": {},
+            "variables": {},
         },
     )
     assert [(r["manual"], r["product"]) for r in _rows(walked)] == [

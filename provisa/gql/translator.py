@@ -113,6 +113,7 @@ from provisa.gql.translator_helpers import (
     read_as_value,
     via_column,
 )
+from provisa.compiler.params import GUARD_OPTED_OUT, comments_opt_out
 from provisa.compiler.sql_types import LeftOut, key_list
 from provisa.core.builtin_commands import json_outputs, path_outputs
 from provisa.gql.given_lists import inline_given_lists
@@ -183,6 +184,7 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
 ) -> tuple[exp.Select | exp.Union, list[str], dict[str, GraphVarKind], tuple[LeftOut, ...]]:
     """:func:`cypher_to_sql`, with the relationships left out for the reader (gql.left_out): a
     kept translation records them, server-side."""
+    comments = ast.comments  # REQ-603: the query's own, before it is rewritten
     # REQ-2426: a hop along a relationship the reader cannot follow matches nothing, before
     # anything else reads the statement.
     from provisa.gql.label_sets import labels_together
@@ -200,7 +202,10 @@ def translate_cypher(  # REQ-345, REQ-347, REQ-352, REQ-2426
     translator._one_shape = one_shape or any(not is_all for _, is_all in ast.union_parts)
     translator._answers = answers
     sql_ast, ordered, graph_vars = translator.translate()
-    return quote_keywords(sql_ast), ordered, graph_vars, left_out
+    answer = quote_keywords(sql_ast)
+    if comments_opt_out(comments):
+        answer.meta[GUARD_OPTED_OUT] = True
+    return answer, ordered, graph_vars, left_out
 
 
 #: The keywords sqlglot reads back as other than a column (``like``, ``qualify``) when its own
@@ -2802,27 +2807,37 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return self._element_list_kind(expr.args[0])
         return None
 
+    def _value_column(self, var: str, table: str | None = None) -> exp.Column:
+        """The column holding ``var``, a node or relationship held as its value: named as what
+        binds it names it -- quoted by a WITH or an UNWIND, bare by a read of every relationship
+        (translator_union) -- for an engine that folds the case of a bare name."""
+        quoted = (
+            var in self._cte_sources
+            or self._var_table.get(var, (None, None))[0] in self._unwind_aliases
+        )
+        return exp.column(var, table=table, quoted=quoted)
+
     def _edge_properties(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The properties, as JSON, of the relationship ``var`` a read of every relationship holds
         as its value: the column beside it, or what its value says where an UNWIND gave it
         (REQ-2168), which has the one column."""
         if var in self._value_rels and var not in self._cte_sources:
-            held = exp.column(var, table=table)
+            held = self._value_column(var, table)
             return exp.Anonymous(
                 this="JSON_EXTRACT", expressions=[held, exp.Literal.string("$.properties")]
             )
-        return exp.column(edge_properties_column(var), table=table)
+        return exp.column(edge_properties_column(var), table=table, quoted=var in self._cte_sources)
 
     def _edge_type(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The type of the relationship ``var`` a read of every relationship holds as its value:
         the column beside it, or what its value says where an UNWIND gave it (REQ-2168), which
         has the one column."""
         if var in self._value_rels and var not in self._cte_sources:
-            held = exp.column(var, table=table)
+            held = self._value_column(var, table)
             return exp.Anonymous(
                 this="JSON_EXTRACT_SCALAR", expressions=[held, exp.Literal.string("$.type")]
             )
-        return exp.column(edge_type_column(var), table=table)
+        return exp.column(edge_type_column(var), table=table, quoted=var in self._cte_sources)
 
     def _made_kind(self, expr: CypherExpr) -> str | None:
         """ "node" or "rel" where ``expr`` makes a virtual one, or is a variable a WITH bound to a
@@ -2982,10 +2997,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
     def _build_unwind_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """An UNWIND source as a SQLGlot expression: a parameter is its Parameter node, as a parse
-        of the statement's text reads ``$N`` (REQ-913), and a variable is its bare name, resolved
-        by the engine."""
+        of the statement's text reads ``$N`` (REQ-913), and a variable is its bare name, quoted as
+        the WITH or UNWIND that binds it names it."""
         if isinstance(expr, Variable) and expr.name not in self._varlen_rel_vars:
-            return exp.Column(this=exp.Identifier(this=expr.name, quoted=False))
+            return exp.Column(this=exp.Identifier(this=expr.name, quoted=True))
         if isinstance(expr, ExprLiteral) and expr.kind == "null":
             # UNWIND null is no rows, as UNWIND [] is (openCypher).
             return exp.Array(value_constructor=False, expressions=[])
@@ -3054,7 +3069,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 expressions=[array_expr],
                 alias=exp.TableAlias(
                     this=exp.Identifier(this=alias),
-                    columns=[exp.Identifier(this=uw.variable)],
+                    columns=[exp.Identifier(this=uw.variable, quoted=True)],
                 ),
             )
             self._var_table[uw.variable] = (alias, None)
@@ -3675,7 +3690,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     )
                 )
                 key = alias or bare
-                exprs.append(exp.alias_(exp.column(bare, table=held_in), key, quoted=True))
+                exprs.append(exp.alias_(self._value_column(bare, held_in), key, quoted=True))
                 if bare in self._all_rels_rel_vars:
                     exprs.append(
                         exp.alias_(
@@ -3771,7 +3786,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             else:
                 parsed = self._parse_expr(expr)
                 if alias:
-                    exprs.append(exp.alias_(parsed, alias))
+                    exprs.append(exp.alias_(parsed, alias, quoted=True))
                     exprs.extend(self._carried_map_keys(expr, alias))
                 else:
                     exprs.append(parsed)

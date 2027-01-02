@@ -171,7 +171,7 @@ def test_rows_of_maps_keep_each_keys_type(server):
         def asked(rest, lead=lead, params=params):
             resp = httpx.post(
                 f"{server.base_url}/data/cypher",
-                json={"query": lead + rest, "params": params},
+                json={"query": lead + rest, "variables": params},
                 headers={"x-provisa-role": _ROLE},
                 timeout=server.request_timeout + 30,
             )
@@ -187,3 +187,41 @@ def test_rows_of_maps_keep_each_keys_type(server):
         assert asked("WITH row WHERE row.k = row.n RETURN row.k AS k") == []
         ((first,), _) = asked("WITH row ORDER BY row.k RETURN row")
         assert {k: first[k] for k in ("k", "n", "b", "l", "x")} == rows[0]
+
+
+@pytest.mark.parametrize("written", [False, True], ids=["parameter", "literal"])
+def test_a_row_variable_in_capitals_is_read_and_upserted(server, written):
+    """The pg engine folds a name written bare: ``UNWIND $rows AS aRow`` was refused there
+    ("column _uw0.aRow does not exist"), where ``row`` answered."""
+
+    def asked(rows: list[tuple[int, str]], rest: str) -> list[dict]:
+        said = ", ".join(f"{{k: {k}, n: '{n}'}}" for k, n in rows)
+        source = f"[{said}]" if written else "$rows"
+        given = {} if written else {"rows": [{"k": k, "n": n} for k, n in rows]}
+        resp = httpx.post(
+            f"{server.base_url}/data/cypher",
+            json={"query": f"UNWIND {source} AS aRow {rest}", "variables": given},
+            headers={"x-provisa-role": _ROLE},
+            timeout=server.request_timeout + 30,
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["rows"]
+
+    first = [(1, "a"), (2, "b")]
+    read = [{"k": 1, "n": "a"}, {"k": 2, "n": "b"}]
+    assert asked(first, "RETURN aRow.k AS k, aRow.n AS n ORDER BY k") == read
+    assert asked(first, "WITH aRow RETURN aRow.k AS k, aRow.n AS n ORDER BY k") == read
+    assert [r["aRow"] for r in asked(first, "RETURN aRow ORDER BY aRow.k")] == read
+    collected = "WITH collect(aRow) AS someRows UNWIND someRows AS bRow "
+    assert asked(first, f"{collected}RETURN bRow.k AS k, bRow.n AS n ORDER BY k") == read
+    upsert = "MERGE (s:Scratch {k: aRow.k}) SET s.n = aRow.n RETURN s.k AS k, s.n AS n ORDER BY k"
+    cleared = {"headers": {"x-provisa-role": _ROLE}, "timeout": server.request_timeout + 30}
+    httpx.delete(f"{server.base_url}/data/cypher/session", **cleared).raise_for_status()
+    try:
+        assert asked(first, upsert) == read
+        again = [{"k": 2, "n": "c"}, {"k": 3, "n": "d"}]
+        assert asked([(2, "c"), (3, "d")], upsert) == again
+        held = _cypher(server, "MATCH (s:Scratch) RETURN s.k AS k, s.n AS n ORDER BY k")
+        assert _rows(held) == [(1, "a"), (2, "c"), (3, "d")]
+    finally:
+        httpx.delete(f"{server.base_url}/data/cypher/session", **cleared).raise_for_status()

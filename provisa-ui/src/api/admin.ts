@@ -11,6 +11,7 @@
 import type { Role, RoleAssignment, OrgMembership, DerivedRole } from "../types/auth";
 import type { ImportTextProposal } from "./importer";
 import type { ViewerRequest } from "../components/nativeParams";
+import type { QueryChoice } from "./queryChoices";
 import type { Paging, PagingKind } from "../types/admin";
 import { ORG_HEADER } from "../lib/authFetch";
 import { normalizeRole, type RawRole } from "../lib/roles";
@@ -623,6 +624,10 @@ export interface TableMetadata {
   // REQ-1986 (amended 2026-12-08): an operation offered as a command that reads its source; it
   // is registered only under its own name, which the Commands page fills in and locks.
   sourceRead?: boolean;
+  // REQ-205: the values a database routine's OUT and INOUT parameters answer, each in an IR type.
+  outputs?: { name: string; type: string }[];
+  // REQ-205: whether it has any such value, listed in `outputs` or not (a cursor's columns are not).
+  givesValues?: boolean;
 }
 
 export interface ColumnMetadata {
@@ -1579,11 +1584,11 @@ export interface PlatformSettings {
   cache: {
     default_ttl: number;
   };
-  // REQ-259: the org's Apollo Federation subgraph and the role it serves as.
+  // REQ-259: the org's Apollo Federation subgraph and the role whose schema it publishes.
   federation: {
     enabled: boolean;
     subgraph_name: string;
-    role: string | null;
+    sdl_role: string | null;
   };
   // REQ-194 (CLASH POLICY): how the org's names table settles a name clash.
   names: {
@@ -2297,6 +2302,8 @@ export interface CompileResult {
    * ``sparql_error`` saying why there is none. */
   compiled_sparql?: string | null;
   sparql_error?: string | null;
+  /** REQ-062, REQ-2136: the same read on each API served from GraphQL. */
+  apis: ServedRequests;
 }
 
 /** One thing an answer says about itself (REQ-1350), as the server sends it. */
@@ -2367,6 +2374,8 @@ export async function runSql(
   /** REQ-1350: what the answer says about itself (a row limit that cut it, …). */
   warnings?: StatementWarning[];
   error?: string;
+  /** The role may not run the statement (403), as `error` says; any other failure is not one. */
+  refused?: boolean;
   provisa_stats?: unknown;
   /**
    * REQ-1194 / REQ-1224: the result was landed in the results store and is there, not in `rows`
@@ -2392,7 +2401,13 @@ export async function runSql(
       }),
     });
     if (!resp.ok) {
-      return { columns: [], column_types: null, rows: [], error: await refusal(resp, "runSql") };
+      return {
+        columns: [],
+        column_types: null,
+        rows: [],
+        error: await refusal(resp, "runSql"),
+        ...(resp.status === 403 ? { refused: true } : {}),
+      };
     }
     const json = await resp.json();
     // A result landed in the results store comes back as a handle to it, not rows.
@@ -2781,6 +2796,11 @@ export interface SqlConversion {
   sparql: SqlEquivalent;
 }
 
+/** REQ-062, REQ-2136: a GraphQL root field as the same read on each API served from GraphQL. */
+export interface ServedRequests extends Pick<SqlConversion, "grpc" | "jsonapi" | "rest"> {
+  odata: SqlEquivalent;
+}
+
 export async function convertSql(sqlText: string, role: string): Promise<SqlConversion> {
   const resp = await fetch(`${API_BASE_RAW}/data/sql/convert`, {
     method: "POST",
@@ -2805,14 +2825,14 @@ function selectedDomainsBody(domains: ReadonlySet<string> | null): { domains?: s
 export async function nlToSql(
   question: string,
   role: string,
-  strict: boolean,
+  choice: QueryChoice,
   domains: ReadonlySet<string> | null,
 ): Promise<{ sql: string; cypher?: string; attempts: number; error?: string }> {
   try {
     const resp = await fetch(`${API_BASE_RAW}/data/nl-to-sql`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Provisa-Role": role },
-      body: JSON.stringify({ question, strict, ...selectedDomainsBody(domains) }),
+      body: JSON.stringify({ question, strict: choice, ...selectedDomainsBody(domains) }),
     });
     if (!resp.ok) {
       return { sql: "", attempts: 0, error: await refusal(resp, "nlToSql") };

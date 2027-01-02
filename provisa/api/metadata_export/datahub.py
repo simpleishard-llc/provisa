@@ -68,7 +68,12 @@ edges map onto ``glossaryRelatedTerms``:
 A glossaryTerm URN is immutable identity like a dataset URN, and it derives from the term's
 name-based semantic URI — so a RENAME in Provisa mints a new term URN. The stored binding
 carries the stable Provisa term id, and when it shows the URN changed the old bound URN gets
-the ``deprecation`` aspect naming its successor, the same succession pattern datasets use.
+the ``deprecation`` aspect, saying it was renamed. It names no successor: one is named only for a
+retired term, and only when a person named it (REQ-1387, ENDINGS ARE PUBLISHED).
+
+A retired term or table carries the ``deprecation`` aspect, its note saying it is retired and why;
+a retired column, a note opening its description. Provisa's own deprecation is lifted from what is
+back in service, and one a person made stands.
 """
 
 # Requirements: REQ-1068, REQ-1069, REQ-1070, REQ-1071, REQ-1387, REQ-1389, REQ-1953
@@ -85,7 +90,12 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from provisa.api.catalog_import.reader import CatalogReader, CatalogTerm
+from provisa.api.catalog_import.reader import (
+    BroaderTerm,
+    CatalogReader,
+    CatalogTerm,
+    GlossaryListingFailed,
+)
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.metadata_export.provider import (
     AssetError,
@@ -94,6 +104,7 @@ from provisa.api.metadata_export.provider import (
     PublishResult,
 )
 from provisa.api.metadata_export.model import (
+    AssetKind,
     GovernanceSignal,
     junction_payload,
     previous_uris_payload,
@@ -612,8 +623,9 @@ def _glossary_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:  # 
         if term.in_deprecation:
             deprecation: dict[str, Any] = {
                 "deprecated": True,
-                # REQ-2144: the curator's stated reason, when they gave one.
-                "note": term.status_reason or "Deprecated in the Provisa glossary.",
+                # REQ-2144, REQ-1387: the curator's stated reason, or what a retired term's ending
+                # is.
+                "note": term.deprecation_note("Deprecated in the Provisa glossary."),
                 "actor": "urn:li:corpuser:provisa",
             }
             if term.retire_on:
@@ -995,6 +1007,17 @@ def to_proposals(snapshot: MetadataSnapshot) -> list[AspectProposal]:
                     aspect=_aspect,
                 )
             )
+        if table.ending is not None:  # REQ-1387: retired, by DataHub's own deprecation
+            proposals.append(
+                AspectProposal(
+                    asset=table.ref,
+                    kind="deprecation",
+                    entity_type="dataset",
+                    urn=urn,
+                    aspect_name="deprecation",
+                    aspect={"deprecated": True, "note": table.ending, "actor": PROVISA_ACTOR},
+                )
+            )
         # REQ-1389: Provisa's Class assignments on this dataset -- proposed even when empty, so
         # an assignment Provisa withdrew leaves; ``publish`` merges in the live aspect.
         proposals.append(
@@ -1052,6 +1075,7 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
     """Publish a snapshot to DataHub as aspect proposals."""
 
     provider_name = "datahub"
+    deprecates = frozenset({AssetKind.TABLE})  # REQ-1387: the dataset's deprecation aspect
 
     ingest_path = "/aspects?action=ingestProposal"
     aspects_path = "/aspects"
@@ -1392,7 +1416,7 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
 
         A glossaryTerm URN derives from the term's name, so a rename mints a new URN; the
         stored binding carries the stable Provisa term id (``term:<id>`` as the physical
-        key), which is how the old URN is matched to its successor. Only URNs inside the
+        key), which is how the old URN is matched to its term. Only URNs inside the
         org's own Provisa node are ever touched — a foreign glossary URN in a corrupted
         binding is skipped rather than deprecated — and nothing is ever deleted.
         """
@@ -1405,8 +1429,9 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
             term = term_by_id.get(int(physical_key.removeprefix("term:")))
             if term is None:
                 continue
-            successor = glossary_term_urn(snapshot.org_id, term.name)
-            if successor == old_urn or not old_urn.startswith(namespace):
+            if glossary_term_urn(snapshot.org_id, term.name) == old_urn or not old_urn.startswith(
+                namespace
+            ):
                 continue
             deprecations.append(
                 AspectProposal(
@@ -1417,15 +1442,41 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
                     aspect_name="deprecation",
                     aspect={
                         "deprecated": True,
+                        # REQ-1387: no successor is named: a person named none.
                         "note": (
-                            f"Renamed in the Provisa glossary; superseded by {successor}. "
-                            f"Provisa URI: {term.semantic_uri}."
+                            f"Renamed in the Provisa glossary. Provisa URI: {term.semantic_uri}."
                         ),
                         "actor": "urn:li:corpuser:provisa",
                     },
                 )
             )
         return deprecations
+
+    async def _lifted_deprecations(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        proposals: list[AspectProposal],
+        result: PublishResult,
+    ) -> list[AspectProposal]:
+        """The deprecations to lift (REQ-1387): of each table and term published in service whose
+        live deprecation is Provisa's own, an ending or a deprecation since undone. One a person
+        made in DataHub stands, and nothing is written where the live one cannot be read."""
+        deprecated = {p.urn for p in proposals if p.aspect_name == "deprecation"}
+        lifted: list[AspectProposal] = []
+        for proposal in proposals:
+            if proposal.kind not in ("table", "glossary_term") or proposal.urn in deprecated:
+                continue
+            candidate = replace(
+                proposal,
+                kind="deprecation_lifted",
+                aspect_name="deprecation",
+                aspect={"deprecated": False, "note": "", "actor": PROVISA_ACTOR},
+            )
+            _, live = await self._live_aspect(client, headers, candidate, result)
+            if live and live.get("deprecated") and live.get("actor") == PROVISA_ACTOR:
+                lifted.append(candidate)
+        return lifted
 
     async def publish(self, snapshot: MetadataSnapshot) -> PublishResult:
         result = PublishResult(provider_name=self.provider_name)
@@ -1439,6 +1490,8 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
         async with httpx.AsyncClient(
             timeout=self._config.timeout_seconds, event_hooks=sandbox_egress.endpoint_event_hooks()
         ) as client:
+            if self.tag_merge:
+                proposals += await self._lifted_deprecations(client, headers, proposals, result)
             for proposal in proposals:
                 if (
                     self.tag_merge
@@ -1630,7 +1683,7 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
                 response.raise_for_status()
                 body = response.json()
                 if body.get("errors"):
-                    raise RuntimeError(
+                    raise GlossaryListingFailed(
                         f"DataHub glossary listing failed: {body['errors'][0].get('message')}"
                     )
                 page = body["data"]["scrollAcrossEntities"]
@@ -1638,6 +1691,10 @@ class DataHubExport(MetadataExport, CatalogReader):  # REQ-1069
                 scroll_id = page.get("nextScrollId")
                 if not scroll_id:
                     return terms
+
+    def publishes(self, org_id: str, term: CatalogTerm) -> bool:  # REQ-2247
+        """A term under the org's Provisa node, which its URN says; the role groups are nodes."""
+        return term.ref.startswith(glossary_term_urn(org_id, ""))
 
 
 #: The most IsA terms read for one glossary term; a term with more is refused, never truncated.
@@ -1659,21 +1716,21 @@ def _catalog_term(entity: dict[str, Any]) -> CatalogTerm:  # REQ-2247
     urn = entity["urn"]
     props = entity.get("properties")
     if props is None:
-        raise RuntimeError(f"DataHub glossary term {urn} has no glossaryTermInfo")
+        raise GlossaryListingFailed(f"DataHub glossary term {urn} has no glossaryTermInfo")
     isa = entity["isA"]
     if isa["total"] > len(isa["relationships"]):
-        raise RuntimeError(
+        raise GlossaryListingFailed(
             f"DataHub glossary term {urn} has {isa['total']} IsA terms; at most {_MAX_BROADER} are read"
         )
     broader = []
     for rel in isa["relationships"]:
         parent = rel["entity"].get("properties")
         if parent is None:
-            raise RuntimeError(
+            raise GlossaryListingFailed(
                 f"DataHub glossary term {urn} inherits from {rel['entity']['urn']}, "
                 "which has no glossaryTermInfo"
             )
-        broader.append(parent["name"])
+        broader.append(BroaderTerm(parent["name"], rel["entity"]["urn"]))
     return CatalogTerm(
         name=props["name"],
         definition=(props.get("definition") or "").strip() or None,

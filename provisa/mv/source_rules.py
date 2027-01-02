@@ -289,13 +289,13 @@ async def copy_source_rules(
     conn: "Connection",
     before: Stored,
     *,
-    only: int | None = None,
+    only: int | set[int] | None = None,
     declared: Iterable["Table"] | None = None,
 ) -> None:
     """Give each column of a materialized view a registration makes, and each it adds to one that
     has its own rules, its sources' masks and role restrictions; and each column such a one had,
     where its definition changed, those of the sources it gains. ``before``: :func:`stored_rules`
-    as the registration began. ``only``: the one table registered. ``declared``: those of a
+    as the registration began. ``only``: the table or tables registered. ``declared``: those of a
     configuration loaded, which makes each view it declares that has no rules of its own yet, and
     of one that has them changes what its file states otherwise than it did before. A view a
     configuration homes in a region keeps the readers it names: what is read of that region's
@@ -308,7 +308,7 @@ async def copy_source_rules(
     if declared is not None:
         saved = await _registered(conn, declared) & now.columns.keys()
     elif only is not None:
-        saved = {only} & now.columns.keys()
+        saved = ({only} if isinstance(only, int) else only) & now.columns.keys()
     else:
         raise ValueError("copy_source_rules is given a table registered, or those declared")
     due: dict[int, dict[str, _Due]] = {}
@@ -360,10 +360,36 @@ async def copy_source_rules(
         from provisa.entities.views import sync as sync_entity_views
 
         await sync_entity_views(conn)
+        due = _still_due(due, now, await stored_rules(conn))
         copier = await _Copier.of(conn, due, own_rules)
     with one_reading(conn):  # every column of an entity's asks what feeds it
         for table_id in due:
             await copier.settle(table_id)
+
+
+def _still_due(
+    due: Mapping[int, dict[str, "_Due"]], was: Stored, now: Stored
+) -> dict[int, dict[str, "_Due"]]:
+    """``due`` once the entity views, and the adopted golden records that follow them (REQ-2281),
+    are brought to the model: less a column its entity lost, and one given its rules there; with
+    one its entity gained that was given none, its view having none of its own yet. The views in
+    service were ``was``, and are ``now``."""
+
+    def given(table_id: int, name: str) -> bool:
+        return (
+            was.columns[table_id][name].record is None
+            and now.columns[table_id][name].record is not None
+        )
+
+    out: dict[int, dict[str, _Due]] = {}
+    for table_id, columns in due.items():
+        held = now.columns[table_id]
+        out[table_id] = {n: d for n, d in columns.items() if n in held and not given(table_id, n)}
+        for name in held.keys() - was.columns[table_id].keys():
+            if held[name].record is None:
+                stated = {"masks": _bare(held[name].masks), "readers": held[name].readers}
+                out[table_id][name] = _Due(stated, None)
+    return out
 
 
 async def _fitted(conn: "Connection", held: Held, data_type: str | None) -> list[dict]:
@@ -573,6 +599,30 @@ class _Copier:
             own,
         )
 
+    async def read_as(self, table_id: int, table: "Table") -> None:
+        """Take table ``table_id`` as ``table`` states it, a form not saved yet: one not registered
+        is among those that are, under that id."""
+        row = {"id": table_id, "copied_tags": None} | self.rows.get(table_id, {})
+        stated = table.model_dump(
+            include={
+                "source_id",
+                "domain_id",
+                "schema_name",
+                "table_name",
+                "alias",
+                "view_sql",
+                "computed_columns",
+                "golden_record",
+                "business_key",
+                "valid_time",
+                "recorded_time",
+            }
+        )
+        self.rows[table_id] = row | stated
+        self.columns[table_id] = {c.name: {"alias": c.alias} for c in table.columns}
+        if table.view_sql is not None:
+            self.views |= await _classes(self.conn, [defined_sql(self.rows[table_id])])
+
     def chain_of(self, role_id: str) -> list[str]:
         """A role with its ancestors; a list may name a role since deleted, which has none."""
         return self.chains.get(role_id, [role_id])
@@ -703,10 +753,17 @@ class _Copier:
     ) -> frozenset[_Column]:
         """Those of ``sources``, what feeds column ``name`` of view ``table_id`` now, that it was
         never given the rules of."""
-        from provisa.entities.served import golden_table
-
         given = self.columns[table_id][name]["rules_from"]["sources"]
         gained = frozenset(s for s in sources if self._address(s) not in given)
+        return await self._gained_of_entity(table_id, name, gained, earlier)
+
+    async def _gained_of_entity(
+        self, table_id: int, name: str, gained: frozenset[_Column], earlier: Defined
+    ) -> frozenset[_Column]:
+        """Those of ``gained`` that column ``name`` of view ``table_id`` gains, where it adopts an
+        entity's golden record by a definition that is no longer the record's."""
+        from provisa.entities.served import golden_table
+
         if not gained or self.rows[table_id]["golden_record"] is None:
             return gained
         if await self._golden_origins(table_id) is not None:
@@ -956,10 +1013,12 @@ class _Copier:
     async def _golden_origins(self, table_id: int) -> dict[str, _Origin] | None:
         """The origins of an adopted golden record's columns (REQ-2281), each a value of its
         entity: its definition folds the values table, which holds every value of it in one
-        column. None for any other view, for one whose definition is no longer the record's, and
+        column. The definition is the record of the columns it has, as it was adopted, or the whole
+        record with those its entity lost kept empty, as it follows its entity. None for any other view, for one whose definition is no longer the record's, and
         for one whose entity is not in service."""
         from provisa.compiler.view_expand import parsed_view
         from provisa.entities import golden
+        from provisa.entities.adopted import with_kept
         from provisa.entities.groundings import entity_sources
         from provisa.entities.served import HUB, VALUES, golden_table, view_of
 
@@ -968,12 +1027,13 @@ class _Copier:
             return None
         entity = row["golden_record"]["entity"]
         names = self.columns[table_id]
-        record = [
-            c
-            for c in golden.record_columns(entity, await entity_sources(self.conn, entity))
-            if c.name in names
-        ]
-        if parsed_view(golden.record_sql(entity, record)) != parsed_view(defined_sql(row)):
+        offered = golden.record_columns(entity, await entity_sources(self.conn, entity))
+        kept = [name for name in names if name not in golden.column_names(offered)]
+        written = (
+            golden.record_sql(entity, [c for c in offered if c.name in names]),
+            with_kept(golden.record_sql(entity, offered), kept),
+        )
+        if parsed_view(defined_sql(row)) not in [parsed_view(sql) for sql in written]:
             return None
         read = {
             view.kind: t

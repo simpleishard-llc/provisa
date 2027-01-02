@@ -40,7 +40,8 @@ from __future__ import annotations
 
 import functools
 import hashlib
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from provisa.core.domain_policy import trusted_mark
@@ -172,11 +173,21 @@ def build_of(view: str, state: Any) -> "MVDefinition | None":
 
 
 def _with_own_rules(
-    view: str, body: "str | exp.Expr", gov: "GovernanceContext", *, by_stored_name: bool = False
+    view: str,
+    body: "str | exp.Expr",
+    gov: "GovernanceContext",
+    asked: Mapping[int, "Collection[str]"] = MappingProxyType({}),
+    by_body: "Collection[str]" = (),
+    *,
+    by_stored_name: bool = False,
 ) -> "str | exp.Expr":
     """``body`` under the rules declared on the view's own table (its row filter, masks and
-    column visibility), when it has any. ``by_stored_name``: its columns under the names ``body``
-    gives them, for a reference that reads it so (``view_expand.BY_STORED_NAME``)."""
+    column visibility), when it has any. ``asked``: the columns of each view the statement asks
+    whether a row reads in clear, by table id, whose answers the body carries (REQ-259);
+    ``by_body``, those of this view ``body`` itself answers for its inputs. ``by_stored_name``: its
+    columns under the names ``body`` gives them, for a reference that reads it so
+    (``view_expand.BY_STORED_NAME``)."""
+    from provisa.compiler.in_clear import carried_columns, with_body_columns  # noqa: PLC0415
     from provisa.compiler.sql_validator import served_columns  # noqa: PLC0415
     from provisa.compiler.stage2 import govern_fragment  # noqa: PLC0415
     from sqlglot import exp  # noqa: PLC0415
@@ -197,11 +208,16 @@ def _with_own_rules(
     # clear (REQ-2201).
     if named == view and not served_columns(table_id, gov):
         raise PermissionError(f"[V003] No column of {view_table(view)!r} is visible to this role")
-    if not narrowed(table_id, gov):
+    if not narrowed(table_id, gov) and table_id not in asked:
         return body
     # A view's name may be a reserved word (the Class "order"), and the fragment's alias is it.
     relation = _view_relation(named)
-    own = govern_fragment(exp.select("*").from_(relation), gov)
+    if by_body:
+        with_body_columns(relation, by_body)
+    own = govern_fragment(
+        exp.select("*", *carried_columns(gov, table_id, asked.get(table_id, ()))).from_(relation),
+        gov,
+    )
     if by_stored_name:
         _give_stored_names(own, table_id, gov)
     # The fragment reads only this view, by the name chosen here: bare, it is this view; under a
@@ -698,7 +714,6 @@ def semantic_trees(
         if not _answered_after_governance(view, view_sql_map, state, gov):
             require_inputs_reached(view_sql, gov)
             here[view] = view_sql
-    bodies: dict[str, str | exp.Expr] = {}
     unruled: dict[str, str | exp.Expr] = {}
     # REQ-2515: what a GRAPH_TABLE and a Class read of a view, which they name columns of by the
     # model: each by the name the view's SQL gives it, so none is taken for another's.
@@ -711,9 +726,16 @@ def semantic_trees(
             body = _class_by_registered_name(view_sql, gov)
             read_so |= _read_by_stored_name(body, here, names, gov)
         unruled[view] = body
-        bodies[view] = _with_own_rules(view, body, gov)
+    asked, by_body = _asked_in_clear(reading, unruled, definitions, names, state, gov)
+    bodies = {
+        view: _with_own_rules(view, body, gov, asked, by_body.get(view, ()))
+        for view, body in unruled.items()
+    }
     by_stored_name = {
-        view: _with_own_rules(view, unruled[view], gov, by_stored_name=True) for view in read_so
+        view: _with_own_rules(
+            view, unruled[view], gov, asked, by_body.get(view, ()), by_stored_name=True
+        )
+        for view in read_so
     }
     # Every view marked where it is expanded, in the statement governed and the one validated:
     # governance reads a marked body as the administrator's (REQ-039: its select lists are judged
@@ -731,7 +753,8 @@ def semantic_trees(
     )
     if marked is not None:
         _name_what_a_pattern_reads(marked)
-    governed = tree if marked is None else marked
+    # ``reading``, not ``tree``: it holds what was answered of a view that is not expanded (REQ-259).
+    governed = reading if marked is None else marked
     judged = {view: body for view, body in definitions.items() if view not in home_copies}
     judging = governed.copy()
     _read_by_stored_name(judging, judged, names, gov)
@@ -744,6 +767,98 @@ def semantic_trees(
     _hold_to_class_rules(governed, ruled, len(_class_reads(tree, ruled)), state, gov)
     _give_what_is_read(governed)
     return governed, validated
+
+
+def _asked_in_clear(
+    statement: "exp.Expr",
+    expanded: dict[str, "str | exp.Expr"],
+    definitions: Mapping[str, str],
+    names: "ViewNames",
+    state: Any,
+    gov: "GovernanceContext",
+) -> "tuple[Mapping[int, Collection[str]], Mapping[str, Collection[str]]]":  # REQ-259
+    """Which rows of a view read a column in clear, where ``statement`` asks it
+    (``compiler.in_clear``): answered down to the tables the view reads (``mv.view_in_clear``),
+    IN PLACE in ``statement`` and in the bodies ``expanded`` puts into it. What is the same for
+    every row is written so. What depends on the row the view's body carries: returned are the
+    columns so asked of each view, by table id, and by view those its body answers for its inputs.
+    A statement that asks nothing changes in nothing."""
+    from provisa.compiler.in_clear import asked_of, read_carried, settle  # noqa: PLC0415
+    from provisa.compiler.stage2 import view_table_ids  # noqa: PLC0415
+    from provisa.compiler.view_expand import view_table  # noqa: PLC0415
+    from provisa.mv.item_names import expands_items  # noqa: PLC0415
+    from provisa.mv.plain_form import Reading, require_plain  # noqa: PLC0415
+    from provisa.mv.transform_view_rules import (  # noqa: PLC0415
+        named_lineage,
+        read_lineage,
+        tables_read,
+    )
+    from provisa.mv.view_in_clear import ThroughViews  # noqa: PLC0415
+    from provisa.pgwire._pipeline import view_commands  # noqa: PLC0415
+
+    if not asked_of(statement, gov):
+        return {}, {}
+    ids = view_table_ids(gov.table_map, definitions)
+    views = {table_id: view for view, table_id in ids.items()}
+    commands, owned = view_commands(state), _owned_reads(state) | _own_rules(state)
+    under_masks = {v for v in _stored_views(state) if _home_copy(v, state) is None}
+    histories = _bitemporal_reads(state)
+
+    @functools.cache
+    def lineage(view: str) -> "Mapping[str, frozenset[tuple[int, str]]] | None":
+        if view in bodies:
+            return named_lineage(ids[view], bodies[view], gov, state, commands)
+        if view not in under_masks:
+            return None
+        build = build_of(view, state)
+        if build is None:
+            raise RuntimeError(f"stored view {view!r} has no build registered")
+        expands = expands_items(build.read_sources, state)
+        # As the read itself judges it: a definition it refuses this reader is refused here.
+        reading = Reading(
+            gov, state, ids[view], definitions, commands, _written_from(view, state),
+            view in histories, expands,
+        )  # fmt: skip
+        return read_lineage(
+            ids[view],
+            definitions[view],
+            gov,
+            state,
+            definitions,
+            commands,
+            bodies=require_plain(view_table(view), definitions[view], reading),
+            expands=expands,
+        )
+
+    def behind(view: str) -> set[int]:
+        return tables_read(definitions[view], gov.table_map, definitions, commands, owned)
+
+    # As the views' SQL stands now: what it is given to carry below is none of it.
+    bodies = dict(expanded)
+    through = ThroughViews(gov, {**definitions, **bodies}, names, set(bodies), lineage, behind)
+
+    def answer(table_id: int, physical: str) -> bool | None:
+        # A table that is no view is governance's to answer, where it reads it.
+        return through.answer(views[table_id], physical) if table_id in views else None
+
+    settle(statement, gov, answer)
+    asked: dict[int, set[str]] = {}
+    by_body: dict[str, set[str]] = {}
+    pending = [asked_of(statement, gov)]
+    while pending:
+        for table_id, columns in pending.pop().items():
+            view = views.get(table_id)
+            if view not in expanded or columns <= asked.get(table_id, set()):
+                continue
+            asked.setdefault(table_id, set()).update(columns)
+            of_inputs = {c for c in asked[table_id] if through.body(view, c) is not True}
+            if of_inputs:
+                by_body[view] = of_inputs
+                body = expanded[view] = through.carrying(view, of_inputs)
+                pending.append(asked_of(body, gov))
+    for tree in (statement, *(expanded[view] for view in by_body)):
+        read_carried(tree, gov, asked)  # pyright: ignore[reportArgumentType]  # carrying's trees
+    return asked, by_body
 
 
 def expanded_views(marked: "exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:
@@ -1606,19 +1721,40 @@ def _stored_views(state: Any) -> dict[str, str]:
     return _built_definitions(state.view_sql_map, state).of(stored)
 
 
+def _as_written(view: str, state: Any) -> str | None:
+    """The SQL of the view keyed ``view`` as its author wrote it, where a build holds it."""
+    built = build_of(view, state)
+    return None if built is None else built.semantic_sql
+
+
+def _written_from(view: str, state: Any) -> Callable[[str | None], str | None]:
+    """The SQL as its author wrote it of ``view`` (None) and of each view it reads, by its key
+    (``plain_form.Reading``)."""
+    return lambda below: _as_written(view if below is None else below, state)
+
+
 def _narrows_history(
     view: str,
     definitions: Mapping[str, str],
     gov: "GovernanceContext",
+    state: Any,
     commands: Mapping[str, dict],
+    written: Callable[[str | None], str | None],
+    expands: bool,
 ) -> bool:
     """REQ-2131 (amended 2026-12-13): whether a rule on any input of bitemporal ``view``, at any
     depth, narrows the reader. Its history was written before any reader's rules on its inputs
-    applied; a reader nothing narrows reads it as it is kept."""
+    applied; a reader nothing narrows reads it as it is kept. A relation or a call it cannot be
+    known to read narrows any reader a rule narrows anywhere (``plain_form.narrows``)."""
+    from provisa.mv.plain_form import Reading, narrows  # noqa: PLC0415
     from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
 
-    inputs = tables_read(definitions[view], gov.table_map, definitions, commands)
-    return any(narrowed(table_id, gov) for table_id in inputs)
+    definition = definitions[view]
+    inputs = tables_read(definition, gov.table_map, definitions, commands)
+    reading = Reading(
+        gov, state, gov.table_map[view], definitions, commands, written, True, expands
+    )
+    return any(narrowed(table_id, gov) for table_id in inputs) or narrows(definition, reading)
 
 
 async def read_stored_view_tree(
@@ -1643,7 +1779,10 @@ async def read_stored_view_tree(
     ``history``); a reader nothing narrows reads the history as before. ``travel``: when the
     statement reads each reference (``time_travel.as_travel``). The rules are read over the view's
     definition of now, so a time that may answer versions of an earlier one is refused
-    (:func:`_refuse_earlier`)."""
+    (:func:`_refuse_earlier`).
+
+    REQ-2131 (amended 2026-12-24): a reader anything narrows reads either only when the view's
+    definition is in the plain form (:func:`plain_form.require_plain`)."""
     views = _stored_views(state)
     if not views:
         return False
@@ -1680,20 +1819,23 @@ async def read_stored_view_tree(
             raise RuntimeError(f"view {view!r} is read but registered for no table")
         definition = views[view]
         history = view in histories
+        # A stored view is registered with its build (app_rebuild: landed, declared or not).
+        build = build_of(view, state)
+        if build is None:
+            raise RuntimeError(f"stored view {view!r} has no build registered")
+        expands = expands_items(build.read_sources, state)
+        written = _written_from(view, state)
+
         # A view keeping its history that names a region stays under REQ-1921: its region's copy
         # is read under its own rules.
         if history and (
             _home_copy(view, state) is not None
-            or not _narrows_history(view, definitions, gov, commands)
+            or not _narrows_history(view, definitions, gov, state, commands, written, expands)
         ):
             continue
         withheld: tuple[str, ...] = ()
         if history:
             withheld = await _refuse_earlier(node, view, travel, state, tree)
-        # A stored view is registered with its build (app_rebuild: landed, declared or not).
-        build = build_of(view, state)
-        if build is None:
-            raise RuntimeError(f"stored view {view!r} has no build registered")
         held = None
         if not history and filters_rows(definition, gov):
             held = await stored_rule_inputs(build, state)
@@ -1708,9 +1850,10 @@ async def read_stored_view_tree(
             commands,
             held,
             history=history,
+            as_written=written,
             key=histories[view][1].key if history else (),
             without=withheld,
-            expands=expands_items(build.read_sources, state),
+            expands=expands,
         )
         alias = node.alias_or_name
         put_in_place(

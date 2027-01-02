@@ -172,7 +172,7 @@ def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool
 
 
 def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, export: Any) -> bool:
-    """Whether ``export``'s row -- the sidecar's catalog of the table, named in sql form
+    """Whether ``export``'s row -- the sidecar's catalog of the table, compared by its sql form
     (``codesource.names.name_tables``) -- holds every value column the model registers for the
     tables reading it. A built-in's code is written from its endpoint's schema alone, so a
     column the model registers read through a ``gql_selection`` of its own
@@ -181,14 +181,11 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
     read through its endpoint path, which selects every registered column as registered
     (``graphql_remote.executor.with_registered_columns``). A parameter column is an input of the
     call, never a field of the row (REQ-1986)."""
-    from provisa.codesource.manifest import Named
     from provisa.codesource.table import reads_table
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.parameters import is_parameter
 
-    row = export.returns
-    fields = manifest.types[row.name].fields if isinstance(row, Named) else row.fields
-    held = {apply_sql_name(f.name) for f in fields}
+    held = {apply_sql_name(f.name) for f in _row_fields(manifest, export)}
     return all(
         apply_sql_name(c["column_name"]) in held
         for t in state.tables
@@ -196,6 +193,32 @@ def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, exp
         for c in t["columns"]
         if not is_parameter(c)
     )
+
+
+def _row_fields(manifest: Any, export: Any) -> Any:
+    """The fields of ``export``'s row type."""
+    from provisa.codesource.manifest import Named
+
+    row = export.returns
+    return manifest.types[row.name].fields if isinstance(row, Named) else row.fields
+
+
+def builtin_served_names(state: Any, table: dict) -> dict[str, str]:  # REQ-301, REQ-2267
+    """The name an attached built-in source's sidecar serves each column of ``table`` under -- as
+    its code declares it (``photoUrls``, provisa/codehost/pgcatalog.py) -- by its SQL name
+    (``photo_urls``); a parameter's column among them."""
+    from provisa.codesource.table import table_export
+    from provisa.codesource.manifest import STREAM, TABLE
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.parameters import NF_PREFIX
+
+    connector = _connector(state, state.source_types[table["source_id"]])
+    manifest = connector.dev_source(table["source_id"]).prepared.manifest
+    export = table_export(manifest, table, (TABLE, STREAM))
+    assert export is not None  # an attached table is one its code serves (attached)
+    declared = [f.name for f in _row_fields(manifest, export)]
+    declared += [f"{NF_PREFIX}{p.name}" for p in export.parameters]
+    return {apply_sql_name(name): name for name in declared}
 
 
 def answered_live(state: Any, table: dict) -> bool:
@@ -575,22 +598,41 @@ def _drop_on_engine(state: Any, source_id: str) -> None:
     so there is nothing to drop. Engines without a named catalog directory (ClickHouse, DuckDB)
     never set ``state.source_catalogs``, so every stopped source id is forwarded to drop.
 
-    The environment the sidecar served is bound (``pgwire_sidecar._stopped``). One whose runtime
-    this process let go of before it was retired names no engine to drop it on: an attach left in a
-    DuckDB engine is set aside at the next listing its server does not answer
-    (``duckdb_runtime._set_aside_unreachable``), and no statement of the environment reads it."""
+    The environment the sidecar served is bound (``pgwire_sidecar._stopped``). This process may have
+    let go of its runtime before it was retired: :func:`_drop_for_unheld` drops the catalog then."""
     from provisa.core.runtime_gone import RuntimeNotBuilt
 
     try:
         catalogs = getattr(state, "source_catalogs", None)
     except RuntimeNotBuilt:
-        log.info("source %r: its environment's runtime is not held; nothing to drop", source_id)
+        _drop_for_unheld(state, source_id)
         return
     if catalogs is not None and source_id not in catalogs:
         # Trino: the source was deleted and its catalog dropped with it; nothing left to drop.
         return
     catalog_name = catalogs.get(source_id) if catalogs is not None else None
     state.federation_engine.drop_source(source_id, catalog_name=catalog_name)
+
+
+def _drop_for_unheld(state: Any, source_id: str) -> None:
+    """:func:`_drop_on_engine` for a bound environment whose runtime this process does not hold. An
+    engine of the runtime's own was closed with it (``org_runtime._retire``), so what is left is on
+    the shared engine, which the deployment org's runtime holds: the drop is bound to that one.
+    Kept, the attach would be taken for the one of an environment made again by this name with the
+    same connection, and read with no sidecar started behind it (REQ-1542, REQ-2267)."""
+    from provisa.compiler.naming import org_prefixed_catalog, source_to_catalog
+    from provisa.core.environments import PROD
+    from provisa.core.request_context import active_env, require_current_org, serving
+
+    # Its own name, as ``app_loaders`` gives it: never prod's, which a clone may have read under.
+    catalog = org_prefixed_catalog(
+        require_current_org(),
+        source_to_catalog(source_id),
+        default_org=state.org_id,
+        env=active_env(),
+    )
+    with serving(state.org_id, PROD):
+        state.federation_engine.drop_source(source_id, catalog_name=catalog)
 
 
 async def _prepare_built(state: Any) -> None:

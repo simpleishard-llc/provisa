@@ -179,7 +179,7 @@ def _names(server, predicate: str, params: dict | None = None) -> list[str]:
         f"{server.base_url}/data/cypher",
         json={
             "query": f"MATCH (t:{_LABEL}) WHERE {predicate} RETURN t.name AS name ORDER BY name",
-            "params": params or {},
+            "variables": params or {},
         },
         headers={"X-Provisa-Role": _ROLE},
         timeout=server.request_timeout + 10,

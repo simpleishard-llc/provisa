@@ -532,7 +532,7 @@ _CREDENTIAL: dict[str, str] = {}
 def _post(base: str, role: str, query: str, params: dict) -> tuple[int, Any]:
     req = urllib.request.Request(
         f"{base}/data/cypher",
-        data=json.dumps({"query": query, "params": params}).encode(),
+        data=json.dumps({"query": query, "variables": params}).encode(),
         headers={"Content-Type": "application/json", "x-provisa-role": role, **_CREDENTIAL},
         method="POST",
     )

@@ -1186,8 +1186,12 @@ async def register_org_triggers(  # REQ-1003, REQ-1266
     await text_scan.register(scheduler, org_id, env or PROD)
     if env is not None and env != PROD:
         return 0
-    from provisa.core.org_ids import is_template_org
+    from provisa.core.org_ids import is_template_org, runs_jobs_of
 
+    if not runs_jobs_of(org_id):
+        # REQ-2006: the sandbox tier's scheduler holds a claim of its own, so the deployment's
+        # jobs scheduled on it too would each run twice, once on the tier's engine.
+        return 0
     if is_template_org(org_id):
         # REQ-2006 (amended 2026-12-08): a demo template runs no scheduled job of its own -- not a
         # profiler source's cron, a trigger, nor a check -- so the template is the same whatever

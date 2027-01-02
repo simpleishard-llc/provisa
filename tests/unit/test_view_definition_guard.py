@@ -86,6 +86,8 @@ INTERNAL: dict[str, str] = {
     "provisa/api/mcp/table_edit.py": "an MCP edit's read-modify-save; answers no definition",
     "provisa/api/mcp/tools.py": "tool documentation text",
     "provisa/api/metadata_export/builder.py": "exports whether a table is a view, and lineage edges",
+    "provisa/api/metadata_export/endings.py": "whether a retired table is a view; exports no "
+    "definition",
     "provisa/api/metadata_export/workbook.py": "writes what report_router decided (withheld URIs)",
     "provisa/api/offer_derivation.py": "server-side derivation of offers",
     "provisa/api/view_commands.py": "view commands: save a definition, answer name and status",

@@ -479,6 +479,8 @@ _MAPPING = {
 def _governed(monkeypatch, org, table_id: int) -> None:
     """``agent`` reads the messages table whole; ``visitor`` reads it without its subject and
     body."""
+    from provisa.compiler.stage2 import GovernanceContext
+
     meta = types.SimpleNamespace(
         table_id=table_id, domain_id="support", display_name="messages", field_name="messages"
     )
@@ -492,9 +494,7 @@ def _governed(monkeypatch, org, table_id: int) -> None:
     }
 
     def governance(_state, role):
-        return types.SimpleNamespace(
-            published={}, masking_rules={}, visible_columns={table_id: served[role]}
-        )
+        return GovernanceContext(role_id=role, visible_columns={table_id: served[role]})
 
     async def execute_sql_batch(sql, role, _state, buffered):
         assert buffered and role == "agent", "a role served neither column sends no statement"
@@ -562,8 +562,8 @@ async def test_a_message_is_found_by_meaning_by_a_role_that_reads_it_and_not_by_
         ("body_text", LATE[1], None),
         ("subject", LATE[0], None),
     ]
-    # Ranked by its vectors too: no word of the question is in either text.
-    assert {r["ranked_by"] for r in found} == {"meaning+keyword"}
+    # Found by its vectors alone: no word of the question is in either text.
+    assert {r["ranked_by"] for r in found} == {"meaning"}
     # Each score is its vector's cosine similarity to the question's, as the store ranked it.
     assert [r["score"] for r in found] == [0.7, 0.6957]
     assert not set(QUESTION.split()) & set(" ".join(LATE).lower().split())

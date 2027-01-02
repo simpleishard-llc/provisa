@@ -22,8 +22,9 @@ entity's records by materializing the entity's record view in that domain.
 
 from __future__ import annotations
 
+import json
 import types
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 import pytest
@@ -252,6 +253,65 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
     assert made.made_at is not None
 
 
+async def test_an_adoption_hands_on_the_tags_taken_off(adopting):
+    """REQ-1375 (amended 2026-12-30): the person may leave any copied tag off before it is saved."""
+    await _adopt({**_BODY, "declined_tags": [{"column": "email_address", "tag_id": "pii"}]})
+    [(given, _kw)] = adopting
+    assert [(d.column, d.tag_id) for d in given.declined_tags] == [("email_address", "pii")]
+
+
+async def test_the_tags_of_an_adoption_are_told_before_it_is_made(adopting):
+    """REQ-1375 (amended 2026-12-30): ``identifier`` is the entity's to say, and its key has none."""
+    told = await router.golden_record_tags(_adopter(), "party", "crm")
+    assert {(t["column"], t["tagId"]) for t in told["tags"]} == {("email_address", "identifier")}
+    assert adopting == []
+
+
+async def test_whoever_may_only_ask_for_the_view_is_told_its_entitys_identifiers(
+    adopting, monkeypatch
+):
+    """REQ-1375: the caller reads the entity, which says them; no source column is told of."""
+    asker = {**_ADOPTER, "id": "asker", "capabilities": ["query_development"]}
+    monkeypatch.setattr(appmod.state, "roles", {**appmod.state.roles, "asker": asker})
+    told = await router.golden_record_tags(_request("asker"), "party", "crm")
+    assert [(t["column"], t["tagId"], t["sources"], t["hidden"]) for t in told["tags"]] == [
+        ("email_address", "identifier", [], 0)
+    ]
+
+
+async def test_a_tag_taken_off_stays_off_an_adoption_that_is_approved(adopting, monkeypatch):
+    """REQ-1375, REQ-2516: the request keeps what its author took off, for whoever approves it."""
+    import json
+
+    from provisa.api.admin.schema_mutation import materialize_view_request
+
+    raised: list[dict] = []
+
+    async def _raise(_conn, _kind, payload, _requester, **_kw):
+        raised.append(payload)
+        return 12
+
+    monkeypatch.setattr("provisa.api.admin.request_queue.raise_request", _raise)
+    declined = [{"column": "email_address", "tag_id": "identifier"}]
+    await _adopt({**_BODY, "declined_tags": declined}, "author")
+    assert adopting == []
+    async with appmod.state.model_db.acquire() as conn:
+        stored = json.loads(json.dumps(await materialize_right.noted(conn, raised[0])))
+    info: Any = types.SimpleNamespace(context={"request": _adopter()})
+    await materialize_view_request(info, stored)
+    [(given, _kw)] = adopting
+    assert [(d.column, d.tag_id) for d in given.declined_tags] == [("email_address", "identifier")]
+
+
+async def test_the_tags_of_an_adoption_need_the_right_to_make_it(adopting):
+    with pytest.raises(ApiError) as elsewhere:
+        await router.golden_record_tags(_adopter(), "party", "billing")
+    assert elsewhere.value.status_code == 403
+    with pytest.raises(ApiError) as outside:
+        await router.golden_record_tags(_request("outsider"), "party", "crm")
+    assert outside.value.status_code == 403
+
+
 async def test_without_the_right_to_materialize_an_adoption_is_a_request(adopting, monkeypatch):
     """REQ-2516: nothing is made; the request keeps the view and the record of who chose it."""
     raised: list[tuple] = []
@@ -270,6 +330,16 @@ async def test_without_the_right_to_materialize_an_adoption_is_a_request(adoptin
     assert (kind, requester) == ("materialized_view", "u-author")
     assert payload["_unauthored"] is False
     assert payload["_golden_record"]["made_by"] == "u-author"
+    # Approved later, the view knows what its entity offered, and so what it gains after that.
+    from provisa.api.admin.schema_mutation import materialize_view_request
+
+    async with appmod.state.model_db.acquire() as conn:
+        stored = json.loads(json.dumps(await materialize_right.noted(conn, payload)))
+    done = await materialize_view_request(cast(Any, None), stored)
+    assert done.success
+    [(given, kw)] = adopting
+    assert kw["golden_record"].columns == [c.name for c in given.columns]
+    assert "email_address" in kw["golden_record"].columns
 
 
 async def test_the_right_is_asked_in_the_domains_that_feed_the_entity(adopting):
@@ -307,6 +377,8 @@ async def test_adopting_needs_the_entities_domain(adopting):
         ({"table_name": "golden party"}, "entity.bad_golden_name"),
         ({"refresh_interval": 0}, "entity.bad_golden_refresh"),
         ({"refresh_interval": None}, "entity.bad_golden_refresh"),
+        ({"declined_tags": ["pii"]}, "entity.bad_golden_tags"),
+        ({"declined_tags": [{"column": "email_address"}]}, "entity.bad_golden_tags"),
     ],
 )
 async def test_an_adoption_is_refused_by_name(adopting, change, code):
@@ -406,6 +478,8 @@ async def test_the_view_is_the_evidence_of_the_choice(adopting):
                 "made_at": "2026-12-12T10:00:00+00:00",
                 "refresh_interval": 900,
                 "relationships": [],
+                "kept": [],
+                "kept_hidden": 0,
             }
         ],
         "hidden_count": 0,
@@ -455,13 +529,14 @@ async def test_a_form_edit_keeps_the_evidence_while_the_view_is_materialized(ado
 
 
 async def test_the_configuration_states_the_evidence(adopting):
+    made = _MADE.model_copy(update={"columns": ["hub_key"]})
     db = appmod.state.model_db
     assert db is not None
     async with db.acquire() as conn:
-        await table_repo.upsert(conn, _view(golden_record=_MADE))
+        await table_repo.upsert(conn, _view(golden_record=made))
         model = await store_model(conn)
     (written,) = [t for t in model["tables"] if t["table"] == "golden_party"]
-    assert written["golden_record"] == _MADE.model_dump()
+    assert written["golden_record"] == made.model_dump()
 
 
 def test_golden_records_are_a_materialized_view():
@@ -507,6 +582,85 @@ async def test_the_refresh_that_first_builds_the_hub_builds_its_golden_records(
     assert built == []
     await _entity_tables.build_golden_records({"party"})
     assert built == ["views.golden_party"]
+
+
+def _served(monkeypatch, served: dict) -> None:
+    """The caller is served the columns ``served``, by table id, and no more."""
+    from provisa.api.admin.catalog_scope import CatalogScope
+
+    scope = CatalogScope(
+        whole=False,
+        reach=frozenset({"crm", "entities"}),
+        served=served,
+        governance=False,
+        role="adopter",
+        compiled=frozenset(served),
+    )
+    monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda _info: scope)
+
+
+@pytest.mark.parametrize("reads_it, used_by, others", [(True, ["fax_book"], 0), (False, [], 1)])
+async def test_a_column_kept_for_what_uses_it_is_named_with_its_users(
+    adopting, monkeypatch, reads_it, used_by, others
+):
+    """Named to a caller who reads the view using it, counted to one who does not."""
+    db = appmod.state.model_db
+    assert db is not None
+    columns = [
+        Column(name=n, data_type="varchar", visible_to=["viewer"]) for n in ("hub_key", "fax")
+    ]
+    made = _MADE.model_copy(update={"columns": ["hub_key"]})
+    async with db.acquire() as conn:
+        golden_party = await table_repo.upsert(conn, _view(columns=columns, golden_record=made))
+        fax_book = await table_repo.upsert(
+            conn,
+            _view(
+                table_name="fax_book",
+                view_sql="SELECT g.fax FROM crm.golden_party AS g",
+                materialize=False,
+                columns=[Column(name="fax", data_type="varchar", visible_to=["viewer"])],
+            ),
+        )
+    served = {golden_party: {"hub_key", "fax"}} | ({fax_book: {"fax"}} if reads_it else {})
+    _served(monkeypatch, served)
+    [view] = (await router.golden_records(_request("adopter"), "party"))["views"]
+    [kept] = view["kept"]
+    assert kept == {"column": "fax", "used_by": used_by, "others": others}
+    assert view["kept_hidden"] == 0
+
+
+@pytest.mark.parametrize(
+    "served, kept, hidden",
+    [
+        (
+            {"hub_key", "ssn", "ssn_last4"},
+            [{"column": "ssn", "used_by": ["ssn_last4"], "others": 0}],
+            0,
+        ),
+        ({"hub_key", "ssn"}, [{"column": "ssn", "used_by": [], "others": 1}], 0),
+        ({"hub_key"}, [], 1),
+    ],
+)
+async def test_a_kept_column_is_named_only_to_a_caller_served_it(
+    adopting, monkeypatch, served, kept, hidden
+):
+    """REQ-2152: and so is a computed column that reads it. What is not named is counted."""
+    db = appmod.state.model_db
+    assert db is not None
+    columns = [
+        Column(name=n, data_type="varchar", visible_to=["viewer"]) for n in ("hub_key", "ssn")
+    ]
+    made = _MADE.model_copy(update={"columns": ["hub_key"]})
+    async with db.acquire() as conn:
+        view_id = await table_repo.upsert(conn, _view(columns=columns, golden_record=made))
+        await conn.execute_core(
+            registered_tables.update()
+            .where(registered_tables.c.id == view_id)
+            .values(computed_columns=[{"name": "ssn_last4", "expression": "right(ssn, 4)"}])
+        )
+    _served(monkeypatch, {view_id: served})
+    [view] = (await router.golden_records(_request("adopter"), "party"))["views"]
+    assert (view["kept"], view["kept_hidden"]) == (kept, hidden)
 
 
 @pytest.mark.parametrize("built_before", [False, True])

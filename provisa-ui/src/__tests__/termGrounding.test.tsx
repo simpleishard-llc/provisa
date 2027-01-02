@@ -43,7 +43,10 @@ vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
   listTermTables: async (termId: number) =>
-    (api.grounded.get(termId) ?? []).map((id) => TABLES.find((t) => t.table_id === id)),
+    (api.grounded.get(termId) ?? []).map((id) => ({
+      ...TABLES.find((t) => t.table_id === id),
+      edge_kind: "class",
+    })),
   groundTermTable: async (termId: number, tableId: number) => {
     api.calls.push(`ground ${termId} ${tableId}`);
     if (api.refuse) throw new Error(api.refuse);
@@ -56,6 +59,12 @@ vi.mock("../api/glossary", async (importOriginal) => ({
       (api.grounded.get(termId) ?? []).filter((id) => id !== tableId),
     );
   },
+  fetchClassProperties: async () => ({
+    classes: [],
+    properties: [],
+    refers_to: [],
+    referred_to_by: [],
+  }),
   listGlossaryTerms: async () => [
     { id: 1, name: "Customer" },
     { id: 2, name: "Order" },
@@ -148,6 +157,7 @@ describe("a term's role", () => {
 });
 
 describe("the term list's chips", () => {
+  const carded = (word: string) => word === "Class" || word === "Property";
   const cases: [string, string, string, Record<string, unknown>, string][] = [
     ["glossary-role-1", "Class", "Box", { table_count: 1 }, "grape"],
     ["glossary-role-1", "Property", "Tag", { ref_count: 1 }, "blue"],
@@ -173,7 +183,11 @@ describe("the term list's chips", () => {
       // A concept with no grounding is drawn red: it names no data.
       if (!(word === "Concept")) expect(chip.style.color).toContain(`-${colour}-6`);
       fireEvent.mouseEnter(chip);
-      expect(await screen.findByRole("tooltip")).toHaveTextContent(new RegExp(`^${word}`));
+      // REQ-2141: a Class's or Property's role opens a card; any other chip has the tip.
+      const said = carded(word) ? `${id}-card` : null;
+      expect(
+        said ? await screen.findByTestId(said) : await screen.findByRole("tooltip"),
+      ).toHaveTextContent(new RegExp(`^${word}`));
     },
   );
 });
@@ -231,7 +245,7 @@ describe("a term's Grounded in tables", () => {
     api.grounded.set(1, [10, 11]);
     render(<GlossaryGroundedTables termId={1} canEdit={false} onChanged={vi.fn()} />);
     expect(await screen.findByTestId("glossary-grounded-tables-list")).toHaveTextContent(
-      "sales.customers, sales.orders",
+      "sales.customers class, sales.orders class",
     );
     expect(screen.queryByTestId("glossary-grounded-tables-select")).toBeNull();
   });

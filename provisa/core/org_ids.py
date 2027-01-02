@@ -93,5 +93,7 @@ def serves_sandbox_tier() -> bool:  # REQ-2006
 def runs_jobs_of(org_id: str | None) -> bool:  # REQ-2006
     """Whether this process runs ``org_id``'s background jobs (None: the deployment's org). The
     sandbox tier builds the deployment's org too, on an engine of its own: its replicas and their
-    builds are the deployment's API's."""
+    builds are the deployment's API's, and so is every loop and scheduled job that writes its
+    shared state, drives its sources and sinks, or judges either by this process's engine. What a
+    process keeps only for itself (its copy of the model, of the indexes) it keeps for every org."""
     return not serves_sandbox_tier() or (org_id is not None and is_sandbox_tier_org(org_id))

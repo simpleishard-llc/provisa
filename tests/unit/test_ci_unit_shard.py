@@ -211,7 +211,9 @@ def test_the_unit_workflow_shards_checks_and_keeps_its_verdicts_name():
     collect = str(jobs["collect"]["steps"])
     assert "--collect-only" in collect and "PROVISA_UNIT_SHARD" not in collect
     assert jobs["unit"]["name"] == "pytest tests/unit"
-    assert jobs["unit"]["needs"] == ["shard", "check"] and jobs["unit"]["if"] == "always()"
+    assert jobs["unit"]["needs"] == ["shard", "check"]
+    # After a red shard too, and not in a cancelled run (unit_due.sh ends one with nothing to test).
+    assert jobs["unit"]["if"] == jobs["check"]["if"] == "${{ !cancelled() }}"
 
 
 def test_a_shard_spreads_consecutive_slow_tests_over_its_workers(tmp_path):
@@ -262,7 +264,7 @@ def test_the_shards_split_by_the_times_of_the_newest_finished_runs():
     ):
         runs = [s.get("run") for s in _jobs(name)[job]["steps"]]
         assert "scripts/ci/unit_seconds.sh unit-seconds.json" in runs, name
-    assert jobs["shard"]["needs"] == "plan"
+    assert jobs["shard"]["needs"] == ["plan", "rust-toolchain"]
     steps = jobs["shard"]["steps"]
     names = [s.get("name") or s.get("uses") for s in steps]
     assert names.index("actions/download-artifact@v4") < names.index("Run unit tests")

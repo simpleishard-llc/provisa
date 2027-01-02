@@ -137,6 +137,22 @@ Provisa reads prose for entities. A statistical language model (spaCy) finds the
 
 Only tagged columns are read. Put the `natural_language` tag on a text column, or let the system do it for the `body` column of a library document table. A bare tag searches the column for every entity, glossary term and registered table and column name. `natural_language:customer,vendor` narrows it to the entities and terms you name.
 
+#### Identifiers in text
+
+If a record holds an identifier, such as an LEI, a CIK, a tax ID or a stock ticker, the scan links a text containing that identifier to the record. The text does not have to name the record. This needs no language model. It reads the columns you confirmed as identifiers of an entity.
+
+Case, spaces and punctuation are ignored, so `94-2404110` and `942404110` are the same identifier. A CIK also matches without its leading zeros.
+
+| Identifier | Matches |
+| --- | --- |
+| An email address, or eight or more characters mixing letters and digits, such as an LEI or a VAT number | Anywhere in the text |
+| Digits alone, or a short code | Right after its kind: `CIK 320193`, `EIN: 94-2404110`, `DUNS 060704780` |
+| A ticker, in capitals | Right after the word "ticker", an exchange or a dollar sign: `NASDAQ: AAPL`, `$AAPL` |
+
+Provisa knows the usual names of the common kinds. A kind you name yourself goes by that name: a value of `supplier_code` matches after "supplier code".
+
+An identifier that no record holds links to nothing and creates no record.
+
 #### Keeping the text searchable
 
 The same tag makes a column searchable by meaning. Provisa embeds its text in the background, starting when you put the tag on, and you can keep working while it runs. The table needs a primary key.
@@ -686,7 +702,7 @@ SPARQL answers the ontology in the standard vocabularies, so an RDF tool reads i
 - a kind-of relationship between Properties is `rdfs:subPropertyOf`;
 - every term has its name as `skos:prefLabel` and its definition as `skos:definition`.
 
-A term is named by its vocabulary IRI, `<your Provisa address>/vocab/term/<name>`, the IRI that types the rows of the tables it grounds. A retired term states nothing.
+A term is named by its vocabulary IRI, `<your Provisa address>/vocab/term/<name>`, the IRI that types the rows of the tables it grounds. A retired term is no longer a class or a property there. It keeps its label and definition. It also states `owl:deprecated` as `true` and points to its successor with `dcterms:isReplacedBy` when a curator named one.
 
 ```sparql
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>

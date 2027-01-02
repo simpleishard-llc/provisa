@@ -127,6 +127,24 @@ describe("JsonApiPage — what a handed URL carries", () => {
     await waitFor(() => expect(runs.length).toBe(1));
   }
 
+  it("runs a group-by with its filter, sort and page as handed", async () => {
+    const asked =
+      "/data/jsonapi/pet-store/inquiries?filter[age][gt]=3&sort=-aggregate.count&aggregate=count" +
+      "&groupBy=status&page[size]=2&page[offset]=1";
+    await hand(asked);
+    const ran = params(runs[0]);
+    for (const [key, value] of params(asked)) expect(ran.get(key)).toBe(value);
+  });
+
+  it("runs what no picker holds as handed", async () => {
+    const asked =
+      '/data/jsonapi/pet-store/inquiries?filter={"_or":[{"age":{"gt":3}}]}' +
+      '&sort=status:nulls_first&page[size]=2&page[offset]=1&fieldArgs={"users":{"limit":1}}';
+    await hand(asked);
+    const ran = params(runs[0]);
+    for (const [key, value] of params(asked)) expect(ran.get(key)).toBe(value);
+  });
+
   it("runs its fields, filter and sort, and shows them in the pickers", async () => {
     await hand(
       "/data/jsonapi/pet-store/inquiries?fields[inquiries]=id,status&filter[age][gt]=3&sort=-age&page[size]=5",

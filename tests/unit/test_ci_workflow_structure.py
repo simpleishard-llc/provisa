@@ -1629,6 +1629,7 @@ _RELEASE_ATTACH_ARTIFACTS = {
         "plugins-tarball",
         "docker-images-trino",
         "docker-images-trino-amd64",
+        "trino-tier-images-tarball",
         "obs-images-tarball",
         "demo-images-tarball",
         "core-images-tarball",
@@ -2436,6 +2437,7 @@ _PRIMED_ARTIFACT = {
     "./.github/actions/zaychik-image": "zaychik-image",
     "./.github/actions/duckdb-ext-wheels": "duckdb-ext-wheels",
     "./.github/actions/maven-jars": "maven-jars",
+    "./.github/actions/rust-toolchain": "rust-toolchain",
 }
 
 
@@ -2599,6 +2601,31 @@ def test_the_lane_starts_the_samples_uploader_from_an_action_before_the_lane_run
     assert "exportVariable" not in keep["with"]["script"]
     # The uploader it runs is the one the job's own upload steps bring to the runner.
     assert "actions/upload-artifact@v4" in {s.get("uses") for s in job["steps"]}
+
+
+def test_the_leaf_check_reads_the_samples_where_the_lane_s_artifact_holds_them():
+    """upload-artifact roots an artifact at the closest directory above all its paths, so a second
+    path beside the samples' directory moves them one level down (runs 53125569416, 53143587417)."""
+    (lane,) = yaml.safe_load((REPO / ".github/workflows/lane.yml").read_text())["jobs"].values()
+    steps = {s.get("name"): s for s in lane["steps"]}
+    written = re.search(r'sampler\.sh "\$RUNNER_TEMP/(\S+)"', steps["Sample the runner"]["run"])
+    assert written
+    uploaded = steps["Upload the runner's samples"]["with"]["path"].split("\n")
+    paths = [p.replace("${{ runner.temp }}", "/temp") for p in uploaded if p]
+    # What the action searches: a directory named whole, or the directory a pattern or file is in.
+    roots = [p.rstrip("/") if p.endswith("/") else os.path.dirname(p) for p in paths]
+    held = os.path.relpath(f"/temp/{written[1]}", os.path.commonpath(roots))
+
+    check = yaml.safe_load((REPO / ".github/workflows" / _LEAF_CHECK).read_text())["jobs"]
+    results = check["lane-results"]["steps"]
+    (into,) = [
+        s["with"]["path"]
+        for s in results
+        if s.get("with", {}).get("name") == "sampler-leaf-sampler-1of2"
+    ]
+    (script,) = [s["run"] for s in results if s.get("name") == "Each lane left what it should"]
+    read = re.findall(rf"{re.escape(into)}/\S+", script)
+    assert len(read) == 4 and set(read) == {f"{into}/{held}"}
 
 
 def test_a_sample_names_the_containers_the_swap_and_the_free_disk():
@@ -2896,7 +2923,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 23
+    assert len(level_zero) == 24
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -4520,7 +4547,13 @@ def test_the_nightly_on_main_runs_every_night_on_main_only():
     assert workflow["permissions"] == {"contents": "write", "actions": "write"}
     assert workflow["concurrency"] == {"group": "nightly-main", "cancel-in-progress": False}
     jobs = workflow["jobs"]
-    assert set(jobs) == {"start", "coverage-map-plan", "coverage-map-shard", "coverage-map"}
+    assert set(jobs) == {
+        "start",
+        "coverage-map-plan",
+        "coverage-map-rust-toolchain",
+        "coverage-map-shard",
+        "coverage-map",
+    }
     assert jobs["start"]["if"] == "github.ref == 'refs/heads/main'"
     # The map builds on whatever ref runs it: the night's commit, or a branch dispatched to try it.
     assert all("github.ref" not in str(jobs[name].get("if", "")) for name in set(jobs) - {"start"})
@@ -4550,7 +4583,7 @@ def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shar
     shard = jobs["coverage-map-shard"]
     # The same split as Unit Tests: its shard list, its seconds, its plugin, -n auto as there.
     assert shard["strategy"]["matrix"]["shard"] == unit["shard"]["strategy"]["matrix"]["shard"]
-    assert shard["needs"] == "coverage-map-plan"
+    assert shard["needs"] == ["coverage-map-plan", "coverage-map-rust-toolchain"]
     plan_run = _step_running(jobs["coverage-map-plan"]["steps"], "unit_seconds.sh")["run"]
     assert plan_run == _step_running(unit["plan"]["steps"], "unit_seconds.sh")["run"]
     tests = _step_running(shard["steps"], "pytest")
@@ -5221,8 +5254,22 @@ def _prune_script(job: str) -> str:
     return "\n".join(s["run"] for s in doc["jobs"][job]["steps"] if "run" in s)
 
 
-def _cache(id_: int, ref: str, key: str, size: int = 1, used: str = "2026-12-25T00:00:00Z"):
-    return {"id": id_, "ref": ref, "key": key, "size_in_bytes": size, "last_accessed_at": used}
+def _cache(
+    id_: int,
+    ref: str,
+    key: str,
+    size: int = 1,
+    used: str = "2026-12-25T00:00:00Z",
+    created: str = "2026-12-20T00:00:00Z",
+):
+    return {
+        "id": id_,
+        "ref": ref,
+        "key": key,
+        "size_in_bytes": size,
+        "last_accessed_at": used,
+        "created_at": created,
+    }
 
 
 _SMALL_STORE = [
@@ -5394,6 +5441,32 @@ def test_a_pull_requests_entry_stays_while_any_pull_request_run_is_active(
     runs = (_ci_run("fix/from-a-fork", status, "pull_request"),)
     deleted, _ = _run_prune(tmp_path, "sweep", store, runs=runs)
     assert deleted == expected
+
+
+def test_the_sweep_keeps_only_the_newest_of_mains_rust_builds(tmp_path):
+    """rust-build-cache.yml writes one of about 230 MB most nights. The newest is the one saved last,
+    not the one read last: a branch behind main still reads an older one. A store under the limit
+    loses the older ones too, whatever toolchain they name, and no other entry."""
+    main, old, new = (
+        "refs/heads/main",
+        "rust-build-Linux-a-rustc1.94.0-",
+        "rust-build-Linux-a-rustc1.95.0-",
+    )
+    store = [
+        _cache(
+            1, main, f"{old}t1", 230_000_000, "2027-01-04T09:00:00.5Z", "2027-01-01T05:04:00.1Z"
+        ),
+        _cache(
+            2, main, f"{new}t3", 230_000_000, "2027-01-03T05:04:00.3Z", "2027-01-03T05:04:00.3Z"
+        ),
+        _cache(
+            3, main, f"{new}t2", 230_000_000, "2027-01-04T08:00:00.2Z", "2027-01-02T05:04:00.2Z"
+        ),
+        _cache(4, main, "trino-plugins-abc", created="2026-12-01T00:00:00Z"),
+        _cache(5, "refs/heads/feat/live", f"{new}t4", created="2027-01-04T05:04:00.4Z"),
+    ]
+    deleted, _ = _run_prune(tmp_path, "sweep", store)
+    assert sorted(deleted) == [1, 3]
 
 
 # REQ-1989 (CI caches): no test image floats. A floating CosmosDB emulator tag broke release 512's
@@ -6419,10 +6492,10 @@ def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
     ("event", "green", "touched", "run"),
     [
         ("workflow_dispatch", "", "docs/a.md", "true"),
-        ("push", "base", "rust/pgwire/src/lib.rs", "true"),
-        ("push", "base", ".github/workflows/unit-tests.yml", "true"),
-        ("push", "base", "docs/a.md", "false"),
-        ("push", "", "docs/a.md", "true"),  # no green run yet
+        ("schedule", "base", "rust/pgwire/src/lib.rs", "true"),
+        ("schedule", "base", ".github/workflows/unit-tests.yml", "true"),
+        ("schedule", "base", "docs/a.md", "false"),
+        ("schedule", "", "docs/a.md", "true"),  # no green run yet
         ("pull_request", "", "rust/pgwire/src/lib.rs", "true"),
         ("pull_request", "", "docs/a.md", "false"),
     ],
@@ -6430,8 +6503,8 @@ def test_the_rust_tests_run_on_the_wheels_toolchain_and_uvs_python():
 def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
     tmp_path, event, green, touched, run
 ):
-    """A push is compared with the newest green run's commit, two pushes back here: the push
-    between them was cancelled or red."""
+    """A scheduled run is compared with the newest green run's commit, two landings back here: a
+    run between them was cancelled (one with nothing to test is) or red."""
     origin, work, fake = tmp_path / "origin", tmp_path / "work", tmp_path / "bin"
 
     def git(*args: str, cwd: Path = origin) -> str:
@@ -6472,6 +6545,194 @@ def test_the_rust_tests_run_when_rust_files_changed_since_the_last_green_run(
         text=True,
     )
     assert (done.returncode, done.stdout) == (0, f"run={run}\n"), done.stderr
+
+
+# ── The unit suite runs on main on a schedule, when it is due (REQ-1989, REQ-1759) ─────────
+
+
+def test_the_unit_suite_runs_on_main_every_three_hours_and_not_on_a_push():
+    on = _workflow("unit-tests.yml")[True]
+    assert set(on) == {"schedule", "pull_request", "workflow_dispatch"}
+    [schedule] = on["schedule"]
+    minute, rest = schedule["cron"].split(" ", 1)
+    assert rest == "*/3 * * *" and 0 < int(minute) < 60  # off the hour
+
+
+def test_no_unit_job_runs_before_the_suite_is_due():
+    """A run with nothing to test cancels itself, so it ends as cancelled. Skipped jobs alone would
+    end it as a success, which the release gate and rust_changed.sh take for a tested commit."""
+    workflow = _workflow("unit-tests.yml")
+    jobs = workflow["jobs"]
+    due = jobs["due"]
+    assert due["outputs"] == {"run": "${{ steps.due.outputs.run }}"}
+    (step,) = [s for s in due["steps"] if s.get("id") == "due"]
+    assert step["run"] == 'scripts/ci/unit_due.sh >> "$GITHUB_OUTPUT"'
+    assert "if" not in due and "continue-on-error" not in step
+    # The cancel is this job's alone; every other job keeps the workflow's read-only token.
+    assert due["permissions"] == {"contents": "read", "actions": "write"}
+    assert workflow["permissions"] == {"contents": "read", "actions": "read"}
+    assert [n for n, j in jobs.items() if "permissions" in j] == ["due"]
+    for name in ("plan", "rust-toolchain", "collect", "rust-changed", "jdbc-driver"):
+        assert jobs[name]["needs"] == "due", name
+        assert jobs[name]["if"] == "needs.due.outputs.run == 'true'", name
+    # Every other job waits for one of those, and none runs in a cancelled run.
+    for name in set(jobs) - {"due"}:
+        assert jobs[name].get("needs"), name
+        assert "always()" not in str(jobs[name].get("if", "")), name
+
+
+# gh over a list of main's runs, newest first. `run list` answers its own -q query, `api` counts a
+# run's junit artifacts, and `run cancel` records the run it ends. GH_FAILS names a command that
+# answers with an error.
+_DUE_GH = """#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in "$GH_FAILS"*) echo "HTTP 502" >&2; exit 1 ;; esac
+case "$1 $2" in
+  "run list")
+    [[ "$*" == *"--workflow unit-tests.yml --branch main "* ]] || exit 9
+    while [ "$1" != -q ]; do shift; done
+    jq -r "$2" "$GH_RUNS" ;;
+  "run cancel") echo "$3" > "$GH_CANCELLED"; echo "Request to cancel submitted" ;;
+  "api "*)
+    id=${2#*/runs/}
+    jq -r --argjson id "${id%%/*}" '.[] | select(.databaseId == $id).junits' "$GH_RUNS" ;;
+  *) exit 9 ;;
+esac
+"""
+
+
+@pytest.fixture
+def unit_due(tmp_path):
+    """unit_due.sh at the tip of a clone as actions/checkout leaves it. ``changes`` is a commit
+    each, oldest first, as {path: text, or None to remove it}; a run's ``at`` is how many of them
+    its commit had. Answers the process and the run it cancelled."""
+    origin, work, fake = tmp_path / "origin", tmp_path / "work", tmp_path / "bin"
+
+    def git(*args: str, cwd: Path = origin) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.test")
+        done = subprocess.run(
+            ["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True
+        )
+        return done.stdout.strip()
+
+    def due(changes, runs, event="schedule", fails="nothing", killed=True):
+        origin.mkdir()
+        git("init", "-q", "-b", "main")
+        (origin / "code.py").write_text("x = 1\n" * 20)
+        git("add", ".")
+        git("commit", "-q", "-m", "base")
+        shas = [git("rev-parse", "HEAD")]
+        for change in changes:
+            for name, text in change.items():
+                path = origin / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.unlink() if text is None else path.write_text(text)
+            git("add", "-A")
+            git("commit", "-q", "-m", "a change")
+            shas.append(git("rev-parse", "HEAD"))
+        git("clone", "-q", "--depth=1", origin.as_uri(), str(work), cwd=tmp_path)
+        usual = {"event": "schedule", "conclusion": "success", "junits": 28}
+        listed = [
+            usual | {"databaseId": 100 - n, "headSha": shas[r["at"]] if "at" in r else "f" * 40} | r
+            for n, r in enumerate(runs)
+        ]
+        (tmp_path / "runs.json").write_text(json.dumps(listed))
+        fake.mkdir()
+        (fake / "gh").write_text(_DUE_GH)
+        # The wait for the cancel: the runner ends the step in it, or it runs out.
+        (fake / "sleep").write_text(f"#!/bin/sh\nexit {143 if killed else 0}\n")
+        for tool in fake.iterdir():
+            tool.chmod(0o755)
+        cancelled = tmp_path / "cancelled"
+        done = subprocess.run(
+            [str(REPO / "scripts" / "ci" / "unit_due.sh")],
+            cwd=work,
+            env={
+                "PATH": f"{fake}:{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_EVENT_NAME": event,
+                "GITHUB_REF_NAME": "main",
+                "GITHUB_RUN_ID": "777",
+                "GH_RUNS": str(tmp_path / "runs.json"),
+                "GH_CANCELLED": str(cancelled),
+                "GH_FAILS": fails,
+            },
+            capture_output=True,
+            text=True,
+        )
+        return done, cancelled.read_text().strip() if cancelled.exists() else None
+
+    return due
+
+
+_DOCS = {"docs/arch/a.yaml": "a", "provisa/README.md": "b", "mkdocs.yml": "c", "docs/é.png": "d"}
+_CODE = {"provisa/a.py": "a"}
+
+
+@pytest.mark.parametrize("conclusion", ["success", "failure"])
+@pytest.mark.parametrize("changes", [[_CODE, _DOCS], [_CODE]], ids=["documentation", "nothing"])
+def test_a_scheduled_unit_run_with_only_documentation_to_test_ends_as_cancelled(
+    unit_due, changes, conclusion
+):
+    done, cancelled = unit_due(changes, [{"at": 1, "conclusion": conclusion}])
+    assert cancelled == "777", done.stderr
+    # The runner ends the step: it never answers, so no later job has its run=true.
+    assert done.returncode != 0 and done.stdout == ""
+
+
+@pytest.mark.parametrize(
+    ("changes", "runs"),
+    [
+        pytest.param([_DOCS | _CODE], [{"at": 0}], id="mixed"),
+        pytest.param([_CODE, _DOCS], [{"at": 0}], id="code-then-documentation"),
+        pytest.param([{"sub/mkdocs.yml": "a"}], [{"at": 0}], id="another-mkdocs"),
+        pytest.param([{"provisa/docs/a.py": "a"}], [{"at": 0}], id="code-under-a-docs-package"),
+        pytest.param(
+            [{"code.py": None, "docs/code.py": "x = 1\n" * 20}],
+            [{"at": 0}],
+            id="code-moved-into-docs",
+        ),
+        pytest.param([_DOCS], [], id="no-earlier-run"),
+        pytest.param([_DOCS], [{"at": 0, "conclusion": ""}], id="only-a-run-still-going"),
+        pytest.param(
+            [_CODE, _DOCS],
+            [{"at": 1, "conclusion": "cancelled", "junits": 0}, {"at": 0}],
+            id="a-run-that-ended-itself-is-no-tested-one",
+        ),
+        pytest.param(
+            [_CODE, _DOCS],
+            [{"at": 1, "conclusion": "failure", "junits": 0}, {"at": 0}],
+            id="a-run-that-ended-before-its-tests",
+        ),
+        pytest.param(
+            [_CODE, _DOCS],
+            [{"at": 1, "event": "pull_request"}, {"at": 0}],
+            id="a-forks-main",
+        ),
+        pytest.param([_DOCS], [{}], id="a-commit-that-cannot-be-fetched"),
+    ],
+)
+def test_a_scheduled_unit_run_with_something_to_test_runs(unit_due, changes, runs):
+    done, cancelled = unit_due(changes, runs)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", None), done.stderr
+
+
+@pytest.mark.parametrize("fails", ["run list", "api", "run cancel"])
+def test_a_scheduled_unit_run_github_does_not_answer_runs(unit_due, fails):
+    done, cancelled = unit_due([_DOCS], [{"at": 0}], fails=fails)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", None), done.stderr
+
+
+def test_a_unit_run_whose_cancel_never_arrives_runs_the_suite(unit_due):
+    """It may not go on to end as a success with no test run."""
+    done, cancelled = unit_due([_DOCS], [{"at": 0}], killed=False)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", "777"), done.stderr
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "pull_request"])
+def test_a_unit_run_asked_for_by_hand_or_by_a_pull_request_always_runs(unit_due, event):
+    done, cancelled = unit_due([_DOCS], [{"at": 0}], event=event)
+    assert (done.returncode, done.stdout, cancelled) == (0, "run=true\n", None), done.stderr
 
 
 # ── A fixed lane's recorded time leaves room in its budget (REQ-1989) ─────────
@@ -6553,3 +6814,14 @@ def test_no_workflow_or_action_keeps_image_layers_in_the_actions_cache():
         for line in _gha_layer_caches(path.read_text())
     ]
     assert found == []
+
+
+def test_the_type_check_states_its_heap():
+    """Lint run 52962630879 (main, c3ac19bf87) ended in exit 250: Node's default heap on the runner
+    is 4 GB and pyright ran out of it, with no type error. The step names a larger limit."""
+    steps = [step for _, step in _steps() if (step.get("run") or "").strip() == "uv run pyright"]
+    assert len(steps) == 1
+    options = (steps[0].get("env") or {}).get("NODE_OPTIONS", "")
+    limit = re.search(r"--max-old-space-size=(\d+)", options)
+    assert limit is not None, f"NODE_OPTIONS of the pyright step: {options!r}"
+    assert int(limit[1]) >= 6144
