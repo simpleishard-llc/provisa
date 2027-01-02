@@ -70,7 +70,13 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("data-product-question-text-2").fill("Which pets need a check-up?");
     await page.getByTestId("data-product-questions-save").scrollIntoViewIfNeeded();
     await shot(page, `product-ask-edit-${width}`);
+    // The save answers once the model's history holds it; the first after a boot writes all of it.
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === "PUT" && new URL(r.url()).pathname === QUESTIONS,
+      { timeout: 60_000 },
+    );
     await page.getByTestId("data-product-questions-save").click();
+    expect((await saved).status()).toBe(200);
 
     await expect(page.getByTestId("data-product-question-2")).toContainText("need a check-up");
     await expect(page.getByTestId(`data-product-row-ask-${PRODUCT}-summary`)).toHaveText(
