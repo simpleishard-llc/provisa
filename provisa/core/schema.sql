@@ -210,8 +210,12 @@ CREATE TABLE IF NOT EXISTS data_products (
     created_by    TEXT,
     -- REQ-2180: how fresh every contract of the product promises its data, written once on the
     -- product: a read trails its source by at most this many seconds; NULL: each dataset's own.
-    freshness     INTEGER
+    freshness     INTEGER,
+    -- REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    -- wrote on it, in order, each {question, query}.
+    questions     JSONB NOT NULL DEFAULT '[]'
 );
+ALTER TABLE data_products ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS freshness INTEGER;
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
@@ -417,6 +421,16 @@ ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_model TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_source_column TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS encrypted BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS rules_from JSONB;
+
+-- REQ-1387 (amended 2026-11-14): each registered table or column missing at its source, which the
+-- model keeps with its links, raised as a finding by Context Health until it is back. column_name
+-- '' is the table itself. Mirrors schema_org.source_losses.
+CREATE TABLE IF NOT EXISTS source_losses (
+    table_id    INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
+    column_name TEXT NOT NULL,
+    found_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (table_id, column_name)
+);
 
 -- Migration: add alias/description columns if missing
 DO $$ BEGIN

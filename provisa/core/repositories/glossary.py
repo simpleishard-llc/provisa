@@ -5415,9 +5415,11 @@ async def search_terms(
     domains: "frozenset[str] | None" = None,
     commands: "Mapping[str, dict] | None" = None,
 ) -> list[dict]:
-    """Term lookup for the MCP surface (REQ-1387): match on name or definition, among the terms
-    an agent may see by name (``core.glossary.agent_view``) -- an approved term on a path to data,
-    or a defined draft term on a path to data that holds an approved term, marked draft.
+    """Term discovery (REQ-1387, amended 2026-10-27, TWO KINDS OF SEARCH): match on name or
+    definition, among every approved term, whether or not it is on a path to data, and the defined
+    draft terms on a path to data that holds an approved term (``core.glossary.agent_view``),
+    marked draft. An approved term no data is tied to is told as ``not_grounded``, with no refs,
+    bindings or paths.
 
     Each hit carries its status and grounding, its bindings, its experts, and its paths down to
     data: each step a named term ``{term_id, name, status}`` or an undefined term as an anonymous
@@ -5429,9 +5431,7 @@ async def search_terms(
 
     ``commands`` are the commands the caller may call, by registered name, each as a hit tells of
     it; a hit's ``commands`` are those its term is linked to (REQ-2178), and a link to any other is
-    not told. An approved term linked to one of them is a hit though it reaches no data, with its
-    own grounding and no path: term discovery answers approved terms whether or not they are
-    grounded (REQ-1387, amended 2026-10-27, TWO KINDS OF SEARCH). ``None``: the caller calls none.
+    not told. ``None``: the caller calls none.
     """
     from provisa.core.glossary import agent_paths
 
@@ -5442,17 +5442,17 @@ async def search_terms(
     for link in await _command_links(conn):
         if commands is not None and link.command_name in commands:
             callable_by_term.setdefault(link.term_id, []).append(commands[link.command_name])
-    # REQ-2178: the approved terms on no path to data that a command the caller may call carries out.
-    carried_out = {
+    # REQ-1387 (TWO KINDS OF SEARCH): the approved terms on no path to data.
+    ungrounded = {
         tid
-        for tid in callable_by_term
-        if tid not in view.named and term_status(graph.terms[tid]) == "approved"
+        for tid, node in graph.terms.items()
+        if tid not in view.named and term_status(node) == "approved"
     }
     scope = await term_domains(conn)
     technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
     readable = {
         tid
-        for tid in {*view.named, *carried_out}
+        for tid in {*view.named, *ungrounded}
         if readable_term(domains, scope.get(tid, set()))
         # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
         and not term_excluded_from_ontology(scope.get(tid, set()), technical)
@@ -5499,7 +5499,7 @@ async def search_terms(
                 "id": r.id,
                 "name": term["name"],
                 "definition": term["definition"],
-                "status": "approved" if r.id in carried_out else view.named[r.id],
+                "status": "approved" if r.id in ungrounded else view.named[r.id],
                 "grounding": grounded[r.id],
                 "commands": callable_by_term.get(r.id, []),  # REQ-2178
                 "refs": term["refs"],

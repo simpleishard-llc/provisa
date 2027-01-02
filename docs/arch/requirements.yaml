@@ -8941,7 +8941,33 @@
   feature: graphql-schema
   priority: MAY
   type: behavioral
-  description: 'Apollo Federation v2 subgraph support: when enabled, Provisa generates a Federation v2 compliant schema with @key directives on entity types (derived from primary keys), _service and _entities root fields, and batch entity resolution. Provisa can be composed into an Apollo Gateway/Router supergraph. Entity resolution respects RLS, masking, and role-based visibility. Disabled by default. (Amended 2026-10-21, DECLARED ROLE:) A subgraph is an endpoint with a declared role: a supergraph cannot pass its caller''s identity, so a steward declares, per organization, the role the subgraph serves as (federation.role, beside federation.enabled and federation.subgraph_name, in config.yaml and on the admin settings page). The router authenticates as an ordinary client acting as that role; _service, _entities and every field the router fetches run through the governed pipeline as the declared role, so its row rules, masks and visibility hold in _entities as in any other read. @key on each entity type names its designated primary-key columns. (Amended 2026-12-21, maintainer: "Apply per-user rights") PER-USER RIGHTS THROUGH THE ROUTER: [superseded: a supergraph cannot pass its caller''''s identity; every router request is governed as the declared federation role]. The Apollo Router forwards the caller''''s own token (Authorization header propagation), and Provisa authenticates each subgraph request, _entities included, as that user: that user''''s row rules, masks and visibility apply, and fields the user''''s role cannot see resolve to null. The declared role''''s only job is the SDL the subgraph publishes through _service, so the router plans against one stable schema; it is never the identity a request runs under. The setting federation.role is renamed federation.sdl_role in config.yaml, org settings and the admin settings page (V1, no migration). What a user receives through the router is what both allow: a field outside sdl_role''''s schema cannot be asked for through the router, and a field inside it is returned only if the user''''s own rights allow it. Test: two users in different roles through a real Apollo Router get different rows and masks.'
+  description: 'Apollo Federation v2 subgraph support: when enabled, Provisa generates a Federation v2 compliant
+    schema with @key directives on entity types (derived from primary keys), _service and _entities root
+    fields, and batch entity resolution. Provisa can be composed into an Apollo Gateway/Router supergraph.
+    Entity resolution respects RLS, masking, and role-based visibility. Disabled by default. (Amended 2026-10-21,
+    DECLARED ROLE:) A subgraph is an endpoint with a declared role: a supergraph cannot pass its caller''s
+    identity, so a steward declares, per organization, the role the subgraph serves as (federation.role,
+    beside federation.enabled and federation.subgraph_name, in config.yaml and on the admin settings page).
+    The router authenticates as an ordinary client acting as that role; _service, _entities and every field
+    the router fetches run through the governed pipeline as the declared role, so its row rules, masks and
+    visibility hold in _entities as in any other read. @key on each entity type names its designated primary-key
+    columns. (Amended 2026-12-21, maintainer: "Apply per-user rights") PER-USER RIGHTS THROUGH THE ROUTER:
+    [superseded: a supergraph cannot pass its caller''''s identity; every router request is governed as
+    the declared federation role]. The Apollo Router forwards the caller''''s own token (Authorization header
+    propagation), and Provisa authenticates each subgraph request, _entities included, as that user: that
+    user''''s row rules, masks and visibility apply, and fields the user''''s role cannot see resolve to
+    null. The declared role''''s only job is the SDL the subgraph publishes through _service, so the router
+    plans against one stable schema; it is never the identity a request runs under. The setting federation.role
+    is renamed federation.sdl_role in config.yaml, org settings and the admin settings page (V1, no migration).
+    What a user receives through the router is what both allow: a field outside sdl_role''''s schema cannot
+    be asked for through the router, and a field inside it is returned only if the user''''s own rights
+    allow it. Test: two users in different roles through a real Apollo Router get different rows and masks.
+    (Amended 2027-01-01, as built): AN ENTITY IS ANSWERED BY A KEY ONLY WHERE THE CALLER READS THAT KEY
+    UNMASKED, followed through views. Names match as governance reads them: quoted and real names exactly,
+    unquoted ones folded; a key that matches no column is refused. A view that cannot be followed is judged
+    on the columns its SQL names, and a stored view''s column its SQL does not name counts as unmasked only
+    where everything the view reads is. A nested field the caller may not read is null by itself and the
+    entity around it is answered.'
   use_case: Apollo Federation v2 subgraph support lets Provisa participate in a federated supergraph alongside
     other APIs.
   code:
@@ -9197,7 +9223,12 @@
     columns of one type. The table that holds the foreign key is always read under its own rules. The answer
     is the one the full read gives. (Amended 2027-01-01, as built): A Cypher request over HTTP, to /data/cypher
     or /data/query, takes its parameters in variables, as GraphQL and SQL do; null is none given. A Cypher
-    request that sends params, even an empty one, is refused with 400 naming both fields.'
+    request that sends params, even an empty one, is refused with 400 naming both fields. (Amended 2027-01-02,
+    maintainer: "Leave those tables out"): A NODE WITH NO LABEL LEAVES OUT TABLES WHOSE KEY IS HIDDEN. A
+    whole node returned from a pattern with no label, as in `MATCH (n) RETURN n`, answers with the nodes
+    of the tables whose key the role may see. A table whose key is hidden from the role is left out, as
+    SPARQL leaves it out, and no longer refuses the whole statement. A pattern that names the label of such
+    a table is still refused.'
   use_case: Graph-native users write Cypher against Provisa without learning GraphQL or SQL.
   code:
   - provisa/cypher/
@@ -33220,7 +33251,13 @@
     a configuration upload with the files it includes, and an environment''s merge, pull, deploy, undo,
     redo and approval, for SQL and command triggers alike. Otherwise the whole load is refused with 403
     and nothing of it is kept. A trigger already stored and unchanged, or a disabled one, asks nobody; the
-    operator''s own start-up seeds ask nobody.'
+    operator''s own start-up seeds ask nobody. (Amended 2027-01-01, as built): CHANGING A COMMAND A TRIGGER
+    RUNS ASKS FOR THE TRIGGER''S ROLE. Where an enabled trigger runs under a role and calls a command, whoever
+    adds or changes what that command does must hold that role, as whoever writes the trigger must. It is
+    asked on every path that stores a command: by hand, by a configuration import or upload, and by an environment
+    load (merge, pull, deploy, undo, redo, approve). Without the role the change is refused by name and
+    nothing of it is kept. A disabled trigger, a command no trigger calls, and a change to only a command''s
+    description, hints, domain, who may call it or its freshness contract ask nobody.'
   use_case: Scheduled CTAS (CREATE TABLE ... AS SELECT) is the primary derived pattern from one-time CTAS
     (REQ-996), enabling snapshot and archive tables that update on a regular schedule without requiring
     external ETL orchestrators or manual user intervention. Users express scheduled snapshots as declarative
@@ -47726,7 +47763,13 @@
     It is sent only where it was published before. A successor is named only when a person named it and
     it is published itself. Drafts still never publish. Unity Catalog and Snowflake Horizon serve data,
     so retired tables and columns are left out of them (REQ-2248). Exception: Dataplex gives no mark on
-    a table or column, whose entries belong to BigQuery.'
+    a table or column, whose entries belong to BigQuery. (Amended 2027-01-02, as built): WHAT IS MISSING
+    AT ITS SOURCE STAYS AND IS LISTED. A table or column that its source no longer has stays in the model
+    with its terms and links, and is listed in Context Health ("Missing at source", GET /admin/context/source-losses)
+    until the source has it again or a person takes it out. A refresh of a GraphQL or gRPC source and the
+    column check of other sources find it; a source that is down or lists nothing records no loss and ends
+    none. Reading a missing column of a GraphQL or gRPC source is refused by name (model.column_missing_at_source),
+    never answered with nulls.'
   use_case: 'Bottom-up bootstrap means the glossary is never empty: every column name seeds the vocabulary, avoiding the failure mode of top-down glossary projects. Concept-level discovery ("show every physical field that means order date"), expert routing for data questions, grounded vocabulary for NL-to-SQL and agent surfaces via the MCP term-lookup tool, and glossary interchange with external catalogs through metadata export. (Amended 2026-12-23, maintainer) MEMBER_OF IS A STANDARD TERM EDGE TYPE beside PART_OF. PART_OF says a component: a piece of one thing, which is incomplete without it (finger PART_OF violinist). MEMBER_OF says one of a group: it can leave, or be in several, and each stays whole (violinist MEMBER_OF orchestra). The type picker and the relationship assistant carry that test, and the assistant says which of the two it proposes. (1) CHAINS: PART_OF chains with PART_OF. MEMBER_OF does not chain with itself, and a part of a member is not a part or a member of the group: finger is neither of orchestra. (2) GROUNDING: MEMBER_OF grounds the group through its members. A path down toward data crosses at most one MEMBER_OF, and no PART_OF after it, so an orchestra is grounded by a table of violinists and not by a table of fingers; a company whose departments have employees is grounded by the employees. (3) EXISTING EDGES are not changed: PART_OF edges that look like memberships are listed for a steward to change, by a preview of many at once, never automatically. (4) Import, export and catalog sync carry MEMBER_OF, and where a format has no such relation the documentation says what it becomes.'
   scenario: 'Given tables with columns cust_id, customerId, and CUSTOMER_KEY registered in the semantic layer
 
@@ -47797,6 +47840,7 @@
   - provisa-ui/e2e/glossary.spec.ts
   - tests/steps/steps_business_glossary_ontology.py
   - tests/unit/test_glossary_meta_domains_grounded.py
+  - tests/unit/test_source_loss.py
   stakeholders:
   - data-steward
   - app-developer
@@ -83759,7 +83803,9 @@
     lead, as built:) The sandbox server keeps and refreshes copies, runs builds and runs the event loop
     only for its own organizations, never for the deployment''s. (Amended 2027-01-01, as built): THE SANDBOX
     TIER RUNS BACKGROUND LOOPS, SCHEDULED JOBS AND STORED-VIEW BUILDS ONLY FOR ITS OWN ORGS, never for the
-    deployment''s.'
+    deployment''s. (Amended 2027-01-02, as built): ONE SANDBOX PROCESS IS KEPT STARTED FOR THE NEXT OPEN
+    OF ANY DEMO. It costs about 0.9 GB and one child place, and gives up its place when an open needs it.
+    A sandbox process builds only its own org, never the deployment''s.'
   use_case: A visitor to provisa.dev picks a scenario close to their own (a web shop's logs, say) and is querying it in Provisa a few seconds later, without an account.
   scenario: 'Given demo/named/weblogs/demo.yaml says published: true
 
@@ -92559,7 +92605,9 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     2D/3D; choosing a layer or switching Ontology and Taxonomy leaves it as set.) (Amended 2026-12-31, maintainer:
     "Include parameterized tables -> Parameterized tables, show withdrawn --> withdrawn, and Orphans. Make
     them all checkboxes.") The checkbox named Include parameterized tables above reads Parameterized tables,
-    wherever it is drawn: the ERD, the ontology graph and a product''s graph. What it does is unchanged.'
+    wherever it is drawn: the ERD, the ontology graph and a product''s graph. What it does is unchanged.
+    (Amended 2027-01-02, maintainer): THE 3D CAMERA IS KEPT. A viewer comes back to the same drawing with
+    the camera where they left it, and Reset view fits it whole (REQ-2239).'
   scenario: 'Given a graph whose nodes lie mostly in one plane
 
     When its 3D stage settles
@@ -92850,7 +92898,245 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: catalog-and-discovery-warehouse-listings
   priority: MUST
   type: behavioral
-  description: 'A data product organises an access request. A role that can see a product but cannot read its members requests the product; the request names the requesting role and the product and goes to the product''s owner role. The owner role approves or declines it. Approval grants the requesting role read on the product''s member tables, through the same grants a steward writes by hand (REQ-2154); declining grants nothing. Requests and their outcomes are listed for the owner role and the requester, and the grants an approval wrote are visible as ordinary grants. (Amended 2026-10-28, THE REQUEST NAMES ONE OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155), and the request names one of the user''s own roles, not Data buyer. Approval grants that role read on the member tables. That role does not inherit Data buyer, so the sample masks and row rule targeted at Data buyer do not reach it: acting as it, the user reads the members under its own grants, masks and row rules. (Amended 2026-10-28, THE REQUEST NAMES ONE OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155), and the request names one of the user''s own roles, not Data buyer. Approval grants that role read on the member tables. That role does not inherit Data buyer, so the sample masks and row rule targeted at Data buyer do not reach it: acting as it, the user reads the members under its own grants, masks and row rules. (Amended 2026-10-28, AN ACCESS REQUEST NAMES A ROLE THAT EXISTS; A ROLE REQUEST COMES FIRST:) A product request is one kind of access request: an access request names a role the requester already holds and asks for read on a set of tables, and a product request''s tables are the product''s members, approved by the product''s owner role. A requester with no suitable role (one holding only Data buyer) first files a role request: a proposed role name, sent to a security admin or org admin, whose approval creates the role and assigns it to the requester and grants nothing. A product request may be drafted attached to a pending role request, but it is sent to the owner only once that role exists; if the role request is declined, the draft ends. Each approver writes only what its own role may write: the owner never creates roles. Later requests name the same role, so a buyer''s purchases accumulate under it. A marketplace is then: give a person Data buyer, they request a role and then a product, and once both are approved they query as that role. (Amended 2026-10-28, THE OWNER JUDGES THE ROLE''S BREADTH:) An access request shows its approver the named role''s breadth: the users holding it (count and list) and any rule that assigns it. Declining always carries a reason. One standard reason, the role is too broad, declines and hands the requester a prefilled role request with this access request attached as its draft, so the narrower path is one step. Other reasons are free text. Provisa does not judge breadth itself; the approver does. (Amended 2026-10-28, REASONS, WITHDRAWAL, NOTIFICATIONS; OWNERS WRITE NO SECURITY RULES:) Every role request and access request states its reason, required free text shown to the approver. A requester may withdraw a pending request, and withdrawal ends it and any draft attached to it. Approval of an access request writes only read grants on the tables: the approver never writes masks, row rules or other security rules and cannot scope a grant; a narrower need is a narrower role, which a security admin makes. Access is revoked through security, as any grant is; the request flow adds no revocation of its own. Requests push notifications by email through Provisa''s outbound mail (REQ-1330): a submitted request to the users holding the approving role (the product''s owner role for an access request, security and org admins for a role request), and an approval, decline or withdrawal to the requester and the approvers. The product page''s Your request strip (REQ-2181) is the in-app view of the same requests. (Amended 2026-10-28, SUGGEST A PRODUCT FROM A LISTED TABLE:) A listed table is not requested directly. A person who finds a listed table (REQ-2153) they need suggests a product: the suggestion names the table, or several tables of the same domain, and states its reason. It goes to the domain''s data product owners and data stewards, with an email notification. A steward builds a product from it, adds the table to an existing product, or declines with a reason; the suggester sees the outcome. Suggestions are counted per table, so a domain sees which listed tables are most wanted. Listed means "it exists, ask us"; a product means "we commit to this". (Amended 2026-10-29, A REQUEST NAMES ROLES AND COLUMNS:) Maintainer 2026-10-31: a person who sees a listed column asks for it directly: an access request names a list of roles and a set of columns, for example from the listed metadata, and needs no data product. Approval writes ordinary grants for those roles on those columns (REQ-2154), so what was granted is visible as any grant is. A product request is the same request with the product''s member columns. (Amended 2026-10-29, THE DATA STEWARD APPROVES A COLUMN REQUEST:) Maintainer 2026-10-31: an access request for columns goes to the data steward of their domain, who approves or declines it. A product request still goes to the product''s owner role. (Amended 2026-10-29, ONE FORM, TWO REQUESTS:) Maintainer 2026-10-31: a request form offers the requester''s existing roles or a new role. Naming a new role creates two requests from the one form: a role request to a holder of user_management (a data steward and a security admin cannot create roles), whose approval creates the role, assigns it to the requester and grants nothing; and a column request to the domain''s data steward, which waits on the role request and ends if it is declined. (Amended 2026-10-29, APPROVING THE ROLE RELEASES THE COLUMN REQUEST:) Maintainer 2026-10-31: the column request is held pending and names no role until the role request is approved. That approval adds the new role to the column request and releases it to the data steward. (Amended 2026-11-11, A PRODUCT LISTS THE ROLES IT IS GRANTED THROUGH:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer 2026-11-11. A data product names, when it is published, the roles access to it may be granted through; by default that list is the viewer role. Approving a request is picking one of them (the only one, when the list holds one, already picked), and the approval assigns that role to the requester with entitlements built from the product itself -- its member tables and columns -- so no one writes an entitlement list by hand. [END SUPERSEDED BLOCK] Masks, row rules and anything else applied on read are defined up front, on the listed roles and the product, so what a consumer gets is known before anyone asks. A product whose list is empty cannot be requested. (Amended 2026-11-11, AN OPEN PRODUCT NEEDS NO APPROVAL:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer 2026-11-11. A product can be marked open: a request for it is granted at once, through its listed role (viewer by default) with the entitlements built from the product, and recorded like any approval, with no owner to wait for. [END SUPERSEDED BLOCK] It is meant for common reference data many people need, such as the organisation structure. (Amended 2026-11-11, PRODUCT ACCESS COMES IN TWO SIZES:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer 2026-11-11, simplifying the entitlements built from a product: there are two, and the approval (or the open grant) gives one of them -- the product''s datasets, or its datasets with their data quality results and profiles. [END SUPERSEDED BLOCK] Masks, row rules and anything else applied on read come from the listed role, defined up front. (Amended 2026-11-11, OFFERS:) Maintainer 2026-11-11. Access to a data product is by offers. The product''s owner defines its offers when publishing it; each offer is a role together with two choices, whether it includes the product''s data quality results and whether it includes its profiles, and whether it is open. The default offer is the viewer role with data quality results and without profiles. A requester bids for an offer; the approver accepts or declines that offer as bid, never altering it; [SUPERSEDED by REQ-2180 (amended 2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no grant at all (REQ-2180, REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against it.] an open offer is accepted at once and recorded like any acceptance, with no one to wait for (meant for common reference data such as the organisation structure) [END SUPERSEDED BLOCK]. Accepting assigns the offer''s role to the requester with entitlements built from the product -- its datasets, with its data quality results and profiles where the offer includes them -- so no one writes an entitlement list by hand. Masks, row rules and anything else applied on read come from the offer''s role, defined up front. A product with no offers cannot be requested. (Amended 2026-11-11, AN OFFER''S ROLE IS ONE ITS OWNER MAY GRANT:) Maintainer 2026-11-11. A product owner can put in an offer only a role they have the right to grant: the role picker lists only those, and saving an offer with any other role is refused by name. Rights can change after an offer is published, so accepting a bid checks again that the one accepting may grant the offer''s role; [SUPERSEDED by REQ-2180 (amended 2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no grant at all (REQ-2180, REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against it.] an open offer is checked against the right of the owner who published it, and while that right is gone the offer is not accepted, its owner is told, and the offer is listed for review. [END SUPERSEDED BLOCK] (Amended 2026-11-11, AN OFFER''S DATA IS FULL, A SAMPLE VIEW, OR SYNTHETIC:) Maintainer 2026-11-11. Each offer gives one level of data: full (the product''s datasets); a sample, which is one or more views that already exist in the model over the product''s datasets, named on the offer -- accepting it builds entitlements on those views alone, never on the tables beneath them, so no query can widen the sample past what the views express; or synthetic, the product''s shape served by the existing fake-data generator (REQ-1494), with no real records. An offer''s data quality results and profiles stay its own choices; a synthetic offer has no profiles. (Amended 2026-11-11, ONE DEFAULT OFFER:) Maintainer 2026-11-11. A product starts with one offer and only one: the viewer role, the full data, with data quality results, without profiles, not open. Any other offer is the owner''s to add. (Amended 2026-11-11, A SYNTHETIC OFFER NEEDS A PROFILER ON EVERY DATASET:) Maintainer 2026-11-11. Synthetic data is generated from each dataset''s profile (the Data Profiler, REQ-1934), so an offer of synthetic data can be saved only when every dataset of the product has a profiler; one without is named in the refusal. If a dataset''s profiler is later removed, the offer is not accepted, its owner is told, and the offer is listed for review. (Amended 2026-11-11, CONTRACTS ARE DERIVED FROM THE OFFERS:) Maintainer 2026-11-11. An offer always covers all of the product''s datasets, and accepting it gives its terms on each of them. The data contracts are derived from the offers: for every offer, each dataset of the product has a contract that is that offer''s terms applied to that dataset -- its schema as the offer''s role sees it (masked columns stated as masked, row rules stated in words), its data level (the full dataset, the offer''s sample view over it, or synthetic), the data quality promises (always stated; the offer decides whether its results can be read), and its profiles where the offer includes them -- so the contracts are every contract the product can give, and a requester reads the ones an offer would give before bidding. What is written by hand is only what all of a product''s contracts share (owner, description, freshness and support terms), entered once on the product. Changing an offer changes its contracts'' versions, and a change that removes or masks a column is a breaking one. (Amended 2026-11-11, THE UI SHOWS CONTRACTS PER OFFER:) Maintainer 2026-11-11. Where a product''s contracts are shown -- to its owner and to a requester -- they are shown per offer, not as one fixed list: the product lists its offers, and each offer opens to the contracts it gives, one per dataset. (Amended 2026-11-11, AN OFFER''S DURATION DATES THE ENTRIES IT ADDS:) Maintainer 2026-11-11. An offer can carry a duration. Accepting it when the requester already holds the offer''s role adds the product''s entitlements to that grant as entries expiring after the duration; when the requester does not hold the role, the role grant is made with them, and both end after the duration. Without a duration nothing accepted expires. (Amended 2026-11-11, EXPIRY IS THE LATEST OF ITS GRANTS:) Maintainer 2026-11-11. A person holds a role once, and an entitlement entry once; when either is granted again (by an offer, an admin, any grant), its expiry becomes the latest of the expiries that granted it, and no expiry is later than any date. An operator who needs a hard end on some access makes a narrower role for it, which no offer grants. Revoking a grant removes what it alone added; it does not bring an extended date back. Before a bid, an offer''s summary states any extension accepting it would make ("extends your viewer role from 31 Dec to no end date"). (Amended 2026-11-11, REQUESTS GO THROUGH HOOKS:) Maintainer 2026-11-11: no one would have Provisa grant roles and entitlements on its own. Provisa defines access (offers, contracts, roles, masks, entitlements) and enforces it on every query, whatever granted it; it does not decide grants. Bidding on an offer, requesting a role or entitlements by any path (the UI, MCP, the API), and cancelling a contract each only fire an outbound request hook, carrying who asks, the offer and its terms (role, data level, entries, duration), the contract versions, the reason and an id that makes a repeat harmless. Whatever receives it decides, and the decision returns through one inbound decision hook (the request id, accepted or declined, who decided, when), which refuses a decision that does not match its request or comes from one who may not grant the role. Where access is held by Provisa (no external identity provider), an accepted decision is applied as an ordinary admin grant of exactly what was requested, attributed to the one who decided, and a cancel as the matching ordinary removal; any elaborate cancel bookkeeping is the receiving system''s. Where access is held by an identity provider, the decision only updates the request''s status, and the grant arrives as claims once that system makes it. With no external identity provider, the default outbound hook writes the request into Provisa''s own request queue, and the approver decides there, through the same decision hook. An offer can be open only when its data is already public -- readable by every member through a role every member holds, which is checked when it is marked open and refused naming what is not public; an open offer is no request at all: the requester sees Query now, no hook fires, and if the data stops being public the offer is flagged for review. (Amended 2026-11-11, A PROFILE SHOWN IS SANITIZED:) Maintainer 2026-11-11. [SUPERSEDED by REQ-2180, 2026-11-11 -- the sections are summary rows that expand in place, not tabs (THE PRODUCT PAGE IS SUMMARY ROWS). Kept here for history; do not implement against it.] A product''s page has a Profile tab beside Offers, Quality, Lineage, Related and Requests. [END SUPERSEDED BLOCK] Wherever a profile is shown -- on that tab, or as part of an offer that includes profiles -- it is a sanitized profile: computed as the viewer''s role sees the data, so a masked or PII-tagged column shows its statistics (type, null rate, distinct count) but none of its values, and no profile shows a value its viewer could not read. (Amended 2026-11-11, EXPIRIES GO TO THE SAME HOOK:) Maintainer 2026-11-11. An expiry is more data on the request: a requested duration or end date travels in the request hook''s payload with the rest of what is asked, and is applied with the grant wherever the grant is made. The expiring-soon and expired events (one setting, one run) are sent to the same outbound hook, so whatever decides requests also hears what is about to end or has ended and can renew it, by a new request, or let it go. (Amended 2026-11-11, AN EXPIRY IS A CANCEL THROUGH THE HOOK:) Maintainer 2026-11-11: Provisa cannot stop honouring anything the external identity provider is the authority for. So an expiry is a cancel: when a grant or an entry reaches its date, the expiry run sends "cancel this grant, expired" through the same outbound hook as any cancel, and the authority acts. With an external identity provider, it decides, and Provisa enforces whatever its claims say. With none, the local default applies an expiry cancel at once -- the date was agreed when the grant was made, so it needs no second approval -- as the matching ordinary removal, attributed to the expiry; access ends within the run''s interval. Provisa holds no separate read-time check of an expiry date. (Amended 2026-11-11, THE PRODUCT PAGE IS SUMMARY ROWS:) Maintainer 2026-11-11, after reviewing another product''s data product page, which shows every panel open with a header and subtitle each and reads as overwhelming. A product''s detail is a short header (name, owner, domain, at most three facts: consumers, quality, freshness; and its support contact) above one section per subject in a fixed order -- Offers, Quality, Profile, Lineage, Related, Requests (owners only), Access (its ways in), Ask (suggested questions run as the reader''s role) -- each collapsed to a one-line summary computed from its content, never typed, so the reader scans every section''s state at once and expands one in place for detail. Offers is open at first. Sections have no subtitles, and a graph is drawn only inside an expanded section. Each offer carries its terms of use -- purpose, usage and limitations -- in prose, shown on its card and in its contract. (Amended 2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS:) Maintainer 2026-11-11. The request form names who will approve it (the product''s owner, or the authority the request hook reaches); asks what kind of consumer the request is for -- a person, a team, another data product, or an agent; asks its purpose, prefilled from the offer''s stated usage and editable; shows the offer''s terms of use; and is sent only once the requester agrees to them. (Amended 2026-11-11, QUALITY IS STATUS AND COUNTS, NOT A SCORE:) Maintainer 2026-11-11: there is no single quality score for a product or dataset; a weighted number hides which check failed and whether it matters for the reader''s use. Quality is summarised per offer as the worst outcome of the checks its contract promises, how many passed and failed, the failing checks named, and when they last ran (for example: 22 checks, 1 failing: customer_id unique, checked 2h ago). Anywhere a sortable figure is wanted it is the plain count of promised checks passing out of those promised. (Amended 2026-11-14, TERMS OF USE BELONG TO THE OFFER; THE ASK ROW IS THE OWNER''S LIST:) Maintainer 2026-11-14. An offer''s purpose, usage and limitations are part of that offer''s contract; a term the offer leaves empty shows the product''s text, which narrows ''entered once on the product'' to the product''s own description. An offer may state no terms of use: the bid form says so plainly and the bid goes ahead. The Ask row''s questions are written by the product''s owner on the product, each with an optional saved query, and run as the reader''s role. (Amended 2026-11-14, A CHANGED LIMITATION IS BREAKING; A BID STATES A PURPOSE:) Maintainer 2026-11-14. (1) Changing an offer''s stated limitation is a breaking change to its contract (next major version), because bidders agreed to the old text. (2) A bid''s stated purpose is named ''purpose'' in storage, the API and the approval hook''s payload; ''reason'' is no longer used for it. (Amended 2026-11-16, A SAMPLE DECLARED IN A LOADED FILE IS CHECKED BY THE BUILD AFTER THE LOAD:) Maintainer 2026-11-16. An offer declared in a configuration file is saved by the load; its sample view is checked against the published build by the build that follows the load, not by the load. A sample that does not hold is listed for review with the reason, as an offer whose role is gone is, and does not fail the load. An offer saved through the API is checked against the published build when it is saved, as before. (Amended 2026-11-23, maintainer, A PRODUCT PAGE PREVIEWS CONTRACTS AS THE ACTING ROLE:) On the product page, each offer''s contract (its columns, types and keys, read grants) is previewed as the caller''s current acting role, a meta role when the caller acts as a set of roles (for example Role: All), so the preview shows what that role reads; the contract a consumer is offered and accepts is still the one derived for the offer''s own role, and the page says which role the preview is read as. (Amended 2026-11-24 by the maintainer. An external system returns a decision through the decision hook signed with the organization''s hook secret (X-Provisa-Signature), carrying the decider and the decision time; Provisa verifies the signature and the decider''s authority, and refuses an unsigned, mis-signed or unauthorised decision by name. Signed-in callers decide through the same endpoint.) (Amended 2026-11-24 by the maintainer. A signed decision is accepted whatever its decided_at, since an external approval can arrive late and a decided request cannot be decided again.) (Amended 2026-11-24 by the maintainer. A table''s suggestion count shows as a badge on that table in the Tables page, seen by its domain''s stewards and owners, and opens that table''s suggestions.) (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2340.) (Amended 2026-11-27 after verification. The 2026-10-28 and 2026-10-29 texts in which an approver''s approval creates or grants a role directly are superseded by the 2026-11-11 REQUESTS GO THROUGH HOOKS amendment; role and column requests remain, sent and decided through the hooks.) (Amended 2026-12-20, maintainer, OFFERS ONLY ON A LIVE PRODUCT:) An offer can be made only on a published product, one whose status (REQ-1634) is live. While a product is a draft its page shows no + Offer control and the server refuses an offer created on it by API, by name of the rule. A product that becomes deprecated takes no new offers; offers already made and their contracts stand until the product is retired. (Amended 2026-12-20, maintainer accepted the recommended options, THE DEFAULT OFFER COMES WITH PUBLISHING:) A product''s default offer is created when the product is first published (its status becomes live), not when the product is created, so a draft has no offers. An offer already made may still be edited while its product is deprecated; only a new offer needs a live product. (Amended 2026-12-29, lead, from fix/visible-to-ai-label: AN AI CLIENT IS NOT AN AGENT.) The choice under ''Requested for'' that names a program is ''An AI client''; the stored value stays agent. ''Agent'' in the product means an agent of REQ-2465; a program that connects is an AI client or an MCP client.'
+  description: 'A data product organises an access request. A role that can see a product but cannot read
+    its members requests the product; the request names the requesting role and the product and goes to
+    the product''s owner role. The owner role approves or declines it. Approval grants the requesting role
+    read on the product''s member tables, through the same grants a steward writes by hand (REQ-2154); declining
+    grants nothing. Requests and their outcomes are listed for the owner role and the requester, and the
+    grants an approval wrote are visible as ordinary grants. (Amended 2026-10-28, THE REQUEST NAMES ONE
+    OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155), and the request names
+    one of the user''s own roles, not Data buyer. Approval grants that role read on the member tables. That
+    role does not inherit Data buyer, so the sample masks and row rule targeted at Data buyer do not reach
+    it: acting as it, the user reads the members under its own grants, masks and row rules. (Amended 2026-10-28,
+    THE REQUEST NAMES ONE OF THE REQUESTER''S ROLES:) A user browses and requests as Data buyer (REQ-2155),
+    and the request names one of the user''s own roles, not Data buyer. Approval grants that role read on
+    the member tables. That role does not inherit Data buyer, so the sample masks and row rule targeted
+    at Data buyer do not reach it: acting as it, the user reads the members under its own grants, masks
+    and row rules. (Amended 2026-10-28, AN ACCESS REQUEST NAMES A ROLE THAT EXISTS; A ROLE REQUEST COMES
+    FIRST:) A product request is one kind of access request: an access request names a role the requester
+    already holds and asks for read on a set of tables, and a product request''s tables are the product''s
+    members, approved by the product''s owner role. A requester with no suitable role (one holding only
+    Data buyer) first files a role request: a proposed role name, sent to a security admin or org admin,
+    whose approval creates the role and assigns it to the requester and grants nothing. A product request
+    may be drafted attached to a pending role request, but it is sent to the owner only once that role exists;
+    if the role request is declined, the draft ends. Each approver writes only what its own role may write:
+    the owner never creates roles. Later requests name the same role, so a buyer''s purchases accumulate
+    under it. A marketplace is then: give a person Data buyer, they request a role and then a product, and
+    once both are approved they query as that role. (Amended 2026-10-28, THE OWNER JUDGES THE ROLE''S BREADTH:)
+    An access request shows its approver the named role''s breadth: the users holding it (count and list)
+    and any rule that assigns it. Declining always carries a reason. One standard reason, the role is too
+    broad, declines and hands the requester a prefilled role request with this access request attached as
+    its draft, so the narrower path is one step. Other reasons are free text. Provisa does not judge breadth
+    itself; the approver does. (Amended 2026-10-28, REASONS, WITHDRAWAL, NOTIFICATIONS; OWNERS WRITE NO
+    SECURITY RULES:) Every role request and access request states its reason, required free text shown to
+    the approver. A requester may withdraw a pending request, and withdrawal ends it and any draft attached
+    to it. Approval of an access request writes only read grants on the tables: the approver never writes
+    masks, row rules or other security rules and cannot scope a grant; a narrower need is a narrower role,
+    which a security admin makes. Access is revoked through security, as any grant is; the request flow
+    adds no revocation of its own. Requests push notifications by email through Provisa''s outbound mail
+    (REQ-1330): a submitted request to the users holding the approving role (the product''s owner role for
+    an access request, security and org admins for a role request), and an approval, decline or withdrawal
+    to the requester and the approvers. The product page''s Your request strip (REQ-2181) is the in-app
+    view of the same requests. (Amended 2026-10-28, SUGGEST A PRODUCT FROM A LISTED TABLE:) A listed table
+    is not requested directly. A person who finds a listed table (REQ-2153) they need suggests a product:
+    the suggestion names the table, or several tables of the same domain, and states its reason. It goes
+    to the domain''s data product owners and data stewards, with an email notification. A steward builds
+    a product from it, adds the table to an existing product, or declines with a reason; the suggester sees
+    the outcome. Suggestions are counted per table, so a domain sees which listed tables are most wanted.
+    Listed means "it exists, ask us"; a product means "we commit to this". (Amended 2026-10-29, A REQUEST
+    NAMES ROLES AND COLUMNS:) Maintainer 2026-10-31: a person who sees a listed column asks for it directly:
+    an access request names a list of roles and a set of columns, for example from the listed metadata,
+    and needs no data product. Approval writes ordinary grants for those roles on those columns (REQ-2154),
+    so what was granted is visible as any grant is. A product request is the same request with the product''s
+    member columns. (Amended 2026-10-29, THE DATA STEWARD APPROVES A COLUMN REQUEST:) Maintainer 2026-10-31:
+    an access request for columns goes to the data steward of their domain, who approves or declines it.
+    A product request still goes to the product''s owner role. (Amended 2026-10-29, ONE FORM, TWO REQUESTS:)
+    Maintainer 2026-10-31: a request form offers the requester''s existing roles or a new role. Naming a
+    new role creates two requests from the one form: a role request to a holder of user_management (a data
+    steward and a security admin cannot create roles), whose approval creates the role, assigns it to the
+    requester and grants nothing; and a column request to the domain''s data steward, which waits on the
+    role request and ends if it is declined. (Amended 2026-10-29, APPROVING THE ROLE RELEASES THE COLUMN
+    REQUEST:) Maintainer 2026-10-31: the column request is held pending and names no role until the role
+    request is approved. That approval adds the new role to the column request and releases it to the data
+    steward. (Amended 2026-11-11, A PRODUCT LISTS THE ROLES IT IS GRANTED THROUGH:) [SUPERSEDED by REQ-2180
+    (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept here for history;
+    do not implement against it.] Maintainer 2026-11-11. A data product names, when it is published, the
+    roles access to it may be granted through; by default that list is the viewer role. Approving a request
+    is picking one of them (the only one, when the list holds one, already picked), and the approval assigns
+    that role to the requester with entitlements built from the product itself -- its member tables and
+    columns -- so no one writes an entitlement list by hand. [END SUPERSEDED BLOCK] Masks, row rules and
+    anything else applied on read are defined up front, on the listed roles and the product, so what a consumer
+    gets is known before anyone asks. A product whose list is empty cannot be requested. (Amended 2026-11-11,
+    AN OPEN PRODUCT NEEDS NO APPROVAL:) [SUPERSEDED by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11
+    -- replaced by offers (REQ-2180, OFFERS). Kept here for history; do not implement against it.] Maintainer
+    2026-11-11. A product can be marked open: a request for it is granted at once, through its listed role
+    (viewer by default) with the entitlements built from the product, and recorded like any approval, with
+    no owner to wait for. [END SUPERSEDED BLOCK] It is meant for common reference data many people need,
+    such as the organisation structure. (Amended 2026-11-11, PRODUCT ACCESS COMES IN TWO SIZES:) [SUPERSEDED
+    by REQ-2180 (amended 2026-11-11, OFFERS), 2026-11-11 -- replaced by offers (REQ-2180, OFFERS). Kept
+    here for history; do not implement against it.] Maintainer 2026-11-11, simplifying the entitlements
+    built from a product: there are two, and the approval (or the open grant) gives one of them -- the product''s
+    datasets, or its datasets with their data quality results and profiles. [END SUPERSEDED BLOCK] Masks,
+    row rules and anything else applied on read come from the listed role, defined up front. (Amended 2026-11-11,
+    OFFERS:) Maintainer 2026-11-11. Access to a data product is by offers. The product''s owner defines
+    its offers when publishing it; each offer is a role together with two choices, whether it includes the
+    product''s data quality results and whether it includes its profiles, and whether it is open. The default
+    offer is the viewer role with data quality results and without profiles. A requester bids for an offer;
+    the approver accepts or declines that offer as bid, never altering it; [SUPERSEDED by REQ-2180 (amended
+    2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no grant at all (REQ-2180,
+    REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against it.] an open offer is accepted
+    at once and recorded like any acceptance, with no one to wait for (meant for common reference data such
+    as the organisation structure) [END SUPERSEDED BLOCK]. Accepting assigns the offer''s role to the requester
+    with entitlements built from the product -- its datasets, with its data quality results and profiles
+    where the offer includes them -- so no one writes an entitlement list by hand. Masks, row rules and
+    anything else applied on read come from the offer''s role, defined up front. A product with no offers
+    cannot be requested. (Amended 2026-11-11, AN OFFER''S ROLE IS ONE ITS OWNER MAY GRANT:) Maintainer 2026-11-11.
+    A product owner can put in an offer only a role they have the right to grant: the role picker lists
+    only those, and saving an offer with any other role is refused by name. Rights can change after an offer
+    is published, so accepting a bid checks again that the one accepting may grant the offer''s role; [SUPERSEDED
+    by REQ-2180 (amended 2026-11-11, REQUESTS GO THROUGH HOOKS), 2026-11-11 -- an open offer now needs no
+    grant at all (REQ-2180, REQUESTS GO THROUGH HOOKS). Kept here for history; do not implement against
+    it.] an open offer is checked against the right of the owner who published it, and while that right
+    is gone the offer is not accepted, its owner is told, and the offer is listed for review. [END SUPERSEDED
+    BLOCK] (Amended 2026-11-11, AN OFFER''S DATA IS FULL, A SAMPLE VIEW, OR SYNTHETIC:) Maintainer 2026-11-11.
+    Each offer gives one level of data: full (the product''s datasets); a sample, which is one or more views
+    that already exist in the model over the product''s datasets, named on the offer -- accepting it builds
+    entitlements on those views alone, never on the tables beneath them, so no query can widen the sample
+    past what the views express; or synthetic, the product''s shape served by the existing fake-data generator
+    (REQ-1494), with no real records. An offer''s data quality results and profiles stay its own choices;
+    a synthetic offer has no profiles. (Amended 2026-11-11, ONE DEFAULT OFFER:) Maintainer 2026-11-11. A
+    product starts with one offer and only one: the viewer role, the full data, with data quality results,
+    without profiles, not open. Any other offer is the owner''s to add. (Amended 2026-11-11, A SYNTHETIC
+    OFFER NEEDS A PROFILER ON EVERY DATASET:) Maintainer 2026-11-11. Synthetic data is generated from each
+    dataset''s profile (the Data Profiler, REQ-1934), so an offer of synthetic data can be saved only when
+    every dataset of the product has a profiler; one without is named in the refusal. If a dataset''s profiler
+    is later removed, the offer is not accepted, its owner is told, and the offer is listed for review.
+    (Amended 2026-11-11, CONTRACTS ARE DERIVED FROM THE OFFERS:) Maintainer 2026-11-11. An offer always
+    covers all of the product''s datasets, and accepting it gives its terms on each of them. The data contracts
+    are derived from the offers: for every offer, each dataset of the product has a contract that is that
+    offer''s terms applied to that dataset -- its schema as the offer''s role sees it (masked columns stated
+    as masked, row rules stated in words), its data level (the full dataset, the offer''s sample view over
+    it, or synthetic), the data quality promises (always stated; the offer decides whether its results can
+    be read), and its profiles where the offer includes them -- so the contracts are every contract the
+    product can give, and a requester reads the ones an offer would give before bidding. What is written
+    by hand is only what all of a product''s contracts share (owner, description, freshness and support
+    terms), entered once on the product. Changing an offer changes its contracts'' versions, and a change
+    that removes or masks a column is a breaking one. (Amended 2026-11-11, THE UI SHOWS CONTRACTS PER OFFER:)
+    Maintainer 2026-11-11. Where a product''s contracts are shown -- to its owner and to a requester --
+    they are shown per offer, not as one fixed list: the product lists its offers, and each offer opens
+    to the contracts it gives, one per dataset. (Amended 2026-11-11, AN OFFER''S DURATION DATES THE ENTRIES
+    IT ADDS:) Maintainer 2026-11-11. An offer can carry a duration. Accepting it when the requester already
+    holds the offer''s role adds the product''s entitlements to that grant as entries expiring after the
+    duration; when the requester does not hold the role, the role grant is made with them, and both end
+    after the duration. Without a duration nothing accepted expires. (Amended 2026-11-11, EXPIRY IS THE
+    LATEST OF ITS GRANTS:) Maintainer 2026-11-11. A person holds a role once, and an entitlement entry once;
+    when either is granted again (by an offer, an admin, any grant), its expiry becomes the latest of the
+    expiries that granted it, and no expiry is later than any date. An operator who needs a hard end on
+    some access makes a narrower role for it, which no offer grants. Revoking a grant removes what it alone
+    added; it does not bring an extended date back. Before a bid, an offer''s summary states any extension
+    accepting it would make ("extends your viewer role from 31 Dec to no end date"). (Amended 2026-11-11,
+    REQUESTS GO THROUGH HOOKS:) Maintainer 2026-11-11: no one would have Provisa grant roles and entitlements
+    on its own. Provisa defines access (offers, contracts, roles, masks, entitlements) and enforces it on
+    every query, whatever granted it; it does not decide grants. Bidding on an offer, requesting a role
+    or entitlements by any path (the UI, MCP, the API), and cancelling a contract each only fire an outbound
+    request hook, carrying who asks, the offer and its terms (role, data level, entries, duration), the
+    contract versions, the reason and an id that makes a repeat harmless. Whatever receives it decides,
+    and the decision returns through one inbound decision hook (the request id, accepted or declined, who
+    decided, when), which refuses a decision that does not match its request or comes from one who may not
+    grant the role. Where access is held by Provisa (no external identity provider), an accepted decision
+    is applied as an ordinary admin grant of exactly what was requested, attributed to the one who decided,
+    and a cancel as the matching ordinary removal; any elaborate cancel bookkeeping is the receiving system''s.
+    Where access is held by an identity provider, the decision only updates the request''s status, and the
+    grant arrives as claims once that system makes it. With no external identity provider, the default outbound
+    hook writes the request into Provisa''s own request queue, and the approver decides there, through the
+    same decision hook. An offer can be open only when its data is already public -- readable by every member
+    through a role every member holds, which is checked when it is marked open and refused naming what is
+    not public; an open offer is no request at all: the requester sees Query now, no hook fires, and if
+    the data stops being public the offer is flagged for review. (Amended 2026-11-11, A PROFILE SHOWN IS
+    SANITIZED:) Maintainer 2026-11-11. [SUPERSEDED by REQ-2180, 2026-11-11 -- the sections are summary rows
+    that expand in place, not tabs (THE PRODUCT PAGE IS SUMMARY ROWS). Kept here for history; do not implement
+    against it.] A product''s page has a Profile tab beside Offers, Quality, Lineage, Related and Requests.
+    [END SUPERSEDED BLOCK] Wherever a profile is shown -- on that tab, or as part of an offer that includes
+    profiles -- it is a sanitized profile: computed as the viewer''s role sees the data, so a masked or
+    PII-tagged column shows its statistics (type, null rate, distinct count) but none of its values, and
+    no profile shows a value its viewer could not read. (Amended 2026-11-11, EXPIRIES GO TO THE SAME HOOK:)
+    Maintainer 2026-11-11. An expiry is more data on the request: a requested duration or end date travels
+    in the request hook''s payload with the rest of what is asked, and is applied with the grant wherever
+    the grant is made. The expiring-soon and expired events (one setting, one run) are sent to the same
+    outbound hook, so whatever decides requests also hears what is about to end or has ended and can renew
+    it, by a new request, or let it go. (Amended 2026-11-11, AN EXPIRY IS A CANCEL THROUGH THE HOOK:) Maintainer
+    2026-11-11: Provisa cannot stop honouring anything the external identity provider is the authority for.
+    So an expiry is a cancel: when a grant or an entry reaches its date, the expiry run sends "cancel this
+    grant, expired" through the same outbound hook as any cancel, and the authority acts. With an external
+    identity provider, it decides, and Provisa enforces whatever its claims say. With none, the local default
+    applies an expiry cancel at once -- the date was agreed when the grant was made, so it needs no second
+    approval -- as the matching ordinary removal, attributed to the expiry; access ends within the run''s
+    interval. Provisa holds no separate read-time check of an expiry date. (Amended 2026-11-11, THE PRODUCT
+    PAGE IS SUMMARY ROWS:) Maintainer 2026-11-11, after reviewing another product''s data product page,
+    which shows every panel open with a header and subtitle each and reads as overwhelming. A product''s
+    detail is a short header (name, owner, domain, at most three facts: consumers, quality, freshness; and
+    its support contact) above one section per subject in a fixed order -- Offers, Quality, Profile, Lineage,
+    Related, Requests (owners only), Access (its ways in), Ask (suggested questions run as the reader''s
+    role) -- each collapsed to a one-line summary computed from its content, never typed, so the reader
+    scans every section''s state at once and expands one in place for detail. Offers is open at first. Sections
+    have no subtitles, and a graph is drawn only inside an expanded section. Each offer carries its terms
+    of use -- purpose, usage and limitations -- in prose, shown on its card and in its contract. (Amended
+    2026-11-11, A BID NAMES ITS CONSUMER AND AGREES TO THE TERMS:) Maintainer 2026-11-11. The request form
+    names who will approve it (the product''s owner, or the authority the request hook reaches); asks what
+    kind of consumer the request is for -- a person, a team, another data product, or an agent; asks its
+    purpose, prefilled from the offer''s stated usage and editable; shows the offer''s terms of use; and
+    is sent only once the requester agrees to them. (Amended 2026-11-11, QUALITY IS STATUS AND COUNTS, NOT
+    A SCORE:) Maintainer 2026-11-11: there is no single quality score for a product or dataset; a weighted
+    number hides which check failed and whether it matters for the reader''s use. Quality is summarised
+    per offer as the worst outcome of the checks its contract promises, how many passed and failed, the
+    failing checks named, and when they last ran (for example: 22 checks, 1 failing: customer_id unique,
+    checked 2h ago). Anywhere a sortable figure is wanted it is the plain count of promised checks passing
+    out of those promised. (Amended 2026-11-14, TERMS OF USE BELONG TO THE OFFER; THE ASK ROW IS THE OWNER''S
+    LIST:) Maintainer 2026-11-14. An offer''s purpose, usage and limitations are part of that offer''s contract;
+    a term the offer leaves empty shows the product''s text, which narrows ''entered once on the product''
+    to the product''s own description. An offer may state no terms of use: the bid form says so plainly
+    and the bid goes ahead. The Ask row''s questions are written by the product''s owner on the product,
+    each with an optional saved query, and run as the reader''s role. (Amended 2026-11-14, A CHANGED LIMITATION
+    IS BREAKING; A BID STATES A PURPOSE:) Maintainer 2026-11-14. (1) Changing an offer''s stated limitation
+    is a breaking change to its contract (next major version), because bidders agreed to the old text. (2)
+    A bid''s stated purpose is named ''purpose'' in storage, the API and the approval hook''s payload; ''reason''
+    is no longer used for it. (Amended 2026-11-16, A SAMPLE DECLARED IN A LOADED FILE IS CHECKED BY THE
+    BUILD AFTER THE LOAD:) Maintainer 2026-11-16. An offer declared in a configuration file is saved by
+    the load; its sample view is checked against the published build by the build that follows the load,
+    not by the load. A sample that does not hold is listed for review with the reason, as an offer whose
+    role is gone is, and does not fail the load. An offer saved through the API is checked against the published
+    build when it is saved, as before. (Amended 2026-11-23, maintainer, A PRODUCT PAGE PREVIEWS CONTRACTS
+    AS THE ACTING ROLE:) On the product page, each offer''s contract (its columns, types and keys, read
+    grants) is previewed as the caller''s current acting role, a meta role when the caller acts as a set
+    of roles (for example Role: All), so the preview shows what that role reads; the contract a consumer
+    is offered and accepts is still the one derived for the offer''s own role, and the page says which role
+    the preview is read as. (Amended 2026-11-24 by the maintainer. An external system returns a decision
+    through the decision hook signed with the organization''s hook secret (X-Provisa-Signature), carrying
+    the decider and the decision time; Provisa verifies the signature and the decider''s authority, and
+    refuses an unsigned, mis-signed or unauthorised decision by name. Signed-in callers decide through the
+    same endpoint.) (Amended 2026-11-24 by the maintainer. A signed decision is accepted whatever its decided_at,
+    since an external approval can arrive late and a decided request cannot be decided again.) (Amended
+    2026-11-24 by the maintainer. A table''s suggestion count shows as a badge on that table in the Tables
+    page, seen by its domain''s stewards and owners, and opens that table''s suggestions.) (Split 2026-11-27
+    after verification: the rules not yet delivered moved to REQ-2340.) (Amended 2026-11-27 after verification.
+    The 2026-10-28 and 2026-10-29 texts in which an approver''s approval creates or grants a role directly
+    are superseded by the 2026-11-11 REQUESTS GO THROUGH HOOKS amendment; role and column requests remain,
+    sent and decided through the hooks.) (Amended 2026-12-20, maintainer, OFFERS ONLY ON A LIVE PRODUCT:)
+    An offer can be made only on a published product, one whose status (REQ-1634) is live. While a product
+    is a draft its page shows no + Offer control and the server refuses an offer created on it by API, by
+    name of the rule. A product that becomes deprecated takes no new offers; offers already made and their
+    contracts stand until the product is retired. (Amended 2026-12-20, maintainer accepted the recommended
+    options, THE DEFAULT OFFER COMES WITH PUBLISHING:) A product''s default offer is created when the product
+    is first published (its status becomes live), not when the product is created, so a draft has no offers.
+    An offer already made may still be edited while its product is deprecated; only a new offer needs a
+    live product. (Amended 2026-12-29, lead, from fix/visible-to-ai-label: AN AI CLIENT IS NOT AN AGENT.)
+    The choice under ''Requested for'' that names a program is ''An AI client''; the stored value stays
+    agent. ''Agent'' in the product means an agent of REQ-2465; a program that connects is an AI client
+    or an MCP client. (Amended 2027-01-01, as built): THE OWNER''S QUESTIONS ARE BUILT. The Ask row is the
+    product''s last and counts its questions. An owner with data_product_rw in the domain writes them on
+    the row, each with an optional SQL query; Run sends it as the reader''s role, and a refusal shows the
+    reason and no rows. A config file that leaves questions out keeps them, and an empty list clears them.
+    A reader sees a question''s query even when their role may not run it.'
   scenario: 'Given a role that sees product P but holds no grant on its member tables
     When it requests P and P''s owner role approves
     Then the role holds read grants on each member table of P and can query them
@@ -92871,6 +93157,9 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - tests/unit/test_offer_decision_hook.py
   - tests/unit/test_product_suggestions.py
   - tests/unit/test_person_gates.py
+  - provisa-ui/e2e/data-product-ask-render.spec.ts
+  - provisa-ui/src/pages/data-products/ask/__tests__/AskSection.test.tsx
+  - tests/unit/test_data_product_questions.py
 
 - id: REQ-2181
   value: 'A buyer sees what a data product offers, not what only makes sense once access is granted.'
@@ -96558,7 +96847,56 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     lane whose midpoints fall closer than the node gap keep their order and move apart by the least amount.
     Terms then align to the columns by the lowest-angle score, as stated. There is no setting. (Amended
     2026-11-13, THE GRID IS OFF AT FIRST:) Maintainer 2026-11-13: every 3D graph draws no floor grid until
-    the reader turns Grid on; the choice is remembered and restored, and Set Defaults returns it to off. (Amended 2026-11-27 by the maintainer. The Cypher and SPARQL explorer and the Lineage page are drawn by the shared component and take its one look. The component gains a table node whose field rows are edge ends (lineage draws a relation as such a table, role as the node type band). The explorer draws a label as a node type band; the reader''s per-label colour and size settings are dropped. Both keep their interactions (collapse and expand, links, ring menu, clusters, pinning).) (Amended 2026-11-27 by the maintainer, superseding the same-day amendment that put the explorers on the one look. Two kinds of graph exist and look different on purpose. Model diagrams (the ERD, the lane diagram, the ontology graph, product lineage and the Lineage page) are drawn by the shared component in one look; the Lineage page takes the ontology graph look. Data explorers (the Cypher and SPARQL explorers) draw query results their own way, consistent with each other, with label colour and size the reader sets; they are outside the one-look rule.) (Amended 2026-11-27 by the maintainer. Three kinds of graph. Network graphs (the Cypher and SPARQL explorers) mimic Neo4j Browser and keep their own look. 2D model diagrams (the ontology graph in 2D, product lineage and the Lineage page) are drawn by the shared component and look alike. The 3D ontology graph is its own view and is outside the shared 2D look.) (Amended 2026-11-27 by the maintainer. There are four kinds of graph. Lineage (product lineage and the Lineage page) takes the look of the 2D ontology graph. The network graph (Cypher and SPARQL explorers) mimics Neo4j Browser. The 3D ontology graph and the 2D ontology graph keep their own looks. Every graph of every kind has the same hover command bar, one shared component, with full screen, size to fit and download, plus the commands unique to that kind.) (Amended 2026-11-27 by the maintainer. The ERD is a fifth kind of graph, with its own look; like the other four it has the shared hover command bar with full screen, size to fit and download, plus its own commands.) (Amended 2026-11-27 by the maintainer. The ERD, lineage and the 2D ontology graph draw their nodes with one uniform node form (shape, header, rows, type band and selection) from the shared component, each keeping only what its kind adds.) (Amended 2026-11-27 by the maintainer, narrowing the same-day amendments on node form. The graphs as built are kept. Lineage, the least refined, works like the 2D ontology graph, with its own differences such as transforms as edge labels. The other kinds are not redrawn; a consistency audit across the five kinds (command bar, controls, node and edge conventions) lists inconsistencies, and each is fixed on its own.) (Amended 2026-11-27, recommended options accepted) The audit''s findings are settled as follows. Image downloads live only on the hover command bar; a frame header keeps only data downloads (JSON, CSV). One image export module serves every graph, hulls included, named after the view, on the canvas background. Fit is one control named Fit all on 2D graphs and Reset view on 3D, with no second toolbar button; the 3D bar gains zoom in and zoom out and lists the shared commands first. Every graph shows the pan and zoom hint. Both lineage views label edges with their transforms. Each node role has its own colour across kinds, and a sidebar legend uses the canvas colour of its view. ERD edges use the shared edge colour, keeping their cardinality arrows. (Amended 2026-11-27, recommended option accepted) The one image export module serves every 2D graph and the network graph. The 3D views export through their own renderer, with the same file naming (after the view) and the canvas background. A network graph image is named cypher-graph or sparql-graph. (Amended 2026-11-28, maintainer) The detail panel on the right of a graph view (the picked node''s definition, connections and the Shown legend) can be hidden and shown again with a control on its edge, so the canvas takes the full width. The choice is kept per view for the person. (Amended 2026-11-28, maintainer.) The shared node style is compact, for every graph drawn by the shared component. A node spends its space on content, not decoration. No icon or type-label header row; the type colour is a thin edge; the name is the bold first line; detail lines use a small font with tight spacing and padding; long text is ellipsised with the full text on hover rather than wrapped; node and rank spacing are tight; a graph opens fitted to its panel when the fitted zoom stays readable.'
+    the reader turns Grid on; the choice is remembered and restored, and Set Defaults returns it to off.
+    (Amended 2026-11-27 by the maintainer. The Cypher and SPARQL explorer and the Lineage page are drawn
+    by the shared component and take its one look. The component gains a table node whose field rows are
+    edge ends (lineage draws a relation as such a table, role as the node type band). The explorer draws
+    a label as a node type band; the reader''s per-label colour and size settings are dropped. Both keep
+    their interactions (collapse and expand, links, ring menu, clusters, pinning).) (Amended 2026-11-27
+    by the maintainer, superseding the same-day amendment that put the explorers on the one look. Two kinds
+    of graph exist and look different on purpose. Model diagrams (the ERD, the lane diagram, the ontology
+    graph, product lineage and the Lineage page) are drawn by the shared component in one look; the Lineage
+    page takes the ontology graph look. Data explorers (the Cypher and SPARQL explorers) draw query results
+    their own way, consistent with each other, with label colour and size the reader sets; they are outside
+    the one-look rule.) (Amended 2026-11-27 by the maintainer. Three kinds of graph. Network graphs (the
+    Cypher and SPARQL explorers) mimic Neo4j Browser and keep their own look. 2D model diagrams (the ontology
+    graph in 2D, product lineage and the Lineage page) are drawn by the shared component and look alike.
+    The 3D ontology graph is its own view and is outside the shared 2D look.) (Amended 2026-11-27 by the
+    maintainer. There are four kinds of graph. Lineage (product lineage and the Lineage page) takes the
+    look of the 2D ontology graph. The network graph (Cypher and SPARQL explorers) mimics Neo4j Browser.
+    The 3D ontology graph and the 2D ontology graph keep their own looks. Every graph of every kind has
+    the same hover command bar, one shared component, with full screen, size to fit and download, plus the
+    commands unique to that kind.) (Amended 2026-11-27 by the maintainer. The ERD is a fifth kind of graph,
+    with its own look; like the other four it has the shared hover command bar with full screen, size to
+    fit and download, plus its own commands.) (Amended 2026-11-27 by the maintainer. The ERD, lineage and
+    the 2D ontology graph draw their nodes with one uniform node form (shape, header, rows, type band and
+    selection) from the shared component, each keeping only what its kind adds.) (Amended 2026-11-27 by
+    the maintainer, narrowing the same-day amendments on node form. The graphs as built are kept. Lineage,
+    the least refined, works like the 2D ontology graph, with its own differences such as transforms as
+    edge labels. The other kinds are not redrawn; a consistency audit across the five kinds (command bar,
+    controls, node and edge conventions) lists inconsistencies, and each is fixed on its own.) (Amended
+    2026-11-27, recommended options accepted) The audit''s findings are settled as follows. Image downloads
+    live only on the hover command bar; a frame header keeps only data downloads (JSON, CSV). One image
+    export module serves every graph, hulls included, named after the view, on the canvas background. Fit
+    is one control named Fit all on 2D graphs and Reset view on 3D, with no second toolbar button; the 3D
+    bar gains zoom in and zoom out and lists the shared commands first. Every graph shows the pan and zoom
+    hint. Both lineage views label edges with their transforms. Each node role has its own colour across
+    kinds, and a sidebar legend uses the canvas colour of its view. ERD edges use the shared edge colour,
+    keeping their cardinality arrows. (Amended 2026-11-27, recommended option accepted) The one image export
+    module serves every 2D graph and the network graph. The 3D views export through their own renderer,
+    with the same file naming (after the view) and the canvas background. A network graph image is named
+    cypher-graph or sparql-graph. (Amended 2026-11-28, maintainer) The detail panel on the right of a graph
+    view (the picked node''s definition, connections and the Shown legend) can be hidden and shown again
+    with a control on its edge, so the canvas takes the full width. The choice is kept per view for the
+    person. (Amended 2026-11-28, maintainer.) The shared node style is compact, for every graph drawn by
+    the shared component. A node spends its space on content, not decoration. No icon or type-label header
+    row; the type colour is a thin edge; the name is the bold first line; detail lines use a small font
+    with tight spacing and padding; long text is ellipsised with the full text on hover rather than wrapped;
+    node and rank spacing are tight; a graph opens fitted to its panel when the fitted zoom stays readable.
+    (Amended 2027-01-02, maintainer): A PAGE''S DIAGRAM OPENS WHOLE AND COMES BACK AS IT WAS LEFT. The Tables,
+    Views, Relationships, Schema and Entities diagrams and the Ontology graph open, and reset, fitted whole
+    with no zoom limits: the readable zoom floor above does not apply to them. Each viewer''s zoom and place
+    are kept per screen for the same drawing, in 2D and 3D. Other graphs are unchanged.'
   tests:
   - provisa-ui/src/components/__tests__/graphGuard.test.ts
   - provisa-ui/src/components/provisa-graph/__tests__/lanes.test.ts
@@ -98005,7 +98343,199 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: admin-console-design
   priority: MUST
   type: constraint
-  description: 'Maintainer 2026-11-25. Provisa''s UI is dense like a cloud console or an IDE and is held to these rules, checked by the ui-audit skill. (1) Two kinds of page. Object management pages (sources, tables, relationships, roles, security, commands, settings, admin) use standard components only, one shared page anatomy (a header with the object''s name, state and actions over the same kinds of tabs) and the standard forms. Work surfaces may lay themselves out for their purpose, and only they may carry a bespoke control, and only for what is the surface''s purpose (a canvas, a graph, a terrain plot, a map); filters, pickers, forms, buttons and errors on them are the standard ones. The work surfaces are Explore, the ontology and graph views, data products, dashboard-like pages and the query editors; adding a page to this list is an amendment of this requirement. (2) Forms follow the standards: the shared form layout, required fields marked and checked on submit rather than by disabling the action, and an error shown where the person acts, never as a page banner for something they did not do; something true of a whole list is stated once above it, not on every row. (3) Navigation is at most two levels deep. (4) Every screen has a deep link, and so does every significant dialog, one that shows an object''s detail, holds a multi-step task or is worth sharing (a contract, a profile run, a role''s effective permissions, a create wizard); confirmations, pickers and one-field prompts have none. A deep link survives a reload and opens in a new tab with the same state. (5) Polly reaches every screen and every significant dialog, through its deep link or by clicking through from a screen she reaches. (Amended 2026-11-25 by the maintainer, links. (6) Wherever the UI names an object (a source, table, view, column, relationship, command, role, tag, glossary term, metric, data product, document or report), the name is a link to that object''s deep link, as an IDE or a cloud console links every reference, so a dense screen is navigated by following names; an object the viewer may not open is shown without a link. The ui-audit skill reports an object named as plain text.) (Amended 2026-11-26, maintainer: rule 7, a detail panel body has one vertical rhythm: a shared PanelBody standard sets the spacing between the panel head, a step strip, a section title, its description, the first field and each field group, for read views, forms and wizards alike; no panel sets its own gaps. Rule 8, every page has the page help (?) button in its header, built into the standard page title, with each page''s purpose line and documentation link held in one registry keyed by route; a work surface without the standard title carries the same button in its own header; a page without help content fails a guard test.) (Amended 2026-11-26 by the maintainer, rule 9: on every object management page and the ontology, a detail panel shows an object only while that object is a row of the list the page shows. A remembered selection or a deep link to an object the list leaves out (outside the domains in view, or narrowed out by the search or a filter) opens no detail; the page says once, above the list, which object the link named and why it is not listed, with an action that brings it into view (adds its domain, clears the filter). When a filter, the search or the domains in view remove the selected object from the list, its detail closes.) (Amended 2026-11-26 by the maintainer, rule 10, a modal dialog keeps its buttons in a fixed button bar at its bottom, outside the scrolling content, so scrolling the content never hides them, as the relationship discovery dialog does. One shared modal layout provides the bar, and every modal uses it.) (Amended 2026-11-27 by the maintainer, rule 2. One-field prompts (rename, a single value) are forms like any other and go through the shared form layout; no exemption.) (Amended 2026-11-27 by the maintainer after verification. A standing principle applied to all work, not a release feature; it stays open and off the release train, and a gap found against it becomes an ordinary fix job.) (Amended 2026-11-27, maintainer) The top bar is one row when it fits. Below that width it becomes rows, never wrapping or overlapping. Row 1 holds the logo, the context pickers (Domains, Env, Role) and the icon actions. Row 2 holds the page links. The sub-navigation row stays beneath it, so the two levels of navigation stay adjacent. At 768 pixels wide nothing overlaps and nothing scrolls sideways. (Amended 2026-11-27, maintainer) The Domains picker lists the business domains first, alphabetically, then a divider and a System label, then the internal domains (ontology, meta, ops). The count on the picker is unchanged. (Amended 2026-11-28, audit, recommended option accepted) An in-place rename (a tab or a graph name edited where it is shown) is not a one-field prompt and is not a form; it keeps its not-a-form exemption. (Amended 2026-12-14, THE SECOND LEVEL IS A LEFT LIST:) Maintainer 2026-12-14; supersedes the sub-navigation row wherever this or another requirement places one. The top bar is unchanged: it picks the section and holds the context pickers and icon actions, Domains and Role each taking several at once. The pages of the open section are a list down the left side, in the same order and with the same rights as before, and the sub-navigation row is gone. One component draws it for Data, Security, Explore, Context and Admin; a section with a single page has no list. In Explore the list is narrow on every page, about 64 pixels wide, an icon for each page with its short name under it, grouped as asking, query languages, APIs and notebooks. In every other section it is full width with names. The width is set by the section and never changes from page to page; a person can widen or narrow it, and the choice is remembered for each section. A page that has its own left panel (Schema, GraphQL, Cypher, SPARQL, SQL, gRPC, JSON:API and Notebook) keeps it, beside the list. Such a panel narrows or fills what that page shows and never leads to another page, so navigation stays at most two levels deep. Tab bars inside pages and detail panels are unchanged. Page addresses do not change. At 768 pixels wide nothing overlaps and nothing scrolls sideways. (Amended 2026-12-16, maintainer; DIALOGS AND POLLY.) A form dialog never closes on a click outside it: only Cancel, its close button or Escape close it, so typed input is never lost to a stray click; confirmations and pickers may still close on an outside click. Polly''s panel and her approval prompts sit above any open dialog: she can take focus and typing while a dialog is open, and a click inside her never counts as outside the dialog. Both are done once, in the one dialog wrapper every dialog uses. Creating an entity and editing one use the same form, shown inline, not a separate creation dialog. (Amended 2026-12-16, maintainer.) On the Context pages (Ontology, Glossary, Context Health, Metrics, Tags, Classification, Search, Documents), Provisa''s system domains (meta, ops, ontology, entities) are not shown: the navbar Domains picker lists no System group there, and their terms, tables and counts appear in none of those pages'' lists, graphs or totals, as context health already excludes them. (Amended 2026-12-16, maintainer.) The entities domain is Provisa''s internal bookkeeping for entities and is never listed in the navbar Domains picker, on any page, the Entities page included; the Entities page reads its own data whatever the picker holds. (Amended 2026-12-18 by the maintainer, system domains unselected by default.) In the navbar domain filter a system domain is never selected by default: not on a first visit, not when a user first sees it (a new role, a capability that reveals it), and not when the stored selection is restored. Only the user selects it; once selected it stays selected until they clear it. Business domains keep their default (a domain new since the last visit is selected). A page that reads system domains on its own terms (an admin or operations page) does not depend on the filter''s default. (Amended 2026-12-19, maintainer: one visual language, adopted as shared components each enforced by a guard test.) Rule 9: every list-and-detail page uses one shared layout whose detail panel collapses to a thin edge bar instead of closing (hover to peek, click to pin, a keyboard shortcut), keeping the selection. Rule 10: every management list shows a count strip above the table, totals by status as click-to-filter chips, with an optional small trend line. Rule 11: every table row uses one pattern: a single overflow menu for row actions, status badges that may carry a count, relative times with the exact time on hover, and the object''s name as its link. Rule 12: a command palette (Cmd/Ctrl+K, Mantine Spotlight) on every screen jumps to any page or object the user may open and runs common actions. Rule 13: every full-screen work surface has one header: breadcrumb, status chip and the primary action at the top right. Rule 14: an empty list or panel says what to do next and offers the one button that does it. Rule 15: a button with a keyboard shortcut shows it. Each rule is a shared component on Mantine with a guard test that fails when a screen bypasses it; the ui-audit skill reports every screen that differs. (Amended 2026-12-19, lead, recommended options applied after the ui-audit.) The rules added today as 9 to 15 are numbered 11 to 17, since rules 9 (detail only while listed) and 10 (modal button bar) already stand and are cited by code and guards: 11 collapsible edge panel, 12 count strip, 13 row pattern, 14 command palette, 15 work-surface header, 16 empty states, 17 shortcuts on buttons. The count strip always shows the total, with status chips only for kinds that have a status, and its trend line is a small SVG drawn by the component (no chart dependency). The command palette finds objects by a server-side name search over the model store under the viewer''s role, using @mantine/spotlight. Every row''s overflow menu carries the actions of the row''s panel head. An empty state shown to a viewer who cannot act names who can, in place of the button. Every work surface listed in lib/workSurfaces.ts gets the shared header. (Amended 2026-12-19, maintainer, PANEL HEAD OVERFLOW:) A detail panel''s action bar never wraps. The actions that fit stay in the bar beside the title; the rest go into a (...) More actions menu at the bar''s end, the same overflow the page header already uses, so a narrow panel shows the title, the actions that fit and the (...) menu on one line. (Amended 2026-12-19, maintainer, QUERY IT OVERFLOW:) The Query it buttons (read this table, relationship, metric or command in SQL, GraphQL, Cypher, SPARQL and the rest) never wrap either. The buttons that fit stay on the row; the rest go into a (...) menu at the row''s end. One shared Query it component draws them everywhere they appear, with that overflow. (Amended 2026-12-19, maintainer, ONE PAGE HEAD:) A work surface''s header starts with the same head as every other page: its icon, its name and the (?) help (PageTitle), styled the same. Its status chip and primary action follow on that row. It draws no breadcrumb in place of the head (the navbar already shows the section). (Amended 2026-12-19, maintainer, recommended option accepted, ENTITIES IS NEVER A SELECTION:) The entities domain is never in the navbar domain selection: the picker never lists it on any page (as amended 2026-12-16), no action checks it (rule 9 offers no Add entities to the view; the store''s ensure refuses it), and a stored selection naming it is restored without it. An entities table or view is not narrowed by the domain filter: on the Tables page and wherever it is linked it opens whatever the picker holds, as the Entities page reads its own data. (Amended 2026-12-20, maintainer, A LIST''S STATUS COUNTS:) Every management list whose rows have a status (a lifecycle state such as active or withdrawn, kept or draft, proposed or approved, in service or retired) shows the one shared status strip (CountStrip with useStatusFilter) at its top: a count for each status and All, a click narrowing the list to that status, remembered with the list''s other filters. Tables (active, withdrawn), Documents, Glossary terms and Metrics join Sources; a guard test finds any list with a status column or badge that lacks the strip. (Amended 2026-12-20, maintainer, A ZERO COUNT HIDES ITS FILTER:) In a list''s status strip, a status filter whose count is 0 is not shown, unless it is the filter currently selected (so a selection is never hidden from under the user). All is always shown. A filter reappears when its count rises above 0. (Amended 2026-12-20, maintainer, DETAIL TABS SCROLL IN ONE ROW:) A detail panel''s tabs never wrap: they stay on one row that scrolls left to right. An edge with hidden tabs fades and shows a small chevron that scrolls it; trackpad and shift-wheel scroll it; arrow keys move between tabs as before. The selected tab is scrolled into view when the panel opens, on a deep link to a tab, and on selection. The shared tab bar carries this, so every detail panel has it, and a guard fails a tab bar that wraps. (Amended 2026-12-21, maintainer) Data and Context management pages carry no page title: Data''s Sources, Tables, Views, Relationships, Metrics and Commands, and Context''s Glossary, Metrics, Tags, Classification, Search, Entities, Documents and Context Sync. Their page help (?) sits at the foot of the section list, as on the Explore pages; the header keeps the filter in the middle and the actions on the right. Context Health, Ontology and Lineage keep their title (rule 15). [SUPERSEDED by REQ-2277, 2026-12-24 -- these three carry no title either.] Admin tabs keep their title with its help. This supersedes, for those pages, rule 1''s object name in the header and rule 8''s help built into the page title. (Amended 2026-12-21, maintainer; DIALOGS BESIDE POLLY.) While Polly''s panel is open, every dialog lays out in the space to the left of her panel: no field, button or text of the dialog is ever under her. Polly still sits above the dialog layer. Done once, in the one dialog wrapper every dialog uses; a dialog too wide for the space left narrows and wraps, and nothing scrolls sideways. (Amended 2026-12-22, maintainer) STATUS PILLS SHARE THE FILTER''S LINE: on a management page, the status count pills (All, Active, Withdrawn and the like) sit on the same toolbar line as the filter box, not on a line of their own below it. (Amended 2026-12-23, maintainer) THE ONTOLOGY PAGE IS A LIST PAGE. With no term selected the list takes the full width, with columns: the term with the icon of its kind, the first line of its definition, its status, what it is grounded to (the table or column, or not grounded) and the number of its relationships; the filters stand on one line above it. Selecting a term opens the standard detail panel on the right, with its resize, expand and close, and the list narrows to the names and icons; closing it brings the full list back at the same place, with the same filters. A click on a related term opens that term in the panel, with a way back to the one before, and the address follows the term shown. The link to the stewardship summary on Context Health is in the page''s head. The text asking the person to select a term is gone. (Amended 2026-12-24, maintainer 2026-12-23: THE ONTOLOGY PAGE HAS NO CONTEXT HEALTH BUTTON:) The Ontology page''s head no longer links to Context Health; the sidebar entry does. The sentence that puts the link to the stewardship summary in the page''s head is [SUPERSEDED by this amendment]. (Amended 2026-12-24, from the maintainer''s instruction of 2026-12-23:) On the Cypher and SPARQL pages the strip of icons stands against the left menu, with no gutter between them; the top, right and bottom keep the shared gutter, and every other page keeps it on all four sides. (Amended 2026-12-24, maintainer: no separate tag filter beside the main filter, and To review is a pill like All and Draft; the detail is the lead''s.) ONE FILTER, THEN PILLS. (a) A list page''s main filter also matches a row''s tags, as it matches every other text of the row, so Data Products has no Filter by tag box. (b) TO REVIEW IS A PILL with its count on the filter''s line, after the status pills and set apart from them by a small gap. It is switched on and off by itself and combines with the status chosen, since a draft may also need review. It is not drawn when nothing is to be reviewed, unless it is on. (c) A status is chosen by its pill and nowhere else: the Ontology page has no Status box beside pills that do the same. (d) Data Products then has no second filter row. The Ontology keeps one for Grounding, Visible to AI and Related to. (Amended 2026-12-24, lead.) POLLY LEAVES THE PAGE ITS ROOM. Polly''s panel is never so wide that less than 480 pixels of the window are left beside it, and never over 900. The width a person chose is kept: in a smaller window the panel is drawn at what fits and grows back with the window. In a window under 800 pixels, too narrow for both, it is drawn at its least width and the page gets the rest. A dialog beside it wraps its toolbars and folds its side pane, so that no control is cut off. (Amended 2026-12-24, maintainer: none of the other pages have the title in the upper left corner.) ONTOLOGY CARRIES NO PAGE TITLE, as the other Data and Context pages carry none; the lead applies it to Context Health and Lineage too, so no Data or Context page has one. Each keeps its page help (?) at the foot of the section list, and its filter, pills and actions in the places the other list pages give them. (Amended 2026-12-30, maintainer: "yes" to all three, SPACE AT THE FOOT OF A PAGE:) (1) The Unregistered badge has no row of its own at the foot of the shell; it stands in the nav bar beside the user''s icon. (2) The margin under a page is 8px. (3) Polly''s launcher can be dragged to where the reader wants it, inside the window, and stays there in that browser; a press still opens her. (Claude, the detail:) In the nav bar the badge is an icon with its name in the tooltip. (Amended 2026-12-30, maintainer: "perhaps same analysis with horizontal space lots of panel margins stacking up." and "yes" to all four, SPACE AT THE SIDES:) A page''s side margins are 8px (maintainer, the same day, of the left one: "could the left margin on the big inner list go to 8px?"; the right one matches it, Claude''s detail), and the nav bar''s last action ends where the page does (maintainer: "if you set on both sides won''t line up on the right with the navbar"). The gap between a list and its panel is 13px. A table''s cells have 12px of padding left and right on every list table, and the outer cells of a table inside a panel 8px. A panel''s own padding and the side menu''s width stay as they are. (maintainer, the same day: "here''s a simple questionable use of a margin - the margin between the vertical menu choices the right side.") The items of a section menu reach its end edge, with no margin beside them. (Amended 2026-12-30, maintainer: "Fix text, add stars") THE EMPTY FAVORITES DIALOG HAS NO BUTTON: it is the one exception to the rule that an empty state offers the one button that does it, because a star can be pressed in several places. It names every place that has a star. The stars on view, metric and report pages (REQ-2425) are a separate change, and the dialog names those places once they have one.'
+  description: 'Maintainer 2026-11-25. Provisa''s UI is dense like a cloud console or an IDE and is held
+    to these rules, checked by the ui-audit skill. (1) Two kinds of page. Object management pages (sources,
+    tables, relationships, roles, security, commands, settings, admin) use standard components only, one
+    shared page anatomy (a header with the object''s name, state and actions over the same kinds of tabs)
+    and the standard forms. Work surfaces may lay themselves out for their purpose, and only they may carry
+    a bespoke control, and only for what is the surface''s purpose (a canvas, a graph, a terrain plot, a
+    map); filters, pickers, forms, buttons and errors on them are the standard ones. The work surfaces are
+    Explore, the ontology and graph views, data products, dashboard-like pages and the query editors; adding
+    a page to this list is an amendment of this requirement. (2) Forms follow the standards: the shared
+    form layout, required fields marked and checked on submit rather than by disabling the action, and an
+    error shown where the person acts, never as a page banner for something they did not do; something true
+    of a whole list is stated once above it, not on every row. (3) Navigation is at most two levels deep.
+    (4) Every screen has a deep link, and so does every significant dialog, one that shows an object''s
+    detail, holds a multi-step task or is worth sharing (a contract, a profile run, a role''s effective
+    permissions, a create wizard); confirmations, pickers and one-field prompts have none. A deep link survives
+    a reload and opens in a new tab with the same state. (5) Polly reaches every screen and every significant
+    dialog, through its deep link or by clicking through from a screen she reaches. (Amended 2026-11-25
+    by the maintainer, links. (6) Wherever the UI names an object (a source, table, view, column, relationship,
+    command, role, tag, glossary term, metric, data product, document or report), the name is a link to
+    that object''s deep link, as an IDE or a cloud console links every reference, so a dense screen is navigated
+    by following names; an object the viewer may not open is shown without a link. The ui-audit skill reports
+    an object named as plain text.) (Amended 2026-11-26, maintainer: rule 7, a detail panel body has one
+    vertical rhythm: a shared PanelBody standard sets the spacing between the panel head, a step strip,
+    a section title, its description, the first field and each field group, for read views, forms and wizards
+    alike; no panel sets its own gaps. Rule 8, every page has the page help (?) button in its header, built
+    into the standard page title, with each page''s purpose line and documentation link held in one registry
+    keyed by route; a work surface without the standard title carries the same button in its own header;
+    a page without help content fails a guard test.) (Amended 2026-11-26 by the maintainer, rule 9: on every
+    object management page and the ontology, a detail panel shows an object only while that object is a
+    row of the list the page shows. A remembered selection or a deep link to an object the list leaves out
+    (outside the domains in view, or narrowed out by the search or a filter) opens no detail; the page says
+    once, above the list, which object the link named and why it is not listed, with an action that brings
+    it into view (adds its domain, clears the filter). When a filter, the search or the domains in view
+    remove the selected object from the list, its detail closes.) (Amended 2026-11-26 by the maintainer,
+    rule 10, a modal dialog keeps its buttons in a fixed button bar at its bottom, outside the scrolling
+    content, so scrolling the content never hides them, as the relationship discovery dialog does. One shared
+    modal layout provides the bar, and every modal uses it.) (Amended 2026-11-27 by the maintainer, rule
+    2. One-field prompts (rename, a single value) are forms like any other and go through the shared form
+    layout; no exemption.) (Amended 2026-11-27 by the maintainer after verification. A standing principle
+    applied to all work, not a release feature; it stays open and off the release train, and a gap found
+    against it becomes an ordinary fix job.) (Amended 2026-11-27, maintainer) The top bar is one row when
+    it fits. Below that width it becomes rows, never wrapping or overlapping. Row 1 holds the logo, the
+    context pickers (Domains, Env, Role) and the icon actions. Row 2 holds the page links. The sub-navigation
+    row stays beneath it, so the two levels of navigation stay adjacent. At 768 pixels wide nothing overlaps
+    and nothing scrolls sideways. (Amended 2026-11-27, maintainer) The Domains picker lists the business
+    domains first, alphabetically, then a divider and a System label, then the internal domains (ontology,
+    meta, ops). The count on the picker is unchanged. (Amended 2026-11-28, audit, recommended option accepted)
+    An in-place rename (a tab or a graph name edited where it is shown) is not a one-field prompt and is
+    not a form; it keeps its not-a-form exemption. (Amended 2026-12-14, THE SECOND LEVEL IS A LEFT LIST:)
+    Maintainer 2026-12-14; supersedes the sub-navigation row wherever this or another requirement places
+    one. The top bar is unchanged: it picks the section and holds the context pickers and icon actions,
+    Domains and Role each taking several at once. The pages of the open section are a list down the left
+    side, in the same order and with the same rights as before, and the sub-navigation row is gone. One
+    component draws it for Data, Security, Explore, Context and Admin; a section with a single page has
+    no list. In Explore the list is narrow on every page, about 64 pixels wide, an icon for each page with
+    its short name under it, grouped as asking, query languages, APIs and notebooks. In every other section
+    it is full width with names. The width is set by the section and never changes from page to page; a
+    person can widen or narrow it, and the choice is remembered for each section. A page that has its own
+    left panel (Schema, GraphQL, Cypher, SPARQL, SQL, gRPC, JSON:API and Notebook) keeps it, beside the
+    list. Such a panel narrows or fills what that page shows and never leads to another page, so navigation
+    stays at most two levels deep. Tab bars inside pages and detail panels are unchanged. Page addresses
+    do not change. At 768 pixels wide nothing overlaps and nothing scrolls sideways. (Amended 2026-12-16,
+    maintainer; DIALOGS AND POLLY.) A form dialog never closes on a click outside it: only Cancel, its close
+    button or Escape close it, so typed input is never lost to a stray click; confirmations and pickers
+    may still close on an outside click. Polly''s panel and her approval prompts sit above any open dialog:
+    she can take focus and typing while a dialog is open, and a click inside her never counts as outside
+    the dialog. Both are done once, in the one dialog wrapper every dialog uses. Creating an entity and
+    editing one use the same form, shown inline, not a separate creation dialog. (Amended 2026-12-16, maintainer.)
+    On the Context pages (Ontology, Glossary, Context Health, Metrics, Tags, Classification, Search, Documents),
+    Provisa''s system domains (meta, ops, ontology, entities) are not shown: the navbar Domains picker lists
+    no System group there, and their terms, tables and counts appear in none of those pages'' lists, graphs
+    or totals, as context health already excludes them. (Amended 2026-12-16, maintainer.) The entities domain
+    is Provisa''s internal bookkeeping for entities and is never listed in the navbar Domains picker, on
+    any page, the Entities page included; the Entities page reads its own data whatever the picker holds.
+    (Amended 2026-12-18 by the maintainer, system domains unselected by default.) In the navbar domain filter
+    a system domain is never selected by default: not on a first visit, not when a user first sees it (a
+    new role, a capability that reveals it), and not when the stored selection is restored. Only the user
+    selects it; once selected it stays selected until they clear it. Business domains keep their default
+    (a domain new since the last visit is selected). A page that reads system domains on its own terms (an
+    admin or operations page) does not depend on the filter''s default. (Amended 2026-12-19, maintainer:
+    one visual language, adopted as shared components each enforced by a guard test.) Rule 9: every list-and-detail
+    page uses one shared layout whose detail panel collapses to a thin edge bar instead of closing (hover
+    to peek, click to pin, a keyboard shortcut), keeping the selection. Rule 10: every management list shows
+    a count strip above the table, totals by status as click-to-filter chips, with an optional small trend
+    line. Rule 11: every table row uses one pattern: a single overflow menu for row actions, status badges
+    that may carry a count, relative times with the exact time on hover, and the object''s name as its link.
+    Rule 12: a command palette (Cmd/Ctrl+K, Mantine Spotlight) on every screen jumps to any page or object
+    the user may open and runs common actions. Rule 13: every full-screen work surface has one header: breadcrumb,
+    status chip and the primary action at the top right. Rule 14: an empty list or panel says what to do
+    next and offers the one button that does it. Rule 15: a button with a keyboard shortcut shows it. Each
+    rule is a shared component on Mantine with a guard test that fails when a screen bypasses it; the ui-audit
+    skill reports every screen that differs. (Amended 2026-12-19, lead, recommended options applied after
+    the ui-audit.) The rules added today as 9 to 15 are numbered 11 to 17, since rules 9 (detail only while
+    listed) and 10 (modal button bar) already stand and are cited by code and guards: 11 collapsible edge
+    panel, 12 count strip, 13 row pattern, 14 command palette, 15 work-surface header, 16 empty states,
+    17 shortcuts on buttons. The count strip always shows the total, with status chips only for kinds that
+    have a status, and its trend line is a small SVG drawn by the component (no chart dependency). The command
+    palette finds objects by a server-side name search over the model store under the viewer''s role, using
+    @mantine/spotlight. Every row''s overflow menu carries the actions of the row''s panel head. An empty
+    state shown to a viewer who cannot act names who can, in place of the button. Every work surface listed
+    in lib/workSurfaces.ts gets the shared header. (Amended 2026-12-19, maintainer, PANEL HEAD OVERFLOW:)
+    A detail panel''s action bar never wraps. The actions that fit stay in the bar beside the title; the
+    rest go into a (...) More actions menu at the bar''s end, the same overflow the page header already
+    uses, so a narrow panel shows the title, the actions that fit and the (...) menu on one line. (Amended
+    2026-12-19, maintainer, QUERY IT OVERFLOW:) The Query it buttons (read this table, relationship, metric
+    or command in SQL, GraphQL, Cypher, SPARQL and the rest) never wrap either. The buttons that fit stay
+    on the row; the rest go into a (...) menu at the row''s end. One shared Query it component draws them
+    everywhere they appear, with that overflow. (Amended 2026-12-19, maintainer, ONE PAGE HEAD:) A work
+    surface''s header starts with the same head as every other page: its icon, its name and the (?) help
+    (PageTitle), styled the same. Its status chip and primary action follow on that row. It draws no breadcrumb
+    in place of the head (the navbar already shows the section). (Amended 2026-12-19, maintainer, recommended
+    option accepted, ENTITIES IS NEVER A SELECTION:) The entities domain is never in the navbar domain selection:
+    the picker never lists it on any page (as amended 2026-12-16), no action checks it (rule 9 offers no
+    Add entities to the view; the store''s ensure refuses it), and a stored selection naming it is restored
+    without it. An entities table or view is not narrowed by the domain filter: on the Tables page and wherever
+    it is linked it opens whatever the picker holds, as the Entities page reads its own data. (Amended 2026-12-20,
+    maintainer, A LIST''S STATUS COUNTS:) Every management list whose rows have a status (a lifecycle state
+    such as active or withdrawn, kept or draft, proposed or approved, in service or retired) shows the one
+    shared status strip (CountStrip with useStatusFilter) at its top: a count for each status and All, a
+    click narrowing the list to that status, remembered with the list''s other filters. Tables (active,
+    withdrawn), Documents, Glossary terms and Metrics join Sources; a guard test finds any list with a status
+    column or badge that lacks the strip. (Amended 2026-12-20, maintainer, A ZERO COUNT HIDES ITS FILTER:)
+    In a list''s status strip, a status filter whose count is 0 is not shown, unless it is the filter currently
+    selected (so a selection is never hidden from under the user). All is always shown. A filter reappears
+    when its count rises above 0. (Amended 2026-12-20, maintainer, DETAIL TABS SCROLL IN ONE ROW:) A detail
+    panel''s tabs never wrap: they stay on one row that scrolls left to right. An edge with hidden tabs
+    fades and shows a small chevron that scrolls it; trackpad and shift-wheel scroll it; arrow keys move
+    between tabs as before. The selected tab is scrolled into view when the panel opens, on a deep link
+    to a tab, and on selection. The shared tab bar carries this, so every detail panel has it, and a guard
+    fails a tab bar that wraps. (Amended 2026-12-21, maintainer) Data and Context management pages carry
+    no page title: Data''s Sources, Tables, Views, Relationships, Metrics and Commands, and Context''s Glossary,
+    Metrics, Tags, Classification, Search, Entities, Documents and Context Sync. Their page help (?) sits
+    at the foot of the section list, as on the Explore pages; the header keeps the filter in the middle
+    and the actions on the right. Context Health, Ontology and Lineage keep their title (rule 15). [SUPERSEDED
+    by REQ-2277, 2026-12-24 -- these three carry no title either.] Admin tabs keep their title with its
+    help. This supersedes, for those pages, rule 1''s object name in the header and rule 8''s help built
+    into the page title. (Amended 2026-12-21, maintainer; DIALOGS BESIDE POLLY.) While Polly''s panel is
+    open, every dialog lays out in the space to the left of her panel: no field, button or text of the dialog
+    is ever under her. Polly still sits above the dialog layer. Done once, in the one dialog wrapper every
+    dialog uses; a dialog too wide for the space left narrows and wraps, and nothing scrolls sideways. (Amended
+    2026-12-22, maintainer) STATUS PILLS SHARE THE FILTER''S LINE: on a management page, the status count
+    pills (All, Active, Withdrawn and the like) sit on the same toolbar line as the filter box, not on a
+    line of their own below it. (Amended 2026-12-23, maintainer) THE ONTOLOGY PAGE IS A LIST PAGE. With
+    no term selected the list takes the full width, with columns: the term with the icon of its kind, the
+    first line of its definition, its status, what it is grounded to (the table or column, or not grounded)
+    and the number of its relationships; the filters stand on one line above it. Selecting a term opens
+    the standard detail panel on the right, with its resize, expand and close, and the list narrows to the
+    names and icons; closing it brings the full list back at the same place, with the same filters. A click
+    on a related term opens that term in the panel, with a way back to the one before, and the address follows
+    the term shown. The link to the stewardship summary on Context Health is in the page''s head. The text
+    asking the person to select a term is gone. (Amended 2026-12-24, maintainer 2026-12-23: THE ONTOLOGY
+    PAGE HAS NO CONTEXT HEALTH BUTTON:) The Ontology page''s head no longer links to Context Health; the
+    sidebar entry does. The sentence that puts the link to the stewardship summary in the page''s head is
+    [SUPERSEDED by this amendment]. (Amended 2026-12-24, from the maintainer''s instruction of 2026-12-23:)
+    On the Cypher and SPARQL pages the strip of icons stands against the left menu, with no gutter between
+    them; the top, right and bottom keep the shared gutter, and every other page keeps it on all four sides.
+    (Amended 2026-12-24, maintainer: no separate tag filter beside the main filter, and To review is a pill
+    like All and Draft; the detail is the lead''s.) ONE FILTER, THEN PILLS. (a) A list page''s main filter
+    also matches a row''s tags, as it matches every other text of the row, so Data Products has no Filter
+    by tag box. (b) TO REVIEW IS A PILL with its count on the filter''s line, after the status pills and
+    set apart from them by a small gap. It is switched on and off by itself and combines with the status
+    chosen, since a draft may also need review. It is not drawn when nothing is to be reviewed, unless it
+    is on. (c) A status is chosen by its pill and nowhere else: the Ontology page has no Status box beside
+    pills that do the same. (d) Data Products then has no second filter row. The Ontology keeps one for
+    Grounding, Visible to AI and Related to. (Amended 2026-12-24, lead.) POLLY LEAVES THE PAGE ITS ROOM.
+    Polly''s panel is never so wide that less than 480 pixels of the window are left beside it, and never
+    over 900. The width a person chose is kept: in a smaller window the panel is drawn at what fits and
+    grows back with the window. In a window under 800 pixels, too narrow for both, it is drawn at its least
+    width and the page gets the rest. A dialog beside it wraps its toolbars and folds its side pane, so
+    that no control is cut off. (Amended 2026-12-24, maintainer: none of the other pages have the title
+    in the upper left corner.) ONTOLOGY CARRIES NO PAGE TITLE, as the other Data and Context pages carry
+    none; the lead applies it to Context Health and Lineage too, so no Data or Context page has one. Each
+    keeps its page help (?) at the foot of the section list, and its filter, pills and actions in the places
+    the other list pages give them. (Amended 2026-12-30, maintainer: "yes" to all three, SPACE AT THE FOOT
+    OF A PAGE:) (1) The Unregistered badge has no row of its own at the foot of the shell; it stands in
+    the nav bar beside the user''s icon. (2) The margin under a page is 8px. (3) Polly''s launcher can be
+    dragged to where the reader wants it, inside the window, and stays there in that browser; a press still
+    opens her. (Claude, the detail:) In the nav bar the badge is an icon with its name in the tooltip. (Amended
+    2026-12-30, maintainer: "perhaps same analysis with horizontal space lots of panel margins stacking
+    up." and "yes" to all four, SPACE AT THE SIDES:) A page''s side margins are 8px (maintainer, the same
+    day, of the left one: "could the left margin on the big inner list go to 8px?"; the right one matches
+    it, Claude''s detail), and the nav bar''s last action ends where the page does (maintainer: "if you
+    set on both sides won''t line up on the right with the navbar"). The gap between a list and its panel
+    is 13px. A table''s cells have 12px of padding left and right on every list table, and the outer cells
+    of a table inside a panel 8px. A panel''s own padding and the side menu''s width stay as they are. (maintainer,
+    the same day: "here''s a simple questionable use of a margin - the margin between the vertical menu
+    choices the right side.") The items of a section menu reach its end edge, with no margin beside them.
+    (Amended 2026-12-30, maintainer: "Fix text, add stars") THE EMPTY FAVORITES DIALOG HAS NO BUTTON: it
+    is the one exception to the rule that an empty state offers the one button that does it, because a star
+    can be pressed in several places. It names every place that has a star. The stars on view, metric and
+    report pages (REQ-2425) are a separate change, and the dialog names those places once they have one.
+    (Amended 2027-01-02, maintainer): THE 3D CAMERA IS KEPT. Where a page keeps a viewer''s zoom and place
+    in its diagram, it keeps the 3D camera too (REQ-2239).'
 - id: REQ-2278
   status: complete
   since: 2026-11

@@ -1775,7 +1775,7 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 search_terms(query, role=None, limit=25)
 ```
 
-以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果，范围是 AI 可以看到的术语：位于通往数据的路径上的已批准术语，以及位于通往已批准术语的路径上的已定义草稿。每条结果都有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每条路径从该术语向下到第一个持有绑定的术语。一个步骤要么是有名称的术语 `{term_id, name, status}`，要么是以匿名 `{hop}` 表示的未定义术语，每个术语各不相同；数据端还会列出它的 `bindings`。
+以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果，范围是已批准的术语（无论是否有数据与其关联），以及位于通往数据且包含已批准术语的路径上的已定义草稿。每条结果都有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded`、`grounded_pending`，或在没有数据与该术语关联时为 `not_grounded`，此时其引用、`bindings` 和 `paths` 均为空）、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每条路径从该术语向下到第一个持有绑定的术语。一个步骤要么是有名称的术语 `{term_id, name, status}`，要么是以匿名 `{hop}` 表示的未定义术语，每个术语各不相同；数据端还会列出它的 `bindings`。
 
 在编写 SQL 之前使用 `search_terms`，按名称查找代表某个概念的每一个物理字段。例如，搜索 `"order date"` 会返回该术语以及所有已注册表中的 `order_dt`、`orderDate`、`ORDER_DATE` 等列。
 

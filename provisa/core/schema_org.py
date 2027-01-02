@@ -259,6 +259,9 @@ data_products = Table(  # REQ-1634
     Column("created_by", Text),
     # REQ-2180: the freshness every contract of the product promises, in seconds.
     Column("freshness", Integer),
+    # REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    # wrote on it, in order, each {question, query} (models.ProductQuestion).
+    Column("questions", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 naming_rules = Table(
@@ -508,6 +511,21 @@ table_columns = Table(
     *_retirement(),
     Column("tenant_id", Uuid),
     UniqueConstraint("table_id", "column_name"),
+)
+
+# REQ-1387 (amended 2026-11-14): each registered table or column missing at its source, kept in the
+# model and raised as a finding. column_name '' is the table itself. Mirrors schema.sql.
+source_losses = Table(
+    "source_losses",
+    metadata,
+    Column(
+        "table_id",
+        Integer,
+        ForeignKey("registered_tables.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("column_name", Text, primary_key=True),
+    Column("found_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
 )
 
 relationships = Table(

@@ -807,10 +807,15 @@ def _refuse_held_twice(
         return
     if _may_read_an_output(column, columns_of):
         return
+    refuse_column_of_two(column, holders[0], beside[0])
+
+
+def refuse_column_of_two(column: exp.Column, one: exp.Expr, other: exp.Expr) -> NoReturn:
+    """Refuse the bare ``column``, which ``one`` and ``other`` of one FROM both hold."""
     raise RuleNameUnanswered(
-        f"Row rule: {_said(column)!r} is a column of {relation_said(holders[0])!r} and of "
-        f"{relation_said(beside[0])!r}, relations of the same FROM. Qualify it with the name of "
-        "the one it is read of"
+        f"Row rule: {_said(column)!r} is a column of {relation_said(one) or 'a derived table'!r} "
+        f"and of {relation_said(other) or 'a derived table'!r}, relations of the same FROM. "
+        "Qualify it with the name of the one it is read of"
     )
 
 
@@ -1078,6 +1083,28 @@ class MemberReads:  # REQ-1620
         if self.uniform(column) or any(every_row(self.flags[i]) for i in group):
             return treatments[group[0]]
         return None
+
+    def in_clear(self, column: str) -> bool | None:  # REQ-259
+        """Whether every row reads ``column`` in clear (:func:`read_in_clear`), or none does; None
+        when it depends on the row. A treatment behind one held by a member that admits every row
+        is read by no row."""
+        treatments = self.columns[column]
+        reached: set[bool] = set()
+        for rank in sorted({t[0] for t in treatments}):
+            group = [i for i, t in enumerate(treatments) if t[0] == rank]
+            reached.add(read_in_clear(treatments[group[0]]))
+            if any(every_row(self.flags[i]) for i in group):
+                break
+        return reached.pop() if len(reached) == 1 else None
+
+
+def read_in_clear(treatment: tuple[int, Any, str]) -> bool:  # REQ-259
+    """Whether a member's ``treatment`` of a column (:class:`MemberReads`) serves a value a
+    condition may read: neither hidden nor under a mask that bars conditions on it."""
+    from provisa.security.masking import bars_conditions
+
+    rank, rule, _ = treatment
+    return rank != HIDDEN and (rule is None or not bars_conditions(rule))
 
 
 @dataclass
