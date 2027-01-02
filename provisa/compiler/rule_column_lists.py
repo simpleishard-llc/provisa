@@ -276,8 +276,8 @@ def _write_orders_in_selects(rule: Rule) -> None:
         and any(query.args.get(clause) for clause in _CLAUSES)
     ]
     for number, query in enumerate(queries):
-        # Numbered apart from the relations read_by_place names, and as reserved as they are.
-        name = exp.to_identifier(f"{LISTED_RELATION}__{number}", quoted=True)
+        # ``_00``, ``_01``: no number read_by_place gives a relation, and as reserved as they are.
+        name = exp.to_identifier(f"{LISTED_RELATION}_0{number}", quoted=True)
         ordered = exp.Select(expressions=[exp.Star()])
         for clause in _CLAUSES:
             ordered.set(clause, query.args.get(clause))
