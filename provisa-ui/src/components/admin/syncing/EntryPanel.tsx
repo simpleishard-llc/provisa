@@ -40,6 +40,7 @@ import { FormField, FormFooter, FormLayout, FormRead } from "../../form/FormLayo
 import { PanelActions } from "../../list/SplitPane";
 import { PanelDelete } from "../../list/PanelDelete";
 import { PanelDuplicate } from "../../list/PanelDuplicate";
+import { RelativeTime } from "../../RelativeTime";
 import { Tip } from "../../Tip";
 import { CollapsibleItem, Collapsibles } from "../../collapsible/Collapsible";
 import { EntrySync } from "./EntrySync";
@@ -53,7 +54,7 @@ const isScheduleField = (field: string | null): field is ScheduleField =>
 /** The entry's last Export run: when, what started it, what it published, and each asset the
  *  system refused with why. */
 export function LastRun({ outcome }: { outcome: ExportRun }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   return (
     <Stack gap={4} data-testid="syncing-last-run">
       <Title order={6}>{t("syncingTab.lastRun")}</Title>
@@ -67,9 +68,8 @@ export function LastRun({ outcome }: { outcome: ExportRun }) {
               })}
         </Badge>
         <Text size="sm" c="dimmed" data-testid="syncing-last-run-when">
-          {t(`syncingTab.exportTrigger_${outcome.trigger}`, {
-            when: new Date(outcome.started_at).toLocaleString(i18n.language),
-          })}
+          {t(`syncingTab.exportTrigger_${outcome.trigger}`)}{" "}
+          <RelativeTime value={outcome.started_at} testId="syncing-last-run-time" />
         </Text>
       </Group>
       {outcome.errors.length > 0 && (

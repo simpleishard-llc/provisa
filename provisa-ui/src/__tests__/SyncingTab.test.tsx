@@ -523,6 +523,7 @@ describe("SyncingTab", () => {
       "4 assets published",
     );
     expect(screen.getByTestId("syncing-last-run-when")).toHaveTextContent("Scheduled run");
+    expect(screen.getByTestId("syncing-last-run-time")).toHaveAttribute("datetime", RAN.started_at);
   });
 
   it.each([
