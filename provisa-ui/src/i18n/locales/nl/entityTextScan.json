@@ -35,6 +35,8 @@
     },
     "budgetLabel": "Budget",
     "budgetHelp": "Teksten die per cyclus opnieuw worden gescand.",
+    "intervalLabel": "Minuten tussen scans",
+    "intervalHelp": "Hoe vaak een scan start. De pagina Triggers toont wanneer de laatste liep en wanneer de volgende aan de beurt is.",
     "saved": "Instelling voor tekstscan opgeslagen",
     "scanNow": "Nu scannen"
   }

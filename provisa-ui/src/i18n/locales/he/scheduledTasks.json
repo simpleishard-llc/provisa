@@ -97,6 +97,12 @@
     "agentHint": "הוא פועל עבורכם, במסגרת מה שאישרתם בעמוד שלו. בלי אישור הוא לא עושה דבר.",
     "personLabel": "פועל עבור",
     "validationAgentRequired": "בחרו את הסוכן שהוא מפעיל.",
-    "agentsLoadFailed": "לא ניתן היה לקרוא את הסוכנים: {{error}}"
+    "agentsLoadFailed": "לא ניתן היה לקרוא את הסוכנים: {{error}}",
+    "kindTextScan": "סריקת טקסט",
+    "textScanName": "סריקת טקסט לאיתור ישויות",
+    "everyMinutes": "כל {{minutes}} דק׳",
+    "intervalLabel": "מרווח",
+    "setInLabel": "מוגדר ב",
+    "setInEntities": "ישויות, לשונית הגדרות"
   }
 }

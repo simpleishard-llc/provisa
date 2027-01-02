@@ -785,6 +785,7 @@ def test_no_catalog_view_is_in_the_proto_or_a_cypher_label():
         "SELECT nextval('s') FROM meta.tables",
         "SELECT pg_read_file('postgresql.conf') FROM meta.tables",
         "SELECT pg_ls_dir('.') FROM meta.tables",
+        "SELECT setseed(0.5), has_table_privilege(1, 'SELECT')",
     ],
 )
 def test_the_admin_terminal_refuses_a_function_that_reads_the_server(sql):

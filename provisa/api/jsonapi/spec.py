@@ -33,7 +33,7 @@ from provisa.api.jsonapi.naming import (
     is_sentinel,
     scalar_name_maps,
 )
-from provisa.api.jsonapi.resource_id import resource_id_columns
+from provisa.api.jsonapi.resource_id import NullReads, resource_id_columns
 from provisa.api.role_surface import role_surface
 from provisa.api.value_schemas import (
     BIGINT_SCHEMA,
@@ -132,6 +132,7 @@ def generate_jsonapi_openapi_spec(
         d["id"]: d.get("description") or "" for d in raw_domains if d.get("id")
     }
 
+    nulls = NullReads(state, surface, role_id)
     paths: dict[str, Any] = {}
     tags: list[dict[str, str]] = []
     seen_tags: set[str] = set()
@@ -162,14 +163,15 @@ def generate_jsonapi_openapi_spec(
         if not isinstance(inner, GraphQLObjectType):
             continue
 
-        table_id = surface.context.tables[field_name].table_id
+        table = surface.context.tables[field_name]
+        table_id = table.table_id
         floats = float_fields(surface.context, table_id)
         float_arrays = float_array_fields(surface.context, table_id)
         # REQ-1417: every name below is the physical one the router takes and serves.
         to_physical, physical_to_gql = scalar_name_maps(
             surface.context, table_id, attribute_fields(schema, surface.context, field_name)
         )
-        id_columns = resource_id_columns(surface.context, table_id, physical_to_gql, state, role_id)
+        id_columns = resource_id_columns(surface.context, table, physical_to_gql, nulls)
         columns: list[tuple[str, dict[str, Any], str]] = [
             (
                 physical,

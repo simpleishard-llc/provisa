@@ -2758,10 +2758,13 @@ class ScheduledTaskType:  # REQ-533, REQ-2054
     # ``on_table``, for ``on_event``: change | error | quarantine).
     fires_on: str
     cron_expression: str | None
+    every_minutes: int | None  # the text scan's schedule, in place of a cron expression
     on_table: str | None
     on_event: str | None
     webhook_url: str | None
-    kind: str  # REQ-1003, REQ-2054, REQ-2471: "webhook" | "sql" | "command" | "agent"
+    # REQ-1003, REQ-2054, REQ-2471: "webhook" | "sql" | "command" | "agent"; or "text_scan", the
+    # scan of text for entities (REQ-2282), which the Entities settings own and no trigger edit does.
+    kind: str
     sql: str | None  # REQ-1003: SQL statement for a SQL trigger
     command: str | None  # REQ-2054: the command a command trigger runs
     agent: str | None  # REQ-2471: the agent an agent trigger starts

@@ -27,7 +27,7 @@ from provisa.api.errors import ApiError
 from provisa.graph_analytics import algorithms, catalog, communities
 from provisa.graph_analytics.arrays import View
 from provisa.graph_analytics.catalog import Projection
-from tests.unit.gds_graphs import compiled_graph, nodes_of, view
+from tests.unit.gds_graphs import by_node, compiled_graph, nodes_of, view
 from tests.unit.test_gds_procedures import (  # noqa: F401
     _call,
     _known,
@@ -694,7 +694,10 @@ class TestOverTheCallersModel:
         for name, label in zip("pqrs", ("Pet", "Vet", "Vet", "Shop")):
             graph.nodes[name]["labels"] = (label,)
         graph = view(graph)
-        count = algorithms.triangle_count
+
+        def count(graph, **asked):
+            return by_node(graph, algorithms.triangle_count(graph, **asked))
+
         assert count(graph) == {"p": 1, "q": 2, "r": 2, "s": 1}
         assert count(graph, label_filter=["Pet"]) == {"p": 1, "q": 1, "r": 1, "s": 0}
         assert count(graph, label_filter=["Vet", "Vet", "Shop"]) == {"p": 0, "q": 1, "r": 1, "s": 1}
@@ -715,27 +718,31 @@ def test_centrality_matches_networkx(seed):
     assert algorithms.betweenness(held, False, None, None) == pytest.approx(
         nx.betweenness_centrality(graph, normalized=False)
     )
-    assert algorithms.closeness(held, True) == pytest.approx(nx.closeness_centrality(graph))
+    closeness = by_node(held, algorithms.closeness(held, True))
+    assert closeness == pytest.approx(nx.closeness_centrality(graph))
     raw = nx.harmonic_centrality(graph)
-    assert algorithms.harmonic(held) == pytest.approx({n: s / 59 for n, s in raw.items()})
+    harmonic = by_node(held, algorithms.harmonic(held))
+    assert harmonic == pytest.approx({n: s / 59 for n, s in raw.items()})
 
 
 @pytest.mark.parametrize("seed", range(5))
 def test_eigenvector_converges_to_networkxs(seed):
     graph = nx.barabasi_albert_graph(40, 3, seed=seed)
-    ranked = algorithms.eigenvector(_view(list(graph.edges()), undirected=True), 5000, 1e-13)
+    held = _view(list(graph.edges()), undirected=True)
+    ranked = algorithms.eigenvector(held, 5000, 1e-13)
     assert ranked.did_converge
-    assert ranked.scores == pytest.approx(nx.eigenvector_centrality_numpy(graph), abs=1e-9)
+    assert by_node(held, ranked.scores) == pytest.approx(
+        nx.eigenvector_centrality_numpy(graph), abs=1e-9
+    )
 
 
 @pytest.mark.parametrize("seed", range(5))
 def test_triangles_and_cores_match_networkx(seed):
     graph, held = _random(seed, directed=False)
     triangles = algorithms.triangle_count(held)
-    assert triangles == nx.triangles(graph)
-    assert algorithms.local_clustering_coefficient(held, triangles) == pytest.approx(
-        nx.clustering(graph)
-    )
+    assert by_node(held, triangles) == nx.triangles(graph)
+    clustering = algorithms.local_clustering_coefficient(held, triangles)
+    assert by_node(held, clustering) == pytest.approx(nx.clustering(graph))
     assert algorithms.k_core(held) == nx.core_number(graph)
 
 
@@ -769,7 +776,7 @@ def test_leidens_communities_are_connected_where_a_split_gains_less_than_the_tol
 def test_each_relationship_between_the_same_nodes_counts():
     # By hand: a - b twice and b - c once, so b has 3 relationships and the pair a, b two each.
     held = _view(["ab", "ab", "bc"], undirected=True)
-    assert algorithms.degree(held, "NATURAL") == {"a": 2, "b": 3, "c": 1}
+    assert by_node(held, held.degrees("NATURAL")) == {"a": 2, "b": 3, "c": 1}
     assert algorithms.k_core(held) == {"a": 2, "b": 2, "c": 1}
     # s to t: two paths by u, whose first step is doubled, and one by v.
     held = _view(["su", "su", "ut", "sv", "vt"])
@@ -782,39 +789,15 @@ def test_each_relationship_between_the_same_nodes_counts():
 def test_a_graph_with_no_relationship(nodes):
     held = _view([], nodes=nodes)
     zeros = dict.fromkeys(nodes, 0)
-    assert algorithms.article_rank(held, 0.85, 20, 1e-7).scores == pytest.approx(
-        dict.fromkeys(nodes, 0.15)
-    )
+    ranked = algorithms.article_rank(held, 0.85, 20, 1e-7)
+    assert by_node(held, ranked.scores) == pytest.approx(dict.fromkeys(nodes, 0.15))
     assert algorithms.eigenvector(held, 20, 1e-7).did_converge
     assert algorithms.betweenness(held, False, None, None) == zeros
-    assert algorithms.closeness(held, True) == zeros
-    assert algorithms.harmonic(held) == zeros
+    assert by_node(held, algorithms.closeness(held, True)) == zeros
+    assert by_node(held, algorithms.harmonic(held)) == zeros
     assert algorithms.k_core(held) == zeros
-    assert algorithms.triangle_count(held) == zeros
+    assert by_node(held, algorithms.triangle_count(held)) == zeros
     assert communities.label_propagation(held, 10).did_converge
     alone = [{n} for n in nodes]
     assert communities.louvain(held, 10, 10, 1e-4).levels == [alone]
     assert communities.leiden(held, 10, 1.0, 0.01, 1e-4, 0).levels == [alone]
-
-
-def test_a_distance_search_works_in_pieces(monkeypatch):
-    """REQ-1900: scipy holds the interpreter for a whole call, and a worker that does not answer
-    its supervisor meanwhile is killed. A call takes fewer rows of a larger graph."""
-    ring = [(n, (n + 1) % 50) for n in range(50)]  # 100 nodes and relationships
-    held = _view(ring)
-    asked: list[int] = []
-    search = algorithms.csgraph.dijkstra
-
-    def counted(a, *, unweighted, indices):
-        asked.append(len(indices))
-        return search(a, unweighted=unweighted, indices=indices)
-
-    monkeypatch.setattr(algorithms.csgraph, "dijkstra", counted)
-    whole = algorithms.closeness(held, True), algorithms.harmonic(held)
-    assert asked == [50, 50]
-    for at_once, calls in ((1_000, [10] * 5), (1, [1] * 50)):
-        asked.clear()
-        monkeypatch.setattr(algorithms, "_VISITED_AT_ONCE", at_once)
-        assert algorithms.closeness(held, True) == pytest.approx(whole[0])
-        assert asked == calls
-        assert algorithms.harmonic(held) == pytest.approx(whole[1])

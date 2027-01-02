@@ -196,6 +196,15 @@ def _keyed(expr: CypherExpr) -> CypherExpr:
     return expr
 
 
+def _not_a_carried_column(name: str) -> str:
+    """``name``, which a statement reads of a value that is no variable's own; refused where it is
+    named as the columns a walk or a hop carries are (``__s0``, ``__trail``): it would be read of
+    them, whose real values the role may read masked (REQ-039)."""
+    if name.startswith("__"):
+        raise CypherTranslateError(f"{name} names a column of the compiler's, not a property")
+    return name
+
+
 def _anon(name: str, *args: exp.Expression) -> exp.Anonymous:
     return exp.Anonymous(this=name, expressions=list(args))
 
@@ -634,6 +643,10 @@ class TranslatorExprContext:
             info = t._var_table.get(var)
             if info and info[1] is not None:
                 return self._node_property(info[0], info[1], name, written)
+            if name not in t._referenced_var_props(var):
+                # Read of it through another value ({a: n}.a.k): no column of its rows is kept
+                # apart from that name, as one is from each name the statement reads of it.
+                _not_a_carried_column(name)
             return _col(not_a_joined_key(name), info[0] if info else var)
         if (
             isinstance(obj, exp.Column)
@@ -675,7 +688,7 @@ class TranslatorExprContext:
             )
         # Nested/computed object: attach the property as a quoted member of the lowered object.
         table = obj.name if isinstance(obj, exp.Column) else None
-        return exp.column(not_a_joined_key(name), table=table, quoted=True)
+        return exp.column(_not_a_carried_column(not_a_joined_key(name)), table=table, quoted=True)
 
     @staticmethod
     def _node_property(

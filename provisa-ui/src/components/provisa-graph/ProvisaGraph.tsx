@@ -56,6 +56,7 @@ import { GraphLegend } from "./GraphLegend";
 import { BoxToggles, type GraphBox } from "./BoxToggles";
 import { GroupResize } from "./GroupResize";
 import { runLanes, type LanesOptions } from "./lanes";
+import { drawingOf, forgetView, openRemembered, type ViewMemory } from "./viewMemory";
 import {
   markFilter,
   markFocused,
@@ -74,17 +75,12 @@ import { drawNames, lineLength } from "./names";
 import { bendPairs } from "./pairs";
 import { applyTaxiLanes, clearTaxiLanes } from "./taxi";
 import { linePath } from "./linePath";
-import {
-  askedPlace,
-  lineTipPlacement,
-  tipPlacement,
-  type At,
-  type DrawnGraph,
-} from "./tipPlacement";
+import { askedPlace, lineTipPlacement, tipPlacement, type At, drawnGraph } from "./tipPlacement";
 import { graphTokens, type NodeType } from "./tokens";
 import {
   FIT_PADDING,
   fitClear,
+  fitWhole,
   followResize,
   keepView,
   openingView,
@@ -180,6 +176,10 @@ export interface ProvisaGraphProps {
   /** The view's filter: matches marked, the rest dimmed. */
   filter?: GraphFilter | null;
   command?: GraphCommand | null;
+  /** REQ-2239: what the graph's view is remembered as (viewMemory.ts). The graph then opens whole,
+   * as the fit control shows it, or in the view its reader left this drawing in, and Reset view is
+   * the whole. Not given: it opens by fitClear, and nothing is remembered. */
+  remember?: string;
   /** Saved places, stood after the automatic layout. */
   places?: StandPlaces | null;
   /** Set to a reader of the graph's places, for a save; it reads null before the canvas is. */
@@ -213,30 +213,6 @@ interface TipAt {
   name: string;
   description: string;
   clipped: string[];
-}
-
-/** The nodes and lines drawn, on the page: what a card should stay off. */
-function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
-  const drawn: DrawnGraph = { boxes: [], lines: [] };
-  const at = (p: { x: number; y: number }) => ({ x: stage.left + p.x, y: stage.top + p.y });
-  cy.elements().forEach((e) => {
-    if (e.isNode()) {
-      const n = e as unknown as NodeSingular;
-      const kind = n.data("kind");
-      if (kind !== "node" && kind !== "more") return;
-      const b = n.renderedBoundingBox({});
-      drawn.boxes.push({
-        left: stage.left + b.x1,
-        top: stage.top + b.y1,
-        right: stage.left + b.x2,
-        bottom: stage.top + b.y2,
-      });
-    } else {
-      const k = e as unknown as EdgeSingular;
-      drawn.lines.push([at(k.source().renderedPosition()), at(k.target().renderedPosition())]);
-    }
-  });
-  return drawn;
 }
 
 /** What the default card says of the thing whose ``data`` is given. */
@@ -325,6 +301,7 @@ function GraphCanvas({
   onFocused,
   filter = null,
   command = null,
+  remember,
   places = null,
   placesRef,
   onPlaces,
@@ -437,13 +414,23 @@ function GraphCanvas({
   // Whether the drawing carries a focus or a filter now: one never set (a view that names none)
   // is never cleared.
   const marked = useRef({ focus: false, filter: false });
+  const memoryRef = useRef<ViewMemory | null>(null);
+  /** The graph as it opens and as Reset view shows it. */
+  const fitOpening = useCallback(
+    (cy: CyInstance, padding?: number) =>
+      remember === undefined ? fitClear(cy, padding) : fitWhole(cy, padding),
+    [remember],
+  );
   /** Marks the focus, or clears the one marked before. */
   const applyFocus = useCallback((cy: Core, ids: string[]) => {
     if (ids.length === 0 && !marked.current.focus) return;
     marked.current.focus = ids.length > 0;
-    latest.current.onFocused?.(markFocused(cy as unknown as CyInstance, ids));
+    // A view kept with these focused stays where its reader left it.
+    const stays = memoryRef.current?.holds(ids) ?? false;
+    const marks = markFocused(cy as unknown as CyInstance, ids, !stays);
+    latest.current.onFocused?.(marks);
     // A focus fitted into view is the opening view: a resize fits it again.
-    if (ids.length > 0) openingView(cy as unknown as CyInstance);
+    if (ids.length > 0 && !stays) openingView(cy as unknown as CyInstance);
   }, []);
   /** Marks the filter, or clears the one marked before. */
   const applyFilter = useCallback((cy: Core, filter: GraphFilter | null) => {
@@ -669,8 +656,24 @@ function GraphCanvas({
     const padding = preset === "lanes" ? 24 : FIT_PADDING;
     // Every node placed and the opening fit run: the drawing is shown.
     const finish = () => {
-      // Each preset's opening fit has run (fitClear): the node the graph is about is brought in.
-      showFocus(cy as unknown as CyInstance, latest.current.opensOn, padding);
+      // Each preset's opening fit has run (fitClear); a remembered graph opens by its own rule.
+      const opened =
+        remember === undefined
+          ? null
+          : openRemembered(
+              c,
+              remember,
+              {
+                drawing: () =>
+                  drawingOf(elements, places, latest.current.options?.showOrphans ?? true),
+                size: () => size,
+                focused: () => latest.current.focused,
+              },
+              padding,
+            );
+      memoryRef.current = opened?.memory ?? null;
+      // The node the graph is about is brought in.
+      if (!opened?.restored) showFocus(c, latest.current.opensOn, padding);
       applyMarks(cy);
       placedRef.current = cy;
       canvas.container.style.visibility = "";
@@ -790,7 +793,7 @@ function GraphCanvas({
       // A layout running fits the diagram when it ends.
       if (placedRef.current !== cy) return;
       if (followResize(c, was) !== "opening") return;
-      fitClear(c, padding);
+      fitOpening(c, padding);
       showFocus(c, latest.current.opensOn, padding);
       if (preset !== "lanes") applyMarks(cy);
     });
@@ -799,12 +802,14 @@ function GraphCanvas({
       live = false;
       cancelAnimationFrame(frame);
       observer.disconnect();
+      memoryRef.current?.end();
+      memoryRef.current = null;
       cyRef.current = null;
       placedRef.current = null;
       canvas.end(cy);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the drawing is rebuilt when what it draws, or how, changes; handlers are read through ``latest`` and the options that move nothing are applied below
-  }, [boxReady, elements, isDark, preset, lanes, places]);
+  }, [boxReady, elements, isDark, preset, lanes, places, remember]);
 
   // ── the marks ────────────────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -850,9 +855,9 @@ function GraphCanvas({
       placeIsolatedGrid(c, isolated, bboxes);
       isolated.forEach((id) => cy.getElementById(id).style("display", "element"));
     } else isolated.forEach((id) => cy.getElementById(id).style("display", "none"));
-    fitClear(cy as unknown as CyInstance);
+    fitOpening(cy as unknown as CyInstance);
     showFocus(cy as unknown as CyInstance, latest.current.opensOn);
-  }, [showOrphans, preset]);
+  }, [showOrphans, preset, fitOpening]);
 
   const gridSnap = options?.gridSnap ?? 0;
   useEffect(() => {
@@ -885,11 +890,17 @@ function GraphCanvas({
   }, [routing]);
 
   // ── the camera ───────────────────────────────────────────────────────────────────────────
+  // The command last seen: one given before this graph was shown is not given again.
+  const commanded = useRef(command);
   useEffect(() => {
+    if (command !== commanded.current && command?.kind === "reset" && remember !== undefined)
+      // Before the drawing is asked for: Reset view may redraw it, which opens it again.
+      forgetView(remember);
+    commanded.current = command;
     const cy = placedRef.current;
     if (!cy || command === null) return;
     if (command.kind === "reset" || command.target == null) {
-      fitClear(cy as unknown as CyInstance, 24);
+      fitOpening(cy as unknown as CyInstance, 24);
       showFocus(cy as unknown as CyInstance, latest.current.opensOn, 24);
     } else {
       const at = cy.getElementById(command.target);
@@ -898,7 +909,7 @@ function GraphCanvas({
       cy.center(cy.elements().filter((e) => e.id() === command.target));
       keepView(cy as unknown as CyInstance);
     }
-  }, [command]);
+  }, [command, remember, fitOpening]);
 
   // ── saved places ─────────────────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -1119,6 +1130,7 @@ function GraphCanvas({
               exports={exports}
               copy={copy}
               commands={commands}
+              onFit={() => memoryRef.current?.fitted()}
               testId={testId}
             />
             <GraphLegend types={drawnTypes} standings={drawnStandings} typeName={typeName} />

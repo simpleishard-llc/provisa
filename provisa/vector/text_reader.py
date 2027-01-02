@@ -64,6 +64,15 @@ class TextReader:
                 return state
         return "plain"
 
+    def computed_from(self, table_id: int, name: str) -> "Lineage":
+        """The registered columns, by their stored names, that the column stored as ``name`` in
+        table ``table_id`` is computed from, itself among them: of a view read through what it is
+        computed from, those its definition names, down through the views it reads."""
+        columns = self._with_inputs(frozenset({(table_id, name)}))
+        if table_id in self._views_by_table:
+            columns |= self._lineage(table_id, name, given=False)
+        return columns
+
     def _treated(self, column: tuple[int, str]) -> "ColumnState":
         """What the reader's masks make of a registered column, by its stored name."""
         from provisa.compiler.rls import PLAIN  # noqa: PLC0415
