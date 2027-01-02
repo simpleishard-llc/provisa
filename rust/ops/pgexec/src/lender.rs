@@ -2,6 +2,9 @@
 // to the compiled listener, so the pool's size bounds them together. psycopg's pool opens,
 // configures, ages and closes connections; this holds the ones it has handed over while no request
 // uses them, and lends them in the order they are asked for.
+//
+// A connection is given back with its wipe just sent (`Session::wipe`), and a statement run on it
+// waits for that. So the one lent is the last returned of those whose wipe has been answered.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -51,14 +54,20 @@ impl<O> Clone for Place<O> {
     }
 }
 
+/// What the lender asks of a connection no request uses.
+pub trait Wiped {
+    /// Whether the server has answered its wipe, so a statement sent on it now waits for none.
+    /// Called with every borrower held up: it waits for nothing and calls nothing of Python's.
+    fn wiped(&self) -> bool;
+}
+
 struct Idle<O> {
     lent: Lent<O>,
     since: Instant,
 }
 
 struct State<O> {
-    /// The one returned last at the end: it is lent first, so the ones a quiet source does not
-    /// need stay idle and go back to psycopg's pool.
+    /// The one returned last at the end.
     idle: Vec<Idle<O>>,
     waiting: VecDeque<Arc<Waiter<O>>>,
     /// Connections checked out of psycopg's pool, idle here or lent, and places to take one.
@@ -76,7 +85,20 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl<O> Lender<O> {
+impl<O: Wiped> State<O> {
+    /// The connection returned last of those wiped: the ones a quiet source does not need stay
+    /// idle and go back to psycopg's pool. With none wiped, the one whose wipe was sent first,
+    /// which ends first; its borrower's statement is sent after it (`Run::advance`).
+    fn take_idle(&mut self) -> Option<Lent<O>> {
+        if self.idle.is_empty() {
+            return None;
+        }
+        let at = self.idle.iter().rposition(|i| i.lent.owner.wiped()).unwrap_or(0);
+        Some(self.idle.remove(at).lent) // the others stay in the order they were returned
+    }
+}
+
+impl<O: Wiped> Lender<O> {
     /// For a psycopg pool of `min` to `max` connections.
     pub fn new(min: usize, max: usize) -> Self {
         let state = State { idle: Vec::new(), waiting: VecDeque::new(), held: 0, closed: false };
@@ -92,8 +114,8 @@ impl<O> Lender<O> {
         if state.closed {
             return Err(Refused::Closed);
         }
-        if let Some(idle) = state.idle.pop() {
-            return Ok(Some(Grant::Lent(idle.lent)));
+        if let Some(lent) = state.take_idle() {
+            return Ok(Some(Grant::Lent(lent)));
         }
         if state.held < max {
             state.held += 1;
@@ -165,8 +187,8 @@ impl<O> Lender<O> {
             return Err(Refused::Closed);
         }
         let waiter = Waiter::new();
-        match state.idle.pop() {
-            Some(idle) => Self::give(&waiter, Ok(Grant::Lent(idle.lent))),
+        match state.take_idle() {
+            Some(lent) => Self::give(&waiter, Ok(Grant::Lent(lent))),
             None => state.waiting.push_back(waiter.clone()),
         }
         Ok(Place(waiter))
@@ -265,6 +287,15 @@ impl<O> Lender<O> {
 mod tests {
     use super::*;
     use std::thread;
+
+    /// A connection of this number or a higher one is still being wiped.
+    const WIPING: u32 = 100;
+
+    impl Wiped for u32 {
+        fn wiped(&self) -> bool {
+            *self < WIPING
+        }
+    }
 
     fn lent(owner: u32) -> Lent<u32> {
         Lent { owner, expires: Instant::now() + Duration::from_secs(60) }
@@ -392,6 +423,35 @@ mod tests {
         spare.iter().for_each(|_| lender.returned());
         assert!(!lender.above_min());
         assert_eq!(got(lender.lend()), 2);
+    }
+
+    fn idle(owners: &[u32]) -> Lender<u32> {
+        let lender = Lender::new(1, owners.len());
+        owners.iter().for_each(|_| assert!(opened(&lender)));
+        owners.iter().for_each(|n| assert!(lender.give_back(lent(*n), After::Keep).is_none()));
+        lender
+    }
+
+    #[test]
+    fn the_last_returned_of_those_wiped_is_lent_first() {
+        let lender = idle(&[1, 2, WIPING, 3, WIPING + 1]);
+        assert_eq!(got(lender.lend()), 3);
+        let place = lender.line_up_for_opened().unwrap();
+        assert!(matches!(given(&lender, &place), Some(Ok(Grant::Lent(l))) if l.owner == 2));
+        assert_eq!(got(lender.lend()), 1);
+        // None is wiped: the one that will be first.
+        assert_eq!(got(lender.lend()), WIPING);
+        assert_eq!(got(lender.lend()), WIPING + 1);
+        assert!(matches!(lender.lend(), Ok(None)));
+    }
+
+    #[test]
+    fn what_reads_pass_over_goes_back_in_the_order_it_was_returned() {
+        let lender = idle(&[1, 2, 3, WIPING]);
+        assert_eq!(got(lender.lend()), 3);
+        assert!(lender.give_back(lent(3), After::Keep).is_none());
+        let spare: Vec<_> = lender.surplus(Duration::ZERO).into_iter().map(|l| l.owner).collect();
+        assert_eq!(spare, [1, 2, WIPING]);
     }
 
     #[test]

@@ -1829,10 +1829,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             stage_query = stage_query.join(
                 join["table"], on=join["on"], join_type=join["join_type"]
             )
-        if where_expr:
-            stage_query = stage_query.where(where_expr)
-        for cond in [*self._lateral_conditions, *self._held_end_conditions]:
-            stage_query = stage_query.where(cond)
+        stated = [where_expr] if where_expr else []
+        for cond in [*stated, *self._lateral_conditions, *self._held_end_conditions]:
+            stage_query.where(cond.copy(), copy=False)  # in place, as _build_main_query's
         # They are the pattern's, which this stage has read.
         self._lateral_conditions, self._held_end_conditions = [], []
         if with_clause.distinct:
@@ -2114,12 +2113,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             query = query.distinct()
         for join in joins:
             query = query.join(join["table"], on=join["on"], join_type=join["join_type"])
-        if where_expr:
-            query = query.where(where_expr)
-        for lat_cond in self._lateral_conditions:
-            query = query.where(lat_cond)
-        for held in self._held_end_conditions:
-            query = query.where(held)
+        stated = [where_expr] if where_expr else []
+        for cond in [*stated, *self._lateral_conditions, *self._held_end_conditions]:
+            # In place, each a copy of its own: a pattern of many hops has a condition for every
+            # two, and ``query`` holds those before it.
+            query.where(cond.copy(), copy=False)
         group_exprs = (
             self._build_group_by(self._ast.return_clause) if self._ast.return_clause else []
         )

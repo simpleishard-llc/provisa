@@ -401,6 +401,15 @@ async def neo4j_export_script(  # REQ-713
     return StreamingResponse(_script_answer(written), media_type="application/json")
 
 
+def _require_export_right(request: Request) -> None:
+    from provisa.api.admin.capabilities import require_capability_request
+    from provisa.api.errors import refuse_shared_visitor
+
+    identity = getattr(request.state, "identity", None)
+    refuse_shared_visitor(None if identity is None else identity.user_id)
+    require_capability_request(request, "query_development")
+
+
 @router.post("/data/neo4j-export")
 async def neo4j_export(  # REQ-713
     request: Request,
@@ -408,7 +417,9 @@ async def neo4j_export(  # REQ-713
     domains: Annotated[list[str] | None, Query()] = None,
 ) -> Response:
     """Write a graph to a Neo4j server via its HTTP transactional API: what the client has drawn,
-    or what is read here, as on ``/data/neo4j-export/script``."""
+    or what is read here, as on ``/data/neo4j-export/script``. It asks query_development, as the
+    graph page does, before anything is read or sent."""
+    _require_export_right(request)
     if isinstance(body, Neo4jExportRequest):
         types = await _model_types(request)
         if isinstance(types, JSONResponse):
@@ -499,11 +510,32 @@ async def _neo4j(server: Neo4jServer) -> AsyncGenerator[_Neo4jClient]:
             cypher_error(504, "cypher.neo4j_timed_out", "Neo4j request timed out")
         ) from exc
     except httpx.TransportError as exc:  # not reached, or lost on the way
+        # A protocol error quotes what the server sent, which is not repeated.
+        quotes = isinstance(exc, httpx.RemoteProtocolError)
+        said = "the server closed the connection or did not answer in HTTP" if quotes else str(exc)
         raise _Neo4jRefused(
             cypher_error(
-                502, "cypher.neo4j_unreachable", f"Cannot connect to Neo4j: {exc}", error=str(exc)
+                502, "cypher.neo4j_unreachable", f"Cannot connect to Neo4j: {said}", error=said
             )
         ) from exc
+
+
+def _refused(status: int, answered: int, said: str) -> _Neo4jRefused:
+    """A refusal by the status the server ``answered``, in words of our own (``said``): what
+    the server wrote is neither repeated nor logged."""
+    return _Neo4jRefused(
+        cypher_error(
+            status,
+            "cypher.neo4j_refused",
+            f"Neo4j HTTP {answered}: {said}",
+            http_status=answered,
+            error=said,
+        )
+    )
+
+
+def _not_neo4j(resp: httpx.Response) -> _Neo4jRefused:
+    return _refused(502, resp.status_code, "the answer is not one of Neo4j's HTTP API")
 
 
 def _taken(resp: httpx.Response) -> dict[str, Any]:
@@ -513,20 +545,31 @@ def _taken(resp: httpx.Response) -> dict[str, Any]:
             cypher_error(401, "cypher.neo4j_auth_failed", "Neo4j authentication failed")
         )
     if resp.status_code // 100 != 2:
-        raise _Neo4jRefused(
-            cypher_error(
-                resp.status_code,
-                "cypher.neo4j_refused",
-                f"Neo4j HTTP {resp.status_code}: {resp.text[:200]}",
-                http_status=resp.status_code,
-                error=resp.text[:200],
-            )
-        )
-    return resp.json()
+        raise _refused(resp.status_code, resp.status_code, "the database refused the request")
+    try:
+        answered = resp.json()
+    except ValueError:
+        raise _not_neo4j(resp) from None  # the error holds the text it could not read
+    if not isinstance(answered, dict):
+        raise _not_neo4j(resp)
+    return answered
 
 
-def _errors(answered: dict[str, Any]) -> list[str]:
-    return [err.get("message", str(err)) for err in answered.get("errors", [])]
+def _errors(resp: httpx.Response) -> list[str]:
+    """Neo4j's message of each statement it refused (REQ-719), of a request it took. Each has a
+    message and a code of Neo4j's (``Neo.ClientError...``): an answer with any other is not
+    Neo4j's."""
+    errors = _taken(resp).get("errors")
+    if not isinstance(errors, list):
+        raise _not_neo4j(resp)
+    for err in errors:
+        if not (
+            isinstance(err, dict)
+            and str(err.get("code")).startswith("Neo.")
+            and isinstance(err.get("message"), str)
+        ):
+            raise _not_neo4j(resp)
+    return [err["message"] for err in errors]
 
 
 async def _index(client: _Neo4jClient, written: Statements) -> list[str]:
@@ -538,7 +581,7 @@ async def _index(client: _Neo4jClient, written: Statements) -> list[str]:
     indexed = await client.post("tx/commit", written.indexes)
     if indexed.status_code // 100 != 2:
         return []  # the data's request is refused the same way, and says so
-    return [f"index on _provisa_id: {said}" for said in _errors(indexed.json())]
+    return [f"index on _provisa_id: {said}" for said in _errors(indexed)]
 
 
 async def send_to_neo4j(body: Neo4jExportRequest, types: ModelTypes) -> JSONResponse:
@@ -547,7 +590,7 @@ async def send_to_neo4j(body: Neo4jExportRequest, types: ModelTypes) -> JSONResp
     try:
         async with _neo4j(body) as client:
             errors = await _index(client, written)
-            errors += _errors(_taken(await client.post("tx/commit", written.data)))
+            errors += _errors(await client.post("tx/commit", written.data))
     except _Neo4jRefused as refused:
         return refused.response
     return _import_answer(len(written.data), errors, _kept_as_text(written))
@@ -576,10 +619,10 @@ _TRANSACTION = re.compile(r"/tx/(\d+)/commit$")
 
 
 async def _write_whole(client: _Neo4jClient, data: list[str], commit: _Commit) -> None:
-    answered = _taken(await client.post("tx", []))
-    began = _TRANSACTION.search(answered["commit"])
+    opened = await client.post("tx", [])
+    began = _TRANSACTION.search(str(_taken(opened).get("commit")))
     if began is None:
-        raise ValueError(f"Neo4j began a transaction at {answered['commit']!r}, which names none")
+        raise _not_neo4j(opened)
     transaction = f"tx/{began.group(1)}"
     try:
         for at in range(0, len(data), BATCH):
@@ -599,7 +642,7 @@ async def _write_whole(client: _Neo4jClient, data: list[str], commit: _Commit) -
 
 
 def _all_taken(resp: httpx.Response) -> None:
-    errors = _errors(_taken(resp))
+    errors = _errors(resp)
     if errors:
         said = client_text(errors[0])
         raise _Neo4jRefused(
@@ -617,7 +660,8 @@ async def _undone(client: _Neo4jClient, transaction: str) -> None:
         await client.rollback(transaction)
     except httpx.HTTPError as exc:
         # The server ends a transaction it hears nothing of by itself, and commits none of it.
-        log.warning("neo4j-export: %s was not rolled back by request: %s", transaction, exc)
+        why = type(exc).__name__  # its text may quote what the server sent
+        log.warning("neo4j-export: %s was not rolled back by request: %s", transaction, why)
 
 
 def _import_answer(

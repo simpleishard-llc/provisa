@@ -1641,7 +1641,41 @@
     whose role may not bypass approved relationships, answers that person as SQL / Cypher does: all of SQL
     and Cypher, over approved relationships only. The agent lends nobody the bypass. Maintainer 2027-01-01:
     "I think its ok if the agent allows sql/cypher even though executing principal does not have the ignore
-    relationships right."'
+    relationships right." (Amended 2027-01-02, maintainer, ONLY A PHYSICAL LIMIT STOPS A WALK: "the idea
+    that its OK with limited types or relationships will not be satisfactory. What we need is something
+    that clearly errors out when a physical limit is hit.") A walk is served for any number of node types
+    and relationship types; a count of them is never the reason a walk is refused, and the forms chosen
+    by such a count are an interim state, not the goal. What stops a walk is time, memory or temporary disk:
+    each ends the query with an error that names the limit reached and its setting, the connection answers
+    the next query, and the server goes on serving other requests meanwhile. This holds for walks that ask
+    for every path as well as for distinct ends. What an engine itself cannot run is still refused by name
+    (Trino, REQ-348). The default values of these limits, and what becomes of graph.depth_limit, are not
+    decided. (Amended 2027-01-02, maintainer, A WALK THAT CANNOT WORK IS REFUSED EARLY: "some depth limits
+    is fine if they encompass most useful results. Its OK to be able to identify a query that clearly will
+    not work early.") A depth limit may stay where it covers most useful queries; graph.depth_limit keeps
+    its value of 1000, and any lower depth, for an engine or a form, is the maintainer''s decision. A query
+    that clearly cannot finish may be refused before it runs, with an error that says why and what to change;
+    one that may only be slow is run, and time, memory or temporary disk ends it if need be. There is still
+    no cap on the number of node types or relationship types. (Amended 2027-01-02, maintainer, A VERY OPEN
+    PATTERN MAY HAVE A LIMIT: "also I''m ok with creating capability limits for very open ended queries.
+    like ()-[]-()") A pattern that nothing narrows, no label, no relationship type and no filter on either
+    end, may be limited in what it can do, of one hop as well as of many, and says so by name with what
+    to add. This is about how open the pattern is, not about the size of the model: a pattern with a label,
+    a type or a filter is still served for any number of node types and relationship types. Which limits,
+    and what still runs (a count, a LIMIT, the statements graph tools send on opening), are not decided.
+    (Amended 2027-01-02, maintainer, WHAT AN ANCHOR IS: "a rel type is an anchor".) A pattern is anchored
+    by any one of these, on either end or on the relationship: a label, a relationship type, a filter, or
+    a node an earlier clause matched. A walk of several hops with one of them runs, and a relationship type
+    is enough by itself, as in ()-[:KNOWS*1..3]->(); with none of them, as in (a)-[*1..5]-(b), it is refused,
+    and the message names these four as what to add. shortestPath keeps the rule of REQ-348. (Amended 2027-01-02,
+    maintainer, corrects WHAT AN ANCHOR IS for filters: "the problem with the filter is that its not really
+    a compile time anchor".) An anchor is what is known when the query is translated: the list of types
+    a node or relationship may have. A label, a relationship type or a node matched earlier gives it. A
+    filter gives it only through the property it names, never through its value: where only some types have
+    that property, those types are the list, as in (a {lei:''X''})-[*..6]-(b {lei:''Y''}), which runs; where
+    every type has it, or where a type without it can still match (IS NULL, NOT), the filter anchors nothing,
+    and a walk of several hops with no other anchor is refused. The value is a condition in the statement
+    and does not choose its form.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -9228,7 +9262,17 @@
     whole node returned from a pattern with no label, as in `MATCH (n) RETURN n`, answers with the nodes
     of the tables whose key the role may see. A table whose key is hidden from the role is left out, as
     SPARQL leaves it out, and no longer refuses the whole statement. A pattern that names the label of such
-    a table is still refused.'
+    a table is still refused. (Amended 2027-01-02, maintainer, A GRAPH QUERY NEEDS THE KEY: "keys can''t
+    be hidden or masked"; "I would just refuse it with an error - this is one of those capability limits
+    that we can mention"; asked where, he chose when a graph query needs it, not when it is set up.) A key
+    column may still be hidden or masked for a role. A graph query (Cypher, GRAPH_TABLE) with a pattern
+    on a node whose key, or any part of it, the role reads masked or not at all is refused before it runs,
+    and so is a hop whose join column the role reads so. The error names the node''s label and what to do,
+    and never a hidden column''s name or value. A node with no label still leaves those tables out. This
+    replaces, for graph queries, joining or counting by the real key behind a mask, and the V005 refusal
+    of walks alone (REQ-603). SQL and its approved joins on a hidden key (REQ-039) are unchanged, and SPARQL
+    keeps its own refusal (REQ-2135). It is listed among the known limits of graph queries; a model that
+    needs such a role to use the graph gives the table a key that holds nothing sensitive.'
   use_case: Graph-native users write Cypher against Provisa without learning GraphQL or SQL.
   code:
   - provisa/cypher/
