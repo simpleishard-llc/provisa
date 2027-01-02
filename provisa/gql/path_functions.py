@@ -47,6 +47,7 @@ from provisa.gql.expr_ast import (
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
+from provisa.gql.node_keys import as_told
 from provisa.gql.path_walk import (
     UNLABELLED_ENDS,
     _json_list,
@@ -58,7 +59,7 @@ from provisa.gql.shortest_by_length import SEARCHED, _any_in, _tells_short
 from provisa.gql.translator_helpers import (  # REQ-1586
     _make_junction_joins,
     composite_key_on,
-    is_bound,
+    is_there,
     via_column,
 )
 from provisa.gql.translator_union import key_names
@@ -1482,8 +1483,13 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         if clause.variable and far_var:
             from provisa.gql.select_builder import node_identity
 
-            anchor_id = node_identity(anchor.variable or anchor_nm.table_name, anchor_nm)
-            far_id = _free_id(far_var) if far_nm is None else node_identity(far_var, far_nm)
+            anchor_at = (anchor.variable or anchor_nm.table_name, anchor_nm)
+            anchor_id = as_told(node_identity(*anchor_at), anchor_at)
+            far_id = (
+                _free_id(far_var)
+                if far_nm is None
+                else as_told(node_identity(far_var, far_nm), (far_var, far_nm))
+            )
             ends = (far_id, anchor_id) if reverse else (anchor_id, far_id)
             self._walk_paths[clause.variable] = ends  # type: ignore[attr-defined]
         return result
@@ -1813,7 +1819,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         primary_from, primary_joins, step_nodes, step_edges = self._build_path_join_chain(
             route, src_var, tgt_var, src_nm, tgt_nm, clause.optional
         )
-        found = is_bound(tgt_var or tgt_nm.table_name, tgt_nm.id_column)
+        found = is_there(tgt_var or tgt_nm.table_name, tgt_nm)
         if by_real_key:
             for join in primary_joins:
                 on_keys(join["on"])

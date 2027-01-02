@@ -183,6 +183,13 @@ class CypherCrossSourceError(CypherTranslateError):
 #: label and its own type's properties (each as text, as a property column is).
 NODE_COLUMN = "__node"
 
+
+def of_union_row(name: str) -> bool:
+    """Whether ``name`` is a column a union of labels has beside its nodes' properties (its nodes'
+    identities, labels, values and keys): no property a statement reads is one."""
+    return name in ("__id", "__label", NODE_COLUMN) or name.startswith("__key")
+
+
 #: The identity kind of a node of a union of labels' rows (ExprContext.resolve_graph_identity):
 #: compared with another node by its graph identity, whatever table each is read from.
 UNION_NODE = ("node", "__union__")

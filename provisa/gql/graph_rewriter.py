@@ -25,6 +25,7 @@ from typing import cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import GUARD_OPTED_OUT
+from provisa.gql import node_keys
 from provisa.gql.translator_types import NODE_COLUMN, PART_KINDS, GraphVarKind
 from provisa.gql.label_map import GRAPH_ID, CypherLabelMap, NodeMapping
 from provisa.transpiler import distinct_rows
@@ -57,6 +58,7 @@ def apply_graph_rewrites(  # REQ-349, REQ-350
             rewritten = compared
         else:
             select.replace(compared)
+    node_keys.refuse_answered(rewritten)
     return rewritten
 
 
@@ -164,8 +166,8 @@ def _build_graph_values(
             # a union of labels (no label, or a domain) is no one label's, whatever its name: a
             # variable `a` is never the label A's node (_find_node_meta matches names).
             node_meta = (
-                alias_to_node.get(graph_var)
-                or inner.meta.get("provisa_node")  # select_builder.NODE_OF_STAR
+                inner.meta.get("provisa_node")  # select_builder.NODE_OF_STAR
+                or alias_to_node.get(graph_var)
                 or (
                     None
                     if _from_node_union(sql_ast, tbl)
@@ -519,10 +521,7 @@ def _build_row_cast(tbl: str, node_meta: NodeMapping, *, with_labels: bool) -> e
     """
     nm = node_meta
 
-    id_col_check = exp.Column(
-        this=exp.Identifier(this=nm.id_column, quoted=True),
-        table=exp.Identifier(this=tbl),
-    )
+    id_col_check = node_keys.told(tbl, nm, nm.id_column)
     from provisa.gql.select_builder import node_identity
 
     # "Label|key", as a domain union's __id is (a compound key's every column).

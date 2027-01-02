@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql import spatial, temporal, virtual
+from provisa.gql import node_keys, spatial, temporal, virtual
 from provisa.gql.given_maps import MapKey, holds_map, holds_nothing, key_types
 from provisa.gql.label_map import (
     LABELS_COLUMN,
@@ -62,6 +62,7 @@ from provisa.gql.translator_types import (
     UNION_NODE,
     CypherTranslateError,
     map_key_column,
+    of_union_row,
 )
 from provisa.gql.translator_helpers import (  # REQ-1586
     RelEndpoints,
@@ -505,6 +506,10 @@ class TranslatorExprContext:
             if self._as_node_type(name) is not None:
                 return self._json_node_property(obj, name, labels)
             return self._json_node_value(obj, name)
+        if of_union_row(name) and isinstance(obj, exp.Column):
+            node = obj.meta.get(VARIABLE_OF, obj.name)
+            if node in t._union_columns or node in t._domain_nodes:
+                return exp.Null()  # a property no label of the node has
         keys = self._map_keys_of(obj)
         if keys is not None:
             if name in keys:
@@ -1585,7 +1590,8 @@ class TranslatorExprContext:
         info = t._var_table.get(var)
         nm = info[1] if info else None
         if info and nm is not None:
-            return node_key(info[0], nm), self.resolve_graph_element(var)
+            identity = node_keys.as_told(node_key(info[0], nm), (info[0], nm))
+            return identity, self.resolve_graph_element(var)
         if var in t._domain_nodes or var in t._union_columns:
             # A node of a union of labels' rows: its identity, null where an OPTIONAL MATCH found
             # none, and its JSON, the union's node column.
@@ -1690,7 +1696,7 @@ class TranslatorExprContext:
             alias, nm = (var, None) if var is None else t._var_table.get(var, (var, None))
             if alias is None or nm is None:
                 raise CypherTranslateError(f"{NODE_KEY}() takes a node matched by one label")
-            return _col(own_id_column(nm), alias)
+            return node_keys.answered(alias, nm, own_id_column(nm))
         identity = graph_identity(t, var) if var is not None else None
         if identity is None:
             # A node held as its JSON: an item of a list, startNode(r), gds.util.asNode(..).
@@ -2286,7 +2292,7 @@ class TranslatorExprContext:
                     pairs = [(s_alias, s_nm), (t_alias, t_nm)]
                     if reversed_:
                         pairs.reverse()
-                    return node_key(*pairs[position])
+                    return node_keys.as_told(node_key(*pairs[position]), pairs[position])
 
                 return oriented_rel(endpoints, t._rel_var_forward_when.get(name), key)
 
@@ -2311,12 +2317,16 @@ class TranslatorExprContext:
         held = t._lm.parts.get(nm.table_name)
         read = nm if held is None or held[0].label is None else t._lm.nodes[held[0].label]
         kind = ("node", nm.catalog_name, nm.schema_name, read.table_name)
-        return kind, [node_key(alias, nm)]
+        return kind, [node_keys.as_told(node_key(alias, nm), (alias, nm))]
 
     def resolve_node_graph_identity(self, name: str) -> exp.Expression | None:
         """A node variable's graph identity, "Label|key" (as a union of labels' __id is), for a
         comparison with a node of such a union; None for anything else."""
-        return graph_identity(self._t, name)
+        identity = graph_identity(self._t, name)
+        alias, nm = self._t._var_table.get(name, (name, None))
+        if identity is None or nm is None:
+            return identity
+        return node_keys.as_told(identity, (alias, nm))
 
     def relationship_absent(self, name: str) -> exp.Expression | None:
         """Where the relationship ``name`` an OPTIONAL MATCH binds is null; None for one every
@@ -2357,13 +2367,15 @@ class TranslatorExprContext:
             if name in t._optional_rel_vars and endpoints is not None:
                 # As RETURN r reads it (select_builder): absent where its far end joined no row.
                 _, _, tgt_alias, tgt_nm, _ = endpoints
-                return exp.Is(this=_col(tgt_nm.id_column, tgt_alias), expression=exp.Null())
+                return exp.Is(
+                    this=node_keys.told(tgt_alias, tgt_nm, tgt_nm.id_column), expression=exp.Null()
+                )
             if name not in t._optional_rel_vars:
                 return exp.false()
             return None
         alias, nm = t._var_table.get(name, (name, None))
         if nm is not None:
-            return exp.Is(this=_col(nm.id_column, alias), expression=exp.Null())
+            return exp.Is(this=node_keys.told(alias, nm, nm.id_column), expression=exp.Null())
         return None
 
     def resolve_map_projection(self, node: MapProjection) -> exp.Expression:
@@ -2474,7 +2486,10 @@ class TranslatorExprContext:
                 condition = with_parameters(node.predicate, t.shared_parameter)
                 pred = ExprLowering(self).lower(condition)
             if bound_id is not None:
-                same = exp.EQ(this=node_identity(tgt_alias, tgt_nm), expression=bound_id)
+                same = exp.EQ(
+                    this=node_keys.as_told(node_identity(tgt_alias, tgt_nm), (tgt_alias, tgt_nm)),
+                    expression=bound_id,
+                )
                 pred = same if pred is None else exp.And(this=same, expression=pred)
         finally:
             if saved is None:
@@ -2707,7 +2722,7 @@ class TranslatorExprContext:
             w: e for w, e in outer._outer_identities.items() if graph_identity(outer, w) is None
         }
         for v, w in drawn.items():
-            identity = graph_identity(outer, v)
+            identity = self.resolve_node_graph_identity(v)
             assert identity is not None  # drawn holds only the nodes that have one
             tied[w] = identity
         inner_tr._outer_identities = tied

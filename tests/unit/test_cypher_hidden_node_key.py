@@ -1,0 +1,413 @@
+# Copyright (c) 2027 Kenneth Stott
+# Canary: e1b7c9a2-5d3f-4c68-a04b-92f6d07e8b15
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""A node's key is the model's, whatever a role is served of it (REQ-394, REQ-603): a role that is
+not served it, or reads it masked, is given the rows and the counts a role served it is given, and
+no answer gives it the key.
+
+Each statement goes through the compiled pipeline's own stage and is run on PostgreSQL and on
+DuckDB."""
+
+# Requirements: REQ-394, REQ-603
+
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from decimal import Decimal
+from hashlib import md5
+
+import pytest
+
+from provisa.compiler.context import build_context
+from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.rls import RLSContext
+from provisa.compiler.schema_gen import SchemaInput
+from provisa.compiler.sql_validator import GovernanceRefused
+from provisa.cypher.parser import parse_cypher
+from provisa.gql.graph_rewriter import apply_graph_rewrites
+from provisa.gql.label_map import CypherLabelMap
+from provisa.gql.translator import cypher_to_sql
+from provisa.gql.translator_types import NODE_NUMBER
+from provisa.security.masking import MaskingRule, MaskType
+from tests.governed_pg import governed_database
+from tests.unit.test_cypher_relationship_compared_directly import (
+    _in_one_database,
+    _on_duckdb,
+    _org,  # noqa: F401  # autouse fixture
+    governed_in,  # noqa: F401  # fixture
+)
+
+PEOPLE, TEAMS, STAFF = 1, 2, 3
+_COLUMNS = {
+    PEOPLE: ("people", ["team_id", "id", "name", "boss_id"]),
+    TEAMS: ("teams", ["id", "name", "lead_id"]),
+    STAFF: ("staff", ["id", "friend_id"]),
+}
+#: Eve's key, which no other column holds: what no answer may hold, nor the number of her node
+#: (id(n)), which the harness gives as the digest of the node's identity.
+_SECRET = "unseen-5"
+_ITS_NUMBER = md5(f"Shop:People|{_SECRET}".encode()).hexdigest()
+#: Two people of the red team are both bob: only their keys tell them apart.
+_ROWS = {
+    PEOPLE: [
+        ("t1", "key-1", "ann", None),
+        ("t1", "key-2", "bob", "key-1"),
+        ("t1", "key-3", "bob", "key-1"),
+        ("t2", "key-4", "dee", "key-1"),
+        ("t2", _SECRET, "eve", "key-1"),
+    ],
+    TEAMS: [("t1", "red", "key-1"), ("t2", "blue", "key-4")],
+    STAFF: [("key-1", "key-2"), ("key-2", "key-3")],
+}
+_HELD = {
+    f"public.{name}": [dict(zip(columns, row)) for row in _ROWS[table]]
+    for table, (name, columns) in _COLUMNS.items()
+}
+
+
+def _relationship(number, source, target, columns, cardinality, name, **of_junction) -> dict:
+    return {
+        "id": number,
+        "source_table_id": source,
+        "target_table_id": target,
+        "source_column": columns[0],
+        "target_column": columns[1],
+        "cardinality": cardinality,
+        "alias": name,
+        "graphql_alias": name.lower(),
+        **of_junction,
+    }
+
+
+_IN = _relationship(1, PEOPLE, TEAMS, ("team_id", "id"), "many-to-one", "IN")
+#: They name the key, and KNOWS relates people to people by it, so two people are compared by it.
+_BY_THE_KEY = [
+    _relationship(
+        2,
+        PEOPLE,
+        PEOPLE,
+        ("id", "id"),
+        "many-to-many",
+        "KNOWS",
+        via_table_id=STAFF,
+        via_source_column="id",
+        via_target_column="friend_id",
+        via_label_source="fixed",
+    ),
+    _relationship(3, PEOPLE, PEOPLE, ("boss_id", "id"), "many-to-one", "REPORTS_TO"),
+]
+
+#: How the role is served the key, and the model that gives it: a relationship that names it, the
+#: column's own name alone, or the registry's primary key.
+_SERVED = ("plain", "hidden", "masked", "masked_null")
+_KEYED_BY = ("relationship", "name", "primary")
+
+
+def _model(served: str, keyed_by: str):
+    def column(table: int, name: str) -> dict:
+        secret = served == "hidden" and (table, name) == (PEOPLE, "id")
+        return {
+            "column_name": name,
+            "visible_to": ["other"] if secret else ["admin"],
+            "is_primary_key": keyed_by == "primary" and name == "id",
+        }
+
+    tables = [
+        {
+            "id": table,
+            "source_id": "pg",
+            "domain_id": "shop",
+            "schema_name": "public",
+            "table_name": name,
+            "columns": [column(table, c) for c in columns],
+            "write_ops": [],
+            "write_returns_rows": False,
+            "write_refused_forms": [],
+        }
+        for table, (name, columns) in _COLUMNS.items()
+    ]
+    context = build_context(
+        SchemaInput(
+            tables=tables,
+            relationships=[_IN, *(_BY_THE_KEY if keyed_by == "relationship" else [])],
+            column_types={
+                table: [
+                    ColumnMetadata(column_name=c, data_type="varchar", is_nullable=True)
+                    for c in columns
+                ]
+                for table, (_name, columns) in _COLUMNS.items()
+            },
+            naming_rules=[],
+            role={
+                "id": "admin",
+                "capabilities": ["query_development"],
+                "domain_access": ["*"],
+            },
+            domains=[{"id": "shop", "description": "Shop"}],
+        )
+    )
+    return context, tables
+
+
+@pytest.fixture(scope="module")
+def pg(embedded_postgres):
+    return governed_database(embedded_postgres, "test_cypher_hidden_node_key")
+
+
+@pytest.fixture
+def answers(governed_in, pg):  # noqa: F811  # the imported fixture
+    """What the role reads by a statement: its rows, the same on PostgreSQL and on DuckDB."""
+
+    async def _answers(query: str, served: str, keyed_by: str, *, registry: bool = True) -> Counter:
+        context, tables = _model(served, keyed_by)
+        masks, masked = {}, {}
+        if served.startswith("masked"):
+            value = None if served == "masked_null" else "xx"
+            rule = MaskingRule(mask_type=MaskType.constant, value=value)
+            masks = {(PEOPLE, "admin"): {"id": (rule, "varchar")}}
+            masked = {PEOPLE: frozenset({"id"})}
+        label_map = CypherLabelMap.from_schema(
+            context, domain_access=["*"], all_tables=tables if registry else None, masked=masked
+        )
+        sql, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
+        ran = await governed_in(
+            apply_graph_rewrites(sql, graph_vars, label_map),
+            context,
+            tables,
+            rls=RLSContext.empty(),
+            masks=masks,
+            views=None,
+        )
+        text = re.sub(NODE_NUMBER, "md5", _in_one_database(ran), flags=re.IGNORECASE)
+        found = Counter(map(_compared, _on_duckdb(text, _HELD)))
+        if query not in _ON_DUCKDB_ALONE:
+            assert Counter(map(_compared, pg.answer(text, _HELD))) == found
+        return found
+
+    return _answers
+
+
+def _compared(row: tuple) -> str:
+    """A row as both engines give it: a count is an int on one and a decimal on the other, and
+    JSON is read on one and text on the other."""
+
+    def value(held):
+        if isinstance(held, Decimal):
+            return int(held)
+        if isinstance(held, str) and held[:1] in ("{", "["):
+            return json.loads(held)
+        return [value(v) for v in held] if isinstance(held, list) else held
+
+    return json.dumps([value(v) for v in row], sort_keys=True)
+
+
+def _holds_the_key(found: Counter) -> bool:
+    return any(secret in str(found) for secret in (_SECRET, _ITS_NUMBER))
+
+
+#: Statements whose answers hold no key.
+_TELL_NODES_APART = [
+    # one hop
+    "MATCH (a:People)-[:IN]->(t:Teams) RETURN a.name, t.name",
+    "MATCH (a:People)-[r:IN]->(t:Teams) RETURN type(r), count(r), count(DISTINCT r)",
+    "MATCH (t:Teams) OPTIONAL MATCH (t)<-[:IN]-(a:People) WHERE a.name = 'ann' "
+    "RETURN t.name, a.name, count(a)",
+    "MATCH (t:Teams) OPTIONAL MATCH (t)<-[:IN]-(a:People) WHERE a.name = 'ann' "
+    "WITH t, a WHERE a IS NULL RETURN t.name",
+    "MATCH (a:People) WHERE (a)-[:IN]->(:Teams) RETURN a.name",
+    # two hops
+    "MATCH (a:People)-[:IN]->(t:Teams)<-[:IN]-(b:People) RETURN a.name, b.name",
+    "MATCH (a:People)-[:IN]->(t:Teams)<-[:IN]-(b:People) RETURN a.name, count(DISTINCT b)",
+    "MATCH (a:People)-[:IN]->(t:Teams)<-[:IN]-(b:People) WITH DISTINCT b RETURN b.name",
+    "MATCH (a:People) WITH a MATCH (a)-[:IN]->(t:Teams)<-[:IN]-(b:People) RETURN a.name, b.name",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a, t MATCH (t)<-[:IN]-(b:People) RETURN a.name, b.name",
+    # counts
+    "MATCH (a:People) RETURN count(a), count(DISTINCT a)",
+    "MATCH (a:People)-[:IN]->(t:Teams) RETURN t.name, count(a), count(DISTINCT a)",
+    "MATCH (a:People) WITH a RETURN count(a), count(DISTINCT a)",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a, t RETURN count(DISTINCT a), count(t)",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a, count(t) AS n RETURN count(DISTINCT a), sum(n)",
+    "MATCH (a:People) CALL { WITH a MATCH (a)-[:IN]->(t:Teams) RETURN count(t) AS n } "
+    "RETURN a.name, n",
+    # DISTINCT and grouping
+    "MATCH (a:People) WITH DISTINCT a RETURN a.name",
+    "MATCH (a:People) WITH DISTINCT a RETURN count(*)",
+    "MATCH (a:People) WITH a, count(*) AS n RETURN a.name, n",
+    "MATCH (a:People) WITH a WITH a AS b, count(*) AS n RETURN b.name, n",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH t, count(a) AS n RETURN t.name, n",
+    # paths
+    "MATCH p=(a:People)-[:IN]->(t:Teams) RETURN length(p), a.name",
+    "MATCH p=(a:People)-[:IN]->(t:Teams)<-[:IN]-(b:People) RETURN length(p), a.name, b.name",
+    "MATCH p=(a:People)-[:IN]->(t:Teams)<-[:IN]-(b:People) RETURN count(p), count(DISTINCT p)",
+    "MATCH (a:People) WITH a MATCH p=(a)-[:IN]->(t:Teams)<-[:IN]-(b:People) "
+    "RETURN count(DISTINCT p), count(DISTINCT b)",
+    "MATCH (a:People) WITH a MATCH (a)-[r:IN]->(t:Teams) RETURN count(r), count(DISTINCT r)",
+    "MATCH (a:People) WITH a OPTIONAL MATCH (a)-[r:IN]->(t:Teams) WHERE t.name = 'red' "
+    "RETURN a.name, count(r), count(t)",
+    # nodes of no one label
+    "MATCH (n) WHERE n.name IS NOT NULL RETURN n.name",
+    "MATCH (n) RETURN count(n), count(DISTINCT n)",
+    "MATCH (n) RETURN labels(n), count(n)",
+    "MATCH (n) WITH DISTINCT n RETURN n.name",
+    "MATCH (n) WITH n RETURN count(DISTINCT n)",
+    "MATCH (n) WITH n RETURN labels(n), count(n)",
+    "MATCH (n) WITH n, count(*) AS k RETURN n.name, k",
+    "MATCH (a)-->(b:Teams) RETURN a.name",
+    "MATCH (a:People)-->(b) RETURN a.name, b.name",
+    "MATCH (a:People)--(b) RETURN a.name, count(DISTINCT b)",
+    "MATCH (a)-->(b) RETURN count(DISTINCT a), count(DISTINCT b)",
+]
+
+#: Those over the relationships that name the key: node equality, and hops from a person to one.
+_ALONG_THE_KEY = [
+    "MATCH (a:People), (b:People) WHERE a = b RETURN a.name, b.name",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a, t MATCH (t)<-[:IN]-(b:People) WHERE a = b "
+    "RETURN a.name, b.name",
+    "MATCH (a:People)-[:KNOWS]->(c:People), (b:People) WHERE a = b RETURN a.name, c.name",
+    "MATCH (a:People)-[:KNOWS]->(b:People) RETURN a.name, b.name",
+    "MATCH (a:People)-[:KNOWS]->(b:People)-[:KNOWS]->(c:People) RETURN a.name, c.name",
+    "MATCH (a:People)-[:REPORTS_TO]->(b:People)<-[:REPORTS_TO]-(c:People) RETURN a.name, c.name",
+    "MATCH (a:People)-[:REPORTS_TO*1..2]->(b:People) RETURN a.name, b.name",
+    "MATCH (a:People) WHERE EXISTS { (a)<-[:REPORTS_TO]-(:People) } RETURN a.name",
+    "MATCH (a:People) WITH a MATCH (a)-[:REPORTS_TO]->(b:People) RETURN a.name, b.name",
+    "MATCH (b:People) WITH b MATCH (a:People)-[:REPORTS_TO]->(b) RETURN a.name, b.name",
+    "MATCH (b:People) WITH b WITH b AS c MATCH (a:People)-[:REPORTS_TO]->(c) "
+    "RETURN a.name, count(DISTINCT c)",
+]
+
+#: Statements that answer a person's key, or tell it by what they keep or how they order.
+_GIVE_THE_KEY = [
+    "MATCH (a:People) RETURN a",
+    "MATCH (a:People) RETURN DISTINCT a",
+    "MATCH (a:People) RETURN a._id",
+    "MATCH (a:People) RETURN id(a)",
+    "MATCH (a:People) RETURN elementId(a)",
+    "MATCH (a:People) WHERE a._id = 'key-2' RETURN a.name",
+    "MATCH (a:People) WHERE elementId(a) = '2' RETURN a.name",
+    "MATCH (a:People) RETURN a.name ORDER BY a._id",
+    "MATCH (a:People) RETURN a.name ORDER BY a",
+    "MATCH (a:People) RETURN collect(a)",
+    "MATCH (a:People) RETURN {person: a}",
+    "MATCH (a:People) WITH a RETURN a",
+    "MATCH (a:People) WITH a RETURN a._id",
+    "MATCH (a:People) WITH a RETURN id(a)",
+    "MATCH (a:People) WITH a WHERE a._id = 'key-2' RETURN a.name",
+    "MATCH (a:People) WITH a RETURN collect(a)",
+    "MATCH (a:People) WITH a RETURN a.name ORDER BY a._id",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a, t RETURN a, t.name",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a AS b, t RETURN b._id, t.name",
+    "MATCH (a:People) WITH a WITH a AS b RETURN b",
+    "MATCH (a:People)-[r:IN]->(t:Teams) RETURN r",
+    "MATCH (a:People)-[r:IN]->(t:Teams) RETURN startNode(r)",
+    "MATCH (a:People) WITH a MATCH (a)-[r:IN]->(t:Teams) RETURN r",
+    "MATCH p=(a:People)-[:IN]->(t:Teams) RETURN p",
+    "MATCH p=(a:People)-[:IN]->(t:Teams) RETURN nodes(p)",
+    "MATCH (a:People) WITH a MATCH p=(a)-[:IN]->(t:Teams) RETURN p",
+    "MATCH (n) RETURN n",
+    "MATCH (n) RETURN n._id",
+    "MATCH (n) RETURN id(n)",
+    "MATCH (n) RETURN elementId(n), count(n)",
+    "MATCH (n) WHERE elementId(n) = '2' RETURN n.name",
+    "MATCH (n) WITH n RETURN n",
+    "MATCH (n) WITH n RETURN id(n)",
+    "MATCH (n) RETURN collect(n)",
+    "MATCH (a:People)-->(b) RETURN a, b.name",
+    "MATCH (a)-->(b) RETURN a",
+    "MATCH (a)-->(b) RETURN id(a)",
+    "MATCH (a)-->(b) WITH a RETURN id(a)",
+    "MATCH (a)-->(b) WHERE elementId(a) = '2' RETURN b.name",
+    "MATCH (a)-[r]->(b) RETURN r",
+    "MATCH (a)-[r]->(b) RETURN startNode(r)",
+    "MATCH p=(a)-->(b) RETURN p",
+]
+
+#: Each node is a JSON value to a role served its key, of which these ask the distinct ones, and
+#: PostgreSQL holds no two JSON values equal (the harness runs the statement as it is governed).
+_ON_DUCKDB_ALONE = {"MATCH (n) WITH DISTINCT n RETURN n.name", "MATCH (a:People) RETURN DISTINCT a"}
+
+#: Names no property has: what a WITH or a union carries of a key is read by none of them.
+_BY_A_RESERVED_NAME = [
+    "MATCH (a:People) WITH a RETURN a.`__told_by_id` AS x",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a, t RETURN a.`__told_by_id` AS x, t.name",
+    "MATCH (n) RETURN n.`__id` AS x",
+    "MATCH (n) WITH n RETURN n.`__id` AS x",
+    "MATCH (a:People) WITH a RETURN properties(a) AS x",
+    "MATCH (a:People) WITH a RETURN keys(a) AS x",
+]
+
+
+@pytest.mark.parametrize("served", _SERVED[1:])
+@pytest.mark.parametrize("keyed_by", _KEYED_BY)
+@pytest.mark.parametrize("query", _TELL_NODES_APART)
+async def test_nodes_are_told_apart_by_the_models_key(answers, query, keyed_by, served):
+    expected = await answers(query, "plain", keyed_by)
+    assert expected
+    assert await answers(query, served, keyed_by) == expected
+
+
+@pytest.mark.parametrize("served", _SERVED[1:])
+@pytest.mark.parametrize("query", _ALONG_THE_KEY)
+async def test_nodes_are_joined_by_the_models_key(answers, query, served):
+    expected = await answers(query, "plain", "relationship")
+    assert expected
+    assert await answers(query, served, "relationship") == expected
+
+
+#: Those a role served the key is answered by, in which it is then to be found.
+_ANSWER_IT = [q for q in _GIVE_THE_KEY if " WHERE " not in q and "ORDER BY" not in q]
+
+
+@pytest.mark.parametrize("query", _ANSWER_IT)
+async def test_a_served_key_is_answered(answers, query):
+    assert _holds_the_key(await answers(query, "plain", "relationship"))
+
+
+@pytest.mark.parametrize("keyed_by", _KEYED_BY)
+@pytest.mark.parametrize("query", _GIVE_THE_KEY)
+async def test_a_hidden_key_is_refused_where_it_is_answered(answers, query, keyed_by):
+    with pytest.raises(GovernanceRefused) as refused:
+        await answers(query, "hidden", keyed_by)
+    assert "V003" in {v.code for v in refused.value.violations}
+
+
+@pytest.mark.parametrize("keyed_by", _KEYED_BY)
+@pytest.mark.parametrize("query", [*_GIVE_THE_KEY, *_BY_A_RESERVED_NAME])
+async def test_a_masked_key_is_answered_as_its_mask(answers, query, keyed_by):
+    try:
+        found = await answers(query, "masked", keyed_by)
+    except GovernanceRefused as refused:
+        assert {v.code for v in refused.violations} == {"V005"}
+    else:
+        assert not _holds_the_key(found)
+
+
+@pytest.mark.parametrize("query", _BY_A_RESERVED_NAME)
+async def test_no_name_reads_the_key_a_with_carries(answers, query):
+    assert not _holds_the_key(await answers(query, "hidden", "name"))
+
+
+@pytest.mark.parametrize("keyed_by", _KEYED_BY)
+def test_the_key_needs_no_registry_beside_the_context(keyed_by):
+    """A surface that gives the label map no registry resolves the same key."""
+    keys = {
+        served: {
+            registry is None: CypherLabelMap.from_schema(
+                context, domain_access=["*"], all_tables=registry
+            )
+            .nodes["People"]
+            .id_column
+            for registry in (tables, None)
+        }
+        for served in ("plain", "hidden")
+        for context, tables in [_model(served, keyed_by)]
+    }
+    assert keys == {served: {True: "id", False: "id"} for served in ("plain", "hidden")}

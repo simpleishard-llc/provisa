@@ -98,6 +98,7 @@ from typing import TYPE_CHECKING, Any
 
 from provisa._encoders import plans
 from provisa.compiler.governed_relation import reserved_names_written
+from provisa.compiler.walk_checks import keys_marked
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
@@ -253,6 +254,8 @@ def compiled_query_cache_key(
             judged_shape_digest(judged, constants),
             # REQ-266: a name Provisa marked as its own is allowed where the same text is refused.
             *reserved_names_written(judged),
+            # REQ-394, REQ-603: a key the graph compiler marked is judged as no other column is.
+            "k" + ",".join(keys_marked(judged)),
         ]
     )
 

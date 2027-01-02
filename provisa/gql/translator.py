@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
-from provisa.gql import given_maps, temporal, virtual
+from provisa.gql import given_maps, node_keys, temporal, virtual
 from provisa.gql.expr_ast import (
     Binary,
     CypherExpr,
@@ -99,6 +99,8 @@ from provisa.gql.translator_helpers import (
     _required_properties,
     _fold_where_into_optional_joins,
     is_bound,
+    ids_answered,
+    is_there,
     _optional_step_holds_earlier,
     _optional_step_matches_whole,
     _node_table_expr,
@@ -133,6 +135,7 @@ from provisa.gql.translator_types import (
     GivenNode,
     GraphVarKind,
     map_key_column,
+    of_union_row,
 )
 from provisa.gql.translator_every_rel import _EveryRelMixin
 from provisa.gql.written_walk import WrittenWalk, reads_itself, with_walks
@@ -3301,7 +3304,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 "table": join_table,
                 "on": on_clause,
                 "join_type": join_type,
-                "bound": is_bound(fv, nm.id_column),
+                "bound": is_there(fv, nm),
             }
         return None
 
@@ -3630,7 +3633,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     cols.update(read.name for read in expr.find_all(exp.Column))
                     continue
                 cols.update(key_list(column))
-        return sorted(c for c in cols if c)
+        return node_keys.row_columns(nm, sorted(c for c in cols if c))
 
     def _is_term(self, expr: CypherExpr) -> bool:
         """Whether the variable ``expr`` is a term a triple binds (REQ-2135), not a node's row."""
@@ -3638,7 +3641,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
 
     def _row_columns(self, held_in: str, nm: NodeMapping) -> list[exp.Column]:
         """A node's row as the columns a grouping names: PostgreSQL groups by no row's star."""
-        return [exp.column(c, table=held_in, quoted=True) for c in self._node_columns(nm)]
+        return [node_keys.held(held_in, nm, c) for c in self._node_columns(nm)]
 
     def _union_row_columns(self, name: str) -> list[exp.Column]:
         """The row of the node ``name`` of a union of labels as the columns a grouping names."""
@@ -3665,7 +3668,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 held_in = self._var_table[bare][0]
                 key = alias or bare
                 exprs.extend(
-                    exp.alias_(exp.column(c, table=held_in, quoted=True), f"{key}.{c}", quoted=True)
+                    exp.alias_(
+                        node_keys.held(held_in, self._var_table[bare][1], c),
+                        f"{key}.{c}",
+                        quoted=True,
+                    )
                     for c in split[key]
                 )
                 continue
@@ -3766,8 +3773,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                         exp.alias_(self._parse_expr(expr), alias or expr_text, quoted=True)
                     )
                     continue
-                if (grouped or held_in in self._walk_rows) and isinstance(meta, NodeMapping):
-                    exprs.extend(self._row_columns(held_in, meta))
+                if isinstance(meta, NodeMapping) and (
+                    grouped or held_in in self._walk_rows or meta.key_apart
+                ):
+                    exprs.extend(
+                        exp.alias_(node_keys.held(held_in, meta, c), c, quoted=True)
+                        if meta.key_apart
+                        else node_keys.held(held_in, meta, c)
+                        for c in self._node_columns(meta)
+                    )
                     continue
                 # The node's row goes on as its columns: a new name (WITH a AS b) is the
                 # variable's (_update_var_table_for_with), never an alias of the star, which an
@@ -3901,10 +3915,16 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             self._map_array_vars.discard(key)
             if key in split:
                 # Read as its own row of the carried columns, under its own name.
-                new_var_table[key] = (key, split[key])
+                of_split = split[key]
+                new_var_table[key] = (key, of_split and node_keys.carried(of_split))
             elif bare is not None and bare in self._var_table:
                 original_meta = self._var_table[bare][1]
-                new_var_table[key] = (cte_name, original_meta)
+                new_var_table[key] = (
+                    cte_name,
+                    node_keys.carried(original_meta)
+                    if isinstance(original_meta, NodeMapping)
+                    else original_meta,
+                )
                 if carries_maps:
                     self._map_array_vars.add(key)
             else:
@@ -4091,7 +4111,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if self._call_of is not None:
             # A CALL { } body's variable, read by the statement the body stands in.
             read += [p for name in names for p in self._call_of[0]._referenced_var_props(name)]
-        return list(dict.fromkeys(read))
+        return [p for p in dict.fromkeys(read) if not of_union_row(p)]
 
     def _labels_are_read(self, var: str) -> bool:
         """Whether the labels of the node ``var`` are read (labels_read) under any name it goes on
@@ -4114,6 +4134,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if isinstance(node, MapProjection) and NODE_KEY_PROPERTY in node.properties:
                 return True
         return self._call_of is not None and self._call_of[0]._keys_are_read()
+
+    def _ids_are_answered(self) -> bool:
+        """Whether the statement, or the one a CALL { } body stands in, reads a node's identity
+        as a value (ids_answered). A union of labels or of relationships holds each node's
+        identity once: where it is read so, it is the one the role may read of a hidden or masked
+        key, and else the real one, which tells the nodes apart (node_keys.told)."""
+        if ids_answered(self._ast) or ids_answered(self._call_items):
+            return True
+        return self._call_of is not None and self._call_of[0]._ids_are_answered()
 
     def _leave_union(self, var: str) -> None:
         """Hold the node ``var`` no longer as a row of a union of labels: a relationship it is an
@@ -4139,6 +4168,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         ]
         return [p for p in _required_properties(var, wheres) if p != NODE_KEY_PROPERTY]
 
+    def _properties_are_read(self, var: str) -> bool:
+        """Whether the statement reads every property ``var`` has: keys(n), n[key]."""
+        return _properties_read(self._reads(), var)
+
     def _node_as_one_value(self, var: str) -> bool:
         """Whether ``var`` is a domain node the statement returns, or a WITH carries, bare: each
         type's arm of its union then carries the node as one JSON value of its own properties, not
@@ -4149,7 +4182,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         if var in self._zero_hop_paths().values():
             # The one node of a path of no hops (MATCH p = (a)): the path's value is the node's.
             return True
-        if _properties_read(self._reads(), var):
+        if self._properties_are_read(var):
             # keys(n), n[key]: read from the properties its value holds (expr_context).
             return True
         for ast, names in _scopes_of(self._ast, [var]):

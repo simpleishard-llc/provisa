@@ -30,6 +30,7 @@ from provisa.compiler.naming import (
     apply_cql_property as _apply_cql_property,
 )
 from provisa.compiler import names_table as _names_table
+from provisa.compiler.node_key import registered_key, resolve_id_column as _resolve_id_column
 from provisa.compiler.object_columns import ServedObject
 from provisa.compiler.sql_types import json_key_side, key_list, reads_alias
 from provisa.core import domain_policy
@@ -124,10 +125,18 @@ class NodeMapping:
     #: A compound key's columns as statements name them, in key order (REQ-2136): its identity
     #: and its _id hold every one. Empty for a key of one column (``id_column``).
     key_columns: tuple[str, ...] = ()
-    #: Whether the role is served the whole of the table's key as registered (``key_is_served``).
+    #: Whether the role is served the whole of the table's key as registered.
     #: A subject's IRI is its key's values, so where it is not, none of the role's subjects of this
     #: table can be named: SPARQL leaves the table out of an open pattern and refuses it by name.
     key_readable: bool = True
+    #: Whether a column of the key is hidden from the role: read where the statement tells this
+    #: node from another (``node_keys.told_by``), and refused where it would answer it.
+    key_hidden: bool = False
+    #: Whether the role does not read the key as it is stored: hidden, masked or faked. A WITH
+    #: carries such a key apart from the node's columns.
+    key_apart: bool = False
+    #: Whether the relation the node is read from is a WITH's, which carries its key so.
+    key_carried: bool = False
     #: A graph session's date time properties, each with the zone its values were written in
     #: (REQ-2176): the column holds the instant, and a read gives it back in that zone.
     property_zones: tuple[tuple[str, str], ...] = ()
@@ -1016,7 +1025,8 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         ``all_tables`` is the registry: each table's whole key and its modeling role.
 
         ``masked``: by table id, the columns the role does not read as they are stored
-        (``cypher_plan.GraphModel.masked``), given for a map writes are made over.
+        (``cypher_plan.GraphModel.masked``): a node keyed by one is told from another by its
+        real value (``NodeMapping.key_apart``), and a write is refused where it would read one.
 
         A table the role is served no column of is no node (REQ-442): every hop to it is refused,
         so it is kept only as what a refusal names (``unserved``).
@@ -1300,6 +1310,7 @@ def _build_node_mappings(
         for tid, name in ctx_typed.gql_json_columns
     }
     names = _names_table.context_names(ctx_typed)
+    withheld = ctx_typed.withheld_to_sql
     for field_name, table_meta in ctx_typed.tables.items():
         if (
             field_name.endswith("_connection")
@@ -1312,16 +1323,19 @@ def _build_node_mappings(
         col_list = ctx_typed.aggregate_columns.get(table_meta.table_id, [])
         col_names = [c for c, _ in col_list]
         user_pks = ctx_typed.pk_columns.get(table_meta.table_id, [])
-        _phys_id = _resolve_id_column(table_meta.type_name, col_names, target_pk, user_pks)
         _table = registered.get(table_meta.table_id)
-        _key = (
-            registered_key(table_meta.type_name, _table, target_pk)
-            if _table is not None and _table.get("columns")
-            else None
-        )
-        key_readable = _key is None or set(_key) <= set(col_names)
-        if _key is not None and key_readable:
-            _phys_id = _key[0]
+        if table_meta.table_id in ctx_typed.node_keys:
+            # The model's, whether the role is served it or not.
+            _key = ctx_typed.node_keys[table_meta.table_id]
+        elif _table is not None and _table.get("columns"):
+            # A context no registry made (build_context makes each of one), beside one given.
+            _key = registered_key(table_meta.type_name, _table["columns"], target_pk)
+        else:
+            _key = tuple(user_pks) or key_list(
+                _resolve_id_column(table_meta.type_name, col_names, target_pk)
+            )
+        key_readable = set(_key) <= set(col_names)
+        _phys_id = _key[0]
         id_col = ctx_typed.written(table_meta.table_id, _phys_id)
         _gov_obj = ctx_typed.gql_governed_object_cols
         props: dict[str, str] = {
@@ -1399,10 +1413,13 @@ def _build_node_mappings(
                 for c in col_names
                 if subtypes.get(c.lower()) == "money"
             ),
-            key_columns=tuple(ctx_typed.written(table_meta.table_id, c) for c in user_pks)
-            if len(user_pks) > 1
+            key_columns=tuple(ctx_typed.written(table_meta.table_id, c) for c in _key)
+            if len(_key) > 1
             else (),
             key_readable=key_readable,
+            key_hidden=(key_hidden := any((table_meta.table_id, c) in withheld for c in _key)),
+            key_apart=key_hidden
+            or not (masked or {}).get(table_meta.table_id, frozenset()).isdisjoint(_key),
             alias=table_meta.display_name,
             registered_table_name=_strip_domain_prefix(table_meta.original_table_name, domain_id),
             property_aliases=tuple(
@@ -1575,74 +1592,6 @@ def _unserved_junctions(ctx_typed: "CompilationContext") -> set[str]:  # REQ-158
     """The type names of the served tables a relationship to an unserved table goes through."""
     through = {end.relationship.get("via_table_id") for end in ctx_typed.unserved_ends}
     return {meta.type_name for meta in ctx_typed.tables.values() if meta.table_id in through}
-
-
-_ID_EXACT = {"id", "_id", "pk", "oid"}
-_ID_SUFFIX = ("_id", "_pk", "_oid")
-_ID_PREFIX = ("id_",)
-
-
-def registered_key(type_name: str, table: dict, target_pk: dict[str, str]) -> list[str]:
-    """The key of a registered table, by the registry's columns, whoever may read them: its primary
-    key's columns, else the one column ``_resolve_id_column`` resolves. A parameter column is an
-    argument and no key. A role's columns alone would resolve another key where it may not read
-    this one, naming a subject by a column that tells no row from another."""
-    columns = [c for c in table["columns"] if not c.get("native_filter_type")]
-    primary = [c["column_name"] for c in columns if c.get("is_primary_key")]
-    return primary or [
-        _resolve_id_column(type_name, [c["column_name"] for c in columns], target_pk, [])
-    ]
-
-
-def _resolve_id_column(  # REQ-392, REQ-394
-    type_name: str,
-    col_names: list[str],
-    target_pk: dict[str, str],
-    user_pks: list[str] | None = None,
-) -> str:
-    """Return the primary-key column name for a node type.
-
-    Resolution order (first match wins):
-    0. User-designated PK columns (first entry if multiple).
-    1. The column named in a JoinMeta.target_column — only set for many-to-one/one-to-one
-       joins, where the target column is the actual PK of the target table.
-    2. Exact match against known id names: id, _id, pk, oid.
-    3. Single column ending in _id / _pk / _oid (unambiguous).
-    4. Single column starting with id_.
-    5. First column in the column list.
-
-    A table with no column to resolve one from is refused, naming it: its node has no identity,
-    and none is invented for it.
-    """
-    # 0. User-designated PK
-    if user_pks:
-        return user_pks[0]
-
-    # 1. Explicit join target — only populated for many-to-one/one-to-one cardinality, so
-    # target_column is the actual PK (not a FK from a one-to-many join).
-    if type_name in target_pk:
-        return target_pk[type_name]
-
-    # 2. Exact known names
-    for col in col_names:
-        if col.lower() in _ID_EXACT:
-            return col
-
-    # 3. Unambiguous suffix match
-    suffix_matches = [c for c in col_names if c.lower().endswith(_ID_SUFFIX)]
-    if len(suffix_matches) == 1:
-        return suffix_matches[0]
-
-    # 4. Unambiguous prefix match
-    prefix_matches = [c for c in col_names if c.lower().startswith(_ID_PREFIX)]
-    if len(prefix_matches) == 1:
-        return prefix_matches[0]
-
-    # 5. First column
-    if col_names:
-        return col_names[0]
-
-    raise ValueError(f"{type_name!r} has no column to identify its rows by: it is no graph node")
 
 
 def _domain_initials(domain_id: str) -> str:

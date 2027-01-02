@@ -31,6 +31,7 @@ from provisa.gql.label_map import (
     SESSION_LABELS_RELATION,
     is_session_node,
 )
+from provisa.gql.node_keys import as_told, told
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import (
     ELEMENTS_BUILT,
@@ -340,9 +341,7 @@ def _one_type_arms(
                     table.set("this", exp.Identifier(this=read.sql_table_name, quoted=True))
                 arm.select(
                     *(
-                        exp.alias_(
-                            exp.Column(this=exp.Identifier(this=k, quoted=True)), f"__key{i}"
-                        )
+                        exp.alias_(told(arm.args["from_"].alias_or_name, nm, k), f"__key{i}")
                         for i, k in enumerate(key_names(nm))
                     ),
                     copy=False,
@@ -449,19 +448,20 @@ def _one_row_edge(
         pairs = [(_key_column(ta, t), _key_column(ta, s)) for s, t in zip(src_cols, tgt_cols)]
     if not pairs or len(pairs) != len(keys):
         if ends != (nm, nm):
-            return exp.EQ(this=node_identity(sa, ends[0]), expression=node_identity(ta, ends[1]))
+            return exp.EQ(
+                this=as_told(node_identity(sa, ends[0]), (sa, ends[0])),
+                expression=as_told(node_identity(ta, ends[1]), (ta, ends[1])),
+            )
         return _same_row(sa, ta, nm)
     same = exp.EQ(this=pairs[0][0], expression=pairs[0][1])
     for left, right in pairs[1:]:
         same = exp.And(this=same, expression=exp.EQ(this=left, expression=right))
-    return same
+    return as_told(same, (sa, ends[0]), (ta, ends[1]))
 
 
 def _same_row(left: str, right: str, nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Whether ``left`` and ``right``, two reads of ``nm``'s table, are one row: its whole key."""
-    keys = [
-        exp.EQ(this=_key_column(left, k), expression=_key_column(right, k)) for k in key_names(nm)
-    ]
+    keys = [exp.EQ(this=told(left, nm, k), expression=told(right, nm, k)) for k in key_names(nm)]
     same = keys[0]
     for key in keys[1:]:
         same = exp.And(this=same, expression=key)
@@ -597,6 +597,12 @@ class _UnionMixin:  # mixin for _Translator
 
         def _keys_are_read(self) -> bool: ...
 
+        def _ids_are_answered(self) -> bool: ...
+
+        def _properties_are_read(self, var: str) -> bool: ...
+
+        def _zero_hop_paths(self) -> dict[str, str]: ...
+
         def _node_as_one_value(self, var: str) -> bool: ...
 
         def _referenced_var_props(self, var: str) -> list[str]: ...
@@ -689,6 +695,8 @@ class _UnionMixin:  # mixin for _Translator
                 return None
             return set(self._referenced_var_props(var))
 
+        # An end read as a value (None below), and an edge, holds the identity the role may read.
+        ids_tell = not self._ids_are_answered()
         src_props_wanted = carried(src_props_of or src_col)
         tgt_props_wanted = carried(tgt_props_of or tgt_col)
 
@@ -743,6 +751,10 @@ class _UnionMixin:  # mixin for _Translator
                 node_identity(sa, src_nm),
                 node_identity(ta, tgt_nm),
             )
+            if ids_tell and s_wanted is not None:
+                src_compound_id = as_told(src_compound_id, (sa, src_nm))
+            if ids_tell and t_wanted is not None:
+                tgt_compound_id = as_told(tgt_compound_id, (ta, tgt_nm))
             src_props_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]
             for prop_name, col_name in src_nm.properties.items():
                 if s_wanted is not None and prop_name not in s_wanted:
@@ -824,6 +836,9 @@ class _UnionMixin:  # mixin for _Translator
                 ),
                 expression=node_key_text(ta, tgt_nm),
             )
+            edge_tells = ids_tell and not ends_read and (src_nm.key_apart or tgt_nm.key_apart)
+            if edge_tells:
+                edge_id = as_told(edge_id, (sa, src_nm), (ta, tgt_nm))
             # REQ-1586: the junction row's own columns are this edge's properties, so an
             # all-relationships result carries them exactly as a named pattern does.
             via_alias = via_alias_for(rm, rel_var or ta) if rm.via is not None else None
@@ -866,7 +881,7 @@ class _UnionMixin:  # mixin for _Translator
                 ],
             )
 
-            if self._one_shape:
+            if self._one_shape and not edge_tells:
                 via = None if via_alias is None or rm.via is None else (via_alias, rm.via)
                 edge_json = path_edge_json(
                     rm.rel_type, sa, src_nm, ta, tgt_nm, via=via, with_id=True
@@ -967,7 +982,7 @@ class _UnionMixin:  # mixin for _Translator
                 if wanted:
                     branch = branch.select(
                         *(
-                            exp.alias_(_key_column(a, k), f"{col}__key{i}")
+                            exp.alias_(told(a, nm, k), f"{col}__key{i}")
                             for i, k in enumerate(key_names(nm))
                         ),
                         append=True,
@@ -1225,6 +1240,18 @@ class _UnionMixin:  # mixin for _Translator
         # A node returned bare is one JSON value per arm, of that type's own properties (NODE_COLUMN),
         # beside the properties the statement reads of it (a WHERE, a WITH, an ORDER BY).
         as_one_value = self._node_as_one_value(var)
+        read_as_value = self._reads_value(var)
+        if (
+            as_one_value
+            and not read_as_value
+            and var not in self._zero_hop_paths().values()
+            and any(nm.key_apart for label in type_labels if (nm := self._lm.nodes.get(label)))
+        ):
+            # A WITH carries the node on and no clause answers it: its value, which holds the key
+            # as the role may read it, would be refused, or make two nodes one.
+            as_one_value = self._properties_are_read(var)
+        # The identity is no answer's: the value a node is returned as holds its own.
+        ids_tell = not self._ids_are_answered() and (as_one_value or not read_as_value)
         props = self._referenced_var_props(var)
 
         # The WHERE's filter discards a type lacking a property it requires whether the node is
@@ -1277,9 +1304,13 @@ class _UnionMixin:  # mixin for _Translator
                 continue  # no walk to the node ends at this type
             if apart_from:
                 nm = self._lm.apart_from(nm, apart_from)
+            identity = node_identity(None, nm)
+            if nm.key_apart and ids_tell:
+                row = f"_{nm.type_name.lower()}"
+                identity = as_told(node_identity(row, nm), (row, nm))
             select_items: list[exp.Expr] = [
                 exp.alias_(exp.Literal.string(nm.label), alias="__label"),
-                exp.alias_(node_identity(None, nm), alias="__id"),
+                exp.alias_(identity, alias="__id"),
             ]
             if as_one_value:
                 select_items.append(exp.alias_(_node_value(nm, self._one_shape), alias=NODE_COLUMN))
@@ -1383,7 +1414,7 @@ class _UnionMixin:  # mixin for _Translator
         else:
             branches[0].select(
                 *(
-                    exp.alias_(exp.Column(this=exp.Identifier(this=k, quoted=True)), f"__key{i}")
+                    exp.alias_(told(f"_{arms[0].type_name.lower()}", only, k), f"__key{i}")
                     for i, k in enumerate(key_names(only))
                 ),
                 copy=False,

@@ -32,13 +32,14 @@ Methods operate on _Translator state via self; mixed into _Translator, never ins
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, cast
 
 import sqlglot.expressions as exp
 
 from provisa.compiler.row_pairs import held_apart
 from provisa.gql.label_map import is_session_node
+from provisa.gql.node_keys import as_told, told
 from provisa.gql.select_builder import node_identity
 from provisa.gql.translator_helpers import (
     EitherWay,
@@ -369,11 +370,21 @@ class _EveryRelMixin:  # mixin for _Translator
         else:
             told_by = [source, target]
         differ: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        for (alias, nm), (alias_earlier, _nm) in told_by:
+        for (alias, nm), (alias_earlier, nm_earlier) in told_by:
             if alias != alias_earlier:
                 again = self._read_again()
-                table = _node_table_expr(nm, again)
-                differ.append(_not_one_row(table, again, key_names(nm), alias, alias_earlier))
+                of_table = replace(nm, key_carried=False)
+                pairs = [
+                    (
+                        told(again, of_table, c),
+                        told(alias, nm, c),
+                        told(alias_earlier, nm_earlier, c),
+                    )
+                    for c in key_names(nm)
+                ]
+                differ.append(
+                    cast("exp.Expression", held_apart(_node_table_expr(nm, again), pairs))
+                )
         return differ
 
     def _read_again(self) -> str:
@@ -597,7 +608,8 @@ class _EveryRelMixin:  # mixin for _Translator
             if col is not None:
                 return _value_of(col, "id"), col in self._every_rel_clause_cols
             if nm is not None:
-                return node_identity(self._node_alias(node, nm, as_source=as_source), nm), False
+                alias = self._node_alias(node, nm, as_source=as_source)
+                return as_told(node_identity(alias, nm), (alias, nm)), False
         elif var in self._all_rels_node_vars and var in getattr(self, "_cte_sources", set()):
             # The node value a WITH carries, read from that WITH's row.
             held_in = self._var_table.get(var, (var, None))[0]
@@ -611,7 +623,8 @@ class _EveryRelMixin:  # mixin for _Translator
             # Its union's identity, where it is held: its own alias, or a WITH carrying it.
             return exp.column("__id", table=self._var_table.get(var, (var, None))[0]), False
         elif nm is not None:
-            return node_identity(self._var_table[var][0], nm), False
+            alias = self._var_table[var][0]
+            return as_told(node_identity(alias, nm), (alias, nm)), False
         raise CypherTranslateError(
             f"A relationship from or to {var or 'an anonymous node'} is read where the statement "
             "holds that node as a node value"
@@ -697,7 +710,7 @@ class _EveryRelMixin:  # mixin for _Translator
                             ),
                             expression=exp.column(f"__key{i}", table=held_alias)
                             if of_union
-                            else exp.column(k, table=held_alias, quoted=True),
+                            else told(held_alias, held_nm, k),
                         )
                         for i, k in enumerate(key_names(held_nm))
                     ]

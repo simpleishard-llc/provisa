@@ -96,6 +96,13 @@ def is_key(column: exp.Expr) -> bool:
     return bool(column.meta.get(_KEY))
 
 
+def keys_marked(tree: exp.Expr) -> list[str]:
+    """The place of each column of ``tree`` marked as a key among its columns, in the order read:
+    an outcome kept under a statement's text or shape is keyed by these too, since neither says
+    which columns are marked."""
+    return [str(i) for i, column in enumerate(tree.find_all(exp.Column)) if is_key(column)]
+
+
 def compiled(condition: exp.Expr) -> bool:
     """Whether ``condition`` is a trail check the compiler wrote, exactly as it wrote it."""
     return _written(condition) in _RECORDED

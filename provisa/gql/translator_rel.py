@@ -30,6 +30,7 @@ from provisa.gql.ir import (
     RelPattern,
     TriplePattern,
 )
+from provisa.gql import node_keys
 from provisa.gql.label_map import NodeMapping, RelationshipMapping
 from provisa.gql.translator_every_rel import JoinedEdge
 from provisa.gql.translator_helpers import (
@@ -38,6 +39,7 @@ from provisa.gql.translator_helpers import (
     _both,
     _join_alias,
     is_bound,
+    is_there,
     _is_bwd_for_candidate,
     either_way_joins,
     _make_rel_joins,
@@ -796,7 +798,8 @@ class _RelJoinMixin:  # mixin for _Translator
             from provisa.gql.select_builder import node_key
 
             return exp.EQ(
-                this=node_key(src_table_ref, src_nm), expression=node_key(tgt_alias, tgt_nm)
+                this=node_keys.as_told(node_key(src_table_ref, src_nm), (src_table_ref, src_nm)),
+                expression=node_keys.as_told(node_key(tgt_alias, tgt_nm), (tgt_alias, tgt_nm)),
             )
 
         if read_forward_too:
@@ -1071,7 +1074,7 @@ class _RelJoinMixin:  # mixin for _Translator
             )
             candidates = [(chosen, bwd)]
             if several and clause.optional:
-                matched = is_bound(tgt_alias, tgt_nm.id_column)
+                matched = is_there(tgt_alias, tgt_nm)
         from_before, joins_before = from_expr, len(joins)
         from_expr, joins = self._build_candidate_joins(
             rel,
@@ -1087,6 +1090,13 @@ class _RelJoinMixin:  # mixin for _Translator
             read_forward_too,
             joined,
         )
+        # A node a WITH carries is joined by its key's real value, as its table's row is.
+        held = [self._var_table.get(node.variable or "") for node in (src_node, tgt_node)]
+        ends = [(row[0], row[1]) for row in held if row is not None and row[1] is not None]
+        if any(nm.key_carried for _alias, nm in ends):
+            for join in joins[joins_before:]:
+                if join["on"] is not None:
+                    node_keys.as_told(join["on"], (tgt_alias, tgt_nm), *ends)
         if new_source:
             self._join_new_source(src_node, src_nm, clause, joins, joins_before)
         if held_target:
@@ -1177,7 +1187,10 @@ class _RelJoinMixin:  # mixin for _Translator
         def is_end(alias: str, nm: "NodeMapping", at: tuple) -> "exp.Expression | None":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if alias == at[0]:
                 return None
-            return exp.EQ(this=node_key(alias, nm), expression=node_key(at[0], at[1]))
+            return exp.EQ(
+                this=node_keys.as_told(node_key(alias, nm), (alias, nm)),
+                expression=node_keys.as_told(node_key(at[0], at[1]), (at[0], at[1])),
+            )
 
         kinds: exp.Expression | None = None  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if rel.types:

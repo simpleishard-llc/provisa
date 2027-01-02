@@ -375,6 +375,9 @@ class CompilationContext:
     postgraphile_tables: frozenset[int] = frozenset()
     # table_id → user-designated PK column names (informational; empty = heuristic only)
     pk_columns: dict[int, list[str]] = field(default_factory=dict)
+    # REQ-394: table_id → its key's columns in the graph, in key order, as the registry gives it
+    # (compiler.node_key), whether the role is served them or not.
+    node_keys: dict[int, tuple[str, ...]] = field(default_factory=dict)
     # REQ-2377: the tables with a PK column the role is not served, so their pk_columns is part of
     # the key and says nothing of what is unique.
     partial_keys: set[int] = field(default_factory=set)

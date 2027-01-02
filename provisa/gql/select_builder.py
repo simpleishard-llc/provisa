@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.walk_checks import as_key
 from provisa.gql import object_reads, spatial, temporal
 from provisa.gql.expr_ast import (
     CypherExpr,
@@ -42,6 +41,7 @@ from provisa.gql.label_map import (
     own_id_column,
 )
 from provisa.gql.ir import ReturnClause
+from provisa.gql.node_keys import answered, told
 from provisa.gql.translator_helpers import (  # REQ-1586, REQ-348
     EitherWay,
     RelEndpoints,
@@ -109,8 +109,8 @@ def node_key_text(alias: str | None, nm: NodeMapping) -> exp.Expression:  # pyri
     """The node's key as text: its key column's value, or each column of a compound key in key
     order, escaped and separated by ``|`` -- two rows that share a column are two keys."""
     if len(nm.key_columns) <= 1:
-        return exp.Cast(this=_key_column(alias, nm.id_column), to=exp.DataType.build("VARCHAR"))
-    parts = [_escaped(_key_column(alias, c)) for c in nm.key_columns]
+        return exp.Cast(this=answered(alias, nm, nm.id_column), to=exp.DataType.build("VARCHAR"))
+    parts = [_escaped(answered(alias, nm, c)) for c in nm.key_columns]
     text = parts[0]
     for part in parts[1:]:
         text = exp.DPipe(
@@ -138,7 +138,7 @@ def node_identity(alias: str | None, nm: NodeMapping) -> exp.Expression:  # pyri
 def node_key(alias: str | None, nm: NodeMapping) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``alias``'s ``_id``: its key column, or for a compound key its identity."""
     if len(nm.key_columns) <= 1:
-        return _key_column(alias, own_id_column(nm))
+        return answered(alias, nm, own_id_column(nm))
     return node_identity(alias, nm)
 
 
@@ -393,14 +393,8 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             return path_edge_json(
                 rel_type, src_alias, src_nm, tgt_alias, tgt_nm, is_reversed, via, with_id=True
             )
-        src_id_col = exp.Column(
-            this=exp.Identifier(this=src_nm.id_column, quoted=True),
-            table=exp.Identifier(this=src_alias),
-        )
-        tgt_id_col = exp.Column(
-            this=exp.Identifier(this=tgt_nm.id_column, quoted=True),
-            table=exp.Identifier(this=tgt_alias),
-        )
+        src_id_col = answered(src_alias, src_nm, src_nm.id_column)
+        tgt_id_col = answered(tgt_alias, tgt_nm, tgt_nm.id_column)
         # identity: rel_type || ':' || CAST(canonical_src.id AS VARCHAR) || '-' || CAST(canonical_tgt.id AS VARCHAR)
         # When traversed backward, swap src/tgt so identity matches canonical (imputed) direction.
         # Include rel_type so edges of different types between same node pair get distinct identities.
@@ -598,7 +592,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
     def _where_path_matched(self, path_var: str, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """``value``, read of the fixed path ``path_var``: null where its OPTIONAL MATCH matched
         nothing, never one of a path of null nodes. A node is told by its key's real value: one the
-        role reads masked may be null of every node (walk_checks.as_key)."""
+        role reads masked may be null of every node (node_keys.told)."""
         matched = self._optional_paths.get(path_var)
         if matched is None or path_var not in self._path_steps:
             return value
@@ -610,12 +604,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         absent = exp.or_(
             *(
                 exp.Is(
-                    this=as_key(
-                        exp.Column(
-                            this=exp.Identifier(this=nm.id_column, quoted=True),
-                            table=exp.Identifier(this=alias),
-                        )
-                    ),
+                    this=told(alias, nm, nm.id_column),
                     expression=exp.Null(),
                 )
                 for alias, nm in self._path_steps[path_var][0]
@@ -803,10 +792,7 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
             elif expr_text in getattr(self, "_optional_rel_vars", set()):
                 # An OPTIONAL MATCH that matched no relationship binds none: null, not an edge
                 # of null ends.
-                far = exp.Column(
-                    this=exp.Identifier(this=tgt_nm.id_column, quoted=True),
-                    table=exp.Identifier(this=tgt_alias),
-                )
+                far = told(tgt_alias, tgt_nm, tgt_nm.id_column)
                 edge_expr = exp.Case(
                     ifs=[exp.If(this=exp.Is(this=far, expression=exp.null()), true=exp.null())],
                     default=edge_expr,

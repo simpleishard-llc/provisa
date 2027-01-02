@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.walk_checks import is_key
+from provisa.gql import node_keys
 from provisa.gql.ir import ReturnClause, ReturnItem
 from provisa.gql.expr_ast import CypherExpr, FunctionCall, MapLiteral, Variable, walk
 from provisa.gql.label_map import NodeMapping
@@ -66,9 +68,11 @@ def _grouping(keys: list[exp.Expression]) -> list[exp.Expression]:  # pyright: i
     """``keys`` as a GROUP BY names them, each once. A literal tells no two rows apart, and in a
     GROUP BY an engine reads a number as a position of the select list and PostgreSQL refuses any
     other: it is left out, and where nothing else is left the rows are one group, or none where
-    there are no rows, by a constant that is an expression."""
+    there are no rows, by a constant that is an expression. A key read as its real value
+    (walk_checks.as_key) is another key than the column read as the role's mask gives it."""
     told = [k for k in keys if not _is_literal(k)]
-    return list(dict.fromkeys(told)) or [exp.cast(exp.Literal.number(1), "INT")]
+    once = {(k, isinstance(k, exp.Column) and is_key(k)): k for k in told}
+    return list(once.values()) or [exp.cast(exp.Literal.number(1), "INT")]
 
 
 class GroupByMixin:  # REQ-653
@@ -180,7 +184,7 @@ class GroupByMixin:  # REQ-653
             if isinstance(expr, Variable) and (item.alias or expr.name) in split:
                 held_in = var_table[expr.name][0]
                 keys.extend(
-                    exp.column(c, table=held_in, quoted=True)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                    node_keys.held(held_in, var_table[expr.name][1], c)
                     for c in split[item.alias or expr.name]
                 )
                 continue

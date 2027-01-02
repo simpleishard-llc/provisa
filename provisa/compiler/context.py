@@ -30,6 +30,7 @@ from provisa.compiler.naming import (
 from provisa.compiler.drifted_columns import DriftedColumns, drifted
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import RegisteredColumns, SubtypeColumns
+from provisa.compiler.node_key import node_keys
 from provisa.compiler.object_columns import served_object
 from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
@@ -1072,6 +1073,7 @@ def build_context(  # REQ-008, REQ-009, REQ-151, REQ-393
         declared_unique.setdefault(tbl["id"], tbl.get("unique_constraints", []))
     for t in tables:
         _register_table_in_ctx(t, ctx, si, physical_map, declared_unique, raw[t.table_id])
+    ctx.node_keys = node_keys(si.tables, si.relationships, si.column_types)
     marked = _mark_named_by_catalog(ctx)  # REQ-039, REQ-1366
 
     ctx.row_level_tables = si.row_level_tables

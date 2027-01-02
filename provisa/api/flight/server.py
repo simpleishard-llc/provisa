@@ -2167,7 +2167,9 @@ class ProvisaFlightServer(
                 domain_access=_role_domain_access,
                 cross_domain=False,
                 business_view=False,
-                build=lambda: CypherLabelMap.from_schema(ctx, domain_access=_role_domain_access),
+                build=lambda: CypherLabelMap.from_schema(
+                    ctx, domain_access=_role_domain_access, masked=model.masked()
+                ),
             )
             try:
                 ast = parse_cypher(query_text, label_map)

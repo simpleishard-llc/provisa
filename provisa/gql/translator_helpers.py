@@ -24,10 +24,11 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.sql_rewrite import join_equality
 from provisa.compiler.sql_types import fill_alias, key_list
+from provisa.gql import node_keys
 from provisa.gql.expr_ast import CypherExpr
 from provisa.gql.ir import MatchClause, PathPattern
 from provisa.gql.label_map import JunctionMapping, NodeMapping, RelationshipMapping
-from provisa.gql.translator_types import AS_NODES
+from provisa.gql.translator_types import AS_NODES, NODE_ID_FUNCTIONS
 
 #: A relationship variable's ends: (src_alias, src_nm, tgt_alias, tgt_nm, is_reversed).
 RelEndpoints = tuple[str, NodeMapping, str, NodeMapping, bool]
@@ -205,6 +206,22 @@ def read_as_value(var: str, node: object) -> bool:
         return isinstance(expr, Variable) and expr.name == var
 
     return any(read_as_value(var, operand) for operand in _operands(node, bare))
+
+
+def ids_answered(node: object) -> bool:
+    """Whether ``node`` (a statement, a clause or an expression) reads the identity of any node as
+    a value: id(n), elementId(n), or a term's IRI, built from it."""
+    from provisa.gql.expr_ast import AxiomObject, FunctionCall, TermIri
+
+    if isinstance(node, (AxiomObject, TermIri)):
+        return True
+    if isinstance(node, FunctionCall) and node.name.lower() in NODE_ID_FUNCTIONS:
+        return True
+    if is_dataclass(node) and not isinstance(node, type):
+        return any(ids_answered(getattr(node, f.name)) for f in fields(node))
+    if isinstance(node, dict):
+        return any(ids_answered(v) for v in node.values())
+    return isinstance(node, (list, tuple)) and any(ids_answered(v) for v in node)
 
 
 #: The comparisons that are null, and so filter the row out, when an operand is null.
@@ -411,6 +428,12 @@ def is_bound(alias: str, column: str) -> "exp.Expression":  # pyright: ignore[re
     """Whether an outer join found a row under ``alias``: its ``column``, null in no row of the
     table, is not null."""
     return exp.not_(exp.Is(this=via_column(alias, column), expression=exp.null()))
+
+
+def is_there(alias: str, nm: "NodeMapping") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """:func:`is_bound` of ``alias``, a row of ``nm``'s table, by its key's real value: a role may
+    read it masked, null of every row."""
+    return exp.not_(exp.Is(this=node_keys.told(alias, nm, nm.id_column), expression=exp.null()))
 
 
 def where_matched(matched: "exp.Expression", value: "exp.Expression") -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
