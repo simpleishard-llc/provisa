@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.core.region_stores import ForeignRegion
 from provisa.federation.connector import Capability
 from provisa.mv.bitemporal import BitemporalSpec
@@ -507,3 +508,93 @@ async def test_a_column_the_members_of_a_meta_role_read_differently_is_computed(
     model.store("sales.top")
     read = "SELECT id, customer_name FROM sales.top"
     assert await model.sql("analyst", read) == [(7, "Ada"), (8, "XXX")]
+
+
+@pytest.mark.parametrize(
+    ("definition", "answer"),
+    [
+        ("SELECT id, name AS customer_name FROM sales.people", [(7, "XXX"), (8, "XXX")]),
+        ("SELECT id, upper(name) AS customer_name FROM sales.people", [(7, "XXX"), (8, "XXX")]),
+        ("SELECT id, name AS customer_name FROM sales.people ORDER BY (2) DESC LIMIT 1", None),
+        (
+            "SELECT d.id, d.customer_name FROM (SELECT id, name AS customer_name FROM "
+            "sales.people) d",
+            None,
+        ),
+        (
+            "WITH c AS (SELECT id, name AS customer_name FROM sales.people) "
+            "SELECT id, customer_name FROM c",
+            None,
+        ),
+    ],
+    ids=["plain", "a call", "ordered", "nested", "a CTE"],
+)
+async def test_a_view_read_from_its_stored_rows_alone_is_read_in_the_plain_form(
+    model, monkeypatch, definition, answer
+) -> None:
+    """REQ-2131 (amended 2026-12-24): a role a mask narrows reads such a view masked where its
+    definition is plain, and is refused by name where it is not; a role nothing narrows reads its
+    stored rows whatever its form."""
+    state = model.state
+    mask = MaskingRule(mask_type=MaskType.constant, value="XXX")
+    monkeypatch.setattr(
+        state, "masking_rules", {(PEOPLE, "masked"): {"name": (mask, "varchar")}}, raising=False
+    )
+    model.store("sales.top", definition=definition)
+    # As such a view is served: by its stored table, its definition kept on its build.
+    kept = {**state.view_sql_map, "sales.top": 'SELECT * FROM "pg"."mv"."mv_top"'}
+    monkeypatch.setattr(state, "view_sql_map", kept)
+    monkeypatch.setattr(state, "stored_view_reads", {"sales.top"}, raising=False)
+    read = "SELECT id, customer_name FROM sales.top"
+    assert await model.sql("analyst", read) == STORED
+    if answer is None:
+        with pytest.raises(Exception, match=r"\[V003\].*cannot filter view 'top'"):
+            await model.sql("masked", read)
+    else:
+        assert await model.sql("masked", read) == answer
+
+
+_ITEMS_OF_A_ROW = {
+    "unnest": "SELECT p.id, u AS customer_name FROM sales.people p, unnest(ARRAY[p.name]) u",
+    "unnest as an item": "SELECT p.id, unnest(ARRAY[p.name]) AS customer_name FROM sales.people p",
+    "lateral values": "SELECT p.id, u.v AS customer_name FROM sales.people p "
+    "CROSS JOIN LATERAL (VALUES (p.name)) u(v)",
+    "lateral select": "SELECT p.id, u.v AS customer_name FROM sales.people p "
+    "CROSS JOIN LATERAL (SELECT p.name AS v) u",
+    "ordinality": "SELECT p.id, u.v AS customer_name FROM sales.people p, "
+    "unnest(ARRAY[p.name]) WITH ORDINALITY u(v, n)",
+    "a correlated select": "SELECT p.id, (SELECT p.name) AS customer_name FROM sales.people p",
+}
+
+
+@pytest.fixture
+def name_hidden(monkeypatch):
+    """The model's people whose names the role ``hidden`` is not served."""
+    made = _table
+
+    def table(table_id: int, name: str, columns: list[str], **more: Any) -> dict:
+        built = made(table_id, name, columns, **more)
+        if name == "people":
+            built["columns"][1]["visible_to"] = [r for r in _READERS if r != "hidden"]
+        return built
+
+    monkeypatch.setitem(globals(), "_table", table)
+
+
+@pytest.mark.parametrize("definition", list(_ITEMS_OF_A_ROW.values()), ids=list(_ITEMS_OF_A_ROW))
+async def test_an_ordinary_view_shows_no_value_of_a_column_its_reader_is_not_shown(
+    name_hidden, model, monkeypatch, definition
+) -> None:
+    """A view computed for its reader, its items read from a row beside them: a column masked for
+    the reader reads masked there, and one it is not served is not read (REQ-2131, REQ-039)."""
+    state = model.state
+    mask = MaskingRule(mask_type=MaskType.constant, value="XXX")
+    monkeypatch.setattr(
+        state, "masking_rules", {(PEOPLE, "masked"): {"name": (mask, "varchar")}}, raising=False
+    )
+    monkeypatch.setattr(state, "view_sql_map", {**state.view_sql_map, "sales.top": definition})
+    read = "SELECT id, customer_name FROM sales.top"
+    assert await model.sql("analyst", read) == EVERY
+    assert await model.sql("masked", read) == [(7, "XXX"), (8, "XXX")]
+    with pytest.raises(GovernanceRefused, match=r"\[V003\] Column p\.name is not visible"):
+        await model.sql("hidden", read)

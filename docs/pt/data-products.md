@@ -32,7 +32,7 @@ Os datasets de um produto são suas tabelas e views membros. Uma tabela verifica
 
 ### Lances {: #bids }
 
-Um solicitante autenticado faz um lance por uma oferta e declara um motivo. O Provisa não decide o lance: o lance aciona o hook de solicitação de saída, e quem o recebe decide. Se a oferta muda depois do lance, aceitá-lo é recusado e o solicitante faz outro lance. Recusar declara um motivo. Um solicitante pode retirar um lance pendente ou cancelar um aceito; ambos são um cancelamento, enviado pelo mesmo hook.
+Um solicitante autenticado faz um lance por uma oferta e declara uma finalidade. O Provisa não decide o lance: o lance aciona o hook de solicitação de saída, e quem o recebe decide. Se a oferta muda depois do lance, aceitá-lo é recusado e o solicitante faz outro lance. Recusar declara um motivo. Um solicitante pode retirar um lance pendente ou cancelar um aceito; ambos são um cancelamento, enviado pelo mesmo hook.
 
 ### Hooks de solicitação {: #request-hooks }
 
@@ -42,10 +42,10 @@ O hook de solicitação da organização é uma URL e um segredo, definidos em `
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-Um cancelamento traz os termos do lance, `"kind": "cancel"` e o id da solicitação que ele cancela em `cancels`.
+Um cancelamento traz os termos e o `purpose` do lance, `"kind": "cancel"`, o seu próprio `reason` e o id da solicitação que ele cancela em `cancels`.
 
 Sem hook configurado e sem provedor de identidade que detenha o acesso, uma solicitação cai na fila do próprio produto: a função dona a aceita ou recusa ali, e um cancelamento é aplicado na hora. Onde o provedor de identidade detém o acesso (`auth.assignments_source: claims`), uma solicitação sem hook configurado é recusada.
 
@@ -83,7 +83,7 @@ Os contratos são derivados das ofertas. Para cada oferta, cada dataset tem um c
 
 O que todos os contratos de um produto compartilham é escrito uma vez no produto: o seu dono, a descrição (`purpose`, `usage`, `limitations`), `freshness` (segundos que uma leitura pode ficar atrás da sua fonte; sem ele, vale a atualidade de cache de cada dataset) e o suporte.
 
-Os contratos de uma oferta são derivados de novo sempre que a oferta é salva. Um contrato cujos termos mudaram recebe a sua próxima versão: uma mudança que quebra (uma coluna removida ou mascarada, uma regra de linha acrescentada, menos dados, resultados de qualidade de dados ou perfis retirados, uma duração mais curta) recebe a próxima versão principal, e qualquer outra mudança a próxima secundária. Cada versão é mantida com as suas diferenças em relação à anterior.
+Os contratos de uma oferta são derivados de novo sempre que a oferta é salva. Um contrato cujos termos mudaram recebe a sua próxima versão: uma mudança que quebra (uma coluna removida ou mascarada, uma regra de linha acrescentada, menos dados, resultados de qualidade de dados ou perfis retirados, uma duração mais curta, uma limitação alterada) recebe a próxima versão principal, e qualquer outra mudança a próxima secundária. Cada versão é mantida com as suas diferenças em relação à anterior.
 
 Os contratos de oferta substituem os contratos por tabela escritos à mão.
 
@@ -96,7 +96,7 @@ A exportação ODPS escreve uma porta de saída por oferta e dataset, com versã
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | As ofertas, cada uma com os seus contratos e o resumo de extensão de quem chama |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` no domínio | As funções que quem chama pode pôr em uma oferta |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` no domínio, e as regras de linha do produto | Acrescentar, alterar ou remover uma oferta. Remover uma recusa os seus lances pendentes |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | um solicitante autenticado | Fazer um lance, declarando `reason`; aciona o hook de solicitação. Recusado para uma oferta aberta (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | um solicitante autenticado | Fazer um lance, declarando `purpose`; aciona o hook de solicitação. Recusado para uma oferta aberta (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | a função dona vê todo lance, qualquer outra pessoa só os seus | Os lances, do mais novo ao mais antigo |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (com `reason`) | `data_product_read` e a função dona do produto | Decidir um lance na fila local, pelo hook de decisão |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (com `reason`) | `data_product_read`, como o solicitante | Cancelar um lance pendente ou aceito |

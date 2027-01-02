@@ -108,7 +108,7 @@ class TestQueryDoors:
                 ["--arguments", '{"a": 1}'],
                 "POST",
                 "/data/cypher",
-                {"query": "MATCH (o) RETURN o", "params": {"a": 1}},
+                {"query": "MATCH (o) RETURN o", "variables": {"a": 1}},
             ),
             (
                 "grpc",

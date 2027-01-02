@@ -144,7 +144,7 @@ async def _cypher(number: int) -> None:
 
     asked = SimpleNamespace(state=SimpleNamespace(role="masked"), headers={})
     text = f"MATCH (o:Orders) WHERE o.id = {number} RETURN o.id AS id"
-    planned = await planned_read(CypherRequest(query=text, params={}), asked)  # type: ignore[arg-type]
+    planned = await planned_read(CypherRequest(query=text, variables={}), asked)  # type: ignore[arg-type]
     assert isinstance(planned, PlannedRead), planned.body
 
 

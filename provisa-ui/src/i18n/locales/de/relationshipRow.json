@@ -92,6 +92,10 @@
         "jsonapi": "{{name}} in JSON:API zählen",
         "mcp": "{{name}} in MCP zählen"
       }
-    }
+    },
+    "oneSideRepeats_one": "{{column}} ist die „Eins“-Seite dieser Beziehung, aber {{count}} ihrer Werte kommt in mehr als einer Zeile vor.",
+    "oneSideRepeats_other": "{{column}} ist die „Eins“-Seite dieser Beziehung, aber {{count}} ihrer Werte kommen in mehr als einer Zeile vor.",
+    "oneSideRepeatsFix": "Korrigieren Sie die Kardinalität oder machen Sie die Beziehung über eine Junction-Tabelle zu n:m.",
+    "oneSideUnread": "Nicht auf wiederholte Werte geprüft: Sie können die Spalte auf der „Eins“-Seite nicht lesen oder lesen sie maskiert."
   }
 }

@@ -42,7 +42,7 @@ Some things differ from Neo4j. A label the model doesn't have is refused, so a t
 
 Cypher reaches your data three ways, all under the same governance.
 
-**HTTP.** Send `POST /data/cypher` with a JSON body: `{"query": "...", "params": {...}}`. A read returns typed rows, and a write returns `affected_rows` with counts of what it created, set and deleted. Nodes, relationships and paths in a `RETURN` come back as JSON:
+**HTTP.** Send `POST /data/cypher` with a JSON body: `{"query": "...", "variables": {...}}`. `variables` holds the values of the query's parameters, keyed by name without the `$`. A read returns typed rows, and a write returns `affected_rows` with counts of what it created, set and deleted. Nodes, relationships and paths in a `RETURN` come back as JSON:
 
 | Value | Fields |
 |---|---|

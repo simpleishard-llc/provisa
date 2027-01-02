@@ -473,6 +473,11 @@ export interface GoldenRecordView {
   refresh_interval: number;
   /** REQ-2281 (amended 2026-12-25): the relationships made with it that the caller reads. */
   relationships: GoldenRelationship[];
+  /** REQ-2281: the columns the entity no longer has, kept empty for what uses them; `others` counts
+   * the users the caller may not read. */
+  kept: { column: string; used_by: string[]; others: number }[];
+  /** How many more it keeps that the caller is not served (REQ-2152). */
+  kept_hidden: number;
 }
 
 /** A generated relationship of an adopted view: its Cypher type and the tables it joins. */

@@ -24,7 +24,6 @@ import {
   Loader,
   NumberInput,
   SegmentedControl,
-  Switch,
   Tabs,
   Text,
   TextInput,
@@ -33,6 +32,8 @@ import {
 import { Select } from "./Select";
 import { ModalLayout } from "./modal/ModalLayout";
 import { runSql, nlToSql } from "../api/admin";
+import { QueryChoiceSelect } from "./QueryChoiceSelect";
+import { useQueryChoice } from "../hooks/useQueryChoice";
 import { useViewDomains } from "../lib/viewDomains";
 import type { ResultRedirect } from "../types/resultRedirect";
 import { useRoles, useDomains } from "../hooks/useAdminQueries";
@@ -104,7 +105,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
   const [nlText, setNlText] = useState("");
   const [nlLoading, setNlLoading] = useState(false);
   const [nlError, setNlError] = useState("");
-  const [nlStrict, setNlStrict] = useState(true);
+  const nlChoice = useQueryChoice(role, setNlError); // REQ-603
   // REQ-2253: NL-to-SQL works only within the navbar's selected domains.
   const viewDomains = useViewDomains();
   const [nlCypher, setNlCypher] = useState("");
@@ -316,7 +317,7 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
     setNlError("");
     setNlCypher("");
     try {
-      const result = await nlToSql(nlText.trim(), role, nlStrict, viewDomains);
+      const result = await nlToSql(nlText.trim(), role, nlChoice.value, viewDomains);
       if (result.error) {
         setNlError(result.error);
       } else {
@@ -632,16 +633,12 @@ export function SqlModelingModal({ tables, existingRels, onClose, onPromote }: P
                       data-testid="sql-modeling-nl-input"
                     />
                   </Tip>
-                  <Tip text={t("sqlEditorPanel.nlStrictHint")}>
-                    <Switch
-                      size="xs"
-                      label={t("sqlEditorPanel.nlStrict")}
-                      checked={nlStrict}
-                      onChange={(e) => setNlStrict(e.currentTarget.checked)}
-                      data-testid="sql-modeling-nl-strict-toggle"
-                      style={{ whiteSpace: "nowrap" }}
-                    />
-                  </Tip>
+                  <QueryChoiceSelect
+                    {...nlChoice}
+                    size="xs"
+                    saves={false}
+                    testId="sql-modeling-nl-choice"
+                  />
                   <Button
                     data-changes="true"
                     size="xs"

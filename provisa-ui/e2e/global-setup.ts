@@ -159,7 +159,7 @@ async function bootstrapBackend(BACKEND_URL: string, yaml: string, orgId: string
   const warmRes = await fetch(`${BACKEND_URL}/data/cypher`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", params: {} }),
+    body: JSON.stringify({ query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", variables: {} }),
   });
   if (!warmRes.ok) {
     throw new Error(`DuckDB warm-up query failed: ${warmRes.status} ${await warmRes.text()}`);
@@ -171,7 +171,7 @@ async function bootstrapBackend(BACKEND_URL: string, yaml: string, orgId: string
   const petsWarmRes = await fetch(`${BACKEND_URL}/data/cypher`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: "MATCH (n:PetStore:Pets) RETURN n LIMIT 5", params: {} }),
+    body: JSON.stringify({ query: "MATCH (n:PetStore:Pets) RETURN n LIMIT 5", variables: {} }),
   });
   if (!petsWarmRes.ok) {
     throw new Error(
@@ -186,7 +186,7 @@ async function bootstrapBackend(BACKEND_URL: string, yaml: string, orgId: string
   const shelterWarmRes = await fetch(`${BACKEND_URL}/data/cypher`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query: "MATCH (n:Shelter:Employees) RETURN n LIMIT 5", params: {} }),
+    body: JSON.stringify({ query: "MATCH (n:Shelter:Employees) RETURN n LIMIT 5", variables: {} }),
   });
   if (!shelterWarmRes.ok) {
     throw new Error(

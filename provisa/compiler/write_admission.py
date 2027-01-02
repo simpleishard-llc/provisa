@@ -78,6 +78,7 @@ from provisa.compiler.rls import (
     Rule,
     _qualified_predicate,
     all_of,
+    own_relations_reserved,
     refuse_row_shadowed,
     any_of,
     cast_session_terms,
@@ -955,7 +956,9 @@ def _admit_new_values(
     from provisa.compiler.rule_column_lists import names_written_out, read_by_place
     from provisa.compiler.stage2 import columns_in_order, rule_as_applied
 
-    read = _qualified_predicate(names_written_out(rule_as_applied(check, gov)), None)
+    # REQ-039: under the names a read gives the rule's relations, so what a read takes this takes.
+    applied = own_relations_reserved(rule_as_applied(check, gov))
+    read = _qualified_predicate(names_written_out(applied), None)
     # REQ-263: a name a column alias list gives a column is that column, as the rule's rows are
     # read by it; a name of another relation is counted as it is written.
     read_by_place(read, columns_in_order(gov), bound=False)

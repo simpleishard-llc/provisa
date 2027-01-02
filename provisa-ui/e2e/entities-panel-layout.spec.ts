@@ -182,6 +182,8 @@ const GOLDEN = {
           target: "golden_party",
         },
       ],
+      kept: [],
+      kept_hidden: 0,
     },
   ],
   hidden_count: 1,

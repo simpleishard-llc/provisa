@@ -32,7 +32,7 @@ Die Datensätze eines Produkts sind seine Mitgliedstabellen und -sichten. Eine C
 
 ### Gebote {: #bids }
 
-Eine angemeldete anfragende Person gibt ein Gebot für ein Angebot ab und nennt einen Grund. Provisa entscheidet das Gebot nicht: Das Gebot löst den ausgehenden Anfrage-Hook aus, und was immer ihn empfängt, entscheidet. Ändert sich das Angebot nach dem Gebot, wird das Annehmen abgelehnt, und die anfragende Person bietet erneut. Eine Ablehnung nennt einen Grund. Eine anfragende Person kann ein ausstehendes Gebot zurückziehen oder ein angenommenes stornieren; beides ist eine Stornierung, gesendet über denselben Hook.
+Eine angemeldete anfragende Person gibt ein Gebot für ein Angebot ab und nennt einen Zweck. Provisa entscheidet das Gebot nicht: Das Gebot löst den ausgehenden Anfrage-Hook aus, und was immer ihn empfängt, entscheidet. Ändert sich das Angebot nach dem Gebot, wird das Annehmen abgelehnt, und die anfragende Person bietet erneut. Eine Ablehnung nennt einen Grund. Eine anfragende Person kann ein ausstehendes Gebot zurückziehen oder ein angenommenes stornieren; beides ist eine Stornierung, gesendet über denselben Hook.
 
 ### Anfrage-Hooks {: #request-hooks }
 
@@ -42,10 +42,10 @@ Der Anfrage-Hook der Org ist eine URL und ein Secret, gesetzt unter `PUT /admin/
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-Eine Stornierung trägt die Bedingungen des Gebots, `"kind": "cancel"` und die ID der stornierten Anfrage in `cancels`.
+Eine Stornierung trägt die Bedingungen und den `purpose` des Gebots, `"kind": "cancel"`, einen eigenen `reason` und die ID der stornierten Anfrage in `cancels`.
 
 Ist kein Hook konfiguriert und hält kein Identity Provider den Zugang, landet eine Anfrage in der eigenen Warteschlange des Produkts: Die Eigentümerrolle nimmt sie dort an oder lehnt sie ab, und eine Stornierung wird sofort angewendet. Hält der Identity Provider den Zugang (`auth.assignments_source: claims`), wird eine Anfrage ohne konfigurierten Hook abgelehnt.
 
@@ -83,7 +83,7 @@ Die Verträge werden aus den Angeboten abgeleitet. Für jedes Angebot hat jeder 
 
 Was alle Verträge eines Produkts gemeinsam haben, wird einmal am Produkt geschrieben: sein Eigentümer, seine Beschreibung (`purpose`, `usage`, `limitations`), `freshness` (Sekunden, die ein Lesevorgang hinter seiner Quelle zurückliegen darf; ohne Angabe gilt die eigene Cache-Aktualität jedes Datensatzes) und der Support.
 
-Die Verträge eines Angebots werden bei jedem Speichern des Angebots neu abgeleitet. Ein Vertrag, dessen Bedingungen sich geändert haben, erhält seine nächste Version: Eine inkompatible Änderung (eine Spalte entfernt oder maskiert, eine Zeilenregel hinzugefügt, weniger Daten, Datenqualitätsergebnisse oder Profile zurückgezogen, eine kürzere Dauer) erhält die nächste Hauptversion, jede andere Änderung die nächste Nebenversion. Jede Version wird mit ihren Unterschieden zur vorherigen aufbewahrt.
+Die Verträge eines Angebots werden bei jedem Speichern des Angebots neu abgeleitet. Ein Vertrag, dessen Bedingungen sich geändert haben, erhält seine nächste Version: Eine inkompatible Änderung (eine Spalte entfernt oder maskiert, eine Zeilenregel hinzugefügt, weniger Daten, Datenqualitätsergebnisse oder Profile zurückgezogen, eine kürzere Dauer, eine geänderte Einschränkung) erhält die nächste Hauptversion, jede andere Änderung die nächste Nebenversion. Jede Version wird mit ihren Unterschieden zur vorherigen aufbewahrt.
 
 Die Angebotsverträge ersetzen die von Hand geschriebenen Verträge pro Tabelle.
 
@@ -96,7 +96,7 @@ Der ODPS-Export schreibt einen Output Port pro Angebot und Datensatz, versionier
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | Die Angebote, jedes mit seinen Verträgen und der Verlängerungszusammenfassung des Aufrufers |
 | `GET /admin/data-products/{id}/grantable-roles` | `data_product_rw` in der Domäne | Die Rollen, die der Aufrufer in ein Angebot setzen darf |
 | `POST /admin/data-products/{id}/offers`, `PUT .../offers/{offer_id}`, `DELETE .../offers/{offer_id}` | `data_product_rw` in der Domäne und die Zeilenregeln des Produkts | Ein Angebot hinzufügen, ändern oder entfernen. Das Entfernen lehnt seine ausstehenden Gebote ab |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | eine angemeldete anfragende Person | Bieten, mit Angabe von `reason`; löst den Anfrage-Hook aus. Abgelehnt für ein offenes Angebot (`query_now`) |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | eine angemeldete anfragende Person | Bieten, mit Angabe von `purpose`; löst den Anfrage-Hook aus. Abgelehnt für ein offenes Angebot (`query_now`) |
 | `GET /admin/data-products/{id}/bids` | die Eigentümerrolle sieht jedes Gebot, alle anderen ihre eigenen | Die Gebote, neueste zuerst |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`, `.../decline` (mit `reason`) | `data_product_read` und die Eigentümerrolle des Produkts | Ein Gebot in der lokalen Warteschlange entscheiden, über den Entscheidungs-Hook |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`, `.../cancel` (mit `reason`) | `data_product_read`, als anfragende Person | Ein ausstehendes oder angenommenes Gebot stornieren |

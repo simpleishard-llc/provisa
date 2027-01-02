@@ -73,8 +73,8 @@ def test_a_cte_body_is_read_once_for_each_reference_to_the_cte(definition, times
 _HELD_BY_THE_KEY = {
     "a call": f"SELECT r.supplier_id AS id, r.score FROM {_CALL} AS r",
     "a call, its columns bare": f"SELECT supplier_id AS id, score FROM {_CALL}",
-    "a call and a row's place": (
-        f"SELECT r.supplier_id AS id, row_number() OVER () AS score FROM {_CALL} AS r"
+    "a call and a value of its row": (
+        f"SELECT r.supplier_id AS id, round(r.score) AS score FROM {_CALL} AS r"
     ),
     "a join on the key": ranked.RANKED,
     "a join on the key, its columns bare": (
@@ -82,10 +82,8 @@ _HELD_BY_THE_KEY = {
         "ON (s.region <> '' AND r.supplier_id = s.id)"
     ),
     "a WHERE on the key": (
-        f"SELECT s.id, r.score FROM {_CALL} AS r, fx.suppliers AS s WHERE s.id = r.supplier_id"
-    ),
-    "a star over the table joined": (
-        f"SELECT s.*, r.score FROM {_CALL} AS r JOIN fx.suppliers AS s ON s.id = r.supplier_id"
+        f"SELECT s.id, r.score FROM {_CALL} AS r JOIN fx.suppliers AS s ON true "
+        "WHERE s.id = r.supplier_id"
     ),
 }
 
@@ -100,6 +98,16 @@ def test_a_call_whose_column_the_key_is_is_held_through_its_relationship(kind):
 _SEVERAL_OF_ID = ("COLUMNS('^id$')", "COLUMNS(s.*)", "COLUMNS(c -> c = 'id')", "unnest(s)")
 
 _KEYED_ELSEWHERE = {
+    # Forms a reader a rule narrows is refused whatever column the key is (REQ-2131).
+    "a row's place beside the key": (
+        f"SELECT r.supplier_id AS id, row_number() OVER () AS score FROM {_CALL} AS r"
+    ),
+    "a comma beside the key": (
+        f"SELECT s.id, r.score FROM {_CALL} AS r, fx.suppliers AS s WHERE s.id = r.supplier_id"
+    ),
+    "a star over the table joined on the key": (
+        f"SELECT s.*, r.score FROM {_CALL} AS r JOIN fx.suppliers AS s ON s.id = r.supplier_id"
+    ),
     "the key of a direct read": (
         f"SELECT s.id, q.score FROM fx.suppliers AS s JOIN {_CALL} AS q ON q.supplier_id <> s.id"
     ),
@@ -138,7 +146,7 @@ _KEYED_ELSEWHERE = {
 
 @pytest.mark.parametrize("kind", _KEYED_ELSEWHERE)
 def test_a_call_whose_column_the_key_is_not_is_refused_under_a_row_rule(kind):
-    with pytest.raises(PermissionError, match="V003.*row rule.*fx.suppliers"):
+    with pytest.raises(PermissionError, match="V003.*(row rule|rules) on.*fx.suppliers"):
         _ranked(_KEYED_ELSEWHERE[kind])
 
 

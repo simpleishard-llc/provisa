@@ -5,8 +5,6 @@
     "newTab": "新建查询标签页",
     "detachedBadge": "已分离",
     "nlPlaceholder": "用自然语言提问以生成 SQL…",
-    "nlStrict": "严格",
-    "nlStrictHint": "严格：通过经架构校验的 GraphQL 编译器生成（仅限已核准的连接与聚合）。关闭：直接生成 SQL（表达力更强，但仅通过重试检查校验）。",
     "nlCypherBadge": "可用 Cypher。点击复制。",
     "clear": "清除",
     "generate": "生成 SQL",

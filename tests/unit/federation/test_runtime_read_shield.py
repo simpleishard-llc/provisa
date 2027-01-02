@@ -16,6 +16,7 @@ import threading
 from typing import Any
 
 import pytest
+from tests.warehouse_connections import pool_over
 
 from provisa.core.request_deadline import DeadlinePassed
 
@@ -85,7 +86,8 @@ def test_a_sql_server_warehouse_stream_cut_by_the_deadline_closes_its_cursor():
     from provisa.federation.mssql_warehouse_runtime import MssqlWarehouseRuntime
 
     rt = object.__new__(MssqlWarehouseRuntime)
-    rt._conn = conn = _Conn()
+    conn = _Conn()
+    rt._pool = pool_over(conn)
     with pytest.raises(DeadlinePassed):
         rt.run_arrow_stream("SELECT 1")
     assert [c.closed for c in conn.cursors] == [True]

@@ -34,7 +34,8 @@ from provisa.core.schema_org import (
     sources,
     table_columns,
 )
-from provisa.discovery import bi_proposals
+from provisa.discovery import bi_proposals, candidates
+from provisa.discovery.analyzer import RelationshipCandidate
 from provisa.discovery.bi_model import BIModel
 from provisa.powerbi import api
 from provisa.powerbi.scan import snapshot
@@ -226,6 +227,52 @@ async def test_reading_again_keeps_a_decision(
             if r["id"] == order_count["id"]
         ]
     assert [r["status"] for r in again] == ["rejected"]
+
+
+async def _candidate_rows(db: Database) -> list[Any]:
+    async with db.acquire() as conn:
+        return list((await conn.execute_core(select(relationship_candidates))).fetchall())
+
+
+@pytest.mark.asyncio
+async def test_reading_again_keeps_a_rejected_relationship_until_rejections_are_cleared(
+    plane: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _discover(plane, monkeypatch)
+    (proposed,) = await _candidate_rows(plane)
+    async with plane.acquire() as conn:
+        await candidates.reject(cast(Any, conn), proposed.id, "not a real join")
+    (rejected,) = await _candidate_rows(plane)
+
+    (kept,) = await _discover(plane, monkeypatch)
+    assert await _candidate_rows(plane) == [rejected]
+    assert (rejected.status, rejected.rejection_reason) == ("rejected", "not a real join")
+    assert kept.relationships == (rejected.id,)
+
+    async with plane.acquire() as conn:
+        assert await candidates.clear_rejections(cast(Any, conn)) == 1
+    await _discover(plane, monkeypatch)
+    assert [r.status for r in await _candidate_rows(plane)] == ["suggested"]
+
+
+@pytest.mark.asyncio
+async def test_a_discovery_run_storing_a_rejected_pair_suggests_it_again(
+    plane: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other callers of store_candidates: a run stores the pair a person is deciding now, and
+    deciding it needs it suggested."""
+    await _discover(plane, monkeypatch)
+    (proposed,) = await _candidate_rows(plane)
+    async with plane.acquire() as conn:
+        await candidates.reject(cast(Any, conn), proposed.id, "not a real join")
+        stored = await candidates.store_candidates(
+            cast(Any, conn),
+            [RelationshipCandidate(1, "customer_id", 2, "id", "many-to-one", 0.7, "asked again")],
+            "run:1",
+        )
+    (again,) = await _candidate_rows(plane)
+    assert stored == [proposed.id]
+    assert (again.status, again.scope, again.confidence) == ("suggested", "run:1", 0.7)
 
 
 @pytest.mark.asyncio

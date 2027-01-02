@@ -123,7 +123,7 @@ describe("the Cypher page with two statements", () => {
     );
     act(() => screen.getByText("run").click());
     await waitFor(() => expect(framesSeen.some((f) => f.statements?.length === 2)).toBe(true));
-    expect(sent).toEqual([{ query: QUERY, params: {}, results: "each" }]);
+    expect(sent).toEqual([{ query: QUERY, variables: {}, results: "each" }]);
     const frame = framesSeen.filter((f) => f.statements).at(-1)!;
     // The first statement's rows, though the second failed; the frame keeps the whole text.
     expect(frame.query).toBe(QUERY);

@@ -77,6 +77,7 @@ describe("the entity badge", () => {
       laneDiagram(DATA, DATA, new Set()),
       (n) => `+${n}`,
       (k) => `entity:${k}`,
+      (r) => `role:${r}`,
     );
     const lines = (id: string) => spec.nodes.find((n) => n.id === id)?.lines;
     expect(lines("term:1")).toEqual([{ text: "entity:resolved", key: true }]);

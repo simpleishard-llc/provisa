@@ -97,7 +97,7 @@ async def _call(server, method: str, path: str, body: dict | None = None) -> dic
 
 
 async def _cypher(server, statement: str) -> dict:
-    return await _call(server, "POST", "/data/cypher", {"query": statement, "params": {}})
+    return await _call(server, "POST", "/data/cypher", {"query": statement, "variables": {}})
 
 
 def _values(answer: dict) -> list[tuple]:
@@ -144,7 +144,7 @@ async def test_a_statement_that_fails_leaves_the_session_as_it_was(server):
         ):
             resp = await client.post(
                 "/data/cypher",
-                json={"query": f"{write} RETURN date(n.t) AS boom", "params": {}},
+                json={"query": f"{write} RETURN date(n.t) AS boom", "variables": {}},
                 headers={"X-Provisa-Role": _ROLE},
             )
             # Refused by the engine as it read the RETURN, so after the writes landed.
