@@ -25,11 +25,13 @@ from datetime import timezone
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import delete, insert, select, text, update
 
 from provisa.core.environments import PROD
 from provisa.core.repositories import org_join_request as jr
 from provisa.core.schema_admin import (
+    environments,
+    local_users,
     org_auto_join_optouts,
     org_join_requests,
     orgs,
@@ -344,3 +346,171 @@ async def test_a_removed_account_has_no_open_request_and_is_named_by_none(world)
         )
     await _remove("lee")
     assert (await _row(world, denied)).decided_by == tombstone_id("lee")
+
+
+async def _signs_in(world: Any) -> None:
+    """Jane can sign in, with the password every account of the deployment has."""
+    async with world.platform.acquire() as conn:
+        held = await conn.execute_core(
+            select(local_users.c.password_hash).where(local_users.c.id == "lee")
+        )
+        await conn.execute_core(
+            insert(local_users).values(id=JANE, username=JANE, password_hash=held.scalar_one())
+        )
+
+
+async def _comes_in_by_invitation(world: Any, env: str | None = None) -> None:
+    """What redeeming an invitation writes; ``env`` is the environment it pins her to."""
+    await _signs_in(world)
+    async with world.platform.acquire() as conn:
+        await conn.execute_core(
+            insert(user_org_memberships).values(
+                user_id=JANE, org_id=ORG, joined_via="invite", env_name=env
+            )
+        )
+    if env is None:
+        async with world.stores[PROD].acquire() as conn:
+            await conn.execute_core(
+                insert(user_role_assignments).values(user_id=JANE, role_id="analyst", domain_id="*")
+            )
+
+
+async def _opted_out(world: Any) -> bool:
+    async with world.platform.acquire() as conn:
+        rows = await conn.execute_core(
+            select(org_auto_join_optouts.c.org_id).where(org_auto_join_optouts.c.user_id == JANE)
+        )
+        return [r[0] for r in rows.fetchall()] == [ORG]
+
+
+async def _listed(world: Any) -> list[dict]:
+    answer = await _ask(world.app, "boss", "GET", f"/admin/orgs/{ORG}/join-requests")
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+_DEPARTURES = {
+    "leaves": (JANE, "POST", f"/admin/orgs/{ORG}/leave"),
+    "is removed": ("boss", "DELETE", f"/admin/orgs/{ORG}/members/{JANE}"),
+    "is removed through users": ("boss", "DELETE", f"/admin/users/{JANE}"),
+}
+
+
+@pytest.mark.parametrize("how", _DEPARTURES)
+async def test_a_request_made_before_a_departure_seats_nobody(world, how):
+    """She asked, came in by invitation, and is gone again: what she asked for then is over."""
+    elsewhere = await _asked(world, HOME)
+    request_id = await _asked(world)
+    await _comes_in_by_invitation(world)
+    by, method, path = _DEPARTURES[how]
+    gone = await _ask(world.app, by, method, path)
+    assert gone.status_code == 200, gone.text
+    assert not await _joined(world)
+
+    assert await _listed(world) == []
+    assert _said(await _decide(world, request_id, "approve")) == EXPIRED
+    assert not await _joined(world)
+    assert await _roles(world) == []
+    assert await _opted_out(world) is (how == "leaves")
+    # Another org's request is not this org's to close.
+    assert (await _row(world, elsewhere)).status == jr.PENDING
+
+
+async def test_a_request_made_before_the_pinned_environment_was_retired_seats_nobody(
+    world, monkeypatch
+):
+    from provisa.core import env_retire
+
+    async def _nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr("provisa.core.org_provisioning.deprovision_org", _nothing)
+    monkeypatch.setattr(env_retire, "discard_file_sources", lambda *_a: 0)
+    monkeypatch.setattr(env_retire, "_drop_store_schema", _nothing)
+    monkeypatch.setattr("provisa.core.redis_location.redis_url", lambda: None)
+    env = "sandbox_abc123def456"
+    async with world.platform.acquire() as conn:
+        await conn.execute_core(
+            insert(environments).values(org_id=ORG, name=env, parent=PROD, data_mode="unbound")
+        )
+    elsewhere = await _asked(world, HOME)
+    request_id = await _asked(world)
+    await _comes_in_by_invitation(world, env)
+    retired = await env_retire.retire_environment(
+        world.platform, world.platform, ORG, env, drop_branch=False
+    )
+    assert retired["members_removed"] == [JANE]
+
+    assert await _listed(world) == []
+    assert _said(await _decide(world, request_id, "approve")) == EXPIRED
+    assert not await _joined(world)
+    assert await _roles(world) == []
+    assert (await _row(world, elsewhere)).status == jr.PENDING
+
+
+async def test_someone_who_left_and_asks_again_is_approved(world):
+    await _asked(world)
+    await _comes_in_by_invitation(world)
+    left = await _ask(world.app, JANE, "POST", f"/admin/orgs/{ORG}/leave")
+    assert left.status_code == 200, left.text
+    assert await _opted_out(world)
+
+    assert (await _decide(world, await _asked(world), "approve")).status_code == 200
+    assert await _joined(world)
+    assert await _roles(world) == ["viewer"]
+    assert not await _opted_out(world)
+
+
+async def test_removing_someone_who_is_no_member_leaves_their_request_open(world):
+    """No membership ended, so nothing the person asked for did: denying is the administrator's
+    way to close it."""
+    request_id = await _asked(world)
+    answer = await _ask(world.app, "boss", "DELETE", f"/admin/orgs/{ORG}/members/{JANE}")
+    assert _said(answer) == (404, "orgs.membership_not_found")
+    assert (await _row(world, request_id)).status == jr.PENDING
+
+
+async def test_the_list_says_whether_the_address_was_verified(world):
+    people = {"fb-real": True, "fb-ceo": False}
+    async with world.platform.acquire() as conn:
+        for user_id, verified in people.items():
+            await conn.execute_core(
+                insert(user_profiles).values(
+                    user_id=user_id,
+                    email=f"{user_id}@example.test",
+                    email_verified=verified,
+                    provider="firebase",
+                )
+            )
+    for user_id in (*people, "fb-no-profile"):
+        await jr.submit_join_request(world.platform, user_id=user_id, org_id=ORG, ttl=TTL)
+    said = {r["user_id"]: r["email_verified"] for r in await _listed(world)}
+    assert said == {"fb-real": True, "fb-ceo": False, "fb-no-profile": False}
+
+
+async def test_a_deleted_sandbox_account_has_no_open_request_anywhere(world, monkeypatch):
+    """REQ-1931: the sandbox was the account's one membership; its requests were to other orgs."""
+    monkeypatch.setattr("provisa.api.sandbox_org.SANDBOX_ORG_ID", HOME)
+    monkeypatch.setattr("provisa.auth.providers.firebase.delete_user", lambda _uid: None)
+    request_id = await _asked(world)
+    await _signs_in(world)
+    async with world.platform.acquire() as conn:
+        await conn.execute_core(insert(user_org_memberships).values(user_id=JANE, org_id=HOME))
+    gone = await _ask(world.app, JANE, "DELETE", "/auth/sandbox-account", org=HOME)
+    assert gone.status_code == 200, gone.text
+
+    assert await _listed(world) == []
+    assert _said(await _decide(world, request_id, "approve")) == EXPIRED
+    assert not await _joined(world)
+    assert await _roles(world) == []
+
+
+async def test_a_requester_with_no_profile_is_given_no_role(world):
+    """The role is written to the org's own store, which the decision's rollback does not reach."""
+    request_id = await _asked(world)
+    async with world.platform.acquire() as conn:
+        await conn.execute_core(delete(user_profiles).where(user_profiles.c.user_id == JANE))
+    assert (await _decide(world, request_id, "approve")).status_code == 500
+    assert await _roles(world) == []
+    assert not await _joined(world)
+    assert (await _row(world, request_id)).status == jr.PENDING

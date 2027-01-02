@@ -210,9 +210,11 @@ async def env_dependents(admin_db: "Database", org_id: str, name: str) -> list[E
 async def _remove_parts(admin_db: "Database", org_id: str, name: str) -> list[str]:
     """Remove what goes WITH the environment: for a visitor's environment, the memberships pinned
     to it, their tokens for the org, and the profile of each person left with no membership
-    anywhere (the visitor's account existed only here). Returns the user ids removed from the org.
+    anywhere (the visitor's account existed only here). A request to join the org they made before
+    is closed with the membership (REQ-1251). Returns the user ids removed from the org.
     Their role assignments were inside the environment's own schema, which is already dropped."""
     from provisa.auth.pat import PersonalAccessTokenStore
+    from provisa.core.repositories.org_join_request import close_open_requests
 
     gone: list[str] = []
     # REQ-1503: the environment's own tokens end with it, whoever holds them.
@@ -235,7 +237,7 @@ async def _remove_parts(admin_db: "Database", org_id: str, name: str) -> list[st
             await PersonalAccessTokenStore(admin_db).revoke_all_for_user_in_org(
                 user_id=user_id, org_id=org_id
             )
-            async with admin_db.acquire() as conn:
+            async with admin_db.acquire() as conn, conn.transaction():
                 await conn.execute_core(
                     delete(user_org_memberships).where(
                         user_org_memberships.c.user_id == user_id,
@@ -243,6 +245,7 @@ async def _remove_parts(admin_db: "Database", org_id: str, name: str) -> list[st
                         user_org_memberships.c.env_name == name,
                     )
                 )
+                await close_open_requests(conn, user_id, org_id=org_id)
                 left = (
                     await conn.execute_core(
                         select(func.count())

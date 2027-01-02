@@ -74,7 +74,8 @@ class JoinRequestDecided(Exception):  # REQ-1251
 
 
 class JoinRequestExpired(Exception):  # REQ-1251
-    """The request passed its expiry undecided."""
+    """The request passed its expiry undecided, or ended with the requester's membership or
+    account (:func:`close_open_requests`)."""
 
 
 def _requester_lock_key(user_id: str) -> int:
@@ -185,7 +186,8 @@ async def list_open_requests(
 ) -> list[dict]:
     """The requests to join ``org_id`` awaiting an org admin's decision, oldest first: pending and
     not yet past their expiry. Refused attempts are the requester's record, not the org's, and are
-    never listed."""
+    never listed. ``email_verified`` is whether the requester's identity provider vouches for the
+    address shown: an unverified one is only what they typed."""
     at = now if now is not None else datetime.datetime.now(tz=timezone.utc)
     stmt = (
         select(
@@ -193,6 +195,8 @@ async def list_open_requests(
             org_join_requests.c.user_id,
             user_profiles.c.email,
             user_profiles.c.display_name,
+            # A requester with no profile has no address anybody verified.
+            user_profiles.c.email_verified.is_(True).label("email_verified"),
             org_join_requests.c.requested_at,
             org_join_requests.c.expires_at,
         )
@@ -211,6 +215,21 @@ async def list_open_requests(
     async with db.acquire() as conn:
         rows = (await conn.execute_core(stmt)).fetchall()
     return [dict(r._mapping) for r in rows]
+
+
+async def close_open_requests(
+    conn: "Connection", user_id: str, *, org_id: str | None = None
+) -> None:  # REQ-1251
+    """Close ``user_id``'s undecided requests, those to ``org_id`` or to every org, as expired: what
+    they asked for ended with their membership there, or with their account. Runs in the caller's
+    transaction, with the delete that ends it."""
+    requests = org_join_requests.c
+    closing = update(org_join_requests).where(
+        requests.user_id == user_id, requests.status == PENDING
+    )
+    if org_id is not None:
+        closing = closing.where(requests.org_id == org_id)
+    await conn.execute_core(closing.values(status=EXPIRED))
 
 
 async def decide_request(

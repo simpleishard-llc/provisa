@@ -68,6 +68,7 @@
     "approveJoin": "Anfrage von {{person}} genehmigen",
     "denyJoin": "Anfrage von {{person}} ablehnen",
     "joinApproved": "{{person}} ist jetzt Mitglied",
-    "joinDenied": "Anfrage von {{person}} abgelehnt"
+    "joinDenied": "Anfrage von {{person}} abgelehnt",
+    "emailNotVerified": "E-Mail nicht verifiziert"
   }
 }

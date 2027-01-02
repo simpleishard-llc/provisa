@@ -451,6 +451,8 @@ export interface OrgJoinRequest {
   user_id: string;
   email: string | null;
   display_name: string | null;
+  /** Whether their identity provider vouches for the address; if not, it is what they typed. */
+  email_verified: boolean;
   requested_at: string;
   expires_at: string;
 }

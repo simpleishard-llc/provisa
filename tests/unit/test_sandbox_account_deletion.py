@@ -12,9 +12,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import types
 
 import pytest
+from sqlalchemy import Update
 from starlette.requests import Request
 
 from provisa.api import auth_router
@@ -37,8 +39,11 @@ class _Conn:
     async def execute_core(self, stmt):
         if str(stmt).lstrip().upper().startswith("SELECT"):
             return _Result([(o,) for o in self._plane.memberships])
-        self._plane.calls.append("delete_profile")
+        self._plane.calls.append("close_requests" if isinstance(stmt, Update) else "delete_profile")
         return _Result([])
+
+    def transaction(self):
+        return contextlib.nullcontext()
 
 
 class _Db:
@@ -103,6 +108,7 @@ async def test_a_sandbox_only_visitor_is_deleted_identity_provider_first(plane):
         "idp_delete:visitor-1",
         f"remove_from_org:visitor-1:{SANDBOX_ORG_ID}",
         f"record_people:{SANDBOX_ORG_ID}:visitor-1",
+        "close_requests",
         "delete_profile",
     ]
 

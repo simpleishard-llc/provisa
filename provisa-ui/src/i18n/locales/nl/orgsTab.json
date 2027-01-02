@@ -68,6 +68,7 @@
     "approveJoin": "Verzoek van {{person}} goedkeuren",
     "denyJoin": "Verzoek van {{person}} afwijzen",
     "joinApproved": "{{person}} is nu lid",
-    "joinDenied": "Verzoek van {{person}} afgewezen"
+    "joinDenied": "Verzoek van {{person}} afgewezen",
+    "emailNotVerified": "E-mail niet geverifieerd"
   }
 }

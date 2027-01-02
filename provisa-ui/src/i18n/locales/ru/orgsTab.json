@@ -68,6 +68,7 @@
     "approveJoin": "Согласовать запрос от {{person}}",
     "denyJoin": "Отклонить запрос от {{person}}",
     "joinApproved": "{{person}} теперь участник",
-    "joinDenied": "Запрос от {{person}} отклонён"
+    "joinDenied": "Запрос от {{person}} отклонён",
+    "emailNotVerified": "Эл. почта не подтверждена"
   }
 }

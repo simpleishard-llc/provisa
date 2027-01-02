@@ -998,6 +998,7 @@ async def delete_sandbox_account(request: Request):
     from provisa.api.sandbox_org import SANDBOX_ORG_ID
     from provisa.auth.providers.firebase import delete_user as delete_firebase_user
     from provisa.core.org_membership import remove_from_org
+    from provisa.core.repositories.org_join_request import close_open_requests
 
     identity = getattr(request.state, "identity", None)
     user_id = getattr(identity, "user_id", None) if identity is not None else None
@@ -1029,7 +1030,9 @@ async def delete_sandbox_account(request: Request):
     from provisa.api.effective_rows import record_people
 
     await record_people(SANDBOX_ORG_ID, [user_id])
-    async with admin_db.acquire() as conn:
+    async with admin_db.acquire() as conn, conn.transaction():
+        # REQ-1251: a request to join another org would seat an account that no longer exists.
+        await close_open_requests(conn, user_id)
         await conn.execute_core(delete(user_profiles).where(user_profiles.c.user_id == user_id))
     return {"deleted": user_id}
 

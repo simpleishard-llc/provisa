@@ -6874,6 +6874,7 @@
   "de/orgsTab.json::orgsTab.denyButton": "Deny",
   "de/orgsTab.json::orgsTab.denyJoin": "Deny the request from {{person}}",
   "de/orgsTab.json::orgsTab.editTier": "Change the tier of {{name}}",
+  "de/orgsTab.json::orgsTab.emailNotVerified": "Email not verified",
   "de/orgsTab.json::orgsTab.empty": "No organizations",
   "de/orgsTab.json::orgsTab.generateInvite": "Generate Invite Link",
   "de/orgsTab.json::orgsTab.inviteCreated": "Invite created and copied: {{url}}",

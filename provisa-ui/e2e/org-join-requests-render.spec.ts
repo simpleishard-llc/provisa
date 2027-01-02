@@ -38,11 +38,17 @@ const ROLES = [
   sessionVars: [],
   rateLimit: null,
 }));
-const person = (id: string, display_name: string | null, email: string) => ({
+const person = (
+  id: string,
+  display_name: string | null,
+  email: string,
+  email_verified: boolean,
+) => ({
   id,
   user_id: `fb-${id}`,
   email,
   display_name,
+  email_verified,
   requested_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
   expires_at: new Date(Date.now() + 6 * 24 * 3600_000).toISOString(),
 });
@@ -53,8 +59,9 @@ for (const locale of ["en-US", "de-DE"]) {
     for (const width of [1280, 1900])
       test(`requests to join are whole in the org's panel at ${width}px`, async ({ page }) => {
         let open = [
-          person("jane", "Jane Example", "jane.example@example.test"),
-          person("sol", null, "a.person.with.a.rather.long.address@subsidiary.example.test"),
+          person("jane", "Jane Example", "jane.example@example.test", true),
+          person("sol", null, "a.person.with.a.rather.long.address@subsidiary.example.test", false),
+          person("ceo", "CEO", "ceo@example.test", false),
         ];
         const decided: string[] = [];
         await page.addInitScript((orgId) => {
@@ -145,8 +152,20 @@ for (const locale of ["en-US", "de-DE"]) {
         };
         await shot("open");
 
+        await expect(page.getByTestId("org-join-unverified-jane")).toHaveCount(0);
+        for (const id of ["sol", "ceo"]) {
+          const mark = page.getByTestId(`org-join-unverified-${id}`);
+          await expect(mark).toBeVisible();
+          expect(
+            await mark
+              .locator(".mantine-Badge-label")
+              .evaluate((el) => el.scrollWidth - el.clientWidth),
+            `the mark of ${id} is whole`,
+          ).toBeLessThanOrEqual(0);
+        }
+
         const box = (await section.boundingBox())!;
-        for (const id of ["jane", "sol"])
+        for (const id of ["jane", "sol", "ceo"])
           for (const act of ["approve", "deny"]) {
             const button = (await page.getByTestId(`org-join-${act}-${id}`).boundingBox())!;
             expect(button.x + button.width, `${act} ${id} is inside the panel`).toBeLessThanOrEqual(
@@ -162,8 +181,10 @@ for (const locale of ["en-US", "de-DE"]) {
         await page.getByTestId("org-join-approve-jane").click();
         await expect(page.getByTestId("org-join-request-jane")).toHaveCount(0);
         await page.getByTestId("org-join-deny-sol").click();
+        await expect(page.getByTestId("org-join-request-sol")).toHaveCount(0);
+        await page.getByTestId("org-join-deny-ceo").click();
         await expect(page.getByTestId("org-join-requests-empty")).toBeVisible();
-        expect(decided).toEqual(["approve jane", "deny sol"]);
+        expect(decided).toEqual(["approve jane", "deny sol", "deny ceo"]);
         await shot("empty");
       });
   });

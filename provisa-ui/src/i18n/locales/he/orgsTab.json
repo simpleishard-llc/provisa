@@ -68,6 +68,7 @@
     "approveJoin": "אישור הבקשה של {{person}}",
     "denyJoin": "דחיית הבקשה של {{person}}",
     "joinApproved": "{{person}} כעת בין חברי הארגון",
-    "joinDenied": "הבקשה של {{person}} נדחתה"
+    "joinDenied": "הבקשה של {{person}} נדחתה",
+    "emailNotVerified": "הדוא״ל לא מאומת"
   }
 }

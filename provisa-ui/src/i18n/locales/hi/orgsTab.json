@@ -68,6 +68,7 @@
     "approveJoin": "{{person}} का अनुरोध अनुमोदित करें",
     "denyJoin": "{{person}} का अनुरोध अस्वीकार करें",
     "joinApproved": "{{person}} अब सदस्य हैं",
-    "joinDenied": "{{person}} का अनुरोध अस्वीकार किया गया"
+    "joinDenied": "{{person}} का अनुरोध अस्वीकार किया गया",
+    "emailNotVerified": "ईमेल सत्यापित नहीं है"
   }
 }

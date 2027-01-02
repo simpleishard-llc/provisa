@@ -31,11 +31,12 @@ const org = (id: string, name: string) => ({
   isolated_engine: false,
   tier: null,
 });
-const request = (id: string, display_name: string | null) => ({
+const request = (id: string, display_name: string | null, email_verified = true) => ({
   id,
   user_id: `fb-${id}`,
   email: `${id}@example.test`,
   display_name,
+  email_verified,
   requested_at: "2026-12-30T12:00:00Z",
   expires_at: "2027-01-06T12:00:00Z",
 });
@@ -89,6 +90,20 @@ describe("an org's requests to join in Admin > Orgs", () => {
       screen.getByRole("button", { name: "Approve the request from Jane" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Deny the request from Jane" })).toBeInTheDocument();
+  });
+
+  it("marks an address nobody verified, under a name and standing alone", async () => {
+    vi.mocked(fetchOrgJoinRequests).mockResolvedValue([
+      request("jane", "Jane"),
+      request("ceo", "CEO", false),
+      request("sol", null, false),
+    ]);
+    await open("acme");
+    for (const id of ["ceo", "sol"])
+      expect(await screen.findByTestId(`org-join-request-${id}`)).toHaveTextContent(
+        `${id}@example.testEmail not verified`,
+      );
+    expect(screen.getByTestId("org-join-request-jane")).not.toHaveTextContent("Email not verified");
   });
 
   it("approves one, and reads the members and the requests again", async () => {

@@ -68,6 +68,7 @@
     "approveJoin": "批准 {{person}} 的请求",
     "denyJoin": "拒绝 {{person}} 的请求",
     "joinApproved": "{{person}} 现已成为成员",
-    "joinDenied": "已拒绝 {{person}} 的请求"
+    "joinDenied": "已拒绝 {{person}} 的请求",
+    "emailNotVerified": "邮箱未验证"
   }
 }

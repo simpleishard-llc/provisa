@@ -557,8 +557,12 @@ async def remove_from_org(  # REQ-1305
     REQ-1263: the user's personal access tokens for this org are revoked with the membership. A PAT
     outlives any session, so leaving one alive would let a removed member keep reading the org until
     the token's own expiry.
+
+    REQ-1251: a request to join they made before the membership is closed with it, so approving it
+    later cannot seat them again.
     """
     from provisa.auth.pat import PersonalAccessTokenStore
+    from provisa.core.repositories.org_join_request import close_open_requests
 
     await PersonalAccessTokenStore(admin_db).revoke_all_for_user_in_org(
         user_id=user_id, org_id=org_id
@@ -567,14 +571,17 @@ async def remove_from_org(  # REQ-1305
         await conn.execute_core(
             delete(user_role_assignments).where(user_role_assignments.c.user_id == user_id)
         )
-    async with admin_db.acquire() as conn:
+    async with admin_db.acquire() as conn, conn.transaction():
         result = await conn.execute_core(
             delete(user_org_memberships).where(
                 user_org_memberships.c.user_id == user_id,
                 user_org_memberships.c.org_id == org_id,
             )
         )
-    return (result.rowcount or 0) > 0
+        removed = result.rowcount > 0
+        if removed:
+            await close_open_requests(conn, user_id, org_id=org_id)
+    return removed
 
 
 class AccountRemovalRefused(Exception):  # REQ-1302, REQ-1307
@@ -614,7 +621,7 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
     ``record_db_of`` its record in this region (its query audit entries) — REQ-1919/1922.
     """
     from provisa.auth.scram_store import delete_verifier
-    from provisa.core.repositories.org_join_request import EXPIRED, PENDING
+    from provisa.core.repositories.org_join_request import close_open_requests
     from provisa.core.schema_admin import (
         erased_accounts as erased,
         local_users,
@@ -677,12 +684,8 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
             update(org_invites).where(org_invites.c.used_by == user_id).values(used_by=tombstone)
         )
         # REQ-1251: a request to join left open would seat an account that no longer exists.
+        await close_open_requests(conn, user_id)
         requests = org_join_requests.c
-        await conn.execute_core(
-            update(org_join_requests)
-            .where(requests.user_id == user_id, requests.status == PENDING)
-            .values(status=EXPIRED)
-        )
         await conn.execute_core(
             update(org_join_requests).where(requests.user_id == user_id).values(user_id=tombstone)
         )

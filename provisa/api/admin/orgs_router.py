@@ -1026,16 +1026,18 @@ async def approve_join_request(org_id: str, request_id: str, request: Request): 
             user_id = await decide_request(
                 conn, request_id=request_id, org_id=org_id, status=APPROVED, decided_by=decider
             )
-            admitted = not await is_member(conn, user_id, org_id)
-            if admitted:
-                await record_membership(conn, user_id, org_id, joined_via=JOINED_VIA_ADMIN)
-                # REQ-1337: granted with no rights, so a role that administers is refused.
-                await grant_org_role(model_db, user_id, VIEWER_ROLE, granter_capabilities=())
+            # Before the grant: the role is written to the org's own store, which this
+            # transaction's rollback does not reach.
             email = (
                 await conn.execute_core(
                     select(user_profiles.c.email).where(user_profiles.c.user_id == user_id)
                 )
             ).scalar_one()
+            admitted = not await is_member(conn, user_id, org_id)
+            if admitted:
+                await record_membership(conn, user_id, org_id, joined_via=JOINED_VIA_ADMIN)
+                # REQ-1337: granted with no rights, so a role that administers is refused.
+                await grant_org_role(model_db, user_id, VIEWER_ROLE, granter_capabilities=())
     if admitted:
         # REQ-1306: an approval is an affirmative act and outranks an earlier departure.
         await clear_auto_join_suppression(pool, user_id, org_id)

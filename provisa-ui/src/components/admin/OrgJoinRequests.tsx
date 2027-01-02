@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Group, Stack, Table, Text } from "@mantine/core";
+import { Badge, Button, Group, Stack, Table, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { decideOrgJoinRequest, fetchOrgJoinRequests, type OrgJoinRequest } from "../../api/admin";
 import { RelativeTime } from "../RelativeTime";
@@ -105,6 +105,19 @@ export function OrgJoinRequests({
                     <Text c="dimmed" fz="xs">
                       {request.email}
                     </Text>
+                  )}
+                  {!request.email_verified && (
+                    <div>
+                      <Badge
+                        size="xs"
+                        color="orange"
+                        variant="light"
+                        tt="none"
+                        data-testid={`org-join-unverified-${request.id}`}
+                      >
+                        {t("orgsTab.emailNotVerified")}
+                      </Badge>
+                    </div>
                   )}
                 </Table.Td>
                 <Table.Td>

@@ -68,6 +68,7 @@
     "approveJoin": "{{person}} のリクエストを承認",
     "denyJoin": "{{person}} のリクエストを却下",
     "joinApproved": "{{person}} がメンバーになりました",
-    "joinDenied": "{{person}} のリクエストを却下しました"
+    "joinDenied": "{{person}} のリクエストを却下しました",
+    "emailNotVerified": "メールアドレス未確認"
   }
 }
