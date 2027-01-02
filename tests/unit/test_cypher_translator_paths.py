@@ -440,8 +440,8 @@ def test_unwind_of_collect_map_property_is_map_access():
     )
     sql_ast, _, _ = cypher_to_sql(ast, lm, {})
     sql = sql_ast.sql(dialect="trino")
-    assert "ELEMENT_AT(node, 'pid')" in sql
-    assert "ELEMENT_AT(node, 'pname')" in sql
+    assert "ELEMENT_AT(\"node\", 'pid')" in sql
+    assert "ELEMENT_AT(\"node\", 'pname')" in sql
     assert '_uw0."pid"' not in sql
     assert '_uw0."pname"' not in sql
 
