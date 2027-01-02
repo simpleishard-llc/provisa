@@ -2582,11 +2582,15 @@ def _approved_keys(
     refs: list[tuple[exp.Column, exp.Table, str]] = []
     if not gov_ctx.join_keys:
         return needed, refs
+    # Each SELECT's tables, read once for its columns: nothing here changes the statement.
+    read: _TablesRead = {}
     for col in list(tree.find_all(exp.Column)):
         if not col.table or _inside_governed(col):
             continue
         select = col.find_ancestor(exp.Select)
-        found = _table_node_in_scope(col.table, select, gov_ctx) if select is not None else None
+        found = (
+            _table_node_in_scope(col.table, select, gov_ctx, read) if select is not None else None
+        )
         if found is None:
             continue
         tbl, tid = found
@@ -2610,15 +2614,23 @@ def _approved_keys(
     return needed, refs
 
 
+#: The tables each SELECT of a statement reads (:func:`_get_tables_from_select`), by the SELECT's
+#: id, as one pass that changes nothing of the statement reads them.
+_TablesRead = dict[int, list[tuple[exp.Table, int | None]]]
+
+
 def _table_node_in_scope(
-    alias: str, select: exp.Select, gov_ctx: GovernanceContext
+    alias: str, select: exp.Select, gov_ctx: GovernanceContext, read: _TablesRead
 ) -> tuple[exp.Table, int] | None:
     """The registered table node ``alias`` names where ``select`` reads it (as
-    :func:`_table_in_scope`), with its id."""
+    :func:`_table_in_scope`), with its id. ``read``: the tables of the SELECTs asked of before, in
+    the same pass."""
     scope: exp.Expr | None = select  # pyright: ignore[reportPrivateImportUsage]
     while scope is not None:
         if isinstance(scope, exp.Select):
-            for tbl, tid in _get_tables_from_select(scope, gov_ctx):
+            if id(scope) not in read:
+                read[id(scope)] = _get_tables_from_select(scope, gov_ctx)
+            for tbl, tid in read[id(scope)]:
                 # Not one of a query its conditions hold (``ON EXISTS (SELECT .. FROM t AS g)``).
                 if _alias_for(tbl) != alias or tid is None:
                     continue
@@ -2813,6 +2825,11 @@ def _scopes(node: exp.Expr) -> list[_Scope]:  # pyright: ignore[reportPrivateImp
     joins: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     below, parent = node, node.parent
     while parent is not None and not isinstance(parent, _WRITES):
+        if isinstance(parent, exp.SetOperation) and isinstance(below, exp.Query):
+            # No scope of its own, no join and no item of one: the arms of a statement of many
+            # are nested one in the next, and every column climbs them all.
+            below, parent = parent, parent.parent
+            continue
         if isinstance(parent, exp.Join):
             joins.append(parent)
         if isinstance(parent, exp.Select):

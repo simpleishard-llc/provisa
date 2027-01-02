@@ -1564,8 +1564,11 @@ def _unrelated_in(
             ]
         # A walk's own check that it takes no relationship twice, as the graph compiler wrote it
         # (provisa.compiler.walk_checks): the maintainer's one exemption from this rule.
-        checks = [c for c in conditions if walk_checks.compiled(c)]
-        conditions = [c for c in conditions if not walk_checks.compiled(c)]
+        checks: list[exp.Expr] = []
+        others: list[exp.Expr] = []
+        for c in conditions:  # each written out once: a walk's check is known by its whole text
+            (checks if walk_checks.compiled(c) else others).append(c)
+        conditions = others
 
         def one_instance(side: exp.Expr, scope: Scope = scope, mine: set[int] = mine) -> int | None:
             """The one instance every column of ``side`` is a plain column of, else None. A
