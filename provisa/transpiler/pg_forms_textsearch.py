@@ -1696,10 +1696,12 @@ def lowered(tree: exp.Expr, dialect: str) -> exp.Expr:
             return exp.alias_(written, name)
         return written
 
-    for column in tree.find_all(exp.Column):
-        cast = values_cast(column)
-        if cast is not None:
-            column.meta[_SAID] = cast.copy()
+    # Every cast is copied before any column is marked: a copy of a marked column holds its mark's
+    # cast too, so marking as it reads would multiply the copies by each list one is nested in.
+    said = [(column, values_cast(column)) for column in tree.find_all(exp.Column)]
+    marks = [(column, cast.copy()) for column, cast in said if cast is not None]
+    for column, mark in marks:
+        column.meta[_SAID] = mark
     try:
         tree = _sets(tree)
     except _NotConstant as unread:

@@ -304,3 +304,45 @@ def test_a_config_view_declared_as_a_table_entry_is_checked_like_any_config_view
         asyncio.run(readable_inputs.require_views_readable(state, views))
     assert raised.value.view == "view-views.clicks_t"
     assert "'web.clicks' is a row-level replicated table" in str(raised.value)
+
+
+def _entity_view(view_id: str, sql: str) -> MVDefinition:
+    mv = _view(view_id, sql)
+    mv.entity_view = ("links", "crm")
+    return mv
+
+
+def test_a_start_reports_an_entity_view_it_cannot_build_and_goes_on(state, caplog):
+    """REQ-2281, run 53090296329: an entity view is generated, declared by no one, so one that reads
+    a table no longer there is named in the log and marked failed, and stops no start. A view a
+    person declared still does."""
+    unreadable = _entity_view("view-entity_views.entity_links__crm", "SELECT * FROM gone.main.t")
+    readable = _entity_view("view-entity_views.entity_links__sales", "SELECT * FROM sales.orders")
+    declared = _view("v_clicks", "SELECT * FROM web.clicks")
+    for mv in (unreadable, readable, declared):
+        state.mv_registry.register(mv)
+    assert asyncio.run(readable_inputs.report_unreadable_entity_views(state)) == [unreadable.id]
+    assert unreadable.id in caplog.text and "gone.main.t" in caplog.text
+    assert "gone.main.t" in (unreadable.last_error or "")
+    assert readable.last_error is None and declared.last_error is None
+    with pytest.raises(ViewInputNotReadable):
+        asyncio.run(readable_inputs.require_views_readable(state, [declared]))
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_an_entity_view_of_the_store_is_no_config_view(state, registered):
+    """The store is read before the schema build, which may remove an entity view it held."""
+    from provisa.core.models import DERIVED_SOURCE_ID
+
+    if registered:
+        state.mv_registry.register(
+            _entity_view("view-entity_views.entity_links__crm", "SELECT * FROM gone.main.t")
+        )
+    entry = {
+        "source_id": DERIVED_SOURCE_ID,
+        "schema": "entity_views",
+        "table": "entity_links__crm",
+        "view_sql": "SELECT * FROM gone.main.t",
+        "materialize": True,
+    }
+    assert readable_inputs.config_table_views(state, {"tables": [entry]}) == []

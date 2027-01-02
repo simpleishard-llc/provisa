@@ -10,7 +10,7 @@
 
 """``tests.settled_main:app`` with one more route, for ``tests.perf.bolt_kept_reads``: how many Bolt
 RUNs and pgwire requests were answered from a kept plan since it was last asked, whether Bolt keeps
-any, and the processor time of the stages of a Bolt read, taken only while it is told to.
+any and lends its connections' sockets, and the processor time of the stages of a Bolt read, taken only while it is told to.
 
 ``tests.bolt_answer_main`` is not measured on: it logs each message Bolt sends."""
 
@@ -32,20 +32,25 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route, Router
 
 import main
+from provisa.api import http_graphql
 from provisa.bolt import kept, server
 from provisa.bolt.session import BoltSession
+from provisa.core import model_epochs
 from provisa.pgwire import served_plan
 from tests.settled_main import WithRoutes, epoch_moves, settled
 
-_keeps = [True]
+_keeps, _lends = [True], [True]
 #: Counted by ``next``, which no other thread interrupts.
 _bolt, _pgwire = [itertools.count()], [itertools.count()]
+#: Of the RUNs answered on a lent socket, those of calls before.
+_lent_before = [0]
 _adapter, _observe = kept.adapter, kept.observe
 _run_kept, _plan_served = BoltSession._run_kept, served_plan.served
+_may_lend = BoltSession.may_lend
 
 
-def _counted_kept(self: Any, message: bytes) -> Any:
-    answered, failure = _run_kept(self, message)
+def _counted_kept(self: Any, message: bytes, *asked: Any) -> Any:
+    answered, failure = _run_kept(self, message, *asked)
     if answered:
         next(_bolt[0])
     return answered, failure
@@ -61,6 +66,7 @@ def _counted_served(*args: Any) -> Any:
 kept.adapter = lambda: _adapter() if _keeps[0] else None
 kept.observe = lambda message: _observe(message) if _keeps[0] else kept.Ran()
 BoltSession._run_kept = _counted_kept  # type: ignore[method-assign]
+BoltSession.may_lend = lambda self: _lends[0] and _may_lend(self)  # type: ignore[method-assign]
 served_plan.served = _counted_served
 
 #: Why the latest read that was not kept was not.
@@ -122,14 +128,14 @@ class _TimedGrants:
         return getattr(self._grants, name)
 
 
-def _run_kept_timed(self: Any, message: bytes) -> Any:
+def _run_kept_timed(self: Any, message: bytes, *asked: Any) -> Any:
     signed_in = self._sign_in
     grants = signed_in.grants
     if grants is None:
-        return _counted_kept(self, message)
+        return _counted_kept(self, message, *asked)
     signed_in.grants = timed = _TimedGrants(grants)
     try:
-        return _counted_kept(self, message)
+        return _counted_kept(self, message, *asked)
     finally:
         if signed_in.grants is timed:
             signed_in.grants = grants
@@ -158,10 +164,17 @@ def _time_stages(on: bool) -> None:
 
 
 async def _told(request: Request) -> JSONResponse:
-    """``{"keep": bool, "stages": bool}``: what the reads that follow are; the counts of those since
-    the last call."""
+    """``{"keep": bool, "lend": bool, "stages": bool}``: what the reads that follow are; the counts
+    of those since the last call. The stages timed are Python's: none is lent then."""
     told = await request.json()
-    _keeps[0] = told["keep"]
+    _keeps[0], _lends[0] = told["keep"], told["lend"] and not told["stages"]
+    serving = http_graphql.serving_now()
+    lent = 0
+    if serving is not None:
+        lent = serving.adapter.lent - _lent_before[0]
+        _lent_before[0] += lent
+        # A socket lent before is given back at its next RUN.
+        serving.adapter.under(model_epochs.current() if _keeps[0] and _lends[0] else 0)
     _time_stages(told["stages"])
     stages = {name: list(spent) for name, spent in _spent.items()}
     _spent.clear()
@@ -170,7 +183,8 @@ async def _told(request: Request) -> JSONResponse:
     return JSONResponse(
         {
             "pid": os.getpid(),
-            "bolt": counts[0],
+            "bolt": counts[0] + lent,
+            "lent": lent,
             "pgwire": counts[1],
             "stages": stages,
             "why": list(_why),
