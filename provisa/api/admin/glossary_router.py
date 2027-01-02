@@ -464,16 +464,22 @@ async def get_term(request: Request, term_id: int) -> dict:
     ]
     term["refs"] = [r for r in term["refs"] if reader.column(r["table_id"], r["column_name"])]
     term["ref_count"] = len(term["refs"])
-    # REQ-1159: and the command output columns of the commands it reads.
-    term["command_refs"] = [r for r in term["command_refs"] if reader.command(r["command_name"])]
-    # REQ-2178: and of the commands that carry it out, those its caller's role may call.
-    term["commands"] = [name for name in term["commands"] if reader.command(name)]
+    term |= _callable_commands(term, reader)
     term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
     # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
     term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
     term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
     term["table_relationships"] = _table_relationships_read(table_relationships, scopes, reader)
     return _with_class_refusal(term)
+
+
+def _callable_commands(term: dict, reader: "DependentsReader") -> dict:
+    """What ``term`` names of commands, only of those its caller's role may call: the output
+    columns it is the meaning of (REQ-1159) and the commands that carry it out (REQ-2178)."""
+    return {
+        "command_refs": [r for r in term["command_refs"] if reader.command(r["command_name"])],
+        "commands": [name for name in term["commands"] if reader.command(name)],
+    }
 
 
 def _table_relationships_read(
@@ -699,8 +705,7 @@ async def term_for_ref(
     reader = reader_for_request(request)
     if term is None or not reader.column(table_id, physical):
         raise ApiError(404, "glossary.ref_not_found", "no term for that column")
-    # REQ-2178: only the commands its caller's role may call.
-    return term | {"commands": [name for name in term["commands"] if reader.command(name)]}
+    return term | _callable_commands(term, reader)
 
 
 @router.get("/related-to-tables")
