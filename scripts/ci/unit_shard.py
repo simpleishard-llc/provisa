@@ -187,6 +187,13 @@ def pytest_ignore_collect(collection_path: Path, config) -> bool | None:
     return True if path in every and path not in mine else None
 
 
+_WHY_LONG = (
+    "If the other shards are near it the suite has outgrown them: add one to the matrix in "
+    ".github/workflows/unit-tests.yml. If they are not, one of this shard's files took longer than "
+    "the plan job counted it as."
+)
+
+
 def budget(taken: int) -> tuple[bool, str]:
     """Whether a shard whose tests took ``taken`` seconds is within the budget, and the line that
     says so."""
@@ -194,15 +201,12 @@ def budget(taken: int) -> tuple[bool, str]:
     if taken > BUDGET_SECONDS:
         return False, (
             f"this shard's tests took {spent}, over the {BUDGET_SECONDS // 60}-minute budget; the "
-            "job is cancelled at its timeout-minutes. If the other shards are near it the suite has "
-            "outgrown them: add one to the matrix in .github/workflows/unit-tests.yml. If they are "
-            "not, one of this shard's files took longer than the plan job counted it as."
+            f"job is cancelled at its timeout-minutes. {_WHY_LONG}"
         )
     if taken > TARGET_SECONDS:
         return True, (
             f"this shard's tests took {spent}, over the {TARGET_SECONDS // 60}-minute target and "
-            f"failing above {BUDGET_SECONDS // 60}: add a shard to the matrix in "
-            ".github/workflows/unit-tests.yml."
+            f"failing above {BUDGET_SECONDS // 60}. {_WHY_LONG}"
         )
     return True, f"this shard's tests took {spent}; the target is {TARGET_SECONDS // 60}:00."
 
