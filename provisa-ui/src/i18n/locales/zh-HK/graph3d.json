@@ -173,6 +173,8 @@
     "refersTo": "參照",
     "sourceTable": "來源",
     "sourcesUnread": "無法區分為實體提供資料的資料表與參照該實體的資料表：{{error}}",
+    "linkRefused": "此連結無法按原樣開啟",
+    "linkRefusedValue": "在此圖中，{{param}} 不能為「{{value}}」。",
     "sourcesHidden": "該實體的部分來源位於您無權讀取的網域中。可能屬於這些來源的資料表未作標記。"
   }
 }

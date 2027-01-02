@@ -22,6 +22,7 @@ import { notifications } from "@mantine/notifications";
 import { ArrowLeft, BadgeCheck, Sparkles } from "lucide-react";
 import { useScreenInputs } from "../../mcp/screenState";
 import { GraphFavorite } from "../graph3d/GraphFavorite";
+import { statesGraph } from "../graph3d/graphLink";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
 import { TermEditForm } from "./TermEditForm";
@@ -157,7 +158,10 @@ export function GlossaryTab() {
   // that visit, and the filters stay in its URL as they change; else they reopen as left.
   const [linked] = useState(() => linkedTermFilters(searchParams));
   const [query, setQueryState] = useState(
-    () => searchParams.get("search") ?? (linked ? "" : readStoredString("glossary.search")) ?? "",
+    () =>
+      searchParams.get("search") ??
+      (linked || statesGraph(searchParams) ? "" : readStoredString("glossary.search")) ??
+      "",
   );
   const setQuery = (value: string) => {
     setQueryState(value);
@@ -799,7 +803,7 @@ export function GlossaryTab() {
           defaultDomains={defaultFindDomains(viewDomains, addDomainOptions)}
         />
       ) : ontology ? (
-        <OntologyView search={query} />
+        <OntologyView search={query} onSearch={setQueryState} />
       ) : (
         <>
           {/* REQ-2277 (amended 2026-12-23): the filters on one line above the list and its panel. */}

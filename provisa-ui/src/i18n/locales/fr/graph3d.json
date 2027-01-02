@@ -176,6 +176,8 @@
     "refersTo": "FAIT RÉFÉRENCE À",
     "sourceTable": "Source",
     "sourcesUnread": "Les tables qui alimentent une entité ne sont pas distinguées de celles qui y font référence : {{error}}",
+    "linkRefused": "Ce lien ne peut pas être ouvert tel quel",
+    "linkRefusedValue": "{{param}} ne peut pas être « {{value}} » dans ce graphe.",
     "sourcesHidden": "Certaines sources de l’entité se trouvent dans des domaines que vous ne pouvez pas lire. Une table qui pourrait en être une n’est pas marquée."
   }
 }

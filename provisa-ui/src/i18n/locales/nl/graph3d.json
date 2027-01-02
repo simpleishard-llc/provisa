@@ -173,6 +173,8 @@
     "refersTo": "VERWIJST NAAR",
     "sourceTable": "Bron",
     "sourcesUnread": "Tabellen die een entiteit voeden, worden niet onderscheiden van tabellen die ernaar verwijzen: {{error}}",
+    "linkRefused": "Deze link kan zo niet worden geopend",
+    "linkRefusedValue": "{{param}} kan in deze graaf niet “{{value}}” zijn.",
     "sourcesHidden": "Sommige bronnen van de entiteit staan in domeinen die u niet kunt lezen. Een tabel die er een van kan zijn, is niet gemarkeerd."
   }
 }

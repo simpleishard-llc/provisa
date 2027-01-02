@@ -4504,6 +4504,8 @@
   "fr/graph3d.json::graph3d.layoutForce": "Force",
   "fr/graph3d.json::graph3d.layoutLayered": "Layered",
   "fr/graph3d.json::graph3d.lineage": "Lineage",
+  "fr/graph3d.json::graph3d.linkRefused": "This link cannot be opened as it is",
+  "fr/graph3d.json::graph3d.linkRefusedValue": "{{param}} cannot be “{{value}}” in this graph.",
   "fr/graph3d.json::graph3d.loadError": "The graph could not be read: {{error}}",
   "fr/graph3d.json::graph3d.look_class": "class",
   "fr/graph3d.json::graph3d.look_concept": "concept",

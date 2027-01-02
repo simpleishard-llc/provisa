@@ -21,6 +21,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -284,8 +285,15 @@ function storeOf(navigator: object): PendingStore {
   return store;
 }
 
-export function useDetailParam(page: DetailPage): DetailParam {
-  const view: DetailView = DETAIL_VIEWS[page];
+/** The page's query parameters as just written, and their one writer. */
+export interface PageParams {
+  params: URLSearchParams;
+  /** Changes them: a new history entry, or with ``replacing`` none. */
+  write: (change: (next: URLSearchParams) => void, replacing?: boolean) => void;
+}
+
+/** The page's query parameters, through the write every detail panel of the page shares. */
+export function usePageParams(): PageParams {
   const location = useLocation();
   const [, setParams] = useSearchParams();
   const { navigator } = useContext(UNSAFE_NavigationContext);
@@ -293,9 +301,7 @@ export function useDetailParam(page: DetailPage): DetailParam {
   const pending = useSyncExternalStore(store.subscribe, store.current);
   const shown =
     pending !== null && pending.from === location.key ? pending.search : location.search;
-  const params = new URLSearchParams(shown);
-  const id = params.get(view.param);
-  const tab = view.tab === undefined ? null : (params.get(view.tab.param) ?? view.tab.first);
+  const params = useMemo(() => new URLSearchParams(shown), [shown]);
 
   // Two writes in one handler (open, then a tab; a role closed as a derived role opens) compose:
   // the second builds on the first's search and replaces its entry, so one action is one entry.
@@ -322,6 +328,14 @@ export function useDetailParam(page: DetailPage): DetailParam {
     },
     [setParams, store],
   );
+  return { params, write };
+}
+
+export function useDetailParam(page: DetailPage): DetailParam {
+  const view: DetailView = DETAIL_VIEWS[page];
+  const { params, write } = usePageParams();
+  const id = params.get(view.param);
+  const tab = view.tab === undefined ? null : (params.get(view.tab.param) ?? view.tab.first);
 
   // The first tab is the panel without a tab named: one URL for it, and choosing it again is no change.
   const showTab = useCallback(

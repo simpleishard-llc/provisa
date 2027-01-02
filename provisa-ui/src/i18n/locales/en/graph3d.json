@@ -173,6 +173,8 @@
     "refersTo": "REFERS TO",
     "sourceTable": "Source",
     "sourcesUnread": "Tables that feed an entity are not told apart from tables that refer to it: {{error}}",
+    "linkRefused": "This link cannot be opened as it is",
+    "linkRefusedValue": "{{param}} cannot be “{{value}}” in this graph.",
     "sourcesHidden": "Some of the entity’s sources are in domains you cannot read. A table that may be one of them is not marked."
   }
 }

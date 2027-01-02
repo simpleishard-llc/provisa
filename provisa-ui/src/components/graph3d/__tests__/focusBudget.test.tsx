@@ -111,7 +111,7 @@ beforeEach(() => {
 
 describe("the Ontology View past its budget", () => {
   it("draws each domain with its count, and narrows to the one picked", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() =>
       expect(drawn()?.nodes.map((n) => n.label)).toEqual(["finance (2)", "sales (5)"]),
     );
@@ -128,14 +128,14 @@ describe("the Ontology View past its budget", () => {
   });
 
   it("says how many a search matches when they are past it, and draws none", async () => {
-    render(<OntologyView search="order or invoice or refund or customer" />);
+    render(<OntologyView search="order or invoice or refund or customer" onSearch={() => {}} />);
     expect(await screen.findByTestId("ontology-over-budget")).toHaveTextContent(
       "5 match; narrow the search or pick a domain",
     );
   });
 
   it("draws a search within it, and opens it as a query", async () => {
-    render(<OntologyView search="ledger" />);
+    render(<OntologyView search="ledger" onSearch={() => {}} />);
     await waitFor(() => expect(drawn()?.nodes.map((n) => n.id)).toContain("term:6"));
     expect(asked.scopes.at(-1)?.search).toEqual(searchItems("ledger"));
     fireEvent.click(screen.getByTestId("ontology-open-as-query"));

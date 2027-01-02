@@ -65,7 +65,7 @@ vi.mock("../useFocusCatalog", () => ({
   useFocusCatalog: () => ({ options: [], error: null }),
 }));
 
-import { OntologySnippet } from "../OntologyGraph";
+import { OntologySnippet } from "./onPage";
 import { termPreset } from "../ontologyPresets";
 
 describe("a term's graph expanded", () => {
