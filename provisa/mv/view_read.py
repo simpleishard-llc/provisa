@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import TYPE_CHECKING, Any
 
 from provisa.core.domain_policy import trusted_mark
@@ -1606,19 +1606,34 @@ def _stored_views(state: Any) -> dict[str, str]:
     return _built_definitions(state.view_sql_map, state).of(stored)
 
 
+def _as_written(view: str, state: Any) -> str | None:
+    """The SQL of the view keyed ``view`` as its author wrote it, where a build holds it."""
+    built = build_of(view, state)
+    return None if built is None else built.semantic_sql
+
+
 def _narrows_history(
     view: str,
     definitions: Mapping[str, str],
     gov: "GovernanceContext",
+    state: Any,
     commands: Mapping[str, dict],
+    written: Callable[[str | None], str | None],
+    expands: bool,
 ) -> bool:
     """REQ-2131 (amended 2026-12-13): whether a rule on any input of bitemporal ``view``, at any
     depth, narrows the reader. Its history was written before any reader's rules on its inputs
-    applied; a reader nothing narrows reads it as it is kept."""
+    applied; a reader nothing narrows reads it as it is kept. A relation or a call it cannot be
+    known to read narrows any reader a rule narrows anywhere (``plain_form.narrows``)."""
+    from provisa.mv.plain_form import Reading, narrows  # noqa: PLC0415
     from provisa.mv.transform_view_rules import tables_read  # noqa: PLC0415
 
-    inputs = tables_read(definitions[view], gov.table_map, definitions, commands)
-    return any(narrowed(table_id, gov) for table_id in inputs)
+    definition = definitions[view]
+    inputs = tables_read(definition, gov.table_map, definitions, commands)
+    reading = Reading(
+        gov, state, gov.table_map[view], definitions, commands, written, True, expands
+    )
+    return any(narrowed(table_id, gov) for table_id in inputs) or narrows(definition, reading)
 
 
 async def read_stored_view_tree(
@@ -1643,7 +1658,10 @@ async def read_stored_view_tree(
     ``history``); a reader nothing narrows reads the history as before. ``travel``: when the
     statement reads each reference (``time_travel.as_travel``). The rules are read over the view's
     definition of now, so a time that may answer versions of an earlier one is refused
-    (:func:`_refuse_earlier`)."""
+    (:func:`_refuse_earlier`).
+
+    REQ-2131 (amended 2026-12-24): a reader anything narrows reads either only when the view's
+    definition is in the plain form (:func:`plain_form.require_plain`)."""
     views = _stored_views(state)
     if not views:
         return False
@@ -1680,20 +1698,25 @@ async def read_stored_view_tree(
             raise RuntimeError(f"view {view!r} is read but registered for no table")
         definition = views[view]
         history = view in histories
+        # A stored view is registered with its build (app_rebuild: landed, declared or not).
+        build = build_of(view, state)
+        if build is None:
+            raise RuntimeError(f"stored view {view!r} has no build registered")
+        expands = expands_items(build.read_sources, state)
+
+        def written(below: str | None, view: str = view) -> str | None:
+            return _as_written(view if below is None else below, state)
+
         # A view keeping its history that names a region stays under REQ-1921: its region's copy
         # is read under its own rules.
         if history and (
             _home_copy(view, state) is not None
-            or not _narrows_history(view, definitions, gov, commands)
+            or not _narrows_history(view, definitions, gov, state, commands, written, expands)
         ):
             continue
         withheld: tuple[str, ...] = ()
         if history:
             withheld = await _refuse_earlier(node, view, travel, state, tree)
-        # A stored view is registered with its build (app_rebuild: landed, declared or not).
-        build = build_of(view, state)
-        if build is None:
-            raise RuntimeError(f"stored view {view!r} has no build registered")
         held = None
         if not history and filters_rows(definition, gov):
             held = await stored_rule_inputs(build, state)
@@ -1708,9 +1731,10 @@ async def read_stored_view_tree(
             commands,
             held,
             history=history,
+            as_written=written,
             key=histories[view][1].key if history else (),
             without=withheld,
-            expands=expands_items(build.read_sources, state),
+            expands=expands,
         )
         alias = node.alias_or_name
         put_in_place(
