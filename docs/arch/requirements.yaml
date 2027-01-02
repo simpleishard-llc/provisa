@@ -1641,7 +1641,16 @@
     whose role may not bypass approved relationships, answers that person as SQL / Cypher does: all of SQL
     and Cypher, over approved relationships only. The agent lends nobody the bypass. Maintainer 2027-01-01:
     "I think its ok if the agent allows sql/cypher even though executing principal does not have the ignore
-    relationships right."'
+    relationships right." (Amended 2027-01-02, maintainer, ONLY A PHYSICAL LIMIT STOPS A WALK: "the idea
+    that its OK with limited types or relationships will not be satisfactory. What we need is something
+    that clearly errors out when a physical limit is hit.") A walk is served for any number of node types
+    and relationship types; a count of them is never the reason a walk is refused, and the forms chosen
+    by such a count are an interim state, not the goal. What stops a walk is time, memory or temporary disk:
+    each ends the query with an error that names the limit reached and its setting, the connection answers
+    the next query, and the server goes on serving other requests meanwhile. This holds for walks that ask
+    for every path as well as for distinct ends. What an engine itself cannot run is still refused by name
+    (Trino, REQ-348). The default values of these limits, and what becomes of graph.depth_limit, are not
+    decided.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
