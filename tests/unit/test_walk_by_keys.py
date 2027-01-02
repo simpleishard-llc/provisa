@@ -303,15 +303,17 @@ def _as_sent(sql: str) -> exp.Expr:
 @pytest.mark.parametrize(
     ("hops", "kept", "people"),
     [
-        ("1..3", "WHERE a.id = 1 RETURN count(DISTINCT b.id)", 2),
-        ("1..3", "WHERE a.id = 1 AND b.id = 2 RETURN count(b.id)", 2),
-        # And the start of the first hop.
-        ("1..5", "WHERE a.id = 1 RETURN count(DISTINCT b.id)", 3),
+        ("1..3", "WHERE a.id = 1 RETURN count(DISTINCT b.id)", 0),
+        ("1..3", "WHERE a.id = 1 AND b.id = 2 RETURN count(b.id)", 0),
+        # An end more of is read of.
+        ("1..3", "WHERE a.id = 1 RETURN DISTINCT b.name", 1),
+        # The start, and that of the first hop, which the walk reads of the people themselves.
+        ("1..5", "WHERE a.id = 1 RETURN count(DISTINCT b.id)", 2),
     ],
 )
 def test_the_nodes_a_walk_passes_are_left_unread(hops, kept, people):
     """Each hop reads its tables where it joins them, so a node that a foreign key says is there is
-    known to be read for its key alone: of people, the walk's two ends are read."""
+    known to be read for its key alone; and so is an end the walk gives by such a key."""
     sql, _ = sql_of(f"MATCH {_walk('KNOWS', 'right', hops)} {kept}", target="postgres")
     read = Counter(t.name for t in _as_sent(sql).find_all(exp.Table) if t.db)
     assert read["people"] == people, sql
