@@ -41,9 +41,13 @@ ENGINES = frozenset({"duckdb", "postgres", "trino"})
 LITERAL_ROWS = 1000
 
 _ROWS, _ROW = "_given", "_row"
-_INT64 = 2**63
-_INTEGERS = (exp.DataType.Type.INT, exp.DataType.Type.BIGINT, exp.DataType.Type.SMALLINT)
-_FLOATS = (exp.DataType.Type.DOUBLE, exp.DataType.Type.FLOAT)
+#: Each integer type, and the bits of its magnitude: a cast refuses a value past them, where
+#: literals of several sizes are read as the widest.
+_INTEGERS = {
+    exp.DataType.Type.SMALLINT: 15,
+    exp.DataType.Type.INT: 31,
+    exp.DataType.Type.BIGINT: 63,
+}
 
 
 def many(rows: Sequence[Any], state: Any) -> bool:
@@ -56,9 +60,13 @@ def _text(value: object) -> str | None:  # object-ok: any value a command answer
     return value if isinstance(value, str) and "\0" not in value else None
 
 
-def _integer(value: object) -> int | None:  # object-ok: any value a command answers
-    held = isinstance(value, int) and not isinstance(value, bool) and -_INT64 <= value < _INT64
-    return value if held else None  # type: ignore[return-value]
+def _integer(bits: int) -> Callable[[object], int | None]:
+    def cell(value: object) -> int | None:  # object-ok: any value a command answers
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value if -(2**bits) <= value < 2**bits else None
+
+    return cell
 
 
 def _float(value: object) -> str | None:  # object-ok: any value a command answers
@@ -81,8 +89,8 @@ def _json(value: object) -> str | None:  # object-ok: any value a command answer
 def _cell_of(kind: exp.DataType) -> Callable[[object], object] | None:
     """How a value of a column of the type ``kind`` is given; None for a type given no way."""
     if kind.this in _INTEGERS:
-        return _integer
-    if kind.this in _FLOATS:
+        return _integer(_INTEGERS[kind.this])
+    if kind.this == exp.DataType.Type.DOUBLE:
         return _float
     if kind.this == exp.DataType.Type.BOOLEAN:
         return _boolean
@@ -138,6 +146,8 @@ def _column(name: str, kind: exp.DataType, at: int) -> exp.Expr:
     )
     if kind.this in (exp.DataType.Type.JSON, exp.DataType.Type.JSONB):
         cell = _parsed(cell)
+        if kind.this == exp.DataType.Type.JSONB:  # which PostgreSQL has an equality and order for
+            cell = exp.Cast(this=cell, to=kind.copy())
     elif kind.this not in exp.DataType.TEXT_TYPES:
         cell = exp.Cast(this=cell, to=kind.copy())
     return exp.alias_(cell, name, quoted=True)

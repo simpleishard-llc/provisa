@@ -28,6 +28,7 @@ from provisa.compiler import given_rows
 from provisa.compiler.given_rows import Bound
 from provisa.compiler.rls import RLSContext
 from provisa.gql.translator_types import CALL_MARKER
+from provisa.transpiler.engine_functions import uncomputable
 from provisa.transpiler.transpile import duckdb_lowered, lowered, trino_lowered
 from tests.helpers import RendersTrees
 from tests.role_state import RoleState
@@ -192,6 +193,7 @@ def _composed() -> exp.Select:
             exp.column("id", table="_c", quoted=True) > exp.Parameter(this=exp.Literal.number(1))
         )
         .order_by(exp.column("id", table="_c", quoted=True))
+        .distinct()
     )
 
 
@@ -243,6 +245,22 @@ class TestComposedRows:
     ):
         tree, bound = await _put(_ROWS, 0, monkeypatch, dialect="snowflake")
         assert bound.rows == {} and tree.find(exp.Values) is not None
+
+    @pytest.mark.parametrize("value", [2**31, -(2**31) - 1])
+    async def test_an_integer_past_its_columns_type_is_written(self, value, monkeypatch):
+        """Literals of several sizes are read as the widest, where a cast refuses it."""
+        monkeypatch.setitem(_COMMAND, "output_columns", [{"name": "id", "type": "integer"}])
+        rows = [{**r, "id": i, "held": None} for i, r in enumerate(_ROWS)]
+        _, bound = await _put(rows, 0, monkeypatch)
+        assert len(bound.rows) == 1
+        _, bound = await _put([*rows, {**rows[0], "id": value}], 0, monkeypatch)
+        assert bound.rows == {}
+
+    @pytest.mark.parametrize("source", ["mysql", "sqlite", "snowflake", "oracle", "tsql"])
+    async def test_a_source_that_does_not_compute_it_is_not_sent_it(self, source, monkeypatch):
+        """Joined to one source's table, the statement is the engine's (dialect_capabilities)."""
+        tree, _ = await _put(_ROWS, 0, monkeypatch)
+        assert uncomputable(tree.sql(dialect="postgres"), tree, source) == "json_items"
 
     async def test_each_json_cell_written_is_typed(self, monkeypatch):
         """Trino refuses a VALUES row whose string stands beside another's JSON."""
