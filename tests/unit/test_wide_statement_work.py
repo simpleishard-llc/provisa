@@ -17,6 +17,8 @@ that does not grow with its width."""
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
@@ -186,3 +188,40 @@ def test_a_pattern_s_statement_is_not_copied_for_each_of_its_conditions(monkeypa
         )
 
     assert [translated(hops) <= hops for hops in (5, 15)] == [True, True]
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.asyncio
+async def test_a_statement_s_rules_are_checked_off_the_loop(monkeypatch, compiled):
+    """REQ-1882: a wide statement's check takes seconds, and its loop serves other callers."""
+    import provisa.api.app as app_mod
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.compiler.params import entry_statement
+    from provisa.pgwire import _pipeline
+
+    class Governed(Exception):
+        """Governance ended; routing is not this test's."""
+
+    async def routing(*_args, **_kwargs):
+        raise Governed
+
+    monkeypatch.setattr(app_mod, "state", model.state())
+    monkeypatch.setattr(_pipeline, "_optimize_and_route", routing)
+    threads: list[int] = []
+    original = sql_validator.validate_sql
+
+    def noting(*args, **kwargs):
+        threads.append(threading.get_ident())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sql_validator, "validate_sql", noting)
+    text = "SELECT c.name FROM sales.customers c"
+    with pytest.raises(Governed):
+        if compiled:
+            statement = entry_statement(_read(text), [], cypher=True)
+            await _pipeline._govern_and_route_compiled(
+                statement, ROLE, cache_hint=NO_CACHE_HINT, sdl_joins=False
+            )
+        else:
+            await _pipeline._govern_and_route(text, ROLE)
+    assert threads and threading.get_ident() not in threads

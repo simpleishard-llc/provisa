@@ -3941,7 +3941,8 @@ async def _govern_anew(
     _table_functions = governed_table_functions(state, role_id)
     _view_commands = view_commands(state)
     if state.compiled_query_cache.get(_cq_key) is None:
-        violations = validate_sql(
+        violations = await _off_loop(
+            validate_sql,
             _judged,
             ctx,
             gov_ctx,
@@ -10103,7 +10104,8 @@ async def _govern_compiled(
     _reader_bypass = relationship_guard_bypassed(
         _role, state, statement_opts_out=statement.opts_out
     )
-    violations = validate_sql(
+    violations = await _off_loop(
+        validate_sql,
         _validated if _views_expanded else _compiled_tree,
         ctx,
         gov_ctx,
@@ -10122,7 +10124,8 @@ async def _govern_compiled(
         for _view_sql in _views.values():
             violations += [
                 v
-                for v in validate_sql(
+                for v in await _off_loop(
+                    validate_sql,
                     parsed_view(_view_sql),
                     ctx,
                     gov_ctx,
