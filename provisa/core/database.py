@@ -1138,6 +1138,24 @@ def has_free_connection(engine: Engine) -> bool:
         return False
 
 
+def _closed_if_spoiled(sc: sa.Connection, failure: BaseException) -> bool:
+    """Close the connection under ``sc`` when the ``failure`` its work ended with leaves it spoiled
+    (``request_deadline.spoiled``): cut by the deadline's raise it is in an unknown protocol state,
+    and one a cancel was sent for could have the next borrower's statement cancelled. Whether it
+    was. Asked before anything else is sent on a connection whose work failed: one cut in the
+    middle of a statement, or of a transaction's BEGIN, refuses a ROLLBACK or a RESET with an
+    error of the driver's, which then took the place of the timeout. SQLAlchemy does the same for
+    a statement it runs itself; it knows nothing of one sent on the driver directly (a BEGIN, a
+    script, a COPY). What it is told afterwards (``sc.rollback()``) sends nothing."""
+    if not request_deadline.spoiled(failure):
+        return False
+    shield = request_deadline.shielded()
+    with shield.lock:
+        shield.settle()
+        sc.invalidate()
+    return True
+
+
 @contextmanager
 def _checked_out(engine: Engine, *, begin: bool = False) -> Iterator[sa.Connection]:
     """:func:`bounded_connection`'s connection, for a caller that holds its slot of the gate."""
@@ -1164,11 +1182,7 @@ def _checked_out(engine: Engine, *, begin: bool = False) -> Iterator[sa.Connecti
             elif failure is None:
                 scope.__exit__(None, None, None)
             else:
-                # A connection whose statement the deadline's raise cut short is in an
-                # unknown protocol state, and one a cancel was sent for could have the next
-                # borrower's statement cancelled: invalidated, so the pool closes it.
-                if request_deadline.spoiled(failure):
-                    sc.invalidate()
+                _closed_if_spoiled(sc, failure)
                 scope.__exit__(type(failure), failure, failure.__traceback__)
 
 
@@ -1477,7 +1491,9 @@ class Connection:
             else:
                 with request_deadline.cancel_on_deadline(self._statement_cancel()):
                     yield
-        except BaseException:
+        except BaseException as exc:
+            if _closed_if_spoiled(self._sc, exc):
+                self._cancel = None  # it was that connection's
             if self._tx_depth == 0:
                 self._sc.rollback()
             raise
@@ -2211,8 +2227,8 @@ class Connection:
             try:
                 with self._cancellable():
                     cur.execute(sql, prepare=False)
-            except BaseException:
-                if self._tx_depth == 0:
+            except BaseException as exc:
+                if not _closed_if_spoiled(self._sc, exc) and self._tx_depth == 0:
                     dbapi_conn.rollback()
                 raise
             finally:
@@ -2288,8 +2304,11 @@ def _autocommit(sc: sa.Connection) -> Iterator[None]:
     driver.autocommit = True
     try:
         yield
-    finally:
-        driver.autocommit = False
+    except BaseException as exc:
+        if not _closed_if_spoiled(sc, exc):
+            driver.autocommit = False
+        raise
+    driver.autocommit = False
 
 
 def _session_statement(sc: sa.Connection, sql: str) -> None:
@@ -2502,6 +2521,7 @@ class Database:
                 if waiter is not None:
                     await gate.freed(waiter, until, wait)
             with _checked_out(self._engine) as sc:
+                failure: BaseException | None = None
                 try:
                     # Inside the try: once the org's search_path is set on the connection, the
                     # reset below runs whatever ends the block, a request timeout included.
@@ -2514,15 +2534,8 @@ class Database:
                     # applied transaction-locally inside Connection.transaction() and
                     # Connection._cancellable() instead, where the server connection is held.
                     yield Connection(sc, self.capabilities, self)
-                except BaseException:
-                    # A statement that failed inside the block (a duplicate-key INSERT a caller
-                    # catches as its success case) leaves a PostgreSQL transaction aborted, and an
-                    # aborted transaction refuses every later statement -- the RESET below
-                    # included, which then surfaces as "current transaction is aborted" in place of
-                    # the caller's own error. Roll it back first; the caller's exception still
-                    # propagates.
-                    if self.dialect == "postgresql" and not sc.invalidated:
-                        sc.rollback()
+                except BaseException as exc:
+                    failure = exc
                     raise
                 finally:
                     # PG session state (search_path) survives pool checkin — SQLAlchemy's
@@ -2533,10 +2546,20 @@ class Database:
                     # search_path setting. Reset unconditionally so every acquire starts the
                     # role's default search_path, matching the guarantee this class documents.
                     # A release section (REQ-1905): the request's deadline does not interrupt it.
-                    # An invalidated connection (its statement was cut short) is closed, not reset.
+                    # A connection cut short is closed, not reset.
                     with shield.lock:
                         shield.settle()
+                        if failure is not None:
+                            _closed_if_spoiled(sc, failure)
                         if self.dialect == "postgresql" and not sc.invalidated:
+                            # A statement that failed inside the block (a duplicate-key INSERT a
+                            # caller catches as its success case) leaves a PostgreSQL transaction
+                            # aborted, and an aborted transaction refuses every later statement --
+                            # the RESET included, which then surfaces as "current transaction is
+                            # aborted" in place of the caller's own error. Rolled back first; the
+                            # caller's exception still propagates.
+                            if failure is not None:
+                                sc.rollback()
                             _session_statement(sc, "RESET search_path")
         finally:
             with shield.lock:
