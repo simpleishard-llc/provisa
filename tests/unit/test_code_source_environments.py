@@ -106,6 +106,8 @@ class _Api:
 class _State:
     """The app's state: what it holds is the bound environment's (``app.AppState``)."""
 
+    org_id = _ORG  # the deployment's org, whatever is bound
+
     def __init__(self) -> None:
         self.environments: dict[str, SimpleNamespace] = {}
 
@@ -306,3 +308,52 @@ async def test_a_kept_answer_is_held_by_its_own_environments_ttl(deployment):
         assert deployment.read(env) == deployment.read(env)
     assert deployment.apis["dev"].asked == 1
     assert deployment.apis["prod"].asked == 2
+
+
+@pytest.mark.parametrize(
+    ("org", "env", "catalog"),
+    [
+        ("acme", "dev", "org_acme_env_dev__scores_src"),
+        ("default", "dev", "org_default_env_dev__scores_src"),
+        ("acme", "prod", "org_acme__scores_src"),
+    ],
+)
+def test_a_sidecar_stopped_with_no_runtime_held_drops_its_catalog_on_the_shared_engine(
+    monkeypatch, org, env, catalog
+):
+    """The app's own state and registry: no runtime of the environment is held, and the drop is
+    the shared engine's, of the environment's own catalog name."""
+    from provisa.api.app import AppState
+    from provisa.core.runtime_gone import RuntimeNotBuilt
+    from provisa.federation.runtime import EngineRuntime
+
+    state = AppState()
+    engine = build_duckdb_engine()
+    shared = EngineRuntime(engine, state)
+    deployment = state.org_registry.get(state.org_id)
+    assert deployment is not None and state.org_id == "default"
+    deployment.federation_engine = shared
+    backend: Any = engine.backend
+    dropped: list = []
+    backend._runtime = SimpleNamespace(
+        drop_source=lambda source_id: dropped.append(source_id), close=lambda: None
+    )
+    key = ("any", "scores-src", "ml", "scores")
+    backend._attached.add(key)
+    told: list = []
+    real = backend.drop_source
+
+    def _drop(of, source_id, catalog_name=None):
+        told.append((source_id, catalog_name))
+        real(of, source_id, catalog_name)
+
+    monkeypatch.setattr(backend, "drop_source", _drop)
+    with serving(org, env):
+        with pytest.raises(RuntimeNotBuilt):
+            _ = state.source_catalogs
+    monkeypatch.setattr(pgwire_sidecar, "_listeners", {})
+    pgwire_sidecar.on_stop("engine", lambda _org, sid: attach._drop_on_engine(state, sid))
+    pgwire_sidecar._stopped([(org, env, "scores-src")])
+    assert told == [("scores-src", catalog)]
+    assert dropped == ["scores-src"]
+    assert key not in backend._attached  # so its next read attaches it, and starts its sidecar
