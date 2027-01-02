@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "视图 '{{view}}' 的 SQL 由其指标生成：请更改这些指标，或更改组成它的指标和维度，或创建您自己的视图来读取它",
       "golden_record_materialized": "视图 '{{view}}' 保存实体 '{{entity}}' 的黄金记录，因此保持物化；要停止采用这些记录，请删除该视图",
       "tag_bad_copy_rule": "“复制到派生列”不能为 {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "表名 '{{table}}' 为保留名称：它是已注册模型自身的图，由 GRAPH_TABLE 读取。请使用其他名称或别名注册该表。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",

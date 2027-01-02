@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "ビュー '{{view}}' のSQLはメトリクスから生成されています。メトリクスを変更するか、構成するメトリクスとディメンションを選び直すか、このビューを読み取る独自のビューを作成してください",
       "golden_record_materialized": "ビュー '{{view}}' はエンティティ '{{entity}}' のゴールデンレコードを保持しているため、マテリアライズされたままです。採用をやめるにはビューを削除してください",
       "tag_bad_copy_rule": "派生列へのコピーに {{rule}} は指定できません",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "テーブル名 '{{table}}' は予約されています。これは登録済みモデル自体のグラフの名前で、GRAPH_TABLE が読み取ります。別の名前またはエイリアスでテーブルを登録してください。"
     },
     "secrets": {
       "env_reference_object_locked": "このオブジェクトは運用者のものです。サーバー自身の環境を読み取るため、ここでは変更できません。代わりに独自のものを追加してください。",

@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "El SQL de la vista '{{view}}' se genera a partir de sus métricas: cámbielas, cambie qué métricas y dimensiones la componen o cree una vista propia que la lea",
       "golden_record_materialized": "La vista '{{view}}' contiene los registros maestros de la entidad '{{entity}}', por lo que sigue materializada; elimine la vista para dejar de adoptarlos",
       "tag_bad_copy_rule": "Copiar a columnas derivadas no puede ser {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "El nombre de tabla '{{table}}' está reservado: es el grafo propio del modelo registrado, que lee GRAPH_TABLE. Registre la tabla con otro nombre o alias."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",

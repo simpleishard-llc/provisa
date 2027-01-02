@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "The SQL of view '{{view}}' is generated from its metrics: change them, or which of them and which dimensions it is composed of, or make a view of your own that reads it",
       "golden_record_materialized": "View '{{view}}' holds the golden records of the entity '{{entity}}', so it stays materialized; remove the view to stop adopting them",
       "tag_bad_copy_rule": "Copy to derived columns cannot be {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "Table name '{{table}}' is reserved: it is the registered model's own graph, which GRAPH_TABLE reads. Register the table under another name or alias."
     },
     "secrets": {
       "env_reference_object_locked": "This object is the operator's: it reads the server's own environment and cannot be changed here. Add one of your own instead.",

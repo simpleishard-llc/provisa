@@ -524,6 +524,7 @@ def write_out_graph_tables(
     from provisa.api.admin.capabilities import acting_role_of
     from provisa.api.app import state
     from provisa.api.rest.cypher_exec import _build_label_map
+    from provisa.api.rest.cypher_plan import GraphModel
     from provisa.api.role_surface import role_surface
     from provisa.gql import pgq
     from provisa.transpiler.graph_table import GraphTableRefused
@@ -537,7 +538,13 @@ def write_out_graph_tables(
     ctx = surface.context
     try:
         graph = _build_label_map(ctx, role_id, state)
-        joins = pgq.plain_definition(input.view_sql, graph, ctx, state.class_tables.values())
+        joins = pgq.plain_definition(
+            input.view_sql,
+            graph,
+            ctx,
+            state.class_tables.values(),
+            pgq.for_author(state, GraphModel(state, role_id, ctx).role["domain_access"], ctx),
+        )
     except (GraphTableRefused, SqlglotError) as refused:
         return _view_not_saved(input.table_name, str(refused))
     if approved and joins != input.view_sql:

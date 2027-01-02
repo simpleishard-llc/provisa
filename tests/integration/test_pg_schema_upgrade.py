@@ -673,6 +673,7 @@ _CREATE_ONLY = {
     ),
     "object_owners": "object_kind object_id principal_kind principal named holds",
     "product_suggestion_tables": "suggestion_id table_id",
+    "property_graphs": "name domain_id definition",
     "product_suggestions": "id domain_id suggested_by reason recipients created_at",
     "user_attributes": "id user_id name value updated_at",
     "user_directory": "user_id display_name email updated_at",

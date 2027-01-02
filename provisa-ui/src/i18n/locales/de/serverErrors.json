@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
       "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
       "tag_bad_copy_rule": "Auf abgeleitete Spalten kopieren kann nicht {{rule}} sein",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "Der Tabellenname '{{table}}' ist reserviert: Er bezeichnet den eigenen Graphen des registrierten Modells, den GRAPH_TABLE liest. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",

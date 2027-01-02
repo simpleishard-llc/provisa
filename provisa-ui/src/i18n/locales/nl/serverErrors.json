@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "De SQL van view '{{view}}' wordt gegenereerd uit de metrieken: wijzig die, of kies andere metrieken en dimensies, of maak een eigen view die deze leest",
       "golden_record_materialized": "View '{{view}}' bevat de golden records van de entiteit '{{entity}}' en blijft daarom gematerialiseerd; verwijder de view om ze niet langer over te nemen",
       "tag_bad_copy_rule": "Kopiëren naar afgeleide kolommen kan niet {{rule}} zijn",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "De tabelnaam '{{table}}' is gereserveerd: het is de eigen graaf van het geregistreerde model, die GRAPH_TABLE leest. Registreer de tabel onder een andere naam of alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",

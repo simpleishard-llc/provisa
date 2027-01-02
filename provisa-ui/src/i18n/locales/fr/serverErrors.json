@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "Le SQL de la vue '{{view}}' est généré à partir de ses métriques : modifiez-les, changez les métriques et dimensions qui la composent ou créez votre propre vue qui la lit",
       "golden_record_materialized": "La vue '{{view}}' contient les enregistrements de référence de l'entité '{{entity}}' et reste donc matérialisée ; supprimez la vue pour ne plus les adopter",
       "tag_bad_copy_rule": "Copier vers les colonnes dérivées ne peut pas être {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "Le nom de table '{{table}}' est réservé : c'est le graphe propre au modèle enregistré, que lit GRAPH_TABLE. Enregistrez la table sous un autre nom ou alias."
     },
     "secrets": {
       "env_reference_object_locked": "Cet objet appartient à l'opérateur : il lit l'environnement propre du serveur et ne peut pas être modifié ici. Ajoutez plutôt le vôtre.",

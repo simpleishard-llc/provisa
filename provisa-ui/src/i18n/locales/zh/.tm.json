@@ -9900,6 +9900,7 @@
   "zh/serverErrors.json::serverErrors.schema.table_is_a_sources_log": "Table '{{name}}' is the log that source {{source}} holds: switch the log off at that source",
   "zh/serverErrors.json::serverErrors.schema.table_load_protection_set": "load protection set for table {{table}}",
   "zh/serverErrors.json::serverErrors.schema.table_log_invalid": "Table '{{table}}': {{reason}}",
+  "zh/serverErrors.json::serverErrors.schema.table_name_is_model_graph": "Table name '{{table}}' is reserved: it is the registered model's own graph, which GRAPH_TABLE reads. Register the table under another name or alias.",
   "zh/serverErrors.json::serverErrors.schema.table_name_reserved": "Table name '{{table}}' is reserved: a domain's commands are served under 'commands'. Register the table under another name or alias.",
   "zh/serverErrors.json::serverErrors.schema.table_naming_updated": "Naming convention updated for table {{table}}",
   "zh/serverErrors.json::serverErrors.schema.table_not_found": "Table {{table}} not found",

@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "檢視 '{{view}}' 的 SQL 由其指標產生：請更改這些指標，或更改組成它的指標和維度，或建立您自己的檢視來讀取它",
       "golden_record_materialized": "檢視 '{{view}}' 保存實體 '{{entity}}' 的黃金記錄，因此保持具體化；要停止採用這些記錄，請移除該檢視",
       "tag_bad_copy_rule": "「複製到衍生欄」不能為 {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "表名 '{{table}}' 為保留名稱：它是已註冊模型自身的圖，由 GRAPH_TABLE 讀取。請使用其他名稱或別名註冊該表。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
