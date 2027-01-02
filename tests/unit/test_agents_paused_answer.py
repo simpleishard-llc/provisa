@@ -350,6 +350,21 @@ async def test_an_answer_that_read_no_table_is_ended_by_none(model, data, desk):
     assert await _goes_on(model, desk, talk)
 
 
+async def test_a_table_registered_as_it_was_answered_ends_it(
+    model,  # noqa: F811
+    data,  # noqa: F811
+    desk,
+    monkeypatch,
+):
+    """How the role read it is not known, so a rule put on it since could not be told."""
+    monkeypatch.setitem(IDS, "sales.orders", 9)
+    began = standing_approval.Reading(_reads(), {"sales.orders": 1}, lambda ids: ids)
+    monkeypatch.setattr(standing_approval, "reading_of", lambda _state, _role: began)
+    model.script([SALES, CHOICE])
+    talk = [QUESTION, *_resumed(await desk.say([QUESTION]))]
+    assert not await _goes_on(model, desk, talk)
+
+
 async def test_a_later_pause_holds_what_the_earlier_rounds_read(model, data, desk):  # noqa: F811
     """Its words may say again what they read, and a client may send its mark alone."""
     desk.reads = _reads(**{"sales.drivers": "whole"})
