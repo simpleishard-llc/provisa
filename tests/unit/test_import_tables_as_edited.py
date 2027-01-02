@@ -23,6 +23,7 @@ import yaml
 from sqlalchemy import insert, select
 
 from provisa.api.org_runtime import runtime_key
+from provisa.core.models import MaskEntry
 from provisa.core.schema_org import (
     creation_requests,
     domains,
@@ -37,6 +38,7 @@ from provisa.core.schema_org import (
 )
 from provisa.core.schema_org import roles as roles_table
 from provisa.security.inheritance import flatten_role_dicts, with_own_domains
+from provisa.security.sensitive import mask_entry_dict
 from tests.unit.test_environment_rights_by_environment import (  # noqa: F401
     _PASSWORD,
     ORG,
@@ -133,6 +135,13 @@ def _table(name: str, domain: str = "finance", visible_to: tuple = (), **more: A
     }
 
 
+_MASKS = [{"to": ["analyst"], "mask": {"type": "constant", "value": None}}]
+
+
+def _masked(table: dict) -> dict:
+    return table | {"columns": [c | {"masks": _MASKS} for c in table["columns"]]}
+
+
 def _rule(**target: Any) -> dict:
     return {"role_id": "analyst", "filter": "amount > 0", "description": "d", **target}
 
@@ -200,6 +209,18 @@ _CASES = {
     "a row rule on another domain": (
         {"rls_rules": [_rule(domain_id="finance")]},
         ["row rule of role analyst on finance", _TO_SALES],
+    ),
+    "a row rule on an unknown table": (
+        {"rls_rules": [_rule(table_id="nowhere")]},
+        ["row rule of role analyst on nowhere", "Table not registered"],
+    ),
+    "a row rule on an unknown action": (
+        {"rls_rules": [_rule(action_name="nothing")]},
+        ["row rule of role analyst on nothing", "Action not registered"],
+    ),
+    "a mask without the right to mask": (
+        {"tables": [_masked(_table("ledger", visible_to=("org_admin",)))]},
+        ["table pg.public.ledger", _TO_SALES],
     ),
     "a reader of a held column": (
         {"tables": [_table("ledger", visible_to=("org_admin", "sales_modeler"))]},
@@ -356,6 +377,26 @@ async def test_an_author_stores_a_view_over_its_own_domain(two_domains):
     assert [t[0] for t in await _tables(two_domains)] == ["ledger", "t", "v"]
 
 
+async def test_a_mask_needs_the_right_to_mask(two_domains):
+    await _role(two_domains.stores["prod"], "registrar", ["table_registration"], ["sales"], "lee")
+    answer = await _import(two_domains, role="registrar", tables=[_masked(_table("t", "sales"))])
+    assert answer.status_code == 403, answer.text
+    assert "amount (masks)" in answer.json()["detail"]
+    assert "masking_config" in answer.json()["detail"]
+    await _unchanged(two_domains)
+
+
+async def test_a_row_rule_on_a_retired_table_is_asked_where_it_was(two_domains):
+    async with two_domains.stores["prod"].acquire() as conn:
+        await conn.execute_core(
+            registered_tables.update().where(registered_tables.c.id == 900).values(retired=True)
+        )
+    answer = await _import(two_domains, rls_rules=[_rule(table_id="ledger")])
+    assert answer.status_code == 403, answer.text
+    assert _TO_SALES in answer.json()["detail"]
+    await _unchanged(two_domains)
+
+
 async def test_a_stored_view_left_as_defined_is_edited_not_asked_for(two_domains):
     """Its table right edits what is beside its query; another query is authoring it again."""
     async with two_domains.stores["prod"].acquire() as conn:
@@ -453,7 +494,10 @@ async def test_grants_the_importer_is_not_shown_are_kept(two_domains):
         await conn.execute_core(
             table_columns.update()
             .where(table_columns.c.table_id == 900)
-            .values(visible_to=["finance_modeler"])
+            .values(
+                visible_to=["finance_modeler"],
+                masks=[mask_entry_dict(MaskEntry.model_validate(e)) for e in _MASKS],
+            )
         )
     answer = await _import(
         two_domains, role="finance_modeler", tables=[_table("ledger", description="Ledger")]
@@ -464,6 +508,12 @@ async def test_grants_the_importer_is_not_shown_are_kept(two_domains):
         two_domains,
         select(registered_tables.c.description).where(registered_tables.c.id == 900),
     ) == [("Ledger",)]
+    ((masks,),) = await _rows(
+        two_domains, select(table_columns.c.masks).where(table_columns.c.table_id == 900)
+    )
+    assert [(e["to"], e["mask"]["type"], e["mask"]["value"]) for e in masks] == [
+        (["analyst"], "constant", None)
+    ]
 
 
 async def test_an_organization_administrator_stores_what_the_file_declares(two_domains):

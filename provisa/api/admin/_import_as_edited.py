@@ -288,6 +288,8 @@ class _Importer:
             addresses = {rule.table_id}.union(*(_names(t) for t in named))
             targets = [t for t in registry if _row_names(t) & addresses]
             domains = {t["domain_id"] for t in targets} | {t.domain_id for t in named}
+            if not domains and not self.administers:  # no domain to ask the right in
+                _answer(f"Table not registered: {rule.table_id}")
         require_right_in_domains(self.info, "masking_config", domains)
         if not self.administers:
             asked = types.SimpleNamespace(
@@ -305,6 +307,8 @@ class _Importer:
                 await function_repo.get_webhook(conn, name),
             ]
         declared = [a for a in (*self.config.functions, *self.config.webhooks) if a.name == name]
+        if not any(stored) and not declared and not self.administers:
+            _answer(f"Action not registered: {name}")
         found = {a["domain_id"] for a in stored if a} | {a.domain_id for a in declared}
         return {d for d in found if d}
 
@@ -403,7 +407,12 @@ async def judge_import(request: "Request", pool: Any, config: "ProvisaConfig") -
         return judged  # a deployment with no sign-in asks no right (REQ-1265)
     async with pool.acquire() as conn:
         settled = await _settled(conn, config)
-        registry = await table_repo.list_all(conn) if config.rls_rules else []
+        registry: list[dict] = []
+        if config.rls_rules:  # the retired tables too: a rule's name is read among them as well
+            registry = [
+                *await table_repo.list_all(conn),
+                *await table_repo.list_all(conn, retired=True),
+            ]
     importer = _Importer(request, pool, settled)
     held_out: list[int] = []
     for at, (declared, table) in enumerate(zip(config.tables, settled.tables, strict=True)):
