@@ -83,6 +83,15 @@ def fields_not_had(tree: exp.Expr, model: Callable[[], Model]) -> list[tuple[str
     return fields + lacked
 
 
+def _temporary(relation: exp.Expr) -> temp_tables.TempTable | None:
+    """The session's own table ``relation`` names, None where it names none: the model says nothing
+    of it, and its columns are the session's to tell."""
+    session = temp_tables.current()
+    if session is None or not isinstance(relation, exp.Table) or relation.db:
+        return None
+    return None if cte_in_scope(relation) is not None else session.tables.get(relation.name)
+
+
 def _is_table(relation: exp.Expr) -> bool:
     """Whether ``relation`` is a table read by its name, and no CTE."""
     return (
@@ -103,7 +112,7 @@ def _reads_past_a_table(tree: exp.Expr) -> bool:
     for column in qualified:
         name = folded_identifier(column.args["table"])
         relation = next((node for by, node in shown[id(column)] if by == name), None)
-        if relation is None or not _is_table(relation):
+        if relation is None or not _is_table(relation) or _temporary(relation) is not None:
             return True
     return False
 
@@ -279,12 +288,13 @@ class _Values:
         return given.has_name(name, any_case=True) is True or name in given.other
 
     def lacks(self, column: exp.Column) -> bool:
-        """Whether ``column`` is ``q.name`` where the relation ``q``, no table, has no ``name``."""
+        """Whether ``column`` is ``q.name`` where the relation ``q``, no table of the model's, has
+        no ``name``."""
         said = column.args.get("table")
         if said is None or column.args.get("db") is not None or column.is_star:
             return False
         relation = self._named(column, said)
-        if relation is None or _is_table(relation):
+        if relation is None or (_is_table(relation) and _temporary(relation) is None):
             return False
         return self._row_has(relation, column.name.lower()) is False
 
@@ -294,6 +304,13 @@ class _Values:
         has = given.has_name(name, any_case=True)
         if has or name in given.other:
             return True
+        temporary = _temporary(relation)
+        if temporary is not None:
+            # By the alias's list where it has one; a column past it keeps its name.
+            alias = relation.args.get("alias")
+            listed = [c.name.lower() for c in (alias.args.get("columns") if alias else None) or ()]
+            held = [column.lower() for column, _ in temporary.columns]
+            return name in {*listed, *held[len(listed) :]}
         if _is_table(relation):
             return name in catalog_fields().get(relation.name.lower(), frozenset()) or has
         body = relation if isinstance(relation, exp.Func) else relation.this

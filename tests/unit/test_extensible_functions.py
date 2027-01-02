@@ -23,7 +23,9 @@ from fastapi import HTTPException
 import provisa.executor.function_dispatch as fd
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.otel_compat import MemoryUdfTraceSink
+from provisa.api.errors import ApiError
 from provisa.executor.result import QueryResult
+from tests.unit.function_catalog_double import catalog_answer
 from tests.bound_statements import Binds
 from tests.served_names import served_names
 from tests.helpers import stand_in_plan
@@ -50,7 +52,12 @@ class _FakePools(Binds):
     def has(self, _src_id):
         return self._connected
 
+    def get(self, _src_id):
+        return self
+
     async def execute(self, src_id, statement):
+        if (functions := catalog_answer(statement)) is not None:
+            return functions
         self.calls.append((src_id, statement.text, list(statement.values)))
         return self._result
 
@@ -133,6 +140,8 @@ class _RecordingDriver:
         self.ran: list = []
 
     async def execute(self, statement):
+        if (functions := catalog_answer(statement)) is not None:
+            return functions
         self.ran.append(statement)
         return QueryResult(rows=[(1, "ada")], column_names=["id", "name"])
 
@@ -153,6 +162,30 @@ async def test_source_procedure_runs_through_the_source_pool_terminal():
     (statement,) = driver.ran
     assert statement.text == 'SELECT * FROM "odd""schema"."create_order"(%(p1)s, %(p2)s)'
     assert statement.parameters == {"p1": 7, "p2": "x"}
+
+
+@pytest.mark.asyncio
+async def test_a_value_is_sent_as_the_type_of_the_registered_function(monkeypatch):
+    """REQ-870: where its source has others of its name, no value picks one of them."""
+    from provisa.executor import called_function
+
+    both = [([n], [], [t], 0, False) for n, t in (("qty", "integer"), ("t", "text"))]
+    st = _state()
+
+    async def _functions(src_id, statement):
+        if catalog_answer(statement) is not None:
+            return QueryResult(rows=both, column_names=["a", "b", "c", "d", "e"])
+        st.source_pools.calls.append(statement.text)
+        return QueryResult(rows=[], column_names=["n"])
+
+    monkeypatch.setattr(st.source_pools, "execute", _functions)
+    monkeypatch.setattr(called_function, "_read", type(called_function._read)())
+    await dispatch_function(_fn(arguments=[{"name": "qty", "type": "Int"}]), {"qty": 7}, st, "ops")
+    assert st.source_pools.calls == ['SELECT * FROM "public"."create_order"(CAST(%(p1)s AS INT))']
+    unclear = _fn(name="other", arguments=[{"name": "q", "type": "Boolean"}])
+    with pytest.raises(ApiError, match="no one function"):
+        await dispatch_function(unclear, {"q": True}, st, "ops")
+    assert len(st.source_pools.calls) == 1
 
 
 # ---- script kind -----------------------------------------------------------

@@ -452,6 +452,10 @@ CLICKHOUSE_SERVER_TABLES = frozenset(
     """.split()
 )
 
+#: PostgreSQL's names for the login a session runs as, each of which ClickHouse answers with its own:
+#: the engine's.
+TELLS_THE_LOGIN = frozenset({"current_role", "current_user", "session_user", "system_user", "user"})
+
 #: The functions an engine ships that a statement may not call on it, by the engine's dialect.
 ENGINES_OWN = {
     "duckdb": DUCKDB_SERVER,
@@ -684,7 +688,7 @@ def _postgres_names_call(call: exp.Func) -> bool:
     return name in _grammar_words() and not (isinstance(call, exp.Anonymous) and quoted)
 
 
-def _postgres_names_type(data_type: exp.DataType) -> bool:
+def postgres_names_type(data_type: exp.DataType) -> bool:
     """Whether ``data_type`` is PostgreSQL's own, or pgvector's: a cast to any other (a domain) may
     run a function of the database's."""
     if data_type.this != exp.DataType.Type.USERDEFINED:
@@ -826,7 +830,7 @@ def postgres_defines(tree: exp.Expr) -> bool:  # REQ-2404
             if not str(node.args["operator"]).lower().startswith("pg_catalog."):
                 return False
         elif isinstance(node, exp.DataType):
-            if not _postgres_names_type(node):
+            if not postgres_names_type(node):
                 return False
         elif isinstance(node, exp.Dot):
             # (row).name reads a field, or calls the function ``name`` with the row.

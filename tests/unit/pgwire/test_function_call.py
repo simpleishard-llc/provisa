@@ -23,6 +23,7 @@ from provisa.pgwire.function_call import (
 )
 from provisa.security.rights import Capability
 from provisa.executor.result import QueryResult
+from tests.unit.function_catalog_double import catalog_answer
 from tests.bound_statements import Binds
 from provisa.pgwire.client_statement import ClientStatement
 
@@ -41,7 +42,12 @@ class _FakePools(Binds):
     def has(self, src_id):
         return True
 
+    def get(self, _src_id):
+        return self
+
     async def execute(self, src_id, statement):
+        if (functions := catalog_answer(statement)) is not None:
+            return functions
         self.calls.append((src_id, statement.text, list(statement.values)))
         return self._result
 

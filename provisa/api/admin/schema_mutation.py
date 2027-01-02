@@ -71,7 +71,7 @@ from provisa.api.org_runtime import saved_to_its_end
 from provisa.entities.model import EntityRefused
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
 from provisa.core.repositories import source as source_repo, table as table_repo
-from provisa.core.repositories.integrity import ViewCallsAgent
+from provisa.core.repositories.integrity import ViewCallsAgent, ViewCallsServer
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS, TAG_CURATING_RIGHTS, tag_right
 from provisa.api.admin._logs_source import logs_notes
@@ -6362,7 +6362,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                                 params=dict(_shape.params),
                             )
                         )
-                    except ViewCallsAgent as _calls:
+                    except (ViewCallsAgent, ViewCallsServer) as _calls:
                         # REQ-2478: a view calls no agent; refused at save, naming both.
                         raise TableSaveRefused(
                             MutationResult(
@@ -9109,6 +9109,14 @@ def _action_rule_target(action: dict) -> dict | None:  # REQ-1679
     }
 
 
+def _calls_judged(rule: Any, source_types: Any) -> str | None:  # REQ-001
+    """``call_rights.model_calls_refused`` for the deployment's engine."""
+    from provisa.api.app import state
+    from provisa.pgwire.call_rights import model_calls_refused
+
+    return model_calls_refused(rule, source_types, state)
+
+
 def _domain_rule_action_problem(
     filter_expr: str, domain_id: str, role_id: str, state: Any
 ) -> str | None:  # REQ-1366, REQ-1679
@@ -9131,7 +9139,9 @@ def _domain_rule_action_problem(
         target = _action_rule_target(action)
         if target is None:
             continue
-        problem = validate_action_rls_predicate(filter_expr, target, state.source_catalogs)
+        problem = validate_action_rls_predicate(
+            filter_expr, target, state.source_catalogs, _calls_judged
+        )
         if problem is not None:
             return f"Action {action['name']!r} of the domain takes this rule: {problem}"
     return None
@@ -9177,7 +9187,9 @@ async def _upsert_action_rls_rule(
     from provisa.api.app import state  # noqa: PLC0415
 
     # REQ-1366: the org's catalogs, as the query path names its tables by.
-    problem = validate_action_rls_predicate(input.filter_expr, target, state.source_catalogs)
+    problem = validate_action_rls_predicate(
+        input.filter_expr, target, state.source_catalogs, _calls_judged
+    )
     if problem is not None:
         return MutationResult(
             success=False,

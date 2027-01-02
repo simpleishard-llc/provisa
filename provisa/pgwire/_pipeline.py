@@ -3194,6 +3194,9 @@ class _Governed:
     # The statement with the commands it names localized: they ran once, as it was prepared, and
     # are not run again when it is governed again. None: it names none.
     front: Any = None
+    # REQ-870: what its caller named of a source (``source_names.OfSources``), held to where the
+    # statement is routed (``call_rights.refuse_elsewhere``).
+    of_sources: Any = None
     # What reads the statement as its caller holds it (govern_statement's ``parsed``), of this use
     # alone: never kept. A statement Provisa wrote says there which names are Provisa's (REQ-266);
     # its text does not, and would be refused for them.
@@ -3694,7 +3697,7 @@ async def _govern_anew(
         view_command_inputs,
     )
     from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
-    from provisa.pgwire.call_rights import refuse_calls
+    from provisa.pgwire.call_rights import refuse_calls, refuse_model_calls
     from provisa.pgwire.governed_plan import OWN_STATEMENT, role_governance
     from provisa.security.selected_domains import refuse_outside
 
@@ -3738,8 +3741,8 @@ async def _govern_anew(
         model_statement or product_statement or OWN_STATEMENT.get()
     )
 
-    async def _judge_calls(tree: Any) -> None:
-        await refuse_calls(tree, sql, role_id, state, _governance, ctx, names_written)
+    async def _judge_calls(tree: Any) -> Any:
+        return await refuse_calls(tree, sql, role_id, state, _governance, ctx, names_written)
 
     try:
         _front = front or await prepare_front_end(
@@ -4080,6 +4083,16 @@ async def _govern_anew(
     # REQ-1893: after the stored views, whose rules read tables of versions too.
     if read_versions(governed_statement, state, gov_ctx, _travel) or _read_on_tree:
         governed_semantic = governed_statement.sql(dialect="postgres")
+    # REQ-001: what the model's own SQL calls, now that it is all in the statement.
+    await refuse_model_calls(
+        governed_statement,
+        sql,
+        role_id,
+        state,
+        gov_ctx,
+        _table_ids,
+        of_the_catalog=current_catalog_request.get() is not None,
+    )
     # REQ-913: the stages below change the governed tree in place; ``_rewritten`` says one ran, and
     # its text is written again from the tree. Their walk-tests read the text written above: no
     # stage adds a call another tests for.
@@ -4163,6 +4176,7 @@ async def _govern_anew(
         names_written=names_written,
         relation_argument=relation_argument,
         front=_front if _front.localized else None,
+        of_sources=_front.of_sources,
         # Not kept: a write (its admission checks run per call) and a statement that runs a
         # registered command while it is prepared, whose rows -- this caller's, now -- are in the
         # statement. The slot itself refuses one governed while a schema rebuild was moving the
@@ -5954,6 +5968,17 @@ async def route_governed(
         # REQ-2236: SQL a client wrote. REQ-913: the physical statement as its tree.
         return state.federation_engine.physical_tree(_tree, generated=False)
 
+    if governed.of_sources:
+        from provisa.pgwire.call_rights import refuse_elsewhere
+
+        await refuse_elsewhere(
+            governed.tree,
+            governed.of_sources,
+            decision.source_id if decision.route == Route.DIRECT else None,
+            sql,
+            role_id,
+            state,
+        )
     await _await_source_servers(decision, _sources, state)
     if decision.route == Route.ENGINE:
         from provisa.api.data.materialization import land_direct_reads, tables_landed_direct
@@ -9997,7 +10022,7 @@ async def _govern_compiled(
     refuse_definition(_compiled_tree)
     refuse_unserved(_compiled_tree)
     # REQ-870: a function the translation of a graph statement handed on by its caller's name.
-    from provisa.pgwire.call_rights import refuse_named_calls
+    from provisa.pgwire.call_rights import refuse_model_calls, refuse_named_calls
 
     await refuse_named_calls(_compiled_tree, sql, role_id, state)
 
@@ -10187,6 +10212,8 @@ async def _govern_compiled(
     await read_stored_view_tree(governed_statement, state, gov_ctx, _travel)
     # REQ-1893: after the stored views, whose rules read tables of versions too.
     read_versions(governed_statement, state, gov_ctx, _travel)
+    # REQ-001: what the model's own SQL calls, as on the raw-SQL stage.
+    await refuse_model_calls(governed_statement, sql, role_id, state, gov_ctx, _table_ids)
     governed_sql = governed_statement.sql(dialect="postgres")
     return _GovernedCompiled(
         sql,

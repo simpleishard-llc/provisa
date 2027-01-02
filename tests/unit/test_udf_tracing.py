@@ -25,6 +25,7 @@ import provisa.executor.function_dispatch as fd
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.otel_compat import MemoryUdfTraceSink
 from provisa.executor.result import QueryResult
+from tests.unit.function_catalog_double import catalog_answer
 from tests.bound_statements import Binds
 
 
@@ -44,8 +45,11 @@ class _FakePools(Binds):
     def has(self, _src_id):
         return self._connected
 
-    async def execute(self, _src_id, _statement):
-        return self._result
+    def get(self, _src_id):
+        return self
+
+    async def execute(self, _src_id, statement):
+        return catalog_answer(statement) or self._result
 
 
 def _state(connected=True):

@@ -34,7 +34,7 @@ resolved here; they are resolved per request by the pipeline.
 
 from __future__ import annotations
 
-from collections.abc import Container, Mapping
+from collections.abc import Callable, Collection, Container, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -127,6 +127,11 @@ class _AnyCase(frozenset[str]):
         return isinstance(name, str) and super().__contains__(name.lower())
 
 
+#: REQ-001: what judges the calls of SQL being saved, by the types of the sources it reads
+#: (``pgwire.call_rights.model_calls_refused``): why it may not be saved, or None.
+type CallsJudged = Callable[[exp.Expr, Collection[str]], str | None]
+
+
 @dataclass(frozen=True)
 class RuleNaming:  # REQ-1366, REQ-471, REQ-194
     """How the serving org names its tables' GraphQL fields, as its schema build does: its naming
@@ -141,11 +146,20 @@ class RuleNaming:  # REQ-1366, REQ-471, REQ-194
     domain_aliases: Mapping[str, str]
     source_conventions: Mapping[str, str | None]
     columns_outside_relation: Container[tuple[int, str]]
+    #: REQ-001: why a rule over tables of these sources, by id, may not call what it does
+    #: (:data:`CallsJudged`); one that judges none where no engine is known.
+    calls: Callable[[exp.Expr, Collection[str]], str | None] = lambda rule, source_ids: None
 
     @classmethod
-    def of(cls, inputs: Mapping[str, Any], sources: Mapping[str, Mapping[str, Any]]) -> RuleNaming:
+    def of(
+        cls,
+        inputs: Mapping[str, Any],
+        sources: Mapping[str, Mapping[str, Any]],
+        calls: CallsJudged = lambda rule, source_types: None,
+    ) -> RuleNaming:
         """The naming of the generation built from ``inputs`` (``state.role_build_inputs``) over
-        the registered ``sources`` rows by id (model_reload.registered_source_rows)."""
+        the registered ``sources`` rows by id (model_reload.registered_source_rows). ``calls``
+        judges what a rule calls."""
         from provisa.compiler.naming import domain_alias_map
 
         return cls(
@@ -156,6 +170,9 @@ class RuleNaming:  # REQ-1366, REQ-471, REQ-194
                 sid: row.get("gql_naming_convention") for sid, row in sources.items()
             },
             columns_outside_relation=inputs["columns_outside_relation"],
+            calls=lambda rule, ids: calls(
+                rule, {str(sources[i].get("type") or "") for i in ids if i in sources}
+            ),
         )
 
 
@@ -468,7 +485,10 @@ def _check_column(col: exp.Column, targets: list[_Table], registry: _Registry) -
 
 
 def validate_action_rls_predicate(
-    filter_expr: str, target: dict, source_catalogs: Mapping[str, str] | None = None
+    filter_expr: str,
+    target: dict,
+    source_catalogs: Mapping[str, str] | None = None,
+    calls: CallsJudged = lambda rule, source_types: None,
 ) -> str | None:  # REQ-1679, REQ-1366
     """Why ``filter_expr`` cannot be saved as a row rule over an action's response contract
     ``target`` (a registered-table row with ``columns``), or None. An action's rule reads only
@@ -476,8 +496,26 @@ def validate_action_rls_predicate(
     against no registry, so any table a subquery in it reads is refused here, at save, as run
     time refuses it."""
     return validate_rls_predicate(
-        filter_expr, [target], [], source_catalogs, naming=_NO_REGISTRY, of_action=True
+        filter_expr,
+        [target],
+        [],
+        source_catalogs,
+        # Its rows are the engine's: no source is read.
+        naming=replace(_NO_REGISTRY, calls=lambda rule, ids: calls(rule, ())),
+        of_action=True,
     )
+
+
+def _over_a_table(rule: exp.Expr) -> exp.Expr:
+    """``rule`` as it is applied: in a statement that reads a table."""
+    return exp.select(exp.Literal.number(1)).from_("t").where(rule.copy())
+
+
+def _sources_named(rule: exp.Expr, targets: list[dict], registry: list[dict]) -> set[str]:
+    """The sources of the tables ``rule`` is on and of those it may read by a name it writes."""
+    said = {table.name.lower() for table in rule.find_all(exp.Table)}
+    read = [r for r in registry if said & {r["table_name"].lower(), (r.get("alias") or "").lower()}]
+    return {r.get("source_id") or "" for r in (*targets, *read)}
 
 
 def validate_rls_predicate(  # REQ-1676
@@ -530,6 +568,9 @@ def validate_rls_predicate(  # REQ-1676
     calls = server_calls(tree)
     if calls:
         return f"RLS predicate {server_call_problem(calls[0])}"  # REQ-1366, REQ-001
+    problem = naming.calls(_over_a_table(tree), _sources_named(tree, targets, registry))
+    if problem is not None:
+        return f"RLS predicate: {problem}"  # REQ-001
     pivots = reshaped(tree)
     if pivots:
         return f"RLS predicate {pivots[0]}"  # REQ-1366: refused, never dropped

@@ -181,8 +181,13 @@ async def rule_naming(conn: "Connection") -> "RuleNaming":  # REQ-1366
     from provisa.api.app import state  # noqa: PLC0415
     from provisa.api.model_reload import registered_source_rows
     from provisa.compiler.rls_validate import RuleNaming
+    from provisa.pgwire.call_rights import model_calls_refused
 
-    return RuleNaming.of(state.role_build_inputs, await registered_source_rows(conn))
+    return RuleNaming.of(
+        state.role_build_inputs,
+        await registered_source_rows(conn),
+        lambda rule, types: model_calls_refused(rule, types, state),
+    )
 
 
 def write_grant_predicates_refusal(

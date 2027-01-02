@@ -49,6 +49,7 @@ _TAKEN_FOR = {
     ("jdbc_source/table.py", "read", _GOVERNING),
     ("logs/kept.py", "_reader", _GOVERNING),
     ("pgwire/_pipeline.py", "handles", _PLAN),
+    ("pgwire/call_rights.py", "_write_calls", _GOVERNING),
     ("pgwire/copy_handler.py", "_insert_rows", _GIVEN),
     ("qdrant/contract.py", "plan", _GOVERNING),
 }

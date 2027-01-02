@@ -19,7 +19,7 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
-from provisa.compiler.called_functions import commands_of, refused_calls
+from provisa.compiler.called_functions import commands_of, refused_calls, server_calls
 from provisa.compiler.sql_validator import READ
 from provisa.pgwire.catalog_data import _KNOWN_SETTINGS
 from provisa.transpiler.server_functions import (
@@ -188,3 +188,65 @@ def test_a_relation_of_the_model_is_not_judged_by_a_functions_name(name):
     for engine in ("duckdb", "clickhouse"):
         sql = f"SELECT id FROM sales.{name}(as_recorded => '2026-10-04T23:00:00')"
         assert not any(v.startswith("V007") for v in _said(sql, engine)), (name, engine)
+
+
+@pytest.mark.parametrize("engine", _ENGINES)
+@pytest.mark.parametrize(
+    "call",
+    [
+        "pg_advisory_lock(1)",
+        "pg_catalog.pg_advisory_lock(1)",
+        "pg_try_advisory_xact_lock_shared(1)",
+        "pg_terminate_backend(1)",
+        '"pg_cancel_backend"(1)',
+        "inet_server_addr()",
+    ],
+)
+def test_a_function_that_acts_on_the_server_is_refused_with_no_table(engine, call):
+    for sql in (f"SELECT {call}", f"SELECT 1 FROM generate_series(1, 2) WHERE {call} IS NULL"):
+        assert any(v.startswith("V007") for v in _said(sql, engine)), sql
+        assert _said(sql, engine, of_the_catalog=True) == [], sql
+
+
+@pytest.mark.parametrize(
+    "call", ["user()", '"user"()', "current_user", "session_user", "CURRENT_USER", "session_user()"]
+)
+def test_clickhouse_tells_no_login(call):
+    for sql in (f"SELECT {call}", f"SELECT {call} FROM sales.orders"):
+        assert any(v.startswith("V007") for v in _said(sql, "clickhouse")), sql
+        assert _said(sql, "clickhouse", of_the_catalog=True) == [], sql
+
+
+def _of_the_model(sql: str, *dialects: str, commands=_NONE) -> list[str]:
+    tree = sqlglot.parse_one(sql, read=READ)
+    return [f"{v.code} {v.message}" for v in server_calls(tree, commands, dialects)]
+
+
+@pytest.mark.parametrize(("engine", "name"), _OWN)
+def test_what_the_model_calls_of_its_server_is_refused(engine, name):
+    for place in (*_PLACES, *_RELATION_PLACES):
+        said = _of_the_model(place.format(f=f'"{name}"'), engine)
+        assert any(v.startswith(f"V007 Function '{name}'") for v in said), (place, said)
+
+
+def test_what_the_model_calls_is_judged_by_each_server_it_reads():
+    sql = """SELECT length("file"('/etc/passwd')) AS v FROM sales.orders"""
+    assert _of_the_model(sql, "duckdb") == []
+    assert _of_the_model(sql, "duckdb", "clickhouse") != []
+
+
+@pytest.mark.parametrize("engine", _ENGINES)
+def test_any_other_function_is_the_models_to_call(engine):
+    for sql in (
+        "SELECT public.twice(o.id) FROM sales.orders o",
+        "SELECT lower(o.region), count(*) FROM sales.orders o GROUP BY 1",
+        "SELECT o.id FROM sales.orders o WHERE o.region = current_setting('provisa.region')",
+    ):
+        assert _of_the_model(sql, engine) == [], sql
+
+
+def test_a_command_the_model_calls_is_the_command():
+    command = {"name": "sleep", "function_name": "sleep", "schema_name": "public", "kind": "query"}
+    sql = "SELECT sleep(id) FROM sales.orders"
+    assert _of_the_model(sql, "clickhouse", commands=commands_of([command], ())) == []
+    assert _of_the_model(sql, "clickhouse") != []

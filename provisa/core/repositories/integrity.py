@@ -1464,6 +1464,46 @@ async def refuse_view_calling_agent(conn: "Connection", view: str, view_sql: str
         raise ViewCallsAgent(view, found[0])
 
 
+class ViewCallsServer(ValueError):
+    """A view whose SQL calls a function that reads or acts on the server it runs on (REQ-001),
+    which no rule of the tables it reads governs."""
+
+    #: Its message says it: the function and why, as a statement that calls it is told.
+    code = None
+    params: Mapping[str, str] = {}
+
+    def __init__(self, view: str, problem: str) -> None:
+        super().__init__(f"View {view!r}: {problem}")
+
+
+async def refuse_view_calling_server(conn: "Connection", view: str, view_sql: str) -> None:
+    """Refuse view ``view`` when ``view_sql`` calls a function that reads or acts on the engine, or
+    on a source of a table it names (:class:`ViewCallsServer`), as a read of it does."""
+    from provisa.api.app import state  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view  # noqa: PLC0415
+    from provisa.pgwire.call_rights import model_calls_refused  # noqa: PLC0415
+
+    try:
+        body = parsed_view(view_sql)
+    except SqlglotError as e:
+        raise ValueError(f"view {view!r}: SQL could not be parsed: {e}") from e
+    if body.find(exp.Func) is None:
+        return
+    named = {table.name.lower() for table in body.find_all(exp.Table)}
+    tables, sources = (metadata.tables[t] for t in ("registered_tables", "sources"))
+    rows = await conn.execute_core(
+        select(tables.c.table_name, tables.c.alias, sources.c.type).join_from(
+            tables, sources, tables.c.source_id == sources.c.id
+        )
+    )
+    types = {
+        t for name, alias, t in rows.fetchall() if named & {name.lower(), (alias or "").lower()}
+    }
+    problem = model_calls_refused(body, types, state)
+    if problem is not None:
+        raise ViewCallsServer(view, problem)
+
+
 async def refuse_agent_a_view_calls(conn: "Connection", agent: str) -> None:
     """Refuse saving agent ``agent`` when a view's SQL calls that name, naming both
     (:class:`ViewCallsAgent`)."""

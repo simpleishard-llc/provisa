@@ -41,6 +41,7 @@ from provisa.core.request_context import (
 )
 from provisa.entitlements.lists import HeldEntitlements
 from provisa.federation.replica_address import ReplicaRoutes
+from tests.unit.function_catalog_double import catalog_answer
 
 MASK = {"type": "constant", "value": "MASKED"}
 ROLE = "reader"
@@ -1215,6 +1216,8 @@ def sent(monkeypatch) -> list[Sent]:
 
         async def execute(self, statement: BoundStatement) -> QueryResult:
             text = f"{statement.text} {statement.values}"
+            if (functions := catalog_answer(statement)) is not None:
+                return functions
             if "orders" not in text and "stock" not in text:
                 return QueryResult(rows=[], column_names=[])  # what the pool asks as it connects
             found.append((self._database, "MASKED" in text))

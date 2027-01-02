@@ -179,6 +179,9 @@ class PreparedFrontEnd:
     # result into the tree. A downstream cache (the compiled-query-outcome cache) MUST treat such
     # a call as uncacheable even when the raw SQL shape is byte-identical to a previous call.
     localized: bool = False
+    # REQ-870: what its caller named of a source (``source_names.OfSources``), which holds it to
+    # where that is; None where no caller's statement was judged.
+    of_sources: Any = None
 
 
 def _shape_digest_from_tree(tree: Any) -> str:
@@ -361,7 +364,7 @@ async def prepare_front_end(
     localize_inline_commands: Callable[[Any, str, object], Awaitable[bool]],
     *,
     parsed: Callable[[], Any] | None = None,
-    judge_calls: Callable[[Any], Awaitable[None]] | None = None,
+    judge_calls: Callable[[Any], Awaitable[Any]] | None = None,
 ) -> PreparedFrontEnd:
     """Parse + localize-check + metric-expand `raw_sql` for `role_id`, using the cache when the
     same SQL SHAPE for the same role has already gone through this stage under the current schema
@@ -388,7 +391,9 @@ async def prepare_front_end(
     ``judge_calls`` (REQ-870, REQ-1156): refuses a statement that calls a function its role may not
     (``called_functions.refused_calls``). It is given the tree as its caller wrote it, on a cache
     hit as on a miss, before a command runs or any of the model's own SQL is put in the tree. None
-    where the statement is the model's or the product's, whose calls are not a caller's.
+    where the statement is the model's or the product's, whose calls are not a caller's. It answers
+    what the statement names of its sources (``source_names.OfSources``), which it wrote in the tree
+    as what its source registers; kept as ``of_sources``.
     """
     generation = (
         getattr(state, "schema_boot_id", ""),
@@ -408,8 +413,9 @@ async def prepare_front_end(
     refuse_definition(parsed_input)
     # Nor does any other statement than a query or a data write pass (served_statements.py).
     refuse_unserved(parsed_input)
-    if judge_calls is not None:
-        await judge_calls(parsed_input)
+    of_sources = None if judge_calls is None else await judge_calls(parsed_input)
+    if of_sources:
+        raw_sql = parsed_input.sql(dialect="postgres")
     # REQ-2168: each SQL expression function the role may use is its template from here on, so
     # the shape cached, the statement governed and the SQL routed are the expanded one.
     from provisa.compiler.sql_expression_expand import expand
@@ -434,7 +440,7 @@ async def prepare_front_end(
     if cached is not None and cached[0] == generation:
         _gen, mode, template = cached
         if mode == "plain":
-            return PreparedFrontEnd(normalized_sql=raw_sql, parsed=parsed_input, cache_hit=True)
+            return PreparedFrontEnd(raw_sql, parsed_input, True, of_sources=of_sources)
         if mode == "rerun":
             expanded, metric_semantic_sql = await _run_metric_expand(parsed_input, state)
             if metric_semantic_sql is None:
@@ -451,6 +457,7 @@ async def prepare_front_end(
                 parsed=expanded,
                 cache_hit=True,
                 metric_semantic_sql=metric_semantic_sql,
+                of_sources=of_sources,
             )
         assert mode == "template" and template is not None
         spliced = _splice_current_literals(template, parsed_input, cache_key=key)
@@ -463,6 +470,7 @@ async def prepare_front_end(
             parsed=spliced,
             cache_hit=True,
             metric_semantic_sql=normalized_sql,
+            of_sources=of_sources,
         )
 
     localized = await localize_inline_commands(parsed_input, role_id, state)
@@ -471,7 +479,11 @@ async def prepare_front_end(
         # this statement, this call or any future one. Behave exactly as the uncached path would.
         normalized_sql = parsed_input.sql(dialect="postgres")
         return PreparedFrontEnd(
-            normalized_sql=normalized_sql, parsed=parsed_input, cache_hit=False, localized=True
+            normalized_sql=normalized_sql,
+            parsed=parsed_input,
+            cache_hit=False,
+            localized=True,
+            of_sources=of_sources,
         )
 
     expanded, metric_semantic_sql = await _run_metric_expand(parsed_input, state)
@@ -480,7 +492,7 @@ async def prepare_front_end(
             if len(_cache) >= _MAX_ENTRIES:
                 _cache.pop(next(iter(_cache)))
             _cache[key] = (generation, "plain", None)
-        return PreparedFrontEnd(normalized_sql=raw_sql, parsed=parsed_input, cache_hit=False)
+        return PreparedFrontEnd(raw_sql, parsed_input, False, of_sources=of_sources)
 
     mode: _CacheMode = "rerun" if _is_wrapped_sampling_query(parsed_input) else "template"
     template = None if mode == "rerun" else expanded.copy()
@@ -494,4 +506,5 @@ async def prepare_front_end(
         parsed=expanded,
         cache_hit=False,
         metric_semantic_sql=metric_semantic_sql,
+        of_sources=of_sources,
     )

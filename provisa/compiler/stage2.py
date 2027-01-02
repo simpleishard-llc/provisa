@@ -6329,10 +6329,11 @@ def _refuse_faked(tid: int, physical: str, gov_ctx: GovernanceContext) -> None:
 
 
 #: Where the parser holds a name that reads nothing, by the node and the argument it stands in:
-#: an alias, a relation, a named argument, a collation, a joined column (of the joined relations),
-#: a window. Every other name outside a column is one, whatever node holds it.
+#: an alias, a relation, a function (``"f"(x)``), a named argument, a collation, a joined column
+#: (of the joined relations), a window. Every other name outside a column is one, whatever node holds it.
 _NAMES_NO_READ: dict[type[exp.Expr], frozenset[str]] = {  # pyright: ignore[reportPrivateImportUsage]
     exp.Alias: frozenset({"alias"}),
+    exp.Anonymous: frozenset({"this"}),
     exp.TableAlias: frozenset({"this", "columns"}),
     exp.ColumnDef: frozenset({"this"}),
     exp.Table: frozenset({"this", "db", "catalog"}),

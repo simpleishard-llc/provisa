@@ -121,16 +121,23 @@ async def refuse_calls(
     governance: Callable[[], Any] | None = None,
     ctx: Any = None,
     names_written: Collection[str] = (),
-) -> None:
+) -> Any:
     """Refuse the statement ``tree``, read from ``text``, where it calls a function ``role_id`` may
     not: V009 or V007 for each, recorded as a denial. ``tree`` is as its caller wrote it.
     ``governance`` gives the role's governance, and ``ctx`` is its surface's; None for a statement of
     the system catalog, which reads the fields of no registered table. ``names_written``: the
-    functions Provisa wrote calls of into it (``ClientStatement.names_written``)."""
-    if tree.find(exp.Func, exp.Dot, exp.Operator, exp.Column) is None:
-        return
+    functions Provisa wrote calls of into it (``ClientStatement.names_written``).
+
+    Answers what the statement names of its sources (``source_names.OfSources``), each written in
+    ``tree`` as what the source registers it as: the statement is given so to the pipeline, which
+    holds it to where it runs (:func:`refuse_elsewhere`)."""
+    from provisa.compiler.source_names import OfSources
+
+    if tree.find(exp.Func, exp.Dot, exp.Operator, exp.Column, exp.DataType) is None:
+        return OfSources()
     from provisa.compiler.called_functions import refused_calls, refused_fields
     from provisa.compiler.row_types import row_types_named
+    from provisa.compiler.source_names import refused_types, types_named, write_enums
     from provisa.compiler.value_fields import NO_MODEL
 
     commands = commands_judged(state, role_id, governance)
@@ -147,7 +154,165 @@ async def refuse_calls(
         lambda: NO_MODEL if governance is None else fields_modelled(governance(), state, commands)
     )
     refused += refused_fields(tree, model)
+    if ctx is not None:
+        refused += refused_types(
+            tree, casts, lambda: state.federation_engine.dialect, _enums(state)
+        )
     await _refuse(refused, text, role_id, state)
+    if ctx is None:
+        return OfSources()  # Provisa's own forms answer it, on no source
+    functions = await _write_calls(tree, commands, text, role_id, state, governance)
+    write_enums(tree, _enums(state))
+    return OfSources(functions, frozenset(named for _, named in types_named(tree)))
+
+
+def _enums(state: Any, source_id: str | None = None) -> Callable[[tuple[str | None, str]], Any]:
+    """The enum a type's name is of: one ``source_id`` declares, or, with none, any source."""
+    from provisa.core.pg_enum import named
+
+    def enum(said: tuple[str | None, str]) -> Any:
+        held = state.pg_enums_by_source
+        declared = [enums for source, (_, enums) in held.items() if source_id in (None, source)]
+        return next((e for d in declared if (e := named(d, *said)) is not None), None)
+
+    return enum
+
+
+async def _write_calls(
+    tree: exp.Expr,
+    commands: Any,
+    text: str,
+    role_id: str,
+    state: Any,
+    governance: Callable[[], Any] | None,
+) -> frozenset[Any]:
+    """Each call ``tree`` makes of a source's function, in place, as the one its command registers;
+    refused where its source does not say which that is, or that one does not take what the call
+    gives it. What they are of."""
+    from provisa.api.org_runtime import sources_of
+    from provisa.compiler.called_functions import names_written_by
+    from provisa.compiler.source_names import Function, fits, source_calls, write_as
+    from provisa.compiler.sql_validator import ValidationViolation
+    from provisa.core.command_bindings import binding_name
+    from provisa.executor.called_function import signature
+
+    functions = set()
+    # Inside out: each is written with the calls it holds as they are written by then.
+    for call, of in reversed(source_calls(tree, commands)):
+        if len(of) > 1:
+            read = _sources_read(tree, state, governance)
+            of = [c for c in of if c["source_id"] in read] or of
+        if len(of) > 1:
+            said = names_written_by(call)[0]
+            of = [c for c in of if said.means(binding_name(c, "sql") or c["name"])] or of
+        command, name = of[0], of[0]["function_name"]
+        wrong = "names more than one command here" if len(of) > 1 else None
+        found = None
+        pool = state.source_pools
+        source = command["source_id"]
+        if wrong is None and pool.has(source) and pool.dialect_for(source) == "postgres":
+            held = await signature(pool.of(sources_of(state)), command)
+            if held is None:
+                wrong = "names more than one function of its source, or none it declares"
+            else:
+                found, alone = held
+                # One given fewer than it takes may be another's whole call.
+                whole = alone or len(call.expressions) == len(found.types)
+                if not fits(call, found) or not whole:
+                    wrong = f"takes {len(found.types)} argument(s), each of its declared type"
+        if wrong is not None:
+            refusal = ValidationViolation("V009", f"Function {name!r} is not served: it {wrong}")
+            await _refuse([refusal], text, role_id, state)
+        function = Function(source, command["schema_name"], name)
+        write_as(call, function, found)
+        functions.add(function)
+    return frozenset(functions)
+
+
+def _sources_read(
+    tree: exp.Expr, state: Any, governance: Callable[[], Any] | None
+) -> frozenset[str]:
+    """The sources of the registered tables ``tree`` names."""
+    from provisa.compiler.naming import table_id_of
+
+    if governance is None:
+        return frozenset()
+    table_map = governance().table_map
+    ids = {table_id_of(table, table_map) for table in tree.find_all(exp.Table)}
+    return frozenset(t["source_id"] for t in state.tables if t["id"] in ids)
+
+
+async def refuse_elsewhere(
+    tree: exp.Expr, of: Any, source: str | None, text: str, role_id: str, state: Any
+) -> None:
+    """Refuse the governed statement ``tree`` where it is routed to a place that does not hold what
+    its caller named of a source (``of``, :func:`refuse_calls`'s answer): ``source``, None for the
+    engine."""
+    if not of:
+        return
+    from provisa.compiler.source_names import refused_where_it_runs
+
+    if source is not None:
+        enum = _enums(state, source)
+        postgres = state.source_pools.dialect_for(source) in _READS_AS_A_CALL
+
+        def holds(named: tuple[str | None, str]) -> bool:
+            return not postgres or enum(named) is not None
+
+    else:
+        engines = state.federation_engine.dialect != "postgres"
+
+        def holds(named: tuple[str | None, str]) -> bool:
+            return engines  # which has no type of a source's to run a function of
+
+    await _refuse(refused_where_it_runs(tree, of, source, holds), text, role_id, state)
+
+
+async def refuse_model_calls(
+    tree: exp.Expr,
+    text: str,
+    role_id: str,
+    state: Any,
+    gov_ctx: Any,
+    table_ids: Collection[int],
+    *,
+    of_the_catalog: bool = False,
+) -> None:
+    """Refuse the governed statement ``tree`` where SQL the model put in it -- a view's body, a row
+    rule, a mask -- calls a function that reads or acts on the engine, or on a source of the tables
+    ``table_ids`` (``called_functions.server_calls``), whenever that SQL was saved."""
+    if tree.find(exp.Func) is None:
+        return
+    from provisa.compiler.called_functions import server_calls
+
+    dialects = {state.federation_engine.dialect}
+    dialects |= {gov_ctx.dialects[t] for t in table_ids if t in gov_ctx.dialects}
+    commands = every_command(state)
+    refused = server_calls(tree, commands, dialects, of_the_catalog=of_the_catalog)
+    await _refuse(refused, text, role_id, state)
+
+
+def model_calls_refused(tree: exp.Expr, source_types: Collection[str], state: Any) -> str | None:
+    """Why SQL being saved in the model, ``tree``, may not be (:func:`refuse_model_calls` judges it
+    where it is read): the call it makes that reads or acts on the engine, or on a source of
+    ``source_types``; None where it makes none."""
+    from provisa.compiler.called_functions import may_read_a_server, server_calls
+    from provisa.core.source_type_descriptor import dialects
+
+    if not may_read_a_server(tree):
+        return None  # on no engine: none is asked for
+    read = {state.federation_engine.dialect, *(dialects().get(t, "") for t in source_types)}
+    refused = server_calls(tree, every_command(state), read)
+    return refused[0].message if refused else None
+
+
+def every_command(state: Any) -> Any:
+    """Every registered command, as the model's own SQL may call it."""
+    from provisa.compiler.called_functions import commands_of
+
+    # A registry not loaded holds no command.
+    registries = (getattr(state, r, None) or {} for r in ("tracked_functions", "tracked_webhooks"))
+    return commands_of([c for registry in registries for c in registry.values()], ())
 
 
 async def refuse_named_calls(tree: exp.Expr, text: str, role_id: str, state: Any) -> None:

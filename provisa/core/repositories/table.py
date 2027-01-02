@@ -62,6 +62,7 @@ from provisa.core.repositories.integrity import (
     ObjectRef,
     TableNames,
     refuse_view_calling_agent,
+    refuse_view_calling_server,
     remove_parts,
     rename_view,
     view_loop,
@@ -586,6 +587,7 @@ async def upsert(
             if loop:
                 raise ViewLoopRefused(loop)
             await refuse_view_calling_agent(conn, table.table_name, view_sql)  # REQ-2478
+            await refuse_view_calling_server(conn, table.table_name, view_sql)  # REQ-001
         table_id = await _upsert(
             conn, table, declared, withdrawn, config_foreign_keys, manifest, confirmed, kept_tags
         )

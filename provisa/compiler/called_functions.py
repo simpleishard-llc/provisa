@@ -52,11 +52,16 @@ from provisa.compiler.value_fields import Model, fields_not_had
 from provisa.core.command_bindings import binding_name
 from provisa.security.mutation_authz import MutationKind, classify_kind
 from provisa.transpiler.engine_functions import _NAMED  # pyright: ignore[reportPrivateUsage]
+from provisa.transpiler.pg_forms_enum import NOT_SUPPORTED
+from provisa.transpiler.pg_forms_system import SERVER_STATE
 from provisa.transpiler.pg_syntax import OVERLAPS
 from provisa.transpiler.server_functions import (
     ACTS_WHERE_SENT,
     ACTS_WHERE_THE_TABLE_IS,
     ENGINES_OWN,
+    READS_THE_SERVER,
+    RUNS_SQL_AS_TEXT,
+    TELLS_THE_LOGIN,
     WRITTEN_BEFORE_GOVERNANCE,
     refused_in_a_governed_statement,
     tells_a_session_setting,
@@ -132,11 +137,20 @@ _OPERATORS = frozenset(
 )
 #: PostgreSQL's function of a setting, judged by the setting it names.
 _SETTING = "current_setting"
+#: What PostgreSQL ships that acts on the server a statement is sent to, which the validator refuses
+#: where the statement names a table (``refused_in_a_governed_statement``) and the engine would run
+#: where it names none: all it has no answer of its own for.
+_NO_TABLE_ANSWERS = READS_THE_SERVER - RUNS_SQL_AS_TEXT - SERVER_STATE - NOT_SUPPORTED - MAPPINGS
 #: What a catalog statement holds Provisa's own answer in place of (catalog_route), so its call
 #: reaches no server.
-_CATALOG_ANSWERS = frozenset({_SETTING, "pg_current_xact_id", "txid_current"})
+_CATALOG_ANSWERS = frozenset({_SETTING, "pg_current_xact_id", "txid_current"}) | TELLS_THE_LOGIN
 #: The engines ``{}`` is written for as a value.
 _WRITES_EMPTY_STRUCTS = frozenset({"clickhouse", "duckdb"})
+#: The words of PostgreSQL's grammar for the login, which sqlglot reads as nodes of their own.
+_LOGIN_NODES: dict[type[exp.Expr], str] = {
+    exp.CurrentUser: "current_user",
+    exp.SessionUser: "session_user",
+}
 #: The implementation kinds a source holds as a function of its own, which an expression calls.
 _IN_ITS_SOURCE = "source_procedure"
 
@@ -247,6 +261,13 @@ def _typed_names(call: exp.Expr) -> tuple[str, ...]:
     return own
 
 
+def names_written_by(call: exp.Expr) -> list[Written]:
+    """Each name ``call`` calls a function by, as it is written to PostgreSQL."""
+    if isinstance(call, exp.Anonymous):
+        return [written(call)]
+    return [Written(name, False) for name in _typed_names(call)]
+
+
 def names_called(tree: exp.Expr) -> frozenset[str]:
     """The names, in lower case, of the functions ``tree`` calls by name."""
     names: set[str] = set()
@@ -300,7 +321,7 @@ def _writes(command: Mapping) -> bool:
     return classify_kind(command.get("kind")) is MutationKind.WRITE
 
 
-def _read_as_relation(call: exp.Expr) -> bool:
+def read_as_relation(call: exp.Expr) -> bool:
     """Whether ``call`` stands where the statement reads a relation, V006's to judge."""
     held = call.parent
     while isinstance(held, exp.Dot):
@@ -347,12 +368,25 @@ def _unknown(name: str, relation: str = "") -> ValidationViolation:
     )
 
 
+def unknown_type(name: str) -> ValidationViolation:
+    """The refusal of a cast to a type only a database defines, which may run its function."""
+    return ValidationViolation(
+        "V009",
+        f"Type {name!r} is not served: it is no type of PostgreSQL or of the engine, and no enum "
+        "of the source the statement reads",
+    )
+
+
 def _of_command(
-    call: exp.Expr, name: Written, named: list[dict], commands: Commands
+    call: exp.Expr,
+    name: Written,
+    named: list[dict],
+    commands: Commands,
+    of_the_catalog: bool = False,
 ) -> ValidationViolation | None:
     """The refusal of ``call``, which names the commands ``named``; None where the role may make
-    it."""
-    relation = _read_as_relation(call)
+    it. ``of_the_catalog``: a statement of the system catalog, which no source runs."""
+    relation = read_as_relation(call)
     usable = [c for c in named if any(c is u for u in commands.usable)]
     if not usable:
         # V006 refuses it in FROM, as it refuses a name never registered.
@@ -368,7 +402,7 @@ def _of_command(
         )
     if relation or any(_answered_later(c) for c in usable):
         return None
-    if any(_called_in_its_source(name, c) for c in usable):
+    if not of_the_catalog and any(called_in_its_source(name, c) for c in usable):
         return None
     return ValidationViolation(
         "V009",
@@ -385,7 +419,7 @@ def _answered_later(command: Mapping) -> bool:
     return kind in ("sql_expression", "agent") or has_table_form(dict(command))
 
 
-def _called_in_its_source(call: Written, command: Mapping) -> bool:
+def called_in_its_source(call: Written, command: Mapping) -> bool:
     """Whether ``call``, sent on as it is written, is the function ``command`` registers."""
     if not _in_its_source(command) or not call.means(command["function_name"]):
         return False
@@ -421,7 +455,7 @@ def refused_calls(
                 call, written(call), commands, dialect, of_the_catalog, names_written
             )
         else:
-            found = _refused_typed(call, commands, dialect, names_written)
+            found = _refused_typed(call, commands, dialect, of_the_catalog, names_written)
         if found is not None:
             refused.setdefault(found.message, found)
     return [*refused.values(), *refused_operators(tree)]
@@ -433,12 +467,12 @@ def _of_the_model(call: exp.Anonymous, name: Written) -> bool:
     return (
         name.schema is not None
         and name.schema.name.lower() not in {*_OWN_SCHEMAS, _DUCKDBS_SCHEMA}
-        and _read_as_relation(call)
+        and read_as_relation(call)
     )
 
 
 def _reads_the_server(
-    call: exp.Anonymous, name: str, dialect: Callable[[], str], of_the_catalog: bool
+    call: exp.Expr, name: str, dialect: Callable[[], str], of_the_catalog: bool
 ) -> bool:
     """Whether ``call`` of the function ``name``, in lower case, reads or acts on the server the
     statement is sent to: PostgreSQL's own by its list, any other by its engine's. A catalog
@@ -448,9 +482,44 @@ def _reads_the_server(
         return name in ENGINES_OWN.get(dialect(), frozenset())
     if of_the_catalog and (name in _CATALOG_ANSWERS or not _names_a_table(call)):
         return False
+    if name in TELLS_THE_LOGIN and dialect() == "clickhouse":
+        return True
+    if not of_the_catalog and name in _NO_TABLE_ANSWERS and not _names_a_table(call):
+        return True
     if name == _SETTING:
         return not tells_a_session_setting(_literal(call.expressions))
     return name in ACTS_WHERE_SENT or (name in ACTS_WHERE_THE_TABLE_IS and _names_a_table(call))
+
+
+def server_calls(
+    tree: exp.Expr,
+    commands: Commands,
+    dialects: Collection[str],
+    *,
+    of_the_catalog: bool = False,
+) -> list[ValidationViolation]:
+    """V007 for each call in ``tree`` -- SQL the model holds (a view's body, a row rule, a mask), or
+    a governed statement with it in place -- of a function that reads or acts on its server
+    (:func:`_reads_the_server`), judged as each of ``dialects`` reads it: the engine's, and those
+    of the sources it reads. Any other function is its author's to call."""
+    refused: dict[str, ValidationViolation] = {}
+    for call in tree.find_all(exp.Func):
+        login = _LOGIN_NODES.get(type(call))
+        names = [Written(login, False)] if login else names_written_by(call)
+        for name in names:
+            low = name.name.lower()
+            if commands.named(name) or (
+                isinstance(call, exp.Anonymous) and _of_the_model(call, name)
+            ):
+                continue
+            if any(_reads_the_server(call, low, lambda d=d: d, of_the_catalog) for d in dialects):
+                refused.setdefault(low, not_served(low, "server"))
+    return [*refused.values()]
+
+
+def may_read_a_server(tree: exp.Expr) -> bool:
+    """Whether ``tree`` calls what some engine here refuses (:func:`server_calls`)."""
+    return bool(server_calls(tree, commands_of((), ()), (*ENGINES_OWN, "postgres")))
 
 
 def _names_a_table(call: exp.Expr) -> bool:
@@ -515,13 +584,13 @@ def _refused_call(
 ) -> ValidationViolation | None:
     named = commands.named(name)
     if named:
-        return _of_command(call, name, named, commands)
+        return _of_command(call, name, named, commands, of_the_catalog)
     low = name.name.lower()
     if low in commands.transforms and name.schema is None and not name.quoted:
         return None
     if not _of_the_model(call, name) and _reads_the_server(call, low, dialect, of_the_catalog):
         return not_served(low, "server")
-    if _read_as_relation(call):
+    if read_as_relation(call):
         # V006 compares a command's name in any case: one quoted as another name is no command.
         close = commands.named(Written(name.name, False, name.schema))
         return not_governed(call) if close else None
@@ -548,11 +617,15 @@ def _refused_typed(
     call: exp.Expr,
     commands: Commands,
     dialect: Callable[[], str],
+    of_the_catalog: bool,
     names_written: Collection[str],
 ) -> ValidationViolation | None:
     """As :func:`_refused_call`, for a function sqlglot reads as a node of its own."""
+    login = _LOGIN_NODES.get(type(call))
+    if login is not None and _reads_the_server(call, login, dialect, of_the_catalog):
+        return not_served(login, "server")
     names = _typed_names(call)
-    if not names or _read_as_relation(call) or _is_struct_literal(call, dialect):
+    if not names or read_as_relation(call) or _is_struct_literal(call, dialect):
         return None
     if any(n in postgres_functions() or n in _GRAMMAR for n in names):
         return None
@@ -560,7 +633,7 @@ def _refused_typed(
         as_written = Written(name, False)
         named = commands.named(as_written)
         if named:
-            return _of_command(call, as_written, named, commands)
+            return _of_command(call, as_written, named, commands, of_the_catalog)
     if any(n in names_written or _served_everywhere(n) or is_shipped(n, dialect()) for n in names):
         return None
     return _unknown(names[0])

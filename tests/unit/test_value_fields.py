@@ -19,6 +19,7 @@ from __future__ import annotations
 import pytest
 import sqlglot
 
+from provisa.compiler import temp_tables
 from provisa.compiler.relation_columns import Columns
 from provisa.compiler.sql_validator import READ
 from provisa.compiler.value_fields import NO_MODEL, Model, fields_not_had
@@ -135,3 +136,44 @@ def test_a_field_is_read_of_what_has_it(sql):
 @pytest.mark.parametrize("sql", _OF_THE_CATALOG)
 def test_a_system_relation_and_function_have_their_own_fields(sql):
     assert _not_had(sql, NO_MODEL) == []
+
+
+@pytest.fixture
+def _session():
+    held = temp_tables.TempTable("zt", [("id", "integer"), ("Region", "text")])
+    token = temp_tables.bind(temp_tables.TempSession(tables={"zt": held}))
+    yield
+    temp_tables.unbind(token)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT zt.h FROM zt",
+        "SELECT (zt).h FROM zt",
+        "SELECT z.h FROM zt z",
+        "SELECT (z).h FROM zt z",
+        "SELECT (z.id).h FROM zt z",
+        "SELECT 1 FROM zt z WHERE z.h = 1",
+        "SELECT z.id FROM zt AS z(n)",
+        "SELECT z.h FROM orders o JOIN zt z ON z.id = o.id",
+    ],
+)
+def test_a_temporary_tables_row_has_its_own_columns_alone(_session, sql):
+    assert _not_had(sql), sql
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT zt.id FROM zt",
+        "SELECT (zt).id FROM zt",
+        'SELECT z."Region", z.region FROM zt z',
+        "SELECT z.n, z.region FROM zt AS z(n)",
+        "SELECT zt.* FROM zt",
+        "WITH zt AS (SELECT 1 AS h) SELECT zt.h FROM zt",
+        "SELECT o.h FROM orders o",
+    ],
+)
+def test_a_temporary_tables_columns_are_read(_session, sql):
+    assert _not_had(sql) == [], sql

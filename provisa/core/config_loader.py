@@ -14,7 +14,7 @@
 # complexity-gate: allow-ble=6 reason="per-source config registration is best-effort: source-driver register, OpenAPI spec load, SQLite migration post-step, OpenAPI cache, a MongoDB change-stream check (an unreachable server), and CBO analyze each log their own failure and continue, so one bad source never fails the whole config load"
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -2105,7 +2105,15 @@ async def _rule_naming(
             if row.get("type")
         },
     }
-    return RuleNaming.of(inputs, sources), catalogs
+    return RuleNaming.of(inputs, sources, _calls_judged), catalogs
+
+
+def _calls_judged(rule: Any, source_types: Collection[str]) -> str | None:  # REQ-001
+    """``call_rights.model_calls_refused`` for the deployment's engine."""
+    from provisa.api.app import state
+    from provisa.pgwire.call_rights import model_calls_refused
+
+    return model_calls_refused(rule, source_types, state)
 
 
 async def _check_row_predicates(  # REQ-1676, REQ-2074
@@ -2129,7 +2137,7 @@ async def _check_row_predicates(  # REQ-1676, REQ-2074
             from provisa.compiler.rls_validate import validate_action_rls_predicate
 
             (target,) = targets
-            problem = validate_action_rls_predicate(rule.filter, target, catalogs)
+            problem = validate_action_rls_predicate(rule.filter, target, catalogs, _calls_judged)
         else:
             problem = validate_rls_predicate(
                 rule.filter, targets, registry, catalogs, naming=naming

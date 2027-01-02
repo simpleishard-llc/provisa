@@ -798,6 +798,11 @@ class AppState:
         self._active_runtime().pg_enum_types = value
 
     @property
+    def pg_enums_by_source(self) -> dict:
+        """The enum types each source declares (``OrgRuntime.pg_enums_by_source``)."""
+        return self._active_runtime().pg_enums_by_source
+
+    @property
     def source_indexes(self) -> SourceIndexes:
         """REQ-2404: what is known of the indexes of this org's tables."""
         return self._active_runtime().source_indexes

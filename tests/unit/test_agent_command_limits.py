@@ -856,3 +856,26 @@ async def test_a_called_agents_own_timeout_is_not_called_the_starts(desk, monkey
         pytest.raises(TimeoutError, match="provider took too long"),
     ):
         await _call(desk)
+
+
+@pytest.mark.parametrize("engine", ["clickhouse", "duckdb"])
+async def test_a_view_calling_the_engines_own_is_not_saved(desk, monkeypatch, engine):
+    """REQ-001: judged for the engine, as a read of it is."""
+    from provisa.core.repositories.integrity import ViewCallsServer, refuse_view_calling_server
+
+    monkeypatch.setattr(
+        "provisa.api.app.state",
+        SimpleNamespace(
+            federation_engine=SimpleNamespace(dialect=engine),
+            tracked_functions={},
+            tracked_webhooks={},
+        ),
+    )
+    body = "SELECT hostName() AS h FROM sales.orders"
+    async with desk.db.acquire() as conn:
+        if engine == "clickhouse":
+            with pytest.raises(ViewCallsServer, match="'host_view'.*'hostname'"):
+                await refuse_view_calling_server(conn, "host_view", body)
+        else:
+            await refuse_view_calling_server(conn, "host_view", body)
+        await refuse_view_calling_server(conn, "numbers", "SELECT lower(region) FROM sales.orders")

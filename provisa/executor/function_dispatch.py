@@ -616,12 +616,20 @@ def _reject_rowwise_external(fn: dict) -> None:
     )
 
 
-def source_procedure_call(fn: dict, arity: int) -> exp.Select:  # REQ-913
+def source_procedure_call(
+    fn: dict, arity: int, types: tuple[str | None, ...] = ()
+) -> exp.Select:  # REQ-913
     """``SELECT * FROM "<schema>"."<function>"($1, ..., $<arity>)`` as a PostgreSQL tree: the
-    statement a source procedure is called with, one parameter per value the call binds."""
+    statement a source procedure is called with, one parameter per value the call binds, each of
+    its type in ``types`` where they are told."""
+    from provisa.compiler.source_names import of_type
+
+    told = types or (None,) * arity
     call = exp.Anonymous(
         this=exp.to_identifier(fn["function_name"], quoted=True),
-        expressions=[exp.Parameter(this=exp.Literal.number(i + 1)) for i in range(arity)],
+        expressions=[
+            of_type(exp.Parameter(this=exp.Literal.number(i + 1)), told[i]) for i in range(arity)
+        ],
     )
     table = exp.Table(this=call, db=exp.to_identifier(fn["schema_name"], quoted=True))
     return exp.select(exp.Star()).from_(table)
@@ -664,6 +672,23 @@ def _procedure_value(command: str, name: str, declared: str, value: Any) -> Any:
     return convert(value, declared, table=command, parameter=name)
 
 
+async def _registered_types(fn: dict, given: int, pool: Any) -> tuple[str | None, ...]:
+    """The type of each argument of the function ``fn`` registers, where its PostgreSQL source has
+    others of its name (REQ-870): a value sent with no type would be given to whichever of them
+    PostgreSQL prefers. None told where it is the only one."""
+    from provisa.executor.called_function import signature
+
+    if pool.dialect_for(fn["source_id"]) != "postgres":
+        return ()
+    held = await signature(pool, fn)
+    if held is not None and held[1]:
+        return ()
+    if held is None or len(held[0].types) != given:
+        reason = "its source declares no one function that its registration and arguments are of"
+        raise ApiError(400, "functions.argument_refused", reason, reason=reason)
+    return held[0].types
+
+
 async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session) -> Answer:
     src_id = fn["source_id"]
     if not state.source_pools.has(src_id):
@@ -703,8 +728,9 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
                 reason=str(exc),
             ) from exc
     params = list(args.values())
+    types = await _registered_types(fn, len(params), pool)
     # REQ-913: the call is a tree, written for the source's driver with its values.
-    statement = pool.bound(src_id, source_procedure_call(fn, len(params)), params)
+    statement = pool.bound(src_id, source_procedure_call(fn, len(params), types), params)
     statement = replace(statement, of_a_role=True)  # REQ-2152: its body's names are the source's
     return await pool.execute(src_id, statement)
 
