@@ -38,6 +38,7 @@ from pydantic import BaseModel
 from provisa.agents.contract import AgentContract, AgentSetting, LayoutBlock
 from provisa.agents.skills import Skill
 from provisa.api.admin.agents_admin import require_agents_importable
+from provisa.api.admin._import_as_edited import QueuedView, judge_import, queue_views
 from provisa.api.admin._platform_guard import (
     is_anonymous,
     platform_rights,
@@ -327,8 +328,18 @@ class ImportTextProposal(BaseModel):  # REQ-2282
     proposal: dict[str, Any]
 
 
+class ImportQueuedView(BaseModel):  # REQ-1327
+    """A view the importer may not author: it was not saved, and is asked for instead."""
+
+    view: str
+    reason: str
+    # What raising the request answered; None in a dry run, which raises none.
+    request: str | None = None
+
+
 class ImportApplyResponse(BaseModel):
     summary: ImportSummary
+    queued_views: list[ImportQueuedView] = []
     # REQ-2282: one for each table the apply registered for the first time. Nothing is tagged by
     # it: the config's tag_assignments state what is.
     text_proposals: list[ImportTextProposal] = []
@@ -511,6 +522,28 @@ async def _require_residency_of_import(request: Request, conn, config: ProvisaCo
         ) from refused
 
 
+async def _require_tables_as_edited(request: Request, config: ProvisaConfig) -> list[QueuedView]:
+    """Refuse an import holding a table, view or row rule its caller could not save itself
+    (REQ-1327, REQ-1531, REQ-1944), naming each and why. Returns the views to queue, taken out of
+    ``config``."""
+    from provisa.api.app import state
+
+    try:
+        judged = await judge_import(request, state.model_db, config)
+    except ValueError as exc:
+        raise ApiError(400, "import.invalid_config", f"config is not valid: {exc}") from exc
+    if judged.refused:
+        objects = [f"{name}: {why}" for name, why in judged.refused]
+        raise ApiError(
+            403,
+            "import.refused",
+            "nothing was imported; you may not save " + "; ".join(objects),
+            refusal="ObjectsRefused",
+            objects=objects,
+        )
+    return judged.queued
+
+
 async def _dry_run_report(
     config: ProvisaConfig, contract_right: ContractRight | None = None
 ) -> ImportDryRunReport:  # REQ-2222
@@ -671,9 +704,11 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         await require_roles_definable(conn, request, config)
         await _require_residency_of_import(request, conn, config)  # REQ-1921
         await require_agents_importable(conn, request, config)  # REQ-2465
+    views = await _require_tables_as_edited(request, config)
     if req.dry_run:  # REQ-2222
         return ImportApplyResponse(
             summary=_summarize(config),
+            queued_views=[ImportQueuedView(view=v.name, reason=v.reason) for v in views],
             dry_run=await _dry_run_report(config, request_contract_right(request)),
         )
     from provisa.compiler.metric_expand import MetricNotCompiled
@@ -732,7 +767,13 @@ async def apply_import(req: ImportApplyRequest, request: Request) -> ImportApply
         len(config.tables),
         len(config.roles),
     )
+    # REQ-1327: once the rest is stored, so that an import refused above asks for nothing.
+    requests = await queue_views(request, views)
     return ImportApplyResponse(
         summary=_summarize(config),
+        queued_views=[
+            ImportQueuedView(view=v.name, reason=v.reason, request=said)
+            for v, said in zip(views, requests, strict=True)
+        ],
         text_proposals=await text_proposals_of(first_registered(config, held)),
     )

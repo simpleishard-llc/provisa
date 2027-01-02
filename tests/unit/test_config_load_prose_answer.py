@@ -36,9 +36,11 @@ from provisa.api import app_loaders, startup_seed
 from provisa.api.admin import import_router, schema_query
 from provisa.core import config_loader, domain_policy
 from provisa.core.config_loader import parse_config_dict, seed_config
+from provisa.core.db import STANDARD_ROLE_RIGHTS
 from provisa.core.models import Table
 from provisa.core.schema_org import registered_tables, sources, tag_assignments
 from provisa.discovery import text_sample
+from tests.unit.gate_identity import grant
 
 NOTES = [f"The customer asked about order {n} and wants a call back soon." for n in range(30)]
 
@@ -81,6 +83,7 @@ async def org(monkeypatch, control_plane, tmp_path):
     monkeypatch.setattr("provisa.vector.text_runtime.configuration_applied", _nothing)
     monkeypatch.setattr("provisa.api.admin.glossary_router.embed_terms", _nothing)
     monkeypatch.setattr("provisa.core.secrets_store.bound_to_request_org", contextlib.nullcontext)
+    grant(monkeypatch, *STANDARD_ROLE_RIGHTS["org_admin"])
     monkeypatch.setattr(import_router, "has_capability_request", lambda *_a: True)
     monkeypatch.setattr(import_router, "platform_rights", lambda _identity: set())
     monkeypatch.setattr(import_router, "require_roles_definable", _nothing)
@@ -142,8 +145,13 @@ def _file(org, *tables: dict, **extra: Any) -> dict:
 
 
 async def _import(raw: dict, *, dry_run: bool = False) -> Any:
+    # The organization's administrator, whose role the ``org`` fixture installs.
+    held = ["test_role"]
     request: Any = types.SimpleNamespace(
-        state=types.SimpleNamespace(identity=types.SimpleNamespace(user_id="ada", roles=[]))
+        state=types.SimpleNamespace(
+            identity=types.SimpleNamespace(user_id="ada", roles=held, acting_roles=held),
+            role="test_role",
+        )
     )
     return await import_router.apply_import(
         import_router.ImportApplyRequest(config_yaml=yaml.safe_dump(raw), dry_run=dry_run), request

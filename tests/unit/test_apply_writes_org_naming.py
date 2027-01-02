@@ -33,6 +33,7 @@ from provisa.api.errors import ApiError
 from provisa.api.org_runtime import OrgRuntime
 from provisa.compiler import naming
 from provisa.core import config_loader, domain_policy, secrets_store
+from provisa.core.db import STANDARD_ROLE_RIGHTS
 from provisa.core.org_settings import own_domain_policy, read_org_overrides, write_org_overrides
 from provisa.core.request_context import (
     current_env,
@@ -44,6 +45,7 @@ from provisa.core.request_context import (
     set_current_org,
 )
 from provisa.core.schema_org import org_settings, registered_tables
+from tests.unit.gate_identity import grant
 
 ORG = "acme"
 OFF = {"use_domains": False, "default_domain": "default", "convention": "hasura_graphql"}
@@ -89,6 +91,7 @@ def runtime(db, monkeypatch):
     monkeypatch.setattr(import_router, "platform_rights", lambda identity: set())
     domain_policy.set_scope_resolver(current_org.get)
     token = set_current_org(ORG)
+    grant(monkeypatch, *STANDARD_ROLE_RIGHTS["org_admin"], state=state)
     yield rt
     reset_current_org(token)
     domain_policy.reset_all()
@@ -98,8 +101,12 @@ def _request(body: bytes = b"", user: str = "ada") -> Any:
     async def _body() -> bytes:
         return body
 
-    identity = types.SimpleNamespace(user_id=user, roles=[])
-    return types.SimpleNamespace(body=_body, state=types.SimpleNamespace(identity=identity))
+    # The organization's administrator, whose role the ``runtime`` fixture installs.
+    held = ["test_role"]
+    identity = types.SimpleNamespace(user_id=user, roles=held, acting_roles=held)
+    return types.SimpleNamespace(
+        body=_body, state=types.SimpleNamespace(identity=identity, role="test_role")
+    )
 
 
 async def _put(text: str, monkeypatch, tmp_path) -> None:
