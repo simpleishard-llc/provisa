@@ -55,6 +55,7 @@ from provisa.core.env_classes import (
     carries_setting,
     model_type,
 )
+from provisa.core import config_stamp
 from provisa.core.env_conflicts import Conflict
 from provisa.core.environments import org_schema
 from provisa.core.schema_org import metadata as org_metadata
@@ -475,7 +476,50 @@ async def _copy_schemas(
     # REQ-1539: the seeded classes travel on a creation and never again. Who may do what is the
     # target environment's own answer once it has one, so a merge cannot carry prod's `developer`
     # row away and replace it with the branch's.
-    carried = CARRIED if seed else CARRIED - SEEDED_AT_CREATION
+    if seed and apply:
+        # A creation: its schema is new, and no process reads it yet (REQ-1914, REQ-2006).
+        async with config_stamp.filling_new_plane(conn, dst_schema) as written:
+            await _copy_tables(
+                conn,
+                src_schema,
+                dst_schema,
+                report,
+                mode,
+                removals,
+                CARRIED,
+                strip_identities,
+                landing,
+                apply=True,
+            )
+            written.rows = sum(len(delta.added) for delta in report.tables)
+        return report
+    return await _copy_tables(
+        conn,
+        src_schema,
+        dst_schema,
+        report,
+        mode,
+        removals,
+        CARRIED if seed else CARRIED - SEEDED_AT_CREATION,
+        strip_identities,
+        landing,
+        apply=apply,
+    )
+
+
+async def _copy_tables(
+    conn: "Connection",
+    src_schema: str,
+    dst_schema: str,
+    report: CopyReport,
+    mode: str,
+    removals: bool,
+    carried: frozenset[str],
+    strip_identities: bool,
+    landing: str | None,
+    *,
+    apply: bool,
+) -> CopyReport:
     ordered = [
         t for t in org_metadata.sorted_tables if t.name in carried or t.name in IDENTITY_ONLY
     ]

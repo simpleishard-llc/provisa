@@ -260,6 +260,7 @@ REFERENCES: tuple[Reference, ...] = (
     _part("kafka_sources", "id", "source", of="kafka_source", owner="id"),
     # --- to a registered table (a view is one) -------------------------------------------------
     _part("table_columns", "table_id", "table"),
+    _part("source_losses", "table_id", "table"),  # REQ-1387: what its source is missing of it
     # REQ-1939: a table a synthetic dataset generates is not removed under it; drop the dataset.
     _dep("synthetic_dataset_tables", "table_id", "table", "synthetic_dataset", "dataset_id"),
     _part("synthetic_dataset_tables", "dataset_id", "synthetic_dataset"),

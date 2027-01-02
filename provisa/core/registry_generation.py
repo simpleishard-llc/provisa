@@ -37,8 +37,11 @@ from __future__ import annotations
 import threading
 
 #: The control-plane tables ``registered_sources`` and ``registered_tables`` are read from
-#: (``api_sources``: each source's ``api_place``, REQ-1895).
-TABLES: frozenset[str] = frozenset({"sources", "api_sources", "registered_tables", "table_columns"})
+#: (``api_sources``: each source's ``api_place``, REQ-1895; ``source_losses``: the columns missing
+#: at a remote source, REQ-1387).
+TABLES: frozenset[str] = frozenset(
+    {"sources", "api_sources", "registered_tables", "table_columns", "source_losses"}
+)
 
 #: The columns of those tables that are no part of what is kept: the type a source gives a column
 #: (REQ-2320), which a detached check first records beside a worker's first requests.
