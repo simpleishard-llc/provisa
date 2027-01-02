@@ -286,12 +286,12 @@ def test_a_kept_reads_bytes_are_metered_as_pythons_are(server):
 
 # -- answers written as their rows come (REQ-2194) -------------------------------------------------
 
-_LONG = 'é, "<&> ' * 1000
+_LONG = 'é, "<&> ' * 3000
 
 
 @contextlib.contextmanager
 def _long_orders(boot: WorkerBoot, count: int = 90) -> Iterator[list[dict[str, Any]]]:
-    """``count`` more orders while it is open, of 10 kB each: the solutions of ``_LONG_READ``, past
+    """``count`` more orders while it is open, of 27 kB each: the solutions of ``_LONG_READ``, past
     what is held before an answer is begun."""
     _write(
         boot,
@@ -328,7 +328,8 @@ def test_a_long_answer_is_streamed_as_rdflib_writes_it(plain, accept):
 @pytest.mark.parametrize("fmt", ["turtle", "ntriples"])
 def test_a_long_export_a_row_limit_cuts_says_so(plain, fmt):
     """REQ-1949: a file past what is held before one is begun, of queries the role's 100 rows
-    bound, is answered whole, since its headers say which were cut."""
+    bound, is answered whole, since its headers say that one was cut. One query reads the class's
+    membership and two columns, a row each."""
     asked = json.dumps({"scope": "class", "value": f"{_V}/orders", "format": fmt}).encode()
 
     def export() -> Answer:
@@ -336,9 +337,9 @@ def test_a_long_export_a_row_limit_cuts_says_so(plain, fmt):
             path = "/data/sparql/export"
             return _send(sock, "POST", path, asked, {"X-Provisa-Role": "analyst"})
 
-    with _long_orders(plain) as solutions:
+    with _long_orders(plain, 30) as solutions:
         whole = export()
-    with _long_orders(plain, 120):
+    with _long_orders(plain, 40):
         cut = export()
     for answer in (whole, cut):
         assert answer.status == 200, answer.body[:500]
