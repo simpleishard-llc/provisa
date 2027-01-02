@@ -130,6 +130,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # REQ-2190: the table ids the role's meta rows are scoped to, as an array literal, which a
     # statement's settings tell its catalog views. None where no row filter applies.
     meta_scope: str | None = None
+    # REQ-2153: the tables that do not exist for the role (rights.untold_tables): a statement it
+    # wrote naming one is answered as one naming no table (untold_names.hide_untold).
+    untold: frozenset[int] = frozenset()
     # REQ-1959: tables outside the role's domains that it is served anyway, because they publish
     # a column to it, or are a Class one of whose tables it is served (REQ-2163). A direct read of
     # one is not a domain violation (V001); the columns it may read there are the ones served to it
@@ -1195,6 +1198,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
         unlisted_columns,
         unserved_key_map_objects,
         unstated_relationships,
+        untold_tables,
     )
 
     from provisa.transpiler.metadata_settings import in_scope
@@ -1401,6 +1405,9 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
     # two described-table meta views (registered_tables_meta.id / table_columns_meta.table_id), so it
     # flows through the SAME apply_governance WHERE-injection as every other RLS rule — one code path.
     meta_scope = compute_meta_row_scope(role, tables, relationships)
+    gov.untold = untold_tables(
+        role, tables, meta_scope, {end.table["id"] for end in ctx.unserved_ends}
+    )
     # REQ-1921: a withdrawn table's row is read by a role holding table registration in its
     # domain (withdrawn_reach), and by no other; decided only where the model table is in this
     # compilation, the one table it is about.

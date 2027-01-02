@@ -39,6 +39,7 @@ import urllib.error
 import urllib.request
 
 import bcrypt
+import psycopg
 import pytest
 import sqlalchemy as sa
 
@@ -237,6 +238,19 @@ def _admin_graphql(boot, query: str) -> dict:
 
 def _sql(boot, user: str, role: str, statement: str) -> list[dict]:
     return _call(boot, user, role, "POST", "/data/sql", {"sql": statement})["data"]["sql"]
+
+
+def _pgwire(boot, user: str) -> psycopg.Connection:
+    """A connection of ``user``, who holds one role."""
+    return psycopg.connect(
+        host="127.0.0.1",
+        port=boot.ports["pgwire"],
+        user=user,
+        password=_PASSWORD,
+        dbname="provisa",
+        autocommit=True,
+        connect_timeout=30,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -558,25 +572,69 @@ def test_no_catalog_lists_a_reader_of_one_domain_the_other(
     [
         ("cora", "crm_alone", "customers", ("billing", "accounts", "entity_pairs")),
         ("bill", "billing_reader", "accounts", ("crm", "customers", "entity_pairs")),
+        # It reads the hub as well, whose relationships lead to both domains' tables.
+        ("carla", "crm_reader", "customers", ("billing", "accounts", "entity_pairs")),
     ],
 )
 def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_other(
     party, user, role, table, hidden
 ):
-    """Of roles with no right in the Entities domain: a reader of a hub is described the tables
-    the hub's own relationships lead to (REQ-1132)."""
+    """Nor through the hub: no user made its relationships, so they describe nobody a table
+    (REQ-1132)."""
     rows = _sql(
         party, user, role, "SELECT table_name, alias, domain_id FROM meta.registered_tables"
     )
     assert table in {r["table_name"] for r in rows}
     assert _told(rows, hidden) == []
     names = _sql(party, user, role, "SELECT object_id, surface, name FROM meta.model_names")
-    # The hub's own relationships are told of with the hub (REQ-1132).
-    between = [n for n in names if not n["object_id"].startswith("E__")]
-    assert _told([n for n in between if "party" in json.dumps(n).lower()], hidden) == []
+    assert _told(names, hidden) == []
     assert "SAME_ENTITY_AS" not in {n["name"] for n in names}
-    tagged = _sql(party, user, role, "SELECT table_name, domain_id FROM meta.derived_tags")
-    assert _told(tagged, hidden) == []
+    with _pgwire(party, user) as conn:
+        listed = conn.execute(
+            "SELECT table_schema, table_name FROM information_schema.tables"
+        ).fetchall()
+        classes = conn.execute(
+            "SELECT n.nspname, c.relname FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+        ).fetchall()
+    for told in (listed, classes):
+        assert table in {name for _, name in told}
+        assert _told([list(row) for row in told], hidden) == []
+
+
+def test_derived_tags_name_a_reader_of_one_domain_nothing_of_the_other(party):
+    for user, role, hidden in (
+        ("cora", "crm_alone", ("billing", "accounts", "entity_pairs")),
+        ("bill", "billing_reader", ("crm", "customers", "entity_pairs")),
+    ):
+        tagged = _sql(party, user, role, "SELECT table_name, domain_id FROM meta.derived_tags")
+        assert _told(tagged, hidden) == []
+
+
+@pytest.mark.parametrize(
+    ("user", "role", "named", "made_up"),
+    [
+        ("cora", "crm_alone", "billing.accounts", "billing.nosuch"),
+        ("bill", "billing_reader", "crm.customers", "crm.nosuch"),
+    ],
+)
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT * FROM {}",
+        "SELECT t.id FROM {} AS t WHERE t.id = 1",
+        "SELECT count(*) FROM {}",
+        "INSERT INTO {} (id) VALUES (1)",
+    ],
+)
+def test_sql_answers_the_other_domains_table_as_one_nobody_made(
+    party, user, role, named, made_up, statement
+):
+    """REQ-2153: outside its domain the table does not exist, and the refusal does not tell it."""
+    status, said = _answer(party, user, role, "/data/sql", {"sql": statement.format(named)})
+    guessed = _answer(party, user, role, "/data/sql", {"sql": statement.format(made_up)})
+    assert "V006" in said, said
+    assert (status, said.replace(named, made_up)) == guessed
 
 
 def test_the_catalog_in_sql_names_a_reader_of_both_domains_the_relationships_between_them(party):

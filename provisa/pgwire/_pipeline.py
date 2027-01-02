@@ -3437,18 +3437,21 @@ async def _govern_on_view(
         own: list[_Governed] = []
 
         async def _build() -> tuple[_Governed, bool]:
-            governed, shared = await _govern_anew(
-                text,
-                view,
-                role,
-                session_vars=_session_vars,
-                product_statement=product_statement,
-                model_statement=model_statement,
-                names_written=names_written,
-                as_of=as_of,
-                relation_argument=relation_argument,
-                parsed=reading,
-            )
+            from provisa.compiler.view_expand import marks_withheld
+
+            with marks_withheld():  # REQ-2153: an error names no mark of a hidden table
+                governed, shared = await _govern_anew(
+                    text,
+                    view,
+                    role,
+                    session_vars=_session_vars,
+                    product_statement=product_statement,
+                    model_statement=model_statement,
+                    names_written=names_written,
+                    as_of=as_of,
+                    relation_argument=relation_argument,
+                    parsed=reading,
+                )
             if not shared:
                 own.append(governed)
             return governed, shared
@@ -3777,6 +3780,21 @@ async def _govern_anew(
     # governs it again (_Governed.front).
     _parsed_input = _front.parsed.copy() if _front.localized else _front.parsed
     _metric_semantic_sql = _front.metric_semantic_sql
+    # REQ-2153: a table that does not exist for the role is, from here on, a name no table has.
+    if _callers:
+        from provisa.compiler.untold_names import hide_untold
+        from provisa.pgwire.catalog_data import served_database_name
+
+        _rights = _governance()
+        if hide_untold(
+            _parsed_input,
+            _rights.untold,
+            _rights.table_map,
+            served_database_name(state),
+        ):
+            normalized_sql = _parsed_input.sql(dialect="postgres")
+            if _metric_semantic_sql is not None:
+                _metric_semantic_sql = normalized_sql
     # REQ-2515: a GRAPH_TABLE is, from here on, the joins it stands for, over the tables and
     # relationships of this role's graph: every later step reads it as those joins by hand.
     from provisa.gql import pgq

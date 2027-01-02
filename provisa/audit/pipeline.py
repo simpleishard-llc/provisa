@@ -158,10 +158,13 @@ def resolve_table_ids(tree: "exp.Expr", gov_ctx: "GovernanceContext") -> list[in
     import sqlglot.expressions as exp_mod
 
     from provisa.compiler.naming import table_id_of
+    from provisa.compiler.untold_names import hidden_table
 
     ids: list[int] = []
     for tbl in tree.find_all(exp_mod.Table):
-        table_id = table_id_of(tbl, gov_ctx.table_map)
+        table_id = hidden_table(tbl)  # REQ-2153: one the role is not told of, by what it named
+        if table_id is None:
+            table_id = table_id_of(tbl, gov_ctx.table_map)
         if table_id is not None and table_id not in ids:
             ids.append(table_id)
     return ids

@@ -1150,6 +1150,30 @@ def served_table_ids(role: dict, tables: Iterable[dict]) -> set[int]:
     return {t["id"] for t in tables if serves_table(role, t)}
 
 
+def untold_tables(
+    role: dict,
+    tables: Iterable[dict],
+    described: Collection[int] | None,
+    far_ends: Collection[int],
+) -> frozenset[int]:
+    """The ids of the ``tables`` that do not exist for ``role`` (REQ-2153: outside its domain a
+    table appears only through its listed or public columns): those of a domain it does not reach
+    which the catalog does not describe to it (``described``, :func:`compute_meta_row_scope`; None
+    is every table). ``far_ends``: the tables one relationship from one it is served, which a
+    refusal says it is served no column of (REQ-444). A table of a system domain is refused for
+    want of the capability that holds the domain, and is none of these."""
+    if described is None:
+        return frozenset()
+    return frozenset(
+        t["id"]
+        for t in tables
+        if t["id"] not in described
+        and t["id"] not in far_ends
+        and t.get("domain_id") not in SYSTEM_DOMAINS
+        and not reaches_domain(role["domain_access"], cast("str", t.get("domain_id")))
+    )
+
+
 def unstated_relationships(
     served: Collection[int],
     described: Collection[int] | None,
