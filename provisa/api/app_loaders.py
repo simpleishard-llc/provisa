@@ -661,7 +661,8 @@ async def apply_configuration(
     resolution and the schema rebuild. The naming keys it declares become the org's own
     settings, set by ``applied_by``; the org keeps its value of every other, its domain mode
     among them, and the configuration is registered under it. ``contract_right`` is theirs, asked
-    for each freshness contract the org's store did not hold (REQ-858)."""
+    for each freshness contract, and each trigger that runs as a role, the org's store did not hold
+    (REQ-858, REQ-1003)."""
     from provisa.api.app import _rebuild_schemas, state
     from provisa.api.startup_seed import _resolve_pk_from_sources, _track_config_foreign_keys
     from provisa.api.org_runtime import count_source_moves, saved_to_its_end
