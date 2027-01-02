@@ -296,9 +296,9 @@ def require_inspectable_role_request(request, role_id: str) -> None:  # REQ-273,
 
 
 def require_trigger_role(request, role_id: str) -> None:  # REQ-1003
-    """May this caller save a scheduled SQL trigger that runs AS ``role_id``?
+    """May this caller save a trigger that runs a statement or a command AS ``role_id``?
 
-    A trigger's statement runs as its role on every firing, so saving one is acting as that role:
+    A trigger runs as its role on every firing, so saving one is acting as that role:
     the role is one the caller holds (:func:`provisa.api.acting_role.held_role`, whose refusal
     names the role), or the caller holds ``cross_org``. Without this, the right that schedules a
     trigger would be a way to run statements as any role of the org, ``org_admin`` included.
