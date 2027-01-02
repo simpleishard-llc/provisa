@@ -33,7 +33,14 @@ import { useBringDomains, type HandedNames } from "../hooks/useQueryDomains";
 import { useScreenInputs } from "../mcp/screenState";
 import { fetchODataMetadata, SERVICE_ROOT } from "../api/odata";
 import { parseMetadata, setsInDomains, type ODataEntitySet } from "./odata/metadata";
-import { checkHandedRead, HandoffRefused, parseQueryUrl, type ODataQuery } from "./odata/queryUrl";
+import {
+  checkHandedRead,
+  expandedName,
+  expandedWithin,
+  HandoffRefused,
+  parseQueryUrl,
+  type ODataQuery,
+} from "./odata/queryUrl";
 import { EntitySetPanel } from "./odata/EntitySetPanel";
 import "./odata/ODataPage.css";
 
@@ -98,6 +105,20 @@ function useODataModel(role: string): Model {
   return model?.role === role ? model.model : { state: "loading" };
 }
 
+/** The sets a read of `entity` expanding `items` reads besides its own, at every level. */
+function expandedSets(
+  entity: ODataEntitySet,
+  items: readonly string[],
+  sets: readonly ODataEntitySet[],
+): string[] {
+  return items.flatMap((item) => {
+    const name = expandedName(item);
+    const navigation = entity.navigations.find((n) => n.name === name);
+    const target = sets.find((s) => s.name === navigation?.targetSet);
+    return target ? [target.name, ...expandedSets(target, expandedWithin(item), sets)] : [];
+  });
+}
+
 /** Where an OData client reaches this deployment, and a viewer of what it serves the acting role:
  * its entity sets read from $metadata, and a read of each built, shown as its URL, and run. */
 export function ODataPage() {
@@ -152,8 +173,7 @@ export function ODataPage() {
       checkHandedRead(handed, target);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a hand-off once the role's model has loaded, once per hand-off; it cannot be applied before the model is read
       setSelectedSet(target.name);
-      const expanded = target.navigations.filter((n) => handed.query.expand.includes(n.name));
-      const named = [target.name, ...expanded.map((n) => n.targetSet)];
+      const named = [target.name, ...expandedSets(target, handed.query.expand, model.sets)];
       setHanded({
         seq: handoff.seq,
         names: model.sets

@@ -46,6 +46,7 @@ from graphql import (
 )
 
 from provisa.compiler import hasura_dialect, names_table
+from provisa.compiler.conditional_selection import is_emptied
 from provisa.compiler.left_out import leave_out_root
 from provisa.compiler.params import ParamCollector, value_as_given, whole_number
 from provisa.core.source_type_descriptor import types_with
@@ -88,6 +89,7 @@ from provisa.compiler.sql_selection import (
     as_,
     col,
     emit_json_columns,
+    emptied_field,
     grouped_read,
     identify_rows,
     join_sides,
@@ -308,6 +310,15 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             ),
                         )
                     )
+                    if is_emptied(sel):
+                        emptied_field(
+                            sel.alias.value if sel.alias else sel_name,
+                            None,
+                            None,
+                            joined,
+                            select_parts,
+                            columns,
+                        )
                     alias_counter, _child_lateral = _collect_nested_columns(
                         sel.selection_set.selections,
                         join_alias,
@@ -381,6 +392,15 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                             ),
                         )
                     )
+                    if is_emptied(sel):
+                        emptied_field(
+                            sel.alias.value if sel.alias else sel_name,
+                            None,
+                            None,
+                            joined,
+                            select_parts,
+                            columns,
+                        )
                     alias_counter, _child_lateral = _collect_nested_columns(
                         sel.selection_set.selections,
                         join_alias,
@@ -455,6 +475,25 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                     data_type=registered_type(ctx, table.table_id, phys_name),
                 )
             )
+
+    if is_emptied(field_node):
+        # Each of the root's rows is an object with no field. Its number is carried as a row's
+        # identity is (REQ-2405), which no answer holds; where the rows themselves are the answer,
+        # a statement still selects something.
+        if row_ids:
+            number = f"{ROW_ID}_{table.field_name}"
+            select_parts.append(as_(row_number(), number))
+            columns.append(
+                ColumnRef(
+                    alias=root_alias,
+                    column=number,
+                    field_name=number,
+                    nested_in=None,
+                    row_id="number",
+                )
+            )
+        else:
+            select_parts.append(exp.Literal.number(1))
 
     # FROM clause. REQ-1163: a relation that has versions is read at the time its field's
     # as_of / as_recorded say, written as the SQL call form the pipeline lifts per reference.

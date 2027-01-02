@@ -84,6 +84,10 @@ export interface GlossaryTermSummary {
   retire_on: string | null;
 }
 
+/** REQ-2141 (NAMED GROUNDING EDGES): what a grounding is to its term, derived by the server: class (a
+ * table grounding), own (a column of a table the term classes) or ref (a column of any other). */
+export type GroundingEdge = "class" | "own" | "ref";
+
 /** A table or a column of it (``column_name`` null for the table itself) a term is grounded to. */
 export interface GroundedTo {
   table_id: number;
@@ -92,6 +96,7 @@ export interface GroundedTo {
   domain_id: string;
   column_name: string | null;
   column_alias: string | null;
+  edge_kind: GroundingEdge;
 }
 
 /** REQ-2277 (amended 2026-12-23): a term as the term list reads it, every column in one request. */
@@ -116,6 +121,7 @@ export interface GlossaryRef {
   /** REQ-2145 (amended 2026-12-21): the column's type is text, the only kind natural_language on
    * the term reaches. */
   text: boolean;
+  edge_kind: GroundingEdge;
 }
 
 export interface GlossaryEdge {
@@ -656,6 +662,7 @@ export interface GlossaryTermTable {
   table_name: string;
   alias: string | null;
   domain_id: string;
+  edge_kind: GroundingEdge;
 }
 
 /** A finding on a term (REQ-2146): its kind, the catalog code its message is worded by

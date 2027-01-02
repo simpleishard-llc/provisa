@@ -41,6 +41,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 
 from provisa.compiler.temp_tables import TempSession
+from provisa.core.org_ids import runs_jobs_of
 from provisa.core.request_context import (
     current_env,
     require_current_org,
@@ -140,10 +141,15 @@ async def _reap_here(state: Any, now: datetime) -> list[str]:
 
 async def reap(state: Any, now: datetime) -> list[str]:
     """Drop every recorded schema whose session has said nothing since ``now - GONE_AFTER``, in
-    every org environment this process holds a runtime of. Returns the schemas dropped. A drop
-    that fails is logged and tried again next time."""
+    every org environment this process holds a runtime of and runs the jobs of. Returns the
+    schemas dropped. A drop that fails is logged and tried again next time.
+
+    REQ-2006: the sandbox tier's store is not the one the deployment's sessions wrote to. A drop
+    there finds nothing and the record goes with it, so the schema would stay for good."""
     dropped: list[str] = []
     for runtime in state.org_registry.runtimes():
+        if not runs_jobs_of(runtime.org_id):
+            continue
         with _In(runtime.org_id, runtime.env):
             dropped += await _reap_here(state, now)
     if dropped:

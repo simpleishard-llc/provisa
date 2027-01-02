@@ -29,7 +29,7 @@ import datetime
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -41,17 +41,22 @@ from provisa.gql import temporal
 from provisa.gql.translator_types import CypherTranslateError
 from provisa.pgwire.cast_types import interval_of_text
 
+#: The statements written at a time, to a script or to a server.
+BATCH = 500
+
 #: A property's registered type, by its name.
 Types = Mapping[str, str]
 
 
 class ExportedNode(BaseModel):
     """A node as a Cypher answer gives it. ``tableLabel`` is absent on one read through its
-    domain; ``label`` then names its table (``Domain:Table``)."""
+    domain; ``label`` then names its table (``Domain:Table``). ``labels``: what else it carries (a
+    graph session's), which it is given and never found by."""
 
     id: int | str
     label: str = ""
     tableLabel: str = ""
+    labels: list[str] = Field(default_factory=list)
     properties: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -140,6 +145,10 @@ class Statements:
 
     def script(self) -> str:
         """The statements as one Cypher script, saying first what it writes as text."""
+        return "".join(self.script_parts())
+
+    def script_parts(self) -> Iterator[str]:
+        """:meth:`script`, some statements at a time."""
         said = [f"//   {json.dumps(f'{k.on}.{k.property}')}: {k.reason}" for k in self.kept]
         parts = [
             ("// Kept as text, since Neo4j has no property type for it", said),
@@ -147,8 +156,13 @@ class Statements:
             ("// Nodes", [f"{s};" for s in self.nodes]),
             ("// Relationships", [f"{s};" for s in self.edges]),
         ]
-        blocks = ["\n".join([title, *lines]) for title, lines in parts if lines]
-        return "\n\n".join(["// Provisa Neo4j export", *blocks]) + "\n"
+        yield "// Provisa Neo4j export"
+        for title, lines in parts:
+            if lines:
+                yield f"\n\n{title}"
+            for at in range(0, len(lines), BATCH):
+                yield "".join(f"\n{line}" for line in lines[at : at + BATCH])
+        yield "\n"
 
 
 # ------------------------------------------------------------------------------------- values
@@ -332,9 +346,14 @@ def _matched(variable: str, table: str, ident: int | str) -> str:
 
 
 def statements(
-    nodes: Iterable[ExportedNode], edges: Iterable[ExportedEdge], types: ModelTypes
+    nodes: Iterable[ExportedNode],
+    edges: Iterable[ExportedEdge],
+    types: ModelTypes,
+    *,
+    many: bool = False,
 ) -> Statements:
-    """What writes ``nodes`` and ``edges`` to Neo4j."""
+    """What writes ``nodes`` and ``edges`` to Neo4j. ``many``: there may be more nodes than are
+    drawn, so each one's own lookup is by an index too, as a relationship's ends are."""
     kept: dict[KeptAsText, None] = {}
 
     def set_clause(
@@ -348,18 +367,22 @@ def statements(
             written.append(f"{quoted(name)}: {lit.text}")
         return f" SET {variable} += {{{', '.join(written)}}}" if written else ""
 
+    looked_up: set[str] = set()
     node_statements = []
     for n in nodes:  # REQ-714
         table, domain = _table_and_domain(n.tableLabel, n.label)
+        if many:
+            looked_up.add(table)
         labels = [name for name in dict.fromkeys((table, domain)) if name]
         named = "".join(f":{_name(name)}" for name in labels)
+        given = "".join(f":{_name(name)}" for name in n.labels if name not in labels)
         node_statements.append(
             f"MERGE (n{named} {{_provisa_id: {literal(n.id).text}}})"
+            + (f" SET n{given}" if given else "")
             + set_clause("n", n.label or table, n.properties, types.of_node(n))
         )
 
     edge_statements = []
-    looked_up: set[str] = set()
     for e in edges:  # REQ-716
         source, _ = _table_and_domain(e.startNodeLabel, e.startLabel)
         target, _ = _table_and_domain(e.endNodeLabel, e.endLabel)

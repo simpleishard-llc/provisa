@@ -37,6 +37,7 @@ def _column(name: str, kind: str, *, key: bool, visible_to: list[str]) -> dict[s
         "required_by_steward": False,
         "scope": "domain",
         "gql_selection": None,
+        "missing_at_source": False,
         "epoch_unit": None,
         "array_depth": 0,
         "element_type": None,

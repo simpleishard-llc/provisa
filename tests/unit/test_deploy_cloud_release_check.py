@@ -77,6 +77,15 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+_SLOTS_VARIABLE = """variable "coordinator_slots" {
+  type = map(object({
+    engine_namespace = optional(string)
+  }))
+  default = {}
+}
+"""
+
+
 class _Cloud:
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
@@ -124,7 +133,7 @@ class _Cloud:
     def module(self, main_tf: str, *variables: str) -> str:
         self.write("terraform/gcp-saas/main.tf", main_tf)
         blocks = (f'variable "{name}" {{\n  type = string\n}}\n' for name in variables)
-        self.write("terraform/gcp-saas/variables.tf", "\n".join(blocks))
+        self.write("terraform/gcp-saas/variables.tf", "\n".join((*blocks, _SLOTS_VARIABLE)))
         _git(self.repo, "add", "scripts", "packaging", "provisa-ui", "terraform")
         _git(self.repo, "commit", "-q", "-m", main_tf)
         return _git(self.repo, "rev-parse", "HEAD")

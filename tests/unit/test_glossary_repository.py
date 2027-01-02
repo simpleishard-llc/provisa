@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -343,11 +344,19 @@ async def test_retired_and_deprecated_terms_are_withheld_from_agent_search(contr
 
 
 @pytest.mark.asyncio
-async def test_abstract_term_is_offered_only_while_a_chain_reaches_a_physical_ref(control_plane):
+async def test_abstract_term_is_told_as_grounded_only_while_a_chain_reaches_a_physical_ref(
+    control_plane,
+):
     """An abstract term names data only through its relationships: every chain must terminate
-    at a term holding a physical ref, or it answers nothing and the search surface withholds
-    it. A draft at the data end stands between nothing -- the undefined rooted term still
-    grounds it -- but out-of-service terms do not conduct (REQ-1387)."""
+    at a term holding a physical ref, or term discovery tells the approved term as not grounded,
+    with no binding and no path (REQ-1387, amended 2026-10-27, TWO KINDS OF SEARCH). A draft at
+    the data end stands between nothing -- the undefined rooted term still grounds it -- but
+    out-of-service terms do not conduct (REQ-1387)."""
+
+    def told(hit: dict) -> tuple:
+        keys = ("id", "status", "grounding", "refs", "bindings", "paths", "commands")
+        return tuple(hit[k] for k in keys)
+
     async with _conn(control_plane) as conn:
         await table_repo.upsert(conn, _tbl("orders", ["order_dt"]))
         rooted = await _term(conn, "order date")
@@ -356,8 +365,10 @@ async def test_abstract_term_is_offered_only_while_a_chain_reaches_a_physical_re
             conn, "business date", definition="A date the business reasons about.", domains=set()
         )
         await glossary_repo.approve_term(conn, abstract_id, by=None)
-        # Approved, in service, but wired to nothing: no chain, no data, not offered.
-        assert await glossary_repo.search_terms(conn, "business date") == []
+        # Approved, in service, but wired to nothing: found, and told that no data is tied to it.
+        not_grounded = (abstract_id, "approved", "not_grounded", [], [], [], [])
+        [unwired] = await glossary_repo.search_terms(conn, "business date")
+        assert told(unwired) == not_grounded
 
         # order date is a kind of business date: grounding runs down from the broader term.
         await glossary_repo.add_edge(conn, rooted["id"], abstract_id, "KIND_OF")
@@ -379,12 +390,55 @@ async def test_abstract_term_is_offered_only_while_a_chain_reaches_a_physical_re
         ]
 
         # Retiring the only term on the chain breaks the grounding: a withdrawn term must not
-        # keep its dependents reachable (its column goes to the successor; its edges stay).
+        # keep its dependents grounded (its column goes to the successor; its edges stay).
         successor = await glossary_repo.create_abstract_term(conn, "placed on", domains=set())
         await glossary_repo.retire_term(
             conn, rooted["id"], reason="split", successor=successor, by=None
         )
-        assert await glossary_repo.search_terms(conn, "business date") == []
+        [broken] = await glossary_repo.search_terms(conn, "business date")
+        assert told(broken) == not_grounded
+
+
+@pytest.mark.asyncio
+async def test_search_finds_ungrounded_terms_only_when_approved_and_readable(control_plane):
+    """REQ-1387 (TWO KINDS OF SEARCH): of the terms tied to no data, term discovery finds the
+    approved ones the caller may read, and no draft, withdrawn, other domain's or technical one."""
+    async with _conn(control_plane) as conn:
+        await conn.execute_core(insert(domains).values(id="other", description=""))
+        ids = {}
+        for name, domain in {
+            "churn risk": "d",
+            "churn draft": "d",
+            "churn retired": "d",
+            "churn deprecated": "d",
+            "churn elsewhere": "other",
+            "churn technical": "meta",
+        }.items():
+            ids[name] = await glossary_repo.create_abstract_term(
+                conn, name, definition=f"What {name} means.", domains={domain}
+            )
+            if name != "churn draft":
+                await glossary_repo.approve_term(conn, ids[name], by=None)
+        await glossary_repo.retire_term(
+            conn, ids["churn retired"], reason="merged", successor=None, by=None
+        )
+        await glossary_repo.deprecate_term(
+            conn,
+            ids["churn deprecated"],
+            reason="old",
+            retire_on=None,
+            by=None,
+            today=date(2026, 1, 2),
+        )
+
+        reach = frozenset({"d", "meta"})
+        found = await glossary_repo.search_terms(conn, "churn", domains=reach)
+        assert [(t["name"], t["grounding"]) for t in found] == [("churn risk", "not_grounded")]
+        # The limit counts only what the caller may read: "churn elsewhere" takes no place.
+        [first] = await glossary_repo.search_terms(conn, "churn", domains=reach, limit=1)
+        assert first["id"] == ids["churn risk"]
+        everywhere = await glossary_repo.search_terms(conn, "churn", domains=None)
+        assert [t["name"] for t in everywhere] == ["churn elsewhere", "churn risk"]
 
 
 @pytest.mark.asyncio

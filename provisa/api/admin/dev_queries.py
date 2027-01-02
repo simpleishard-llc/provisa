@@ -123,6 +123,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     the row cap -- so the SQL shown is the SQL that runs, refused where the run would be."""
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
     from provisa.core.request_context import current_session_vars
+    from provisa.core.session_terms import as_written, holds_reference
     from provisa.mv.exactness import held_on, holds_special
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _compiled_for_session, _govern_compiled
@@ -142,10 +143,15 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
         ),
         session_vars,
     )
-    compiled.sql = governed.governed_sql
     # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
-    # statement shown) starts from the tree, not a parse of the text.
-    compiled.built = (governed.governed_sql, governed.governed_tree)
+    # statement shown) starts from the tree, not a parse of the text. REQ-2086: shown, never run:
+    # a role constant's reference is shown as the role holds it.
+    shown_sql, shown_tree = governed.governed_sql, governed.governed_tree
+    if holds_reference(shown_tree):
+        shown_tree = as_written(shown_tree)
+        shown_sql = shown_tree.sql(dialect="postgres")
+    compiled.sql = shown_sql
+    compiled.built = (shown_sql, shown_tree)
     # REQ-1366: routed as the run routes it -- by every table the governed statement reads, a
     # table only a row rule reads included, and that table's source.
     from provisa.compiler.stage2 import extract_sources, read_table_ids
@@ -408,7 +414,10 @@ async def _compile_on_surface(
 ) -> list[dict[str, Any]]:
     """:func:`compile_query` on ``surface``, the model it was built for being the one read."""
     from provisa.api.data.endpoint_convert import answer_of
+    from provisa.api.odata.request import odata_writer
     from provisa.compiler.graphql_to_api import api_requests
+    from provisa.compiler.conditional_selection import selected, selects_nothing
+    from provisa.compiler.left_out import NotAvailable
     from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
         GraphQLValidationError,
@@ -418,7 +427,7 @@ async def _compile_on_surface(
     from provisa.compiler.sql_gen import compile_query as _compile_query
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.security.rights import has_capability, Capability
-    from graphql import GraphQLSyntaxError
+    from graphql import GraphQLError, GraphQLSyntaxError
 
     schema = surface.schema
     ctx = surface.context
@@ -437,15 +446,33 @@ async def _compile_on_surface(
         raise ValueError(str(e))
 
     effective_variables = coerce_variable_defaults(document, variables)
+    try:
+        document = selected(document, effective_variables)
+    except GraphQLError as e:
+        raise ValueError(e.message) from e
+    if selects_nothing(document):
+        return []  # every root field was left out: there is no statement to show
     # The statement is shown and run as SQL: its rows are the answer (REQ-2405).
-    compiled_queries = _compile_query(
-        document, ctx, effective_variables, flat=flat_sql, row_ids=False
-    )
+    try:
+        compiled_queries = _compile_query(
+            document, ctx, effective_variables, flat=flat_sql, row_ids=False
+        )
+    except NotAvailable as e:
+        # REQ-2426: what @skip left is a relationship left out for the reader alone.
+        raise ValueError(e.message) from e
     if not compiled_queries:
         raise ValueError("No query fields found")
 
-    # REQ-062: the same read on gRPC, JSON:API and OpenAPI, for the plan panel's links.
-    requests = api_requests(document, effective_variables, schema, ctx, surface.table_path_map)
+    # REQ-062: the same read on gRPC, JSON:API and OpenAPI, for the plan panel's links. REQ-2136: and
+    # on OData, for a graph view's Open as query.
+    requests = api_requests(
+        document,
+        effective_variables,
+        schema,
+        ctx,
+        surface.table_path_map,
+        {"odata": odata_writer(surface)},
+    )
 
     fresh_mvs = state.mv_registry.get_fresh()
     results = []

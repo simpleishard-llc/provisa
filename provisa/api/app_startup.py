@@ -299,6 +299,16 @@ def _warm_translator(dialect: str) -> None:  # REQ-2403
     _ = pg_zones.NAMES  # its first read takes the readings
 
 
+def _warm_open() -> None:  # REQ-2006
+    """Read what a sandbox's open reads from this release's own files, so a process started before
+    its open does not take that time from the visitor: the commands Provisa ships and the noun
+    dictionary its model's names are made with."""
+    from provisa.core import builtin_commands, inflection
+
+    builtin_commands.declared()
+    inflection.rule_plural("orders")
+
+
 async def _warm_engine(_log: logging.Logger) -> None:
     """The warm-up's engine half (see :func:`_warmup_readiness`)."""
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
@@ -350,6 +360,10 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
         await asyncio.to_thread(unlogged_reports)
     except Exception:
         _log.exception("readiness warmup of the audit reports failed; serving anyway")
+    from provisa.api.sandbox_tier import own_org
+
+    if own_org() is not None:
+        await asyncio.to_thread(_warm_open)
     warm_engine = functools.partial(_warm_engine, _log)
     if not defer_to_engine("engine warm-up", warm_engine):
         await warm_engine()
@@ -364,14 +378,17 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     # requires a request-bound active org (REQ-1293 — the tenant plane is isolated by schema), so
     # at boot it raised GraphQLError("'request'") on every start. There is no org to warm it for,
     # and the three queries above already open the same control-plane pool.
+    # REQ-2006: none in a sandbox child, which holds no model of the deployment's org. Its
+    # visitor's own pages are warmed once its sandbox is open (demo_warmup.warm_tour).
+    landing = (
+        ("{ tables { id } }", "{ relationships { id } }", "{ sources { id } }")
+        if own_org() is None
+        else ()
+    )
     try:
         from provisa.api.admin.schema import admin_schema
 
-        for _q in (
-            "{ tables { id } }",
-            "{ relationships { id } }",
-            "{ sources { id } }",
-        ):
+        for _q in landing:
             _res = await admin_schema.execute(_q, context_value={})
             if _res.errors:
                 _log.warning("warmup admin query %s: %s", _q, _res.errors)
@@ -393,7 +410,8 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
         await asyncio.wrap_future(passes)
     # REQ-2403: every part's resources are ready before the worker reports ready, and before its
     # heap is frozen (what they build lives as long as the worker).
-    await _run_ready_hooks(_log)
+    if own_org() is None:  # as the landing queries above: each reads the deployment's org
+        await _run_ready_hooks(_log)
     gc.freeze()
     state.is_warm = True
     _log.warning("startup phase %-20s ready", "warmup")
@@ -484,6 +502,19 @@ def _scheduler_holders(state: Any) -> "Holders":  # REQ-1900, REQ-1922
     return _Holders(deployment=state._scheduler_holder, region=state._region_holder)
 
 
+def _swept_registries(state: Any, shared_engine: Any) -> list[tuple[Any, Any]]:
+    """What the reclamation loop sweeps. REQ-1266: each org environment's own views, swept through
+    its own engine when it runs a dedicated one, else through ``shared_engine``. REQ-2006: on the
+    sandbox tier, its own orgs' only: an orphan of the deployment's org is judged by its API."""
+    from provisa.core.org_ids import runs_jobs_of
+
+    return [
+        (rt.federation_engine or shared_engine, rt.mv_registry)
+        for rt in state.org_registry.runtimes()
+        if runs_jobs_of(rt.org_id)
+    ]
+
+
 async def _start_background_tasks(_log: logging.Logger) -> None:
     """Start MV storage reclamation, warm-table, hot-table refresh, and SQLite staleness tasks."""
 
@@ -523,14 +554,6 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
             # threads (spawn_long_lived), never on the process loop that relays request I/O.
             shared_engine = state.federation_engine
 
-            def _registries() -> list:
-                # REQ-1266: each org environment's own views, swept through its own engine when it
-                # runs a dedicated one, else through the shared engine.
-                return [
-                    (rt.federation_engine or shared_engine, rt.mv_registry)
-                    for rt in state.org_registry.runtimes()
-                ]
-
             from provisa.federation.engine_wake import attach_if_serving
 
             async def _engine_serving() -> bool:
@@ -540,7 +563,9 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
             state._mv_refresh_task = spawn_long_lived(
                 reclamation_loop(
-                    _registries, should_run=_holder.holds, engine_serving=_engine_serving
+                    functools.partial(_swept_registries, state, shared_engine),
+                    should_run=_holder.holds,
+                    engine_serving=_engine_serving,
                 ),
                 name="mv-reclamation",
             )
@@ -1074,7 +1099,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         # new_scheduler: a wakeup chain that never inherits a request's trace context -- see there.
         scheduler = new_scheduler(_scheduler_holders(state))
         source_indexes.schedule(scheduler)  # REQ-2404: in every worker, the sandbox tier's too
-        column_drift.schedule(scheduler)  # REQ-2320: likewise
+        column_drift.schedule(scheduler)  # REQ-2320: likewise, for the orgs whose jobs it runs
         from provisa.api.sandbox_tier import serves_sandboxes
 
         if serves_sandboxes():
@@ -1282,7 +1307,6 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
     """On the sandbox tier: the template org of every published demo, built at deploy time so a
     visitor's sandbox is a copy of data landed before they arrived."""
     from provisa.api.app import state  # lazy: avoid app<->app_startup cycle
-    import functools
     import threading
 
     from provisa.api.demo_templates import (
@@ -1290,6 +1314,7 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
         load_embedding_models,
         own_demos,
         prefetch_connector_bundles,
+        preload_embedding_models,
         sandbox_demo,
     )
     from provisa.api.sandbox_process import supervised
@@ -1314,12 +1339,10 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
         # (REQ-2006, amended 2026-11-30), so its visitor's first search does not load one on demand.
         # Its connector bundles stay with its template's process: they are staged on the node's
         # disk (the runtime-deps cache), which every process of the node reads.
+        # One started before any open has them loaded once its open is over (sandbox_process.open_here).
         demo = await sandbox_demo(state.admin_db, own)
-        threading.Thread(
-            target=functools.partial(load_embedding_models, [demo]),
-            daemon=True,
-            name="demo-embedding-models",
-        ).start()
+        if demo is not None:
+            preload_embedding_models(demo)
     if not supervised():
         # A release changed since the tier last started: its visitors' sandboxes have the old
         # schema. Under a supervisor its designated process does this (demo_sandbox.housekeep).

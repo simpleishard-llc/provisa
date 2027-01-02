@@ -13,7 +13,9 @@
 The form that makes a trigger asks its maker for the role it runs as. So does every load that
 stores one: an import, its dry run, an uploaded configuration, and each way a model is brought into
 an environment. One the store held as it is asks nobody, nor does one that is disabled: it runs
-nothing until it is enabled, which asks. Each goes through its route here, over the real store.
+nothing until it is enabled, which asks. What a trigger runs is the command it calls too, so
+whatever stores another definition of that command asks the same. Each goes through its route
+here, over the real store.
 """
 
 # Requirements: REQ-1003, REQ-2054, REQ-1548, REQ-1919, REQ-2222
@@ -26,15 +28,17 @@ from typing import Any
 
 import pytest
 import yaml
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, update
 
+from provisa.api.admin import actions_router
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.api.errors import ApiError
 from provisa.core import config_loader
 from provisa.core.env_deploy import deploy_tree
 from provisa.core.models import ScheduledTrigger
+from provisa.core.repositories import function as function_repo
 from provisa.core.repositories import scheduled_trigger as trigger_repo
-from provisa.core.schema_org import scheduled_triggers
+from provisa.core.schema_org import scheduled_triggers, tracked_functions, tracked_webhooks
 from tests.unit.test_freshness_contract_role import (  # noqa: F401 -- fixtures
     NAME,
     _file,
@@ -251,3 +255,296 @@ async def test_a_load_nobody_makes_keeps_what_is_held_and_is_refused_the_rest(mo
     with pytest.raises(PermissionError, match="nightly"):
         await deploy_tree(moves.prod, ORG, None, tree, ref="dev")
     assert await _held(moves.prod) == []
+
+
+# -- the command a trigger runs ----------------------------------------------------------------
+
+#: Each way a trigger runs the command, as its role.
+CALLS: dict[str, dict[str, Any]] = {
+    "by name": {"command": NAME, "args": {"subject": "orders"}},
+    "in a call": {"sql": f"SELECT {NAME}('{{{{YYYY-MM-DD}}}}')"},
+    "in a write": {"sql": f"INSERT INTO audit.d SELECT * FROM {NAME}('orders')"},
+}
+
+
+def _calling(call: str, role: str, **over: Any) -> dict[str, Any]:
+    return {"id": "nightly", "cron": "0 2 * * *", "role": role, **CALLS[call], **over}
+
+
+def _model(*triggers: dict[str, Any], **command: Any) -> str:
+    """A configuration of the command ``orders_version`` and ``triggers``."""
+    config = yaml.safe_load(_file(None))
+    config["functions"][0] |= {"visible_to": ["steward", "owner"], **command}
+    return yaml.safe_dump({**config, "scheduled_triggers": list(triggers)})
+
+
+@pytest.fixture
+def by_hand(runtime, monkeypatch):  # noqa: F811
+    """The admin routes that save a command, each called by ``steward``."""
+    from provisa.api.app import state
+
+    role = {"capabilities": ["command_execution", "table_registration"], "domain_access": ["*"]}
+    roles = {r: {"id": r, **role} for r in ("steward", "owner")}
+    monkeypatch.setattr(state, "roles", roles, raising=False)
+    monkeypatch.setattr(actions_router, "require_capability_request", lambda *_a, **_k: None)
+
+    async def _raised(*_a: Any, **_k: Any) -> int:
+        return 1
+
+    monkeypatch.setattr("provisa.api.admin.request_queue.raise_request", _raised)
+
+    async def _read() -> dict[str, Any]:
+        async with runtime.model_db.acquire() as conn:
+            row = await function_repo.get_function(conn, NAME)
+        assert row is not None
+        return {k: v for k, v in actions_router._row_to_function(row).items() if k != "productIds"}
+
+    async def edit(**changed: Any) -> None:
+        body = actions_router.FunctionInput(**{**await _read(), **changed})
+        await actions_router.update_function(_person(), NAME, body)
+
+    async def create(**changed: Any) -> None:
+        body = actions_router.FunctionInput(**{**await _read(), **changed})
+        await actions_router.delete_function(_person(), NAME)
+        await actions_router.create_function(_person(), body)
+
+    def _webhook(url: str) -> Any:
+        arguments = [{"name": "subject", "type": "text"}]
+        return actions_router.WebhookInput(
+            name=NAME,
+            url=url,
+            domainId="sales",
+            kind="query",
+            arguments=arguments,
+            visibleTo=["steward"],
+        )
+
+    async def create_webhook(url: str) -> None:
+        await actions_router.create_webhook(_person(), _webhook(url))
+
+    async def update_webhook(url: str) -> None:
+        await actions_router.update_webhook(_person(), NAME, _webhook(url))
+
+    return types.SimpleNamespace(
+        update=edit, create=create, create_webhook=create_webhook, update_webhook=update_webhook
+    )
+
+
+async def _command(store: Any) -> dict[str, Any] | None:
+    async with store.acquire() as conn:
+        return await function_repo.get_function(conn, NAME)
+
+
+async def test_a_trigger_runs_only_what_someone_of_its_role_stored(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    monkeypatch,
+):
+    from provisa.api.app import state
+    from provisa.api.data import action_exec
+    from provisa.scheduler import trigger_runs
+
+    await _trusted(db, config_doors, _model(_calling("by name", "owner")))
+    try:
+        await by_hand.update(functionName="w")
+    except ApiError as refused:
+        assert refused.code == "auth.role_not_assigned"
+
+    ran: list[tuple[str, str]] = []
+
+    async def _dispatch(fn: dict, _args: dict, _state: Any, role_id: str) -> list:
+        ran.append((fn["function_name"], role_id))
+        return []
+
+    monkeypatch.setattr(action_exec, "dispatch_function", _dispatch)
+    monkeypatch.setattr(state, "tracked_functions", {NAME: await _command(db)}, raising=False)
+    [trigger] = await _held(db)
+    await trigger_runs._run_command(trigger, {**trigger["args"]}, state)
+    assert ran == [("v", "owner")]
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("way", ["update", "create"])
+async def test_a_command_saved_by_hand_asks_for_the_role_it_runs_as(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    way,
+    call,
+):
+    save = getattr(by_hand, way)
+    await _trusted(db, config_doors, _model(_calling(call, "owner")))
+    held = await _command(db)
+    with pytest.raises(ApiError) as refused:
+        await save(functionName="w")
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.role_not_assigned")
+    assert "owner" in refused.value.detail
+    # Deleting it is the caller's own act, and leaves the trigger nothing to run.
+    assert await _command(db) == (held if way == "update" else None)
+
+
+@pytest.mark.parametrize("call", CALLS)
+async def test_a_webhook_of_the_name_a_trigger_runs_asks_for_its_role(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    call,
+):
+    await _trusted(db, config_doors, _model(_calling(call, "owner")))
+    with pytest.raises(ApiError) as refused:
+        await by_hand.create_webhook("https://x.example.com/w")
+    assert refused.value.code == "auth.role_not_assigned"
+    async with db.acquire() as conn:
+        assert await function_repo.get_webhook(conn, NAME) is None
+
+
+@pytest.mark.parametrize("call", CALLS)
+async def test_a_webhook_a_trigger_runs_asks_for_its_role_once_it_changes(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    call,
+):
+    await _trusted(db, config_doors, _model(_calling(call, "owner")))
+    row = {"name": NAME, "domain_id": "sales", "kind": "query", "url": "https://x.example.com/v"}
+    async with db.acquire() as conn:
+        await conn.execute_core(delete(tracked_functions))
+        await conn.execute_core(insert(tracked_webhooks).values(**row))
+    with pytest.raises(ApiError) as refused:
+        await by_hand.update_webhook("https://x.example.com/w")
+    assert refused.value.code == "auth.role_not_assigned"
+    async with db.acquire() as conn:
+        held = await function_repo.get_webhook(conn, NAME)
+    assert held is not None and held["url"] == row["url"]
+
+
+@pytest.mark.parametrize("way", ["update", "create"])
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        _calling("by name", "steward"),
+        _calling("in a call", "steward"),
+        _calling("by name", "owner", enabled=False),
+        _trigger("sql", "owner"),
+        _trigger("sql", "owner", sql="INSERT INTO audit.d SELECT 'orders_version'"),
+    ],
+    ids=["role held", "role held, in a call", "disabled", "runs another", "a text"],
+)
+async def test_a_command_is_saved_by_hand_as_before(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    way,
+    trigger,
+):
+    await _trusted(db, config_doors, _model(trigger))
+    await getattr(by_hand, way)(functionName="w")
+    saved = await _command(db)
+    assert saved is not None and saved["function_name"] == "w"
+
+
+async def test_a_trigger_whose_statement_is_refused_holds_up_no_command(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+):
+    """It runs nothing: its every run is refused, as its storing is now."""
+    await _trusted(db, config_doors, _model(_calling("in a call", "owner")))
+    async with db.acquire() as conn:
+        await conn.execute_core(update(scheduled_triggers).values(sql=f"SELECT {NAME}(now("))
+    await by_hand.update(functionName="w")
+    saved = await _command(db)
+    assert saved is not None and saved["function_name"] == "w"
+
+
+@pytest.mark.parametrize("call", CALLS)
+async def test_what_says_nothing_of_the_run_asks_nobody(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    call,
+):
+    # Stored by a load, and saved as the form reads it back.
+    columns = [{"name": "version", "type": "text"}]
+    await _trusted(db, config_doors, _model(_calling(call, "owner"), output_columns=columns))
+    await by_hand.update(description="said better", visibleTo=["owner"])
+    saved = await _command(db)
+    assert saved is not None
+    assert (saved["description"], saved["visible_to"]) == ("said better", ["owner"])
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("door", CONFIG_DOORS)
+async def test_a_configuration_that_changes_it_asks_who_applies_it(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    door,
+    call,
+):
+    text = _model(_calling(call, "owner"))
+    await _trusted(db, config_doors, text)
+    apply = getattr(config_doors, door)
+    await apply(text)
+    await apply(_model(_calling(call, "owner"), description="said better"))
+    standing = config_doors.path.read_text()
+    with pytest.raises(ApiError) as refused:
+        await apply(_model(_calling(call, "owner"), function_name="w"))
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.role_not_assigned")
+    saved = await _command(db)
+    assert saved is not None and saved["function_name"] == "v"
+    assert config_doors.path.read_text() == standing
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("door", CONFIG_DOORS)
+async def test_a_configuration_asks_for_a_trigger_only_the_store_holds(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    door,
+    call,
+):
+    await _trusted(db, config_doors, _model())
+    async with db.acquire() as conn:
+        await trigger_repo.create(conn, ScheduledTrigger(**_calling(call, "owner")))
+    apply = getattr(config_doors, door)
+    with pytest.raises(ApiError) as refused:
+        await apply(_model(function_name="w"))
+    assert refused.value.code == "auth.role_not_assigned"
+    saved = await _command(db)
+    assert saved is not None and saved["function_name"] == "v"
+    assert config_doors.path.read_text() == _model()
+    # One the same file disables runs nothing.
+    await apply(_model(_calling(call, "owner", enabled=False), function_name="w"))
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("door", DOORS)
+async def test_a_load_that_changes_it_asks_the_person_who_makes_it(
+    moves,  # noqa: F811
+    door,
+    call,
+):
+    async def _brings(function_name: str) -> None:
+        for store, runs in ((moves.prod, "v"), (moves.dev, function_name)):
+            async with store.acquire() as conn:
+                await conn.execute_core(delete(tracked_functions))
+                row = {"name": NAME, "domain_id": "sales", "source_id": "pg", "function_name": runs}
+                await conn.execute_core(insert(tracked_functions).values(**row))
+        trigger = _calling(call, HELD_BY)
+        await _hold(moves, trigger, copy.deepcopy(trigger))
+
+    await _brings("v")
+    await moves.through(door, NOT_HELD_BY)
+
+    await _brings("w")
+    before = await moves.model()
+    with pytest.raises(ApiError) as refused:
+        await moves.through(door, NOT_HELD_BY)
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.role_not_assigned")
+    assert "trigger 'nightly'" in refused.value.detail and HELD_BY in refused.value.detail
+    assert await moves.model() == before
+
+    await moves.through(door, HELD_BY)
+    landed = await _command(moves.prod)
+    assert landed is not None and landed["function_name"] == "w"

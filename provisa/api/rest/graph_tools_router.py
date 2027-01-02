@@ -18,23 +18,38 @@ shared cypher_router APIRouter. Extracted from cypher_router.py.
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
+import re
 
-from dataclasses import asdict
-from typing import Any
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from dataclasses import asdict, dataclass
+from typing import Annotated, Any
+from urllib.parse import quote
 
-from fastapi import Request
+import httpx
 
-from pydantic import BaseModel
+from fastapi import Query, Request
+from fastapi.responses import Response, StreamingResponse
+
+from pydantic import BaseModel, Field
 
 from sqlalchemy import select
 
 from provisa.api.engine_error_names import client_text
+from provisa.audit.context import exporting
+from provisa.core import request_deadline
+from provisa.core.limits import request_timeout_for
 from provisa.core.schema_org import node_ids
+from provisa.core.url_redaction import shown_address
 from provisa.api.json_response import AppJSONResponse as JSONResponse, loads
 from provisa.api.rest import cypher_router
 from provisa.api.rest.cypher_router import cypher_error, router
+from provisa.api.rest.neo4j_read import OwnSession, WholeQuery, gather
 from provisa.api.rest.neo4j_statements import (
+    BATCH,
     ExportedEdge,
     ExportedNode,
     ModelTypes,
@@ -265,15 +280,63 @@ async def _imputed(request: Request, body: ImputeRequest) -> JSONResponse:
 
 
 class Neo4jGraph(BaseModel):
+    """What the client has drawn."""
+
     nodes: list[ExportedNode]
     edges: list[ExportedEdge]
 
 
-class Neo4jExportRequest(Neo4jGraph):
+class Neo4jServer(BaseModel):
+    """The server an export is written to. The password is used for the one export: it is kept
+    nowhere and shown in no representation of the request."""
+
     url: str
     username: str
-    password: str
+    password: str = Field(repr=False)
     database: str = "neo4j"
+
+    def shown(self) -> str:
+        """The server's address as a record names it: without a login or a credential in it."""
+        return shown_address(self.url)
+
+    def endpoint(self, path: str) -> str:
+        """The address of ``path`` of the server's HTTP transactional API."""
+        return f"{self.url.rstrip('/')}/db/{quote(self.database, safe='')}/{path}"
+
+
+class Neo4jExportRequest(Neo4jServer, Neo4jGraph):
+    pass
+
+
+class Neo4jQueryExport(Neo4jServer, WholeQuery):
+    pass
+
+
+class Neo4jSessionExport(Neo4jServer, OwnSession):
+    pass
+
+
+#: What the audit log names an export's reads by (its ``source``), whichever way it leaves; the
+#: record's ``enforced`` says where to: the server, or a script.
+_AUDITED_AS = "neo4j-export"
+_TO_A_SCRIPT = "script"
+
+#: Seconds an export may take, its reads and its writes; each read has its own timeout within it.
+_EXPORT_SECONDS = 1800.0
+
+
+@asynccontextmanager
+async def _while_the_client_waits(request: Request) -> AsyncGenerator[None]:
+    """An export's work, ended when its client leaves (REQ-1905): the statement in flight is
+    cancelled, and what was written to the server is undone (:func:`_write_whole`)."""
+    from provisa.core.request_thread import client_watch
+
+    with request_deadline.within(_EXPORT_SECONDS) as deadline:
+        watch = client_watch(request.scope)
+        if watch is not None:
+            watch.watch(deadline)
+        async with request_deadline.timing_out(deadline):
+            yield
 
 
 async def _model_types(request: Request) -> ModelTypes | JSONResponse:  # REQ-715
@@ -302,99 +365,259 @@ def _kept_as_text(written: Statements) -> list[dict[str, str]]:
     return [asdict(k) for k in written.kept]
 
 
+async def _script_answer(written: Statements) -> AsyncGenerator[bytes]:
+    """``{"kept_as_text", "script"}``, the script some statements at a time."""
+    yield b'{"kept_as_text":' + json.dumps(_kept_as_text(written)).encode() + b',"script":"'
+    for part in written.script_parts():
+        yield json.dumps(part)[1:-1].encode()  # a string's text, within the quotes around it
+    yield b'"}'
+
+
 @router.post("/data/neo4j-export/script")
-async def neo4j_export_script(request: Request, body: Neo4jGraph) -> JSONResponse:  # REQ-713
+async def neo4j_export_script(  # REQ-713
+    request: Request,
+    body: Neo4jGraph | WholeQuery | OwnSession,
+    domains: Annotated[list[str] | None, Query()] = None,
+) -> Response:
     """The graph as a Cypher script: the statements ``/data/neo4j-export`` sends, for the user to
-    run. ``kept_as_text`` names what the script writes as text."""
-    types = await _model_types(request)
-    if isinstance(types, JSONResponse):
-        return types
-    written = statements(body.nodes, body.edges, types)
-    return JSONResponse(
-        content={"script": written.script(), "kept_as_text": _kept_as_text(written)}
-    )
+    run. ``kept_as_text`` names what the script writes as text. What is exported is what the
+    client has drawn (``nodes`` and ``edges``), or is read here, whole: a query's answer or the
+    caller's graph session (``read``, :mod:`provisa.api.rest.neo4j_read`)."""
+    if isinstance(body, Neo4jGraph):
+        types = await _model_types(request)
+        if isinstance(types, JSONResponse):
+            return types
+        written = statements(body.nodes, body.edges, types)
+        return JSONResponse(
+            content={"script": written.script(), "kept_as_text": _kept_as_text(written)}
+        )
+    async with _while_the_client_waits(request):
+        with exporting(_AUDITED_AS, _TO_A_SCRIPT):
+            graph = await gather(request, body, domains)
+        if isinstance(graph, Response):
+            return graph
+        written = statements(graph.nodes, graph.edges, graph.types, many=True)
+    # Read whole by now: a refusal is answered before the first statement is written.
+    return StreamingResponse(_script_answer(written), media_type="application/json")
 
 
 @router.post("/data/neo4j-export")
-async def neo4j_export(request: Request, body: Neo4jExportRequest) -> JSONResponse:  # REQ-713
-    """Forward graph nodes/edges to a Neo4j server via its HTTP transactional API."""
-    types = await _model_types(request)
-    if isinstance(types, JSONResponse):
-        return types
-    return await send_to_neo4j(body, types)
+async def neo4j_export(  # REQ-713
+    request: Request,
+    body: Neo4jExportRequest | Neo4jQueryExport | Neo4jSessionExport,
+    domains: Annotated[list[str] | None, Query()] = None,
+) -> Response:
+    """Write a graph to a Neo4j server via its HTTP transactional API: what the client has drawn,
+    or what is read here, as on ``/data/neo4j-export/script``."""
+    if isinstance(body, Neo4jExportRequest):
+        types = await _model_types(request)
+        if isinstance(types, JSONResponse):
+            return types
+        return await send_to_neo4j(body, types)
+    commit = _Commit()
+    try:
+        async with _while_the_client_waits(request):
+            with exporting(_AUDITED_AS, body.shown()):
+                graph = await gather(request, body, domains)
+            if isinstance(graph, Response):
+                return graph
+            written = statements(graph.nodes, graph.edges, graph.types, many=True)
+            return await send_whole(body, written, commit)
+    except TimeoutError as exc:  # the export's time ran out, or its client left
+        if not commit.under_way:
+            raise
+        return _maybe_stored(body, repr(exc))
+
+
+@dataclass
+class _Commit:
+    """Whether an export's commit was sent and not refused: the server may have stored the data,
+    whatever then became of the request."""
+
+    under_way: bool = False
+
+
+def _maybe_stored(server: Neo4jServer, why: str) -> JSONResponse:
+    # Logged as well: where the client left, nobody reads the answer.
+    log.warning("neo4j-export: the commit to %s went unanswered: %s", server.shown(), why)
+    return cypher_error(
+        504,
+        "cypher.neo4j_commit_unanswered",
+        "The export ended while Neo4j was storing it, so the data may have been stored. Look in "
+        "Neo4j before you export it again.",
+    )
+
+
+class _Neo4jRefused(Exception):
+    """The server did not take a request: ``response`` says why."""
+
+    def __init__(self, response: JSONResponse) -> None:
+        super().__init__(response.status_code)
+        self.response = response
+
+
+class _Neo4jClient:
+    """The requests of one export to ``server``, each checked as an address this org may reach."""
+
+    def __init__(self, server: Neo4jServer, http: httpx.AsyncClient) -> None:
+        self._server = server
+        self._http = http
+        token = base64.b64encode(f"{server.username}:{server.password}".encode()).decode()
+        self._headers = {
+            "Authorization": f"Basic {token}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+
+    async def post(self, path: str, written: list[str]) -> httpx.Response:
+        return await self._http.post(
+            self._server.endpoint(path),
+            json={"statements": [{"statement": s} for s in written]},
+            headers=self._headers,
+            timeout=request_timeout_for("cypher_http"),  # REQ-1905
+        )
+
+    async def rollback(self, path: str) -> None:
+        await self._http.delete(
+            self._server.endpoint(path),
+            headers=self._headers,
+            timeout=request_timeout_for("cypher_http"),
+        )
+
+
+@asynccontextmanager
+async def _neo4j(server: Neo4jServer) -> AsyncGenerator[_Neo4jClient]:
+    """A client of ``server``; what kept it from being reached is raised as the refusal."""
+    from provisa.security import sandbox_egress
+
+    try:
+        # REQ-2006: a held org exports to public destinations only, each request checked.
+        async with httpx.AsyncClient(event_hooks=sandbox_egress.endpoint_event_hooks()) as http:
+            yield _Neo4jClient(server, http)
+    except httpx.TimeoutException as exc:
+        raise _Neo4jRefused(
+            cypher_error(504, "cypher.neo4j_timed_out", "Neo4j request timed out")
+        ) from exc
+    except httpx.TransportError as exc:  # not reached, or lost on the way
+        raise _Neo4jRefused(
+            cypher_error(
+                502, "cypher.neo4j_unreachable", f"Cannot connect to Neo4j: {exc}", error=str(exc)
+            )
+        ) from exc
+
+
+def _taken(resp: httpx.Response) -> dict[str, Any]:
+    """What the server answered, where it took the request."""
+    if resp.status_code == 401:
+        raise _Neo4jRefused(
+            cypher_error(401, "cypher.neo4j_auth_failed", "Neo4j authentication failed")
+        )
+    if resp.status_code // 100 != 2:
+        raise _Neo4jRefused(
+            cypher_error(
+                resp.status_code,
+                "cypher.neo4j_refused",
+                f"Neo4j HTTP {resp.status_code}: {resp.text[:200]}",
+                http_status=resp.status_code,
+                error=resp.text[:200],
+            )
+        )
+    return resp.json()
+
+
+def _errors(answered: dict[str, Any]) -> list[str]:
+    return [err.get("message", str(err)) for err in answered.get("errors", [])]
+
+
+async def _index(client: _Neo4jClient, written: Statements) -> list[str]:
+    """Make the indexes the relationships' ends are looked up by, and answer why one was not
+    made: the export still runs, slower."""
+    if not written.indexes:
+        return []
+    # Schema changes are their own transaction.
+    indexed = await client.post("tx/commit", written.indexes)
+    if indexed.status_code // 100 != 2:
+        return []  # the data's request is refused the same way, and says so
+    return [f"index on _provisa_id: {said}" for said in _errors(indexed.json())]
 
 
 async def send_to_neo4j(body: Neo4jExportRequest, types: ModelTypes) -> JSONResponse:
     """``body``'s graph written to the server it names, its properties of ``types``."""
-    import base64 as _base64
-    import httpx as _httpx
-
     written = statements(body.nodes, body.edges, types)
-
-    http_url = body.url.rstrip("/") + f"/db/{body.database}/tx/commit"
-    token = _base64.b64encode(f"{body.username}:{body.password}".encode()).decode()
-
-    from provisa.core.limits import request_timeout_for
-
-    from provisa.security import sandbox_egress
-
-    errors: list[str] = []
     try:
-        # REQ-2006: a held org exports to public destinations only, each request checked.
-        async with _httpx.AsyncClient(event_hooks=sandbox_egress.endpoint_event_hooks()) as client:
-            if written.indexes:
-                # Schema changes are their own transaction: the lookups' index is made first, and
-                # said if it could not be (the export still runs, slower).
-                indexed = await client.post(
-                    http_url,
-                    json={
-                        "statements": [{"statement": statement} for statement in written.indexes]
-                    },
-                    headers={
-                        "Authorization": f"Basic {token}",
-                        "Content-Type": "application/json",
-                        "Accept": "application/json",
-                    },
-                    timeout=request_timeout_for("cypher_http"),  # REQ-1905
-                )
-                if indexed.status_code // 100 == 2:
-                    errors.extend(
-                        f"index on _provisa_id: {err.get('message', str(err))}"
-                        for err in indexed.json().get("errors", [])
-                    )
-            resp = await client.post(
-                http_url,
-                json={"statements": [{"statement": s} for s in written.data]},
-                headers={
-                    "Authorization": f"Basic {token}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                },
-                timeout=request_timeout_for("cypher_http"),  # REQ-1905
-            )
-    except _httpx.ConnectError as exc:
-        return cypher_error(
-            502, "cypher.neo4j_unreachable", f"Cannot connect to Neo4j: {exc}", error=str(exc)
-        )
-    except _httpx.TimeoutException:
-        return cypher_error(504, "cypher.neo4j_timed_out", "Neo4j request timed out")
-
-    if resp.status_code == 401:
-        return cypher_error(401, "cypher.neo4j_auth_failed", "Neo4j authentication failed")
-    if resp.status_code // 100 != 2:
-        return cypher_error(
-            resp.status_code,
-            "cypher.neo4j_refused",
-            f"Neo4j HTTP {resp.status_code}: {resp.text[:200]}",
-            http_status=resp.status_code,
-            error=resp.text[:200],
-        )
-
-    data = resp.json()
-    for err in data.get("errors", []):
-        errors.append(err.get("message", str(err)))
-
+        async with _neo4j(body) as client:
+            errors = await _index(client, written)
+            errors += _errors(_taken(await client.post("tx/commit", written.data)))
+    except _Neo4jRefused as refused:
+        return refused.response
     return _import_answer(len(written.data), errors, _kept_as_text(written))
+
+
+async def send_whole(  # REQ-713
+    server: Neo4jServer, written: Statements, commit: _Commit
+) -> JSONResponse:
+    """``written`` in ``server``, all of it or none: some statements at a time, in the one
+    transaction. ``commit`` is told when that is no longer known."""
+    try:
+        async with _neo4j(server) as client:
+            unindexed = await _index(client, written)
+            await _write_whole(client, written.data, commit)
+    except _Neo4jRefused as refused:
+        if commit.under_way:  # it was not reached, or did not answer in time
+            return _maybe_stored(server, loads(bytes(refused.response.body))["detail"])
+        return refused.response
+    # Every statement of the graph was imported: an index that could not be made is said beside it.
+    return _import_answer(len(written.data) + len(unindexed), unindexed, _kept_as_text(written))
+
+
+#: The transaction a server says it began, in the address it commits it at. Its number alone is
+#: read: the login goes only to the address the user gave.
+_TRANSACTION = re.compile(r"/tx/(\d+)/commit$")
+
+
+async def _write_whole(client: _Neo4jClient, data: list[str], commit: _Commit) -> None:
+    answered = _taken(await client.post("tx", []))
+    began = _TRANSACTION.search(answered["commit"])
+    if began is None:
+        raise ValueError(f"Neo4j began a transaction at {answered['commit']!r}, which names none")
+    transaction = f"tx/{began.group(1)}"
+    try:
+        for at in range(0, len(data), BATCH):
+            request_deadline.check()  # the client may have left between two batches
+            _all_taken(await client.post(transaction, data[at : at + BATCH]))
+        request_deadline.check()
+        commit.under_way = True
+        committed = await client.post(f"{transaction}/commit", [])
+        commit.under_way = False
+        _all_taken(committed)
+        commit.under_way = True  # it is stored, should the request end before it says so
+    except BaseException:
+        # Whatever ended it, a cancelled request included, nothing of it stays, unless its commit
+        # had reached the server.
+        await request_deadline.to_its_end(_undone(client, transaction))
+        raise
+
+
+def _all_taken(resp: httpx.Response) -> None:
+    errors = _errors(_taken(resp))
+    if errors:
+        said = client_text(errors[0])
+        raise _Neo4jRefused(
+            cypher_error(
+                502,
+                "cypher.neo4j_rejected",
+                f"Neo4j rejected the export, and nothing was written: {said}",
+                error=said,
+            )
+        )
+
+
+async def _undone(client: _Neo4jClient, transaction: str) -> None:
+    try:
+        await client.rollback(transaction)
+    except httpx.HTTPError as exc:
+        # The server ends a transaction it hears nothing of by itself, and commits none of it.
+        log.warning("neo4j-export: %s was not rolled back by request: %s", transaction, exc)
 
 
 def _import_answer(

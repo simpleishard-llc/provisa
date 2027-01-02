@@ -22,6 +22,15 @@
     "errorsSuffix_one": " ({{count}} erro: {{first}})",
     "errorsSuffix_many": " ({{count}} de erros: {{first}})",
     "errorsSuffix_other": " ({{count}} erros: {{first}})",
-    "keptAsText": "Mantidas como texto, porque o Neo4j não tem um tipo para elas: {{names}}"
+    "keptAsText": "Mantidas como texto, porque o Neo4j não tem um tipo para elas: {{names}}",
+    "what": "O que exportar",
+    "drawn": "O que está desenhado",
+    "query": "Esta consulta",
+    "session": "Minha sessão",
+    "queryLabel": "Consulta",
+    "queryHint": "O servidor executa a consulta novamente e exporta toda a resposta, desenhada ou não.",
+    "sessionHint": "Os nós e relações da sua sessão, e os nós do modelo que ela marca, altera ou liga.",
+    "cancelled": "Exportação cancelada.",
+    "exportCancelled": "Exportação cancelada. Se o Neo4j já a estava gravando, os dados podem ter sido gravados nele."
   }
 }

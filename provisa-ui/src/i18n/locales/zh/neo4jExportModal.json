@@ -18,6 +18,15 @@
     "statementsImported_other": "已导入 {{count}} 条语句。",
     "errorsSuffix_one": "（{{count}} 个错误：{{first}}）",
     "errorsSuffix_other": "（{{count}} 个错误：{{first}}）",
-    "keptAsText": "已保存为文本，因为 Neo4j 没有对应的类型：{{names}}"
+    "keptAsText": "已保存为文本，因为 Neo4j 没有对应的类型：{{names}}",
+    "what": "要导出的内容",
+    "drawn": "已绘制的内容",
+    "query": "此查询",
+    "session": "我的会话",
+    "queryLabel": "查询",
+    "queryHint": "服务器会重新运行查询，并导出其完整结果，无论是否已绘制。",
+    "sessionHint": "您的会话中的节点和关系，以及会话标记、更改或关联的模型节点。",
+    "cancelled": "导出已取消。",
+    "exportCancelled": "导出已取消。如果 Neo4j 当时已在存储，数据可能已存储在其中。"
   }
 }

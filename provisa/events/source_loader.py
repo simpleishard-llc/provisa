@@ -2145,6 +2145,7 @@ def _graphql_remote_request(gql_sources: Any, source: Any, table: Any) -> dict:
     columns = with_registered_columns(
         list(tbl.get("columns", [])),
         [(c.name, c.data_type, c.gql_selection) for c in table.columns if not is_parameter(c)],
+        [c.name for c in table.columns if c.missing_at_source],  # REQ-1387
     )
 
     return {

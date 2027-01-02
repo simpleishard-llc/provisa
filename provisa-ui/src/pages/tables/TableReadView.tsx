@@ -30,6 +30,7 @@ import { useListPage } from "../../components/list/useListSortGroup";
 import { PanelBody, PanelStrip } from "../../components/list/PanelBody";
 import { computeProfile, masksSummary } from "./helpers";
 import { TagControl } from "../../components/TagControl";
+import { CopiedTagsNote } from "./CopiedTagsField";
 import { ColumnGlossaryHover } from "./ColumnGlossaryHover";
 import { OwnerResolutionIcon } from "../../components/OwnerResolution";
 import { LatestProfilePanel } from "./LatestProfilePanel";
@@ -795,6 +796,7 @@ export function TableReadView({
                                   piiTerm={c.piiTerm}
                                   readOnly={platformTable}
                                 />
+                                <CopiedTagsNote tags={table.copiedTags} column={c.columnName} />
                               </Table.Td>
                               {tab === "naming" && (
                                 <>
@@ -922,7 +924,11 @@ export function TableReadView({
                         shown={columnPage.rows.filter((c) => typeof c === "number")}
                         width={COLUMN_TAB_WIDTH[tab]}
                         typed={tab === "type"}
-                        tagged={{ tableId: table.id, readOnly: platformTable }}
+                        tagged={{
+                          tableId: table.id,
+                          readOnly: platformTable,
+                          copied: table.copiedTags,
+                        }}
                       />
                     </Table.Tbody>
                   </Table>

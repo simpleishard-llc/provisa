@@ -222,6 +222,18 @@ class TestSQLForbiddenTable:
         assert flush_audit(5.0), audit_writer_status()
         assert [r["status_code"] for r in AUDIT_ROWS] == [403]
 
+    async def test_sql_column_hidden_from_the_role_returns_403(self, sql_client):  # REQ-2180
+        """A statement naming a column the role may not see is refused as a hidden table is, so a
+        data product's question says its reader may not run it."""
+        from provisa.api import app as app_mod
+
+        app_mod.state.tables[0]["columns"][1]["visible_to"] = ["steward"]
+        resp = await sql_client.post(
+            "/data/sql", json={"sql": "SELECT status FROM orders", "role": "org_admin"}
+        )
+        assert resp.status_code == 403, resp.text
+        assert "status" in str(resp.json()["detail"])
+
     async def test_sql_accessible_table_not_forbidden(self, sql_client):
         """SQL referencing an accessible table does not get a 403."""
         payload = {"sql": "SELECT id FROM orders", "role": "org_admin"}

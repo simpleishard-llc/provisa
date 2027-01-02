@@ -244,7 +244,8 @@ resource "google_container_node_pool" "shard" {
 
   autoscaling {
     min_node_count = 0
-    max_node_count = 1
+    # The live slot's pod of this shard, and the one of the slot under test (REQ-2421).
+    max_node_count = 2
   }
 
   node_config {
@@ -344,10 +345,20 @@ provider "kubernetes" {
   cluster_ca_certificate = base64decode(local.engine_cluster_ca)
 }
 
+# One per release slot (REQ-2421, slots.tf), with the grants below in each: a shard's catalogs point at
+# the databases of the server that started it, so a release under test never shares one with the live
+# release. A removed slot's namespace is deleted with it, its engines and their Secrets included:
+# the control plane applies a shard's manifests at its wake, and writes its Secrets' contents from the
+# control DB as it builds the runtimes and catalogs that read them.
 resource "kubernetes_namespace" "engines" {
+  for_each = local.engine_namespaces
   metadata {
-    name   = "provisa-engines"
+    name   = each.key
     labels = { "provisa.dev/managed-by" = "provisa-control-plane" }
+  }
+  # A draining engine holds its namespace for its pod's grace period, ten minutes.
+  timeouts {
+    delete = "15m"
   }
 }
 
@@ -366,9 +377,10 @@ locals {
 }
 
 resource "kubernetes_role" "engine_operator" {
+  for_each = local.engine_namespaces
   metadata {
     name      = "provisa-engine-operator"
-    namespace = kubernetes_namespace.engines.metadata[0].name
+    namespace = kubernetes_namespace.engines[each.key].metadata[0].name
   }
 
   # Exactly what k8s_provisioner.py calls: apply a ConfigMap, a Service and a
@@ -394,15 +406,16 @@ resource "kubernetes_role" "engine_operator" {
 }
 
 resource "kubernetes_role_binding" "engine_operator" {
+  for_each = local.engine_namespaces
   metadata {
     name      = "provisa-engine-operator"
-    namespace = kubernetes_namespace.engines.metadata[0].name
+    namespace = kubernetes_namespace.engines[each.key].metadata[0].name
   }
 
   role_ref {
     api_group = "rbac.authorization.k8s.io"
     kind      = "Role"
-    name      = kubernetes_role.engine_operator.metadata[0].name
+    name      = kubernetes_role.engine_operator[each.key].metadata[0].name
   }
 
   dynamic "subject" {
@@ -418,9 +431,10 @@ resource "kubernetes_role_binding" "engine_operator" {
 # The front door's cost guard (front-door/cost_guard.py) scales the engines to zero while the
 # coordinator, whose process otherwise does it, is down. It can do that and nothing else here.
 resource "kubernetes_role" "engine_stopper" {
+  for_each = local.engine_namespaces
   metadata {
     name      = "provisa-engine-stopper"
-    namespace = kubernetes_namespace.engines.metadata[0].name
+    namespace = kubernetes_namespace.engines[each.key].metadata[0].name
   }
 
   rule {
@@ -437,15 +451,16 @@ resource "kubernetes_role" "engine_stopper" {
 }
 
 resource "kubernetes_role_binding" "engine_stopper" {
+  for_each = local.engine_namespaces
   metadata {
     name      = "provisa-engine-stopper"
-    namespace = kubernetes_namespace.engines.metadata[0].name
+    namespace = kubernetes_namespace.engines[each.key].metadata[0].name
   }
 
   role_ref {
     api_group = "rbac.authorization.k8s.io"
     kind      = "Role"
-    name      = kubernetes_role.engine_stopper.metadata[0].name
+    name      = kubernetes_role.engine_stopper[each.key].metadata[0].name
   }
 
   # Both names GKE may present the account by: see control_plane_rbac_users.
