@@ -250,8 +250,8 @@ def test_a_statement_that_reads_the_tables_other_columns_is_answered():
     refuse_drifted_reads(sqlglot.parse_one(said, read="postgres"), _DRIFTED)
 
 
-def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
-    """The rows a build is made from, to the statement it lowers."""
+def _built(drifts: dict, **tags):
+    """The context of a build of ``orders``, its ``tags`` column as ``drifts`` and ``tags`` say."""
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_gen import SchemaInput
@@ -259,15 +259,15 @@ def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
     table = _table(
         "orders",
         _column("id", "integer", visible_to=["admin"]),
-        _column("tags", "text[]", visible_to=["admin"]),
+        _column("tags", "text[]", visible_to=["admin"], **tags),
         id=1,
         domain_id="shop",
         write_ops=[],
         write_returns_rows=False,
         write_refused_forms=[],
     )
-    column_drift.apply([table], {_TAGS: Drift("text[]", "integer[]")})
-    ctx = build_context(
+    column_drift.apply([table], drifts)
+    return build_context(
         SchemaInput(
             tables=[table],
             relationships=[],
@@ -283,5 +283,19 @@ def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
             source_types={"shop": "postgresql"},
         )
     )
+
+
+def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
+    """The rows a build is made from, to the statement it lowers."""
+    ctx = _built({_TAGS: Drift("text[]", "integer[]")})
     with pytest.raises(JsonColumnDrift, match="orders.tags was registered as text"):
         lower_to_catalog_physical('SELECT o.tags FROM "public"."orders" AS o', ctx)
+
+
+def test_a_build_refuses_the_reads_of_a_column_missing_at_its_source_and_no_others():
+    """REQ-1387: a remote read leaves the column out, so it is never answered with nulls."""
+    ctx = _built({}, missing_at_source=True)
+    with pytest.raises(JsonColumnDrift) as refused:
+        lower_to_catalog_physical('SELECT o.tags FROM "public"."orders" AS o', ctx)
+    assert refused.value.code == "model.column_missing_at_source"
+    lower_to_catalog_physical('SELECT o.id FROM "public"."orders" AS o', ctx)

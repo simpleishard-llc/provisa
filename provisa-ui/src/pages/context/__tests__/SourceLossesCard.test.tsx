@@ -58,7 +58,7 @@ describe("SourceLossesCard", () => {
     expect(table.getAttribute("href")).toContain("/tables?table=8");
     expect(column).toHaveTextContent("pg.public.customers.fax");
     expect(column).toHaveAttribute("href", "/tables?table=9&section=columns&column=fax");
-    expect(screen.getByTestId("health-source-losses-1")).toHaveTextContent(/since .*2026/);
+    expect(screen.getByTestId("health-source-losses-1")).toHaveTextContent("First found missing");
     expect(screen.getByTestId("health-source-losses-hidden")).toHaveTextContent(
       "1 more you cannot read",
     );

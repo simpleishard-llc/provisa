@@ -12,7 +12,7 @@
     "driftNoHistory": "比較できる以前のモデルはまだありません。",
     "sourceLossTitle": "ソースに存在しない項目",
     "sourceLossCount": "ソースに存在しなくなったテーブルと列",
-    "sourceLossSince": "{{when}} から存在しません",
+    "sourceLossFound": "存在しないことを最初に検出",
     "tagsLostTitle": "失われたタグ",
     "tagsLostCount": "今期間に確認されたタグの喪失",
     "tagsLostTerm": "元の用語",

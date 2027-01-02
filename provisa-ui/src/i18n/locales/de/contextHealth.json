@@ -12,7 +12,7 @@
     "driftNoHistory": "Noch kein früheres Modell zum Vergleich.",
     "sourceLossTitle": "In der Quelle fehlend",
     "sourceLossCount": "Tabellen und Spalten, die ihre Quelle nicht mehr hat",
-    "sourceLossSince": "Fehlt seit {{when}}",
+    "sourceLossFound": "Zuerst als fehlend erkannt",
     "tagsLostTitle": "Verlorene Tags",
     "tagsLostCount": "In diesem Zeitraum bestätigte Tag-Verluste",
     "tagsLostTerm": "Vom Begriff",

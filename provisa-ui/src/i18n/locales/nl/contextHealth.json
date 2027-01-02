@@ -12,7 +12,7 @@
     "driftNoHistory": "Nog geen eerder model om mee te vergelijken.",
     "sourceLossTitle": "Ontbreekt in de bron",
     "sourceLossCount": "Tabellen en kolommen die hun bron niet meer heeft",
-    "sourceLossSince": "Ontbreekt sinds {{when}}",
+    "sourceLossFound": "Voor het eerst vermist",
     "tagsLostTitle": "Verloren tags",
     "tagsLostCount": "In deze periode bevestigde tagverliezen",
     "tagsLostTerm": "Van term",

@@ -12,7 +12,7 @@
     "driftNoHistory": "尚无可比较的早期模型。",
     "sourceLossTitle": "源中缺失",
     "sourceLossCount": "源中已不存在的表和列",
-    "sourceLossSince": "自 {{when}} 起缺失",
+    "sourceLossFound": "首次发现缺失",
     "tagsLostTitle": "丢失的标签",
     "tagsLostCount": "本周期已确认的标签丢失",
     "tagsLostTerm": "来自术语",

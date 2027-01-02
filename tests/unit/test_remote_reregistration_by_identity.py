@@ -534,6 +534,36 @@ async def test_a_column_a_person_took_out_is_not_missing_at_its_source(plane):
     assert await _missing(plane) == set()
 
 
+async def test_a_column_tagged_technical_drops_its_link_and_is_not_missing_at_its_source(plane):
+    from provisa.core.models import Column
+
+    await _register_contacts(
+        plane,
+        Column(name="id", data_type="integer", visible_to=[]),
+        Column(name="fax", data_type="varchar", visible_to=[]),
+    )
+    assert await _links_of(plane, "fax")
+    async with plane.acquire() as conn:
+        held = await table_repo.get_by_name(conn, "crm", "graphql", "contacts")
+        assert held is not None
+        await conn.execute_core(
+            insert(tag_assignments).values(
+                tag_id="technical",
+                base_tag_id="technical",
+                object_type="column",
+                object_key=f"{held['id']}.fax",
+                table_id=held["id"],
+                column_name="fax",
+            )
+        )
+    both = _mapped("contacts", {"name": "id", "type": "integer"}, {"name": "fax", "type": "text"})
+    await _upsert_tables_to_semantic_layer("crm", "sales", [both], plane, SERVICE_READER)
+
+    assert await _links_of(plane, "fax") == []
+    assert set(await _contacts_columns(plane)) == {"id", "fax"}
+    assert await _missing(plane) == set()
+
+
 async def test_a_column_the_endpoint_newly_lists_takes_the_endpoints_description(plane):
     from provisa.core.models import Column
 

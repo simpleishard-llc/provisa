@@ -15,6 +15,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Code, Divider, Group, Progress, Stack, Text } from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
+import { RelativeTime } from "../../components/RelativeTime";
 import {
   draftTermFromDescription,
   fetchOntologyDrift,
@@ -489,10 +490,9 @@ export function TagsLostCard() {
   );
 }
 
-/** One table or column missing at its source, linked to where it is edited, and since when. */
+/** One table or column missing at its source, linked to where it is edited, and when it was found. */
 function SourceLossRow({ loss, index }: { loss: SourceLoss; index: number }) {
-  const { t, i18n } = useTranslation();
-  const when = new Date(loss.foundAt).toLocaleDateString(i18n.language);
+  const { t } = useTranslation();
   const testId = `health-source-losses-object-${index}`;
   return (
     <Stack gap={0} data-testid={`health-source-losses-${index}`}>
@@ -508,7 +508,7 @@ function SourceLossRow({ loss, index }: { loss: SourceLoss; index: number }) {
         )}
       </Text>
       <Text size="xs" c="dimmed">
-        {t("contextHealth.sourceLossSince", { when })}
+        {t("contextHealth.sourceLossFound")} <RelativeTime value={loss.foundAt} />
       </Text>
     </Stack>
   );

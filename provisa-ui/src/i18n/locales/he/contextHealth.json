@@ -12,7 +12,7 @@
     "driftNoHistory": "אין עדיין מודל קודם להשוואה.",
     "sourceLossTitle": "חסרים במקור",
     "sourceLossCount": "טבלאות ועמודות שכבר אינן קיימות במקור",
-    "sourceLossSince": "חסר מאז {{when}}",
+    "sourceLossFound": "נמצא חסר לראשונה",
     "tagsLostTitle": "תגיות שאבדו",
     "tagsLostCount": "אובדני תגיות שאושרו בתקופה זו",
     "tagsLostTerm": "מהמונח",

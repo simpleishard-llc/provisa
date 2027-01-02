@@ -12,7 +12,7 @@
     "driftNoHistory": "Пока нет более ранней модели для сравнения.",
     "sourceLossTitle": "Отсутствуют в источнике",
     "sourceLossCount": "Таблицы и столбцы, которых больше нет в источнике",
-    "sourceLossSince": "Отсутствует с {{when}}",
+    "sourceLossFound": "Отсутствие обнаружено",
     "tagsLostTitle": "Потерянные теги",
     "tagsLostCount": "Подтверждённые потери тегов за этот период",
     "tagsLostTerm": "Из термина",
