@@ -28,8 +28,9 @@ from sqlglot import exp
 
 from provisa.compiler.rls import ORG_SCOPED_SIGNALS_RULE, read_rule
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.mv.plain_form import ViewNotPlain
-from provisa.mv.transform_view_rules import reader_rows, rule_input
+from provisa.mv.plain_form import Reading, ViewNotPlain, require_plain
+from provisa.mv.transform_view_rules import read_lineage, reader_rows, rule_input
+from provisa.mv.view_in_clear import ThroughViews
 from provisa.security.masking import MaskingRule, MaskType
 
 pytestmark = pytest.mark.unit
@@ -545,6 +546,51 @@ def test_a_key_of_one_command_is_no_key_of_another():
     gov = _narrow(_gov("emp", ["emp_id", "score"]), 3, "label", "masked")
     read = _items(_read(definition, gov, relationships=_KEYED))
     assert read == {"emp_id": _MASKED, "score": _MASKED}
+
+
+@pytest.mark.parametrize(
+    "definition, clear",
+    [
+        ("SELECT a.emp_id, a.score FROM pairup('fx.emp') AS a", {"emp_id"}),
+        ("SELECT abs(a.emp_id) AS emp_id, a.score FROM pairup('fx.emp') AS a", set()),
+        ("SELECT a.score AS emp_id, a.emp_id AS score FROM pairup('fx.emp') AS a", set()),
+        # Another relation's column, only kept equal to the call's own; and the call's own.
+        (
+            "SELECT d.emp_id, a.score FROM fx.dept AS d JOIN pairup('fx.emp') AS a "
+            "ON a.emp_id = d.emp_id",
+            set(),
+        ),
+        (
+            "SELECT a.emp_id, d.label AS score FROM fx.dept AS d JOIN pairup('fx.emp') AS a "
+            "ON a.emp_id = d.emp_id",
+            {"emp_id", "score"},
+        ),
+        # What a command gives chose the rows: each output tells of all it was given.
+        (
+            "SELECT d.emp_id, d.label AS score FROM fx.dept AS d JOIN pairup('fx.emp') AS a "
+            "ON a.score = d.id",
+            set(),
+        ),
+        ("SELECT a.emp_id, a.score FROM pairup('fx.emp') AS a WHERE a.score > 1", set()),
+        ("SELECT id AS emp_id, upper(ssn) AS score FROM fx.emp", {"emp_id"}),
+    ],
+)
+def test_a_column_is_answered_in_clear_exactly_where_the_read_masks_it_not(definition, clear):
+    # REQ-259: an entity's key read from stored rows is a key only where the read shows it.
+    gov = _narrow(_gov("emp", ["emp_id", "score"]), 1, "ssn", "masked")
+    assert _clear(_read(definition, gov, relationships=_KEYED)) == clear
+    view_id, view = _MODELS["emp"]["view"]
+    views, state = {view: definition}, _state(gov, _KEYED)
+
+    def lineage(_view: str):
+        reading = Reading(gov, state, view_id, views, _COMMANDS, lambda _below: None, False, True)
+        bodies = require_plain(view, definition, reading)
+        return read_lineage(
+            view_id, definition, gov, state, views, _COMMANDS, bodies=bodies, expands=True
+        )
+
+    through = ThroughViews(gov, views, {}, (), lineage, lambda _view: {1, 3})
+    assert {c for c in ("emp_id", "score") if through.answer(view, c) is True} == clear
 
 
 @pytest.mark.parametrize(
