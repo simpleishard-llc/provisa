@@ -1662,7 +1662,12 @@
     end, may be limited in what it can do, of one hop as well as of many, and says so by name with what
     to add. This is about how open the pattern is, not about the size of the model: a pattern with a label,
     a type or a filter is still served for any number of node types and relationship types. Which limits,
-    and what still runs (a count, a LIMIT, the statements graph tools send on opening), are not decided.'
+    and what still runs (a count, a LIMIT, the statements graph tools send on opening), are not decided.
+    (Amended 2027-01-02, maintainer, WHAT AN ANCHOR IS: "a rel type is an anchor".) A pattern is anchored
+    by any one of these, on either end or on the relationship: a label, a relationship type, a filter, or
+    a node an earlier clause matched. A walk of several hops with one of them runs, and a relationship type
+    is enough by itself, as in ()-[:KNOWS*1..3]->(); with none of them, as in (a)-[*1..5]-(b), it is refused,
+    and the message names these four as what to add. shortestPath keeps the rule of REQ-348.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
