@@ -56,6 +56,18 @@
     "addOrgTitle": "New organization",
     "addInviteTitle": "New invite link",
     "editTier": "Change the tier of {{name}}",
-    "revokeConfirm": "Revoke the invite link for {{org}}? It stops admitting anyone at once."
+    "revokeConfirm": "Revoke the invite link for {{org}}? It stops admitting anyone at once.",
+    "joinRequestsHeading": "Requests to join",
+    "joinRequestsHelp": "Approving adds the person as a member with the viewer role. You can change their role afterward.",
+    "noJoinRequests": "No pending requests",
+    "colPerson": "Person",
+    "colRequested": "Requested",
+    "colDecision": "Decision",
+    "approveButton": "Approve",
+    "denyButton": "Deny",
+    "approveJoin": "Approve the request from {{person}}",
+    "denyJoin": "Deny the request from {{person}}",
+    "joinApproved": "{{person}} is now a member",
+    "joinDenied": "Denied the request from {{person}}"
   }
 }

@@ -41,6 +41,7 @@ import {
 } from "../../api/admin";
 import type { Org, OrgMember, OrgInvite, OrgTier } from "../../api/admin";
 import { FilterInput } from "./FilterInput";
+import { OrgJoinRequests } from "./OrgJoinRequests";
 import { inviteUrl } from "../../lib/authHost";
 import { CopyButton } from "../CopyButton";
 import { PageTitle } from "../PageTitle";
@@ -77,7 +78,7 @@ type Form = "org" | "invite" | "tier" | "delete" | null;
  */
 export function OrgsTab({ title }: { title: string }) {
   const { t } = useTranslation();
-  const { multitenancy } = useAuth();
+  const { multitenancy, activeOrgId, capabilities } = useAuth();
   const [orgs, setOrgs] = useState<Org[] | null>(null);
   const [orgInvites, setOrgInvites] = useState<OrgInvite[] | null>(null);
   const [view, setView] = useUrlTab<View>("view", VIEWS);
@@ -177,13 +178,16 @@ export function OrgsTab({ title }: { title: string }) {
       });
   }, []);
 
+  const reloadOrgMembers = (oid: string) =>
+    fetchOrgMembers(oid)
+      .then((members) => setOrgMembers((prev) => ({ ...prev, [oid]: members })))
+      .catch((e: unknown) => notifications.show({ color: "red", message: (e as Error).message }));
+
   // The open org's members, read when its panel opens.
   const openOrgId = orgDetail.id;
   useEffect(() => {
     if (openOrgId === null || orgMembers[openOrgId] !== undefined) return;
-    fetchOrgMembers(openOrgId)
-      .then((members) => setOrgMembers((prev) => ({ ...prev, [openOrgId]: members })))
-      .catch((e: unknown) => notifications.show({ color: "red", message: (e as Error).message }));
+    void reloadOrgMembers(openOrgId);
   }, [openOrgId, orgMembers]);
 
   const closeForm = () => {
@@ -603,6 +607,15 @@ export function OrgsTab({ title }: { title: string }) {
             </FormLayout>
           )}
         </Stack>
+        {/* REQ-1251: an org's requests are read and decided by its own administrator, acting as
+            one in that org; the platform's right over orgs (cross_org) does neither. */}
+        {org.id === activeOrgId && capabilities.includes("user_management") && (
+          <OrgJoinRequests
+            key={org.id}
+            orgId={org.id}
+            onApproved={() => void reloadOrgMembers(org.id)}
+          />
+        )}
       </Stack>
     );
   };

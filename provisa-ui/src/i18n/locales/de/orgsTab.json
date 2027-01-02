@@ -56,6 +56,18 @@
     "addOrgTitle": "Neue Organisation",
     "addInviteTitle": "Neuer Einladungslink",
     "editTier": "Tarif von {{name}} ändern",
-    "revokeConfirm": "Einladungslink für {{org}} widerrufen? Er lässt ab sofort niemanden mehr zu."
+    "revokeConfirm": "Einladungslink für {{org}} widerrufen? Er lässt ab sofort niemanden mehr zu.",
+    "joinRequestsHeading": "Beitrittsanfragen",
+    "joinRequestsHelp": "Mit der Genehmigung wird die Person Mitglied mit der Rolle viewer. Sie können die Rolle danach ändern.",
+    "noJoinRequests": "Keine offenen Anfragen",
+    "colPerson": "Person",
+    "colRequested": "Angefragt",
+    "colDecision": "Entscheidung",
+    "approveButton": "Genehmigen",
+    "denyButton": "Ablehnen",
+    "approveJoin": "Anfrage von {{person}} genehmigen",
+    "denyJoin": "Anfrage von {{person}} ablehnen",
+    "joinApproved": "{{person}} ist jetzt Mitglied",
+    "joinDenied": "Anfrage von {{person}} abgelehnt"
   }
 }

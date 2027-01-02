@@ -56,6 +56,18 @@
     "addOrgTitle": "新組織",
     "addInviteTitle": "新邀請連結",
     "editTier": "變更 {{name}} 的方案",
-    "revokeConfirm": "要撤銷 {{org}} 的邀請連結嗎？它會即時停止接納任何人。"
+    "revokeConfirm": "要撤銷 {{org}} 的邀請連結嗎？它會即時停止接納任何人。",
+    "joinRequestsHeading": "加入請求",
+    "joinRequestsHelp": "核准後，此人將以 viewer 角色成為成員。之後可以更改其角色。",
+    "noJoinRequests": "沒有待處理的請求",
+    "colPerson": "人員",
+    "colRequested": "請求時間",
+    "colDecision": "決定",
+    "approveButton": "核准",
+    "denyButton": "拒絕",
+    "approveJoin": "核准 {{person}} 的請求",
+    "denyJoin": "拒絕 {{person}} 的請求",
+    "joinApproved": "{{person}} 現已成為成員",
+    "joinDenied": "已拒絕 {{person}} 的請求"
   }
 }

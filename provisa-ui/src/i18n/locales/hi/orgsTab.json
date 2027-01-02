@@ -56,6 +56,18 @@
     "addOrgTitle": "नया संगठन",
     "addInviteTitle": "नया आमंत्रण लिंक",
     "editTier": "{{name}} की योजना बदलें",
-    "revokeConfirm": "{{org}} का आमंत्रण लिंक रद्द करें? यह तुरंत किसी को भी प्रवेश देना बंद कर देगा।"
+    "revokeConfirm": "{{org}} का आमंत्रण लिंक रद्द करें? यह तुरंत किसी को भी प्रवेश देना बंद कर देगा।",
+    "joinRequestsHeading": "शामिल होने के अनुरोध",
+    "joinRequestsHelp": "अनुमोदित करने पर व्यक्ति viewer भूमिका वाला सदस्य बन जाता है। आप बाद में उसकी भूमिका बदल सकते हैं।",
+    "noJoinRequests": "कोई लंबित अनुरोध नहीं",
+    "colPerson": "व्यक्ति",
+    "colRequested": "अनुरोध का समय",
+    "colDecision": "निर्णय",
+    "approveButton": "अनुमोदित करें",
+    "denyButton": "अस्वीकार करें",
+    "approveJoin": "{{person}} का अनुरोध अनुमोदित करें",
+    "denyJoin": "{{person}} का अनुरोध अस्वीकार करें",
+    "joinApproved": "{{person}} अब सदस्य हैं",
+    "joinDenied": "{{person}} का अनुरोध अस्वीकार किया गया"
   }
 }

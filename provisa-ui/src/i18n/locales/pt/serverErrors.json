@@ -351,7 +351,10 @@
       "no_suspension": "Nenhuma suspensão desse tipo nesta organização",
       "suspension_target": "Indique exatamente uma suspensão a levantar: um token ou uma pessoa",
       "token_addresses_another": "Este token foi emitido para o ambiente {{token_env}}; uma alteração na organização precisa de um emitido para prod.",
-      "member_by_invitation": "Aqui só é possível escolher um membro da sua organização. Convide primeiro a pessoa a participar dela."
+      "member_by_invitation": "Aqui só é possível escolher um membro da sua organização. Convide primeiro a pessoa a participar dela.",
+      "join_request_not_found": "Nenhuma solicitação de participação desse tipo nesta organização",
+      "join_request_decided": "Esta solicitação de participação já foi decidida",
+      "join_request_expired": "Esta solicitação de participação expirou"
     },
     "platform": {
       "control_plane_role_required": "É necessário um administrador da plataforma.",

@@ -56,6 +56,18 @@
     "addOrgTitle": "Nuova organizzazione",
     "addInviteTitle": "Nuovo link di invito",
     "editTier": "Cambia il piano di {{name}}",
-    "revokeConfirm": "Revocare il link di invito per {{org}}? Smette subito di ammettere chiunque."
+    "revokeConfirm": "Revocare il link di invito per {{org}}? Smette subito di ammettere chiunque.",
+    "joinRequestsHeading": "Richieste di adesione",
+    "joinRequestsHelp": "L'approvazione aggiunge la persona come membro con il ruolo viewer. È possibile cambiarne il ruolo in seguito.",
+    "noJoinRequests": "Nessuna richiesta in sospeso",
+    "colPerson": "Persona",
+    "colRequested": "Richiesta",
+    "colDecision": "Decisione",
+    "approveButton": "Approva",
+    "denyButton": "Rifiuta",
+    "approveJoin": "Approva la richiesta di {{person}}",
+    "denyJoin": "Rifiuta la richiesta di {{person}}",
+    "joinApproved": "{{person}} è ora membro",
+    "joinDenied": "Richiesta di {{person}} rifiutata"
   }
 }

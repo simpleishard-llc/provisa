@@ -351,7 +351,10 @@
       "no_suspension": "此组织中没有这样的暂停",
       "suspension_target": "请指定恰好一个要解除的暂停：一个令牌或一个人员",
       "token_addresses_another": "此令牌是为环境 {{token_env}} 颁发的；更改组织需要为 prod 颁发的令牌。",
-      "member_by_invitation": "此处只能选择您组织的成员。请先邀请此人加入组织。"
+      "member_by_invitation": "此处只能选择您组织的成员。请先邀请此人加入组织。",
+      "join_request_not_found": "此组织没有这样的加入请求",
+      "join_request_decided": "此加入请求已有决定",
+      "join_request_expired": "此加入请求已过期"
     },
     "platform": {
       "control_plane_role_required": "需要平台管理员。",

@@ -56,6 +56,18 @@
     "addOrgTitle": "Nova organização",
     "addInviteTitle": "Novo link de convite",
     "editTier": "Alterar o plano de {{name}}",
-    "revokeConfirm": "Revogar o link de convite de {{org}}? Ele deixa de admitir qualquer pessoa imediatamente."
+    "revokeConfirm": "Revogar o link de convite de {{org}}? Ele deixa de admitir qualquer pessoa imediatamente.",
+    "joinRequestsHeading": "Solicitações de participação",
+    "joinRequestsHelp": "Aprovar adiciona a pessoa como membro com a função viewer. Você pode alterar a função depois.",
+    "noJoinRequests": "Nenhuma solicitação pendente",
+    "colPerson": "Pessoa",
+    "colRequested": "Solicitada",
+    "colDecision": "Decisão",
+    "approveButton": "Aprovar",
+    "denyButton": "Rejeitar",
+    "approveJoin": "Aprovar a solicitação de {{person}}",
+    "denyJoin": "Rejeitar a solicitação de {{person}}",
+    "joinApproved": "{{person}} agora é membro",
+    "joinDenied": "Solicitação de {{person}} rejeitada"
   }
 }

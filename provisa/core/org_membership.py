@@ -614,10 +614,12 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
     ``record_db_of`` its record in this region (its query audit entries) — REQ-1919/1922.
     """
     from provisa.auth.scram_store import delete_verifier
+    from provisa.core.repositories.org_join_request import EXPIRED, PENDING
     from provisa.core.schema_admin import (
         erased_accounts as erased,
         local_users,
         org_invites,
+        org_join_requests,
         user_profiles,
         user_sign_ins,
     )
@@ -673,6 +675,21 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
         )
         await conn.execute_core(
             update(org_invites).where(org_invites.c.used_by == user_id).values(used_by=tombstone)
+        )
+        # REQ-1251: a request to join left open would seat an account that no longer exists.
+        requests = org_join_requests.c
+        await conn.execute_core(
+            update(org_join_requests)
+            .where(requests.user_id == user_id, requests.status == PENDING)
+            .values(status=EXPIRED)
+        )
+        await conn.execute_core(
+            update(org_join_requests).where(requests.user_id == user_id).values(user_id=tombstone)
+        )
+        await conn.execute_core(
+            update(org_join_requests)
+            .where(requests.decided_by == user_id)
+            .values(decided_by=tombstone)
         )
         await conn.execute_core(delete(user_profiles).where(user_profiles.c.user_id == user_id))
         await conn.execute_core(delete(user_sign_ins).where(user_sign_ins.c.user_id == user_id))

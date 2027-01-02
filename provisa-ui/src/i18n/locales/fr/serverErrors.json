@@ -351,7 +351,10 @@
       "no_suspension": "Aucune suspension de ce type dans cette organisation",
       "suspension_target": "Nommez exactement une suspension à lever : un jeton ou une personne",
       "token_addresses_another": "Ce jeton a été émis pour l'environnement {{token_env}} ; une modification de l'organisation en demande un émis pour prod.",
-      "member_by_invitation": "Seul un membre de votre organisation peut être choisi ici. Invitez d'abord la personne à la rejoindre."
+      "member_by_invitation": "Seul un membre de votre organisation peut être choisi ici. Invitez d'abord la personne à la rejoindre.",
+      "join_request_not_found": "Aucune demande d'adhésion de ce type pour cette organisation",
+      "join_request_decided": "Cette demande d'adhésion a déjà fait l'objet d'une décision",
+      "join_request_expired": "Cette demande d'adhésion a expiré"
     },
     "platform": {
       "control_plane_role_required": "Un administrateur de la plateforme est requis.",

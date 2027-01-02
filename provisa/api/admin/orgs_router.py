@@ -18,6 +18,7 @@ import asyncio
 import concurrent.futures
 import logging
 import re
+from contextlib import contextmanager
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -46,6 +47,7 @@ from provisa.core.schema_admin import (
     AWAITING_CHECKOUT,
     orgs,
     user_org_memberships,
+    user_profiles,
 )
 from provisa.api.admin._platform_guard import (
     is_anonymous,
@@ -958,6 +960,119 @@ async def list_join_requests(org_id: str, request: Request):  # REQ-1250
 
     await _require_org_admin(request, org_id, allow_cross_org=False)
     return await list_open_requests(_admin_pool(), org_id)
+
+
+async def _require_join_decider(request: Request, org_id: str) -> str:  # REQ-1251
+    """The gate on deciding a request to join ``org_id``: an administrator of that org, whose user
+    id the decision records. 403 for anyone else, the platform administrator among them; 401 where
+    no sign-in names who decided."""
+    from provisa.api.admin.invites_router import _require_org_admin
+
+    await _require_org_admin(request, org_id)
+    decider = _caller_user_id(request)
+    if decider is None:
+        raise ApiError(401, "auth.authentication_required", "Authentication required")
+    return decider
+
+
+@contextmanager
+def _join_decision_refusals():  # REQ-1251
+    """A request that cannot be decided, as the answer the administrator reads."""
+    from provisa.core.repositories.org_join_request import (
+        JoinRequestDecided,
+        JoinRequestExpired,
+        JoinRequestNotFound,
+    )
+
+    try:
+        yield
+    except JoinRequestNotFound as exc:
+        raise ApiError(
+            404, "orgs.join_request_not_found", "No such request to join this org"
+        ) from exc
+    except JoinRequestDecided as exc:
+        raise ApiError(
+            409, "orgs.join_request_decided", "This request to join was already decided"
+        ) from exc
+    except JoinRequestExpired as exc:
+        raise ApiError(
+            409, "orgs.join_request_expired", "This request to join has expired"
+        ) from exc
+
+
+@router.post("/{org_id}/join-requests/{request_id}/approve")
+async def approve_join_request(org_id: str, request_id: str, request: Request):  # REQ-1251
+    """Admit the person who asked to join, with the least-privileged role. Org admin of this org.
+
+    The decision, the membership and the role are one act: a grant that fails leaves the request
+    open. A person who became a member some other way since asking keeps the roles they hold.
+    """
+    from provisa.api.effective_rows import record_people
+    from provisa.core.commerce import bind_member_to_org_trial
+    from provisa.core.org_membership import (
+        clear_auto_join_suppression,
+        grant_org_role,
+        record_admin_action,
+        record_membership,
+    )
+    from provisa.core.repositories.org_join_request import APPROVED, decide_request, is_member
+    from provisa.security.rights import VIEWER_ROLE
+
+    decider = await _require_join_decider(request, org_id)
+    pool = _admin_pool()
+    model_db = await _org_model_db(org_id)
+    with _join_decision_refusals():
+        async with pool.acquire() as conn, conn.transaction():
+            user_id = await decide_request(
+                conn, request_id=request_id, org_id=org_id, status=APPROVED, decided_by=decider
+            )
+            admitted = not await is_member(conn, user_id, org_id)
+            if admitted:
+                await record_membership(conn, user_id, org_id, joined_via=JOINED_VIA_ADMIN)
+                # REQ-1337: granted with no rights, so a role that administers is refused.
+                await grant_org_role(model_db, user_id, VIEWER_ROLE, granter_capabilities=())
+            email = (
+                await conn.execute_core(
+                    select(user_profiles.c.email).where(user_profiles.c.user_id == user_id)
+                )
+            ).scalar_one()
+    if admitted:
+        # REQ-1306: an approval is an affirmative act and outranks an earlier departure.
+        await clear_auto_join_suppression(pool, user_id, org_id)
+        await record_people(org_id, [user_id])  # REQ-2219
+        await bind_member_to_org_trial(pool, org_id, email)  # REQ-1474
+    await record_admin_action(
+        model_db,
+        org_id=org_id,
+        action="approve_join_request",
+        actor_id=decider,
+        subject_id=user_id,
+        detail={"org_id": org_id, "request_id": request_id},
+    )
+    return {"id": request_id, "user_id": user_id, "status": APPROVED}
+
+
+@router.post("/{org_id}/join-requests/{request_id}/deny")
+async def deny_join_request(org_id: str, request_id: str, request: Request):  # REQ-1251
+    """Close a request to join without admitting the person. Org admin of this org."""
+    from provisa.core.org_membership import record_admin_action
+    from provisa.core.repositories.org_join_request import DENIED, decide_request
+
+    decider = await _require_join_decider(request, org_id)
+    with _join_decision_refusals():
+        async with _admin_pool().acquire() as conn, conn.transaction():
+            user_id = await decide_request(
+                conn, request_id=request_id, org_id=org_id, status=DENIED, decided_by=decider
+            )
+    await record_admin_action(
+        await _org_model_db(org_id),
+        org_id=org_id,
+        action="deny_join_request",
+        actor_id=decider,
+        subject_id=user_id,
+        detail={"org_id": org_id, "request_id": request_id},
+    )
+    return {"id": request_id, "user_id": user_id, "status": DENIED}
 
 
 class OrgBrandingBody(BaseModel):  # REQ-1486

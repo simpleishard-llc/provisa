@@ -351,7 +351,10 @@
       "no_suspension": "この組織にそのような停止はありません",
       "suspension_target": "解除する停止を 1 つだけ指定してください: トークンまたはユーザー",
       "token_addresses_another": "このトークンは環境 {{token_env}} 用に発行されたものです。組織を変更するには prod 用に発行されたトークンが必要です。",
-      "member_by_invitation": "ここで選択できるのは組織のメンバーのみです。先にその人を組織に招待してください。"
+      "member_by_invitation": "ここで選択できるのは組織のメンバーのみです。先にその人を組織に招待してください。",
+      "join_request_not_found": "この組織にそのような参加リクエストはありません",
+      "join_request_decided": "この参加リクエストはすでに決定済みです",
+      "join_request_expired": "この参加リクエストは期限切れです"
     },
     "platform": {
       "control_plane_role_required": "プラットフォーム管理者が必要です。",

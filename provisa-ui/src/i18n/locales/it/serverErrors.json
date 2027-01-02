@@ -351,7 +351,10 @@
       "no_suspension": "Nessuna sospensione di questo tipo in questa organizzazione",
       "suspension_target": "Indica esattamente una sospensione da revocare: un token o una persona",
       "token_addresses_another": "Questo token è stato emesso per l'ambiente {{token_env}}; una modifica all'organizzazione ne richiede uno emesso per prod.",
-      "member_by_invitation": "Qui è possibile scegliere solo un membro della propria organizzazione. Invitare prima la persona a unirsi."
+      "member_by_invitation": "Qui è possibile scegliere solo un membro della propria organizzazione. Invitare prima la persona a unirsi.",
+      "join_request_not_found": "Nessuna richiesta di adesione di questo tipo per questa organizzazione",
+      "join_request_decided": "Su questa richiesta di adesione è già stata presa una decisione",
+      "join_request_expired": "Questa richiesta di adesione è scaduta"
     },
     "platform": {
       "control_plane_role_required": "È richiesto un amministratore della piattaforma.",

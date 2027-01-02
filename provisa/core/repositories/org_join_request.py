@@ -13,13 +13,13 @@
 A signed-in person asks an org to admit them. What happens next depends on the org's
 ``open_to_requests`` flag, and the requester is never told which: an ``invite_only`` org (the
 default) refuses the request silently, so asking cannot be used to learn which org names exist.
-An ``open_to_requests`` org logs it ``pending`` for an org admin to decide (REQ-1251).
+An ``open_to_requests`` org logs it ``pending`` for an org admin to approve or deny (REQ-1251).
 
 Every attempt writes one row (see ``schema_admin.org_join_requests``). The rate limit counts those
 rows, refused ones included, so it answers the same whatever the org is.
 """
 
-# Requirements: REQ-1250
+# Requirements: REQ-1250, REQ-1251
 
 from __future__ import annotations
 
@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 PENDING = "pending"
 REJECTED = "rejected"
 EXPIRED = "expired"
+APPROVED = "approved"
+DENIED = "denied"
 
 #: How many requests one person may make, to any orgs, within :data:`RATE_WINDOW`.
 RATE_LIMIT = 10
@@ -61,6 +63,18 @@ class JoinRequestRateLimited(Exception):
             f"Too many join requests; try again in {int(retry_after.total_seconds())}s"
         )
         self.retry_after = retry_after
+
+
+class JoinRequestNotFound(Exception):  # REQ-1251
+    """The org holds no such request for its admins to decide."""
+
+
+class JoinRequestDecided(Exception):  # REQ-1251
+    """The request was already approved or denied."""
+
+
+class JoinRequestExpired(Exception):  # REQ-1251
+    """The request passed its expiry undecided."""
 
 
 def _requester_lock_key(user_id: str) -> int:
@@ -82,6 +96,15 @@ async def requester_provider(db: "Database", user_id: str) -> str | None:
     return None if row is None else row[0]
 
 
+async def is_member(conn: "Connection", user_id: str, org_id: str) -> bool:
+    """Whether ``user_id`` belongs to ``org_id``."""
+    members = user_org_memberships.c
+    found = await conn.execute_core(
+        select(members.user_id).where(members.user_id == user_id, members.org_id == org_id)
+    )
+    return found.fetchone() is not None
+
+
 async def _decides_pending(conn: "Connection", user_id: str, org_id: str) -> bool:
     """Whether a request from ``user_id`` to ``org_id`` is one for an org admin to decide: the org
     exists, is open to requests, the requester is not already a member, and has no live pending
@@ -91,15 +114,7 @@ async def _decides_pending(conn: "Connection", user_id: str, org_id: str) -> boo
     ).fetchone()
     if org is None or not org[0]:
         return False
-    member = (
-        await conn.execute_core(
-            select(user_org_memberships.c.user_id).where(
-                user_org_memberships.c.user_id == user_id,
-                user_org_memberships.c.org_id == org_id,
-            )
-        )
-    ).fetchone()
-    if member is not None:
+    if await is_member(conn, user_id, org_id):
         return False
     live = (
         await conn.execute_core(
@@ -196,3 +211,49 @@ async def list_open_requests(
     async with db.acquire() as conn:
         rows = (await conn.execute_core(stmt)).fetchall()
     return [dict(r._mapping) for r in rows]
+
+
+async def decide_request(
+    conn: "Connection",
+    *,
+    request_id: str,
+    org_id: str,
+    status: str,
+    decided_by: str,
+    now: datetime.datetime | None = None,
+) -> str:  # REQ-1251
+    """Close ``org_id``'s open request ``request_id`` as ``status`` and return who asked.
+
+    One conditional update decides it: of two decisions made at once the second waits for the
+    first's transaction, then finds the request closed. Runs in the caller's transaction, so what
+    an approval grants stands or falls with the decision. Raises :class:`JoinRequestNotFound`,
+    :class:`JoinRequestDecided` or :class:`JoinRequestExpired`, having written nothing.
+    """
+    at = now if now is not None else datetime.datetime.now(tz=timezone.utc)
+    requests = org_join_requests.c
+    decided = (
+        await conn.execute_core(
+            update(org_join_requests)
+            .where(
+                requests.id == request_id,
+                requests.org_id == org_id,
+                requests.status == PENDING,
+                requests.expires_at > at,
+            )
+            .values(status=status, decided_by=decided_by, decided_at=at)
+            .returning(requests.user_id)
+        )
+    ).fetchone()
+    if decided is not None:
+        return decided[0]
+    held = (
+        await conn.execute_core(
+            select(requests.status).where(requests.id == request_id, requests.org_id == org_id)
+        )
+    ).fetchone()
+    # A refused attempt is the requester's record, never the org's (list_open_requests).
+    if held is None or held[0] == REJECTED:
+        raise JoinRequestNotFound(request_id)
+    if held[0] in (APPROVED, DENIED):
+        raise JoinRequestDecided(request_id)
+    raise JoinRequestExpired(request_id)

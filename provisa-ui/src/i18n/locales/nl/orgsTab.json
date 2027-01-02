@@ -56,6 +56,18 @@
     "addOrgTitle": "Nieuwe organisatie",
     "addInviteTitle": "Nieuwe uitnodigingslink",
     "editTier": "Abonnement van {{name}} wijzigen",
-    "revokeConfirm": "De uitnodigingslink voor {{org}} intrekken? Hij laat vanaf nu niemand meer toe."
+    "revokeConfirm": "De uitnodigingslink voor {{org}} intrekken? Hij laat vanaf nu niemand meer toe.",
+    "joinRequestsHeading": "Verzoeken om lid te worden",
+    "joinRequestsHelp": "Bij goedkeuring wordt de persoon lid met de rol viewer. U kunt de rol daarna wijzigen.",
+    "noJoinRequests": "Geen openstaande verzoeken",
+    "colPerson": "Persoon",
+    "colRequested": "Aangevraagd",
+    "colDecision": "Beslissing",
+    "approveButton": "Goedkeuren",
+    "denyButton": "Afwijzen",
+    "approveJoin": "Verzoek van {{person}} goedkeuren",
+    "denyJoin": "Verzoek van {{person}} afwijzen",
+    "joinApproved": "{{person}} is nu lid",
+    "joinDenied": "Verzoek van {{person}} afgewezen"
   }
 }

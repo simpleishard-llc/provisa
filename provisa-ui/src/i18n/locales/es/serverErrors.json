@@ -351,7 +351,10 @@
       "no_suspension": "No existe esa suspensión en esta organización",
       "suspension_target": "Indique exactamente una suspensión que levantar: un token o una persona",
       "token_addresses_another": "Este token se emitió para el entorno {{token_env}}; un cambio en la organización necesita uno emitido para prod.",
-      "member_by_invitation": "Aquí solo se puede elegir a un miembro de su organización. Invite primero a la persona a unirse a ella."
+      "member_by_invitation": "Aquí solo se puede elegir a un miembro de su organización. Invite primero a la persona a unirse a ella.",
+      "join_request_not_found": "No existe esa solicitud para unirse a esta organización",
+      "join_request_decided": "Ya se decidió sobre esta solicitud para unirse",
+      "join_request_expired": "Esta solicitud para unirse ha expirado"
     },
     "platform": {
       "control_plane_role_required": "Se requiere un administrador de la plataforma.",

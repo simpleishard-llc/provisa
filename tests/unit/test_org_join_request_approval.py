@@ -18,12 +18,14 @@ who decided and when. A request is decided once, by an administrator of the org 
 
 from __future__ import annotations
 
+import asyncio
 import datetime
+import threading
 from datetime import timezone
 from typing import Any
 
 import pytest
-from sqlalchemy import insert, select, update
+from sqlalchemy import insert, select, text, update
 
 from provisa.core.environments import PROD
 from provisa.core.repositories import org_join_request as jr
@@ -158,6 +160,51 @@ async def test_a_decided_request_is_not_decided_again(world, first, second):
     assert _said(await _decide(world, request_id, second)) == DECIDED
     assert await _row(world, request_id) == decided
     assert await _joined(world) is (first == "approve")
+
+
+async def test_of_two_decisions_at_once_one_stands(world):
+    """The second waits for the first's transaction, then finds the request closed. Each runs on
+    a thread of its own, as two requests do."""
+    request_id = await _asked(world)
+    first_wrote = threading.Event()
+
+    async def _second_is_waiting() -> None:
+        waiting = text(
+            "SELECT count(*) FROM pg_stat_activity"
+            " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        async with asyncio.timeout(30):
+            while True:
+                async with world.platform.acquire() as conn:
+                    if (await conn.execute_core(waiting)).scalar_one():
+                        return
+                await asyncio.sleep(0.05)
+
+    async def _first() -> str:
+        async with world.platform.acquire() as conn, conn.transaction():
+            who = await jr.decide_request(
+                conn, request_id=request_id, org_id=ORG, status=jr.APPROVED, decided_by="boss"
+            )
+            first_wrote.set()
+            await _second_is_waiting()
+        return who
+
+    async def _second() -> str:
+        assert first_wrote.wait(30)
+        async with world.platform.acquire() as conn, conn.transaction():
+            return await jr.decide_request(
+                conn, request_id=request_id, org_id=ORG, status=jr.DENIED, decided_by="kit"
+            )
+
+    first, second = await asyncio.gather(
+        asyncio.to_thread(lambda: asyncio.run(_first())),
+        asyncio.to_thread(lambda: asyncio.run(_second())),
+        return_exceptions=True,
+    )
+    assert first == JANE
+    assert isinstance(second, jr.JoinRequestDecided), repr(second)
+    row = await _row(world, request_id)
+    assert (row.status, row.decided_by) == (jr.APPROVED, "boss")
 
 
 @pytest.mark.parametrize("act", ["approve", "deny"])

@@ -56,6 +56,18 @@
     "addOrgTitle": "新组织",
     "addInviteTitle": "新邀请链接",
     "editTier": "更改 {{name}} 的套餐",
-    "revokeConfirm": "要撤销 {{org}} 的邀请链接吗？它会立即停止接纳任何人。"
+    "revokeConfirm": "要撤销 {{org}} 的邀请链接吗？它会立即停止接纳任何人。",
+    "joinRequestsHeading": "加入请求",
+    "joinRequestsHelp": "批准后，此人将以 viewer 角色成为成员。之后可以更改其角色。",
+    "noJoinRequests": "暂无待处理的请求",
+    "colPerson": "人员",
+    "colRequested": "请求时间",
+    "colDecision": "决定",
+    "approveButton": "批准",
+    "denyButton": "拒绝",
+    "approveJoin": "批准 {{person}} 的请求",
+    "denyJoin": "拒绝 {{person}} 的请求",
+    "joinApproved": "{{person}} 现已成为成员",
+    "joinDenied": "已拒绝 {{person}} 的请求"
   }
 }

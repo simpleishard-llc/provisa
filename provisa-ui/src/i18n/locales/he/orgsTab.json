@@ -56,6 +56,18 @@
     "addOrgTitle": "ארגון חדש",
     "addInviteTitle": "קישור הזמנה חדש",
     "editTier": "שינוי המסלול של {{name}}",
-    "revokeConfirm": "לבטל את קישור ההזמנה של {{org}}? הוא יפסיק להכניס מישהו מיד."
+    "revokeConfirm": "לבטל את קישור ההזמנה של {{org}}? הוא יפסיק להכניס מישהו מיד.",
+    "joinRequestsHeading": "בקשות הצטרפות",
+    "joinRequestsHelp": "אישור מוסיף את האדם כחבר בתפקיד viewer. ניתן לשנות את התפקיד לאחר מכן.",
+    "noJoinRequests": "אין בקשות ממתינות",
+    "colPerson": "אדם",
+    "colRequested": "התבקש",
+    "colDecision": "החלטה",
+    "approveButton": "אישור",
+    "denyButton": "דחייה",
+    "approveJoin": "אישור הבקשה של {{person}}",
+    "denyJoin": "דחיית הבקשה של {{person}}",
+    "joinApproved": "{{person}} כעת בין חברי הארגון",
+    "joinDenied": "הבקשה של {{person}} נדחתה"
   }
 }

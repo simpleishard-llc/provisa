@@ -445,6 +445,42 @@ export async function addOrgMember(orgId: string, userId: string): Promise<void>
   if (!res.ok) throw httpError("addOrgMember", res.status);
 }
 
+// REQ-1250/REQ-1251: a person's open request to join an org, which the org's administrator decides.
+export interface OrgJoinRequest {
+  id: string;
+  user_id: string;
+  email: string | null;
+  display_name: string | null;
+  requested_at: string;
+  expires_at: string;
+}
+
+export async function fetchOrgJoinRequests(orgId: string): Promise<OrgJoinRequest[]> {
+  const res = await fetch(`${API_BASE}/admin/orgs/${orgId}/join-requests`);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(serverMessage(data, requestFailed("fetchOrgJoinRequests", res.status)));
+  }
+  return res.json();
+}
+
+/** Approving adds the person as a member; denying closes the request. The server refuses a request
+ * already decided or expired. */
+export async function decideOrgJoinRequest(
+  orgId: string,
+  requestId: string,
+  decision: "approve" | "deny",
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/admin/orgs/${orgId}/join-requests/${requestId}/${decision}`,
+    { method: "POST" },
+  );
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(serverMessage(data, requestFailed("decideOrgJoinRequest", res.status)));
+  }
+}
+
 // REQ-2076: what is suspended in an org for naming a role that was not held, and the events that
 // suspended it (the org's admin trail). An event names its recent statements by audit row id; their
 // text is read with fetchAuditedStatement, under the view_governance right.

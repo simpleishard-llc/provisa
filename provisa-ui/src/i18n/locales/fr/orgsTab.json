@@ -56,6 +56,18 @@
     "addOrgTitle": "Nouvelle organisation",
     "addInviteTitle": "Nouveau lien d'invitation",
     "editTier": "Changer l'offre de {{name}}",
-    "revokeConfirm": "Révoquer le lien d'invitation de {{org}} ? Il n'admet plus personne dès maintenant."
+    "revokeConfirm": "Révoquer le lien d'invitation de {{org}} ? Il n'admet plus personne dès maintenant.",
+    "joinRequestsHeading": "Demandes d'adhésion",
+    "joinRequestsHelp": "L'approbation ajoute la personne comme membre avec le rôle viewer. Vous pouvez modifier son rôle ensuite.",
+    "noJoinRequests": "Aucune demande en attente",
+    "colPerson": "Personne",
+    "colRequested": "Demandé",
+    "colDecision": "Décision",
+    "approveButton": "Approuver",
+    "denyButton": "Rejeter",
+    "approveJoin": "Approuver la demande de {{person}}",
+    "denyJoin": "Rejeter la demande de {{person}}",
+    "joinApproved": "{{person}} est maintenant membre",
+    "joinDenied": "Demande de {{person}} rejetée"
   }
 }

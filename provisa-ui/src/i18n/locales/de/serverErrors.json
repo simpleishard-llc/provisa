@@ -351,7 +351,10 @@
       "no_suspension": "Keine solche Sperre in dieser Organisation",
       "suspension_target": "Nennen Sie genau eine aufzuhebende Sperre: ein Token oder eine Person",
       "token_addresses_another": "Dieses Token wurde für die Umgebung {{token_env}} ausgestellt; eine Änderung an der Organisation braucht eines, das für prod ausgestellt wurde.",
-      "member_by_invitation": "Hier kann nur ein Mitglied Ihrer Organisation ausgewählt werden. Laden Sie die Person zuerst ein, beizutreten."
+      "member_by_invitation": "Hier kann nur ein Mitglied Ihrer Organisation ausgewählt werden. Laden Sie die Person zuerst ein, beizutreten.",
+      "join_request_not_found": "Keine solche Beitrittsanfrage für diese Organisation",
+      "join_request_decided": "Über diese Beitrittsanfrage wurde bereits entschieden",
+      "join_request_expired": "Diese Beitrittsanfrage ist abgelaufen"
     },
     "platform": {
       "control_plane_role_required": "Ein Plattformadministrator ist erforderlich.",

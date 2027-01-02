@@ -351,7 +351,10 @@
       "no_suspension": "אין השעיה כזו בארגון זה",
       "suspension_target": "ציין השעיה אחת בדיוק להסרה: אסימון או אדם",
       "token_addresses_another": "האסימון הזה הונפק עבור הסביבה {{token_env}}; שינוי בארגון דורש אסימון שהונפק עבור prod.",
-      "member_by_invitation": "ניתן לבחור כאן רק חבר בארגון שלך. יש להזמין תחילה את האדם להצטרף אליו."
+      "member_by_invitation": "ניתן לבחור כאן רק חבר בארגון שלך. יש להזמין תחילה את האדם להצטרף אליו.",
+      "join_request_not_found": "אין בקשת הצטרפות כזו לארגון זה",
+      "join_request_decided": "כבר התקבלה החלטה בבקשת הצטרפות זו",
+      "join_request_expired": "תוקפה של בקשת הצטרפות זו פג"
     },
     "platform": {
       "control_plane_role_required": "נדרש מנהל פלטפורמה.",

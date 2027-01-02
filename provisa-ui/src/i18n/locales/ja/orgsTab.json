@@ -56,6 +56,18 @@
     "addOrgTitle": "新しい組織",
     "addInviteTitle": "新しい招待リンク",
     "editTier": "{{name}} のプランを変更",
-    "revokeConfirm": "{{org}} の招待リンクを取り消しますか？ただちに誰も参加できなくなります。"
+    "revokeConfirm": "{{org}} の招待リンクを取り消しますか？ただちに誰も参加できなくなります。",
+    "joinRequestsHeading": "参加リクエスト",
+    "joinRequestsHelp": "承認すると、その人は viewer ロールのメンバーとして追加されます。ロールは後で変更できます。",
+    "noJoinRequests": "保留中のリクエストはありません",
+    "colPerson": "ユーザー",
+    "colRequested": "リクエスト日時",
+    "colDecision": "決定",
+    "approveButton": "承認",
+    "denyButton": "却下",
+    "approveJoin": "{{person}} のリクエストを承認",
+    "denyJoin": "{{person}} のリクエストを却下",
+    "joinApproved": "{{person}} がメンバーになりました",
+    "joinDenied": "{{person}} のリクエストを却下しました"
   }
 }

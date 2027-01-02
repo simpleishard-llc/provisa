@@ -351,7 +351,10 @@
       "no_suspension": "Geen zodanige opschorting in deze organisatie",
       "suspension_target": "Noem precies één op te heffen opschorting: een token of een persoon",
       "token_addresses_another": "Dit token is uitgegeven voor de omgeving {{token_env}}; een wijziging aan de organisatie vraagt er een die voor prod is uitgegeven.",
-      "member_by_invitation": "Hier kan alleen een lid van uw organisatie worden gekozen. Nodig de persoon eerst uit om lid te worden."
+      "member_by_invitation": "Hier kan alleen een lid van uw organisatie worden gekozen. Nodig de persoon eerst uit om lid te worden.",
+      "join_request_not_found": "Geen zodanig verzoek om lid te worden van deze organisatie",
+      "join_request_decided": "Over dit verzoek om lid te worden is al beslist",
+      "join_request_expired": "Dit verzoek om lid te worden is verlopen"
     },
     "platform": {
       "control_plane_role_required": "Een platformbeheerder is vereist.",

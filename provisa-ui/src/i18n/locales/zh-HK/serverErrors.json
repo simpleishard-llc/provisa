@@ -351,7 +351,10 @@
       "no_suspension": "此組織中沒有這樣的暫停",
       "suspension_target": "請指定恰好一個要解除的暫停：一個權杖或一個人員",
       "token_addresses_another": "此權杖是為環境 {{token_env}} 簽發的；更改組織需要為 prod 簽發的權杖。",
-      "member_by_invitation": "此處只能選擇您組織的成員。請先邀請此人加入組織。"
+      "member_by_invitation": "此處只能選擇您組織的成員。請先邀請此人加入組織。",
+      "join_request_not_found": "此組織沒有這樣的加入請求",
+      "join_request_decided": "此加入請求已有決定",
+      "join_request_expired": "此加入請求已過期"
     },
     "platform": {
       "control_plane_role_required": "需要平台管理員。",

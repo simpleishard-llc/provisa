@@ -164,6 +164,8 @@ async def _invoke(endpoint, request) -> None:
             kwargs[name] = request
         elif name == "user_id":
             kwargs[name] = "u2"
+        elif name == "request_id":
+            kwargs[name] = "r1"
         elif isinstance(hint, type) and issubclass(hint, BaseModel):
             kwargs[name] = hint.model_construct()
         elif param.default is not inspect.Parameter.empty:
