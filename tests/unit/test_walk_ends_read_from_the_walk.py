@@ -506,3 +506,39 @@ def test_a_statement_of_very_many_parts_is_read(form):
     finally:
         sys.setrecursionlimit(limit)
     assert not [t for t in sent.find_all(exp.Table) if t.name == "people"]
+
+
+@pytest.mark.parametrize("first", ["a", "a.id"])
+def test_a_count_of_nodes_and_one_of_their_masked_key_keep_their_own_plans(
+    source, monkeypatch, first
+):
+    """REQ-394, REQ-2403: count(a) tells people apart by the key as it is stored, count(a.id) reads
+    it as the role may; both are one text, which the plans are kept under."""
+    import provisa.api.app as app_mod
+
+    tables = _tables()
+    context = _context(tables)
+    state = _state(("f",), masks=_mask(PEOPLE, "id"))
+    state.tables = tables
+    state.contexts = dict.fromkeys(state.contexts, context)
+    state.source_indexes = SourceIndexes(values={"pg": {}}, turns={"pg": 1})
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
+    monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
+    asked = {
+        counted: entry_statement(
+            _translated_in(
+                context,
+                tables,
+                f"MATCH (a:People) RETURN count({counted}) AS n",
+                {PEOPLE: frozenset({"id"})},
+            ),
+            [],
+        )
+        for counted in ("a", "a.id")
+    }
+    assert asked["a"].text == asked["a.id"].text
+    answers = {}
+    for counted in (first, *({"a", "a.id"} - {first})):
+        text = _sent_text(_plan_of(state, "admin", asked[counted]))
+        ((answers[counted],),) = source.execute(text).fetchall()
+    assert answers == {"a": len(_NAMES), "a.id": 0}

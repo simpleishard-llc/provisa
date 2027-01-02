@@ -30,13 +30,16 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
 from provisa.compiler.walk_checks import as_key
+from provisa.core.domain_policy import trusted_mark
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import NodeMapping
 
 _APART = "__told_by_"
 #: On a column: a hidden key an answer reads of a WITH's rows, which carry none.
-_ANSWERED = "provisa_hidden_key_answered"
+_ANSWERED = trusted_mark("provisa_hidden_key_answered")
+#: On the name of a WITH's row read whole: what the role is served of the node it holds.
+_ROW = trusted_mark("provisa_node_row")
 
 
 def key_columns(nm: "NodeMapping") -> tuple[str, ...]:
@@ -87,6 +90,26 @@ def refused(labels: list[str]) -> GovernanceRefused:
             for label in labels
         ]
     )
+
+
+def whole_row(row: Any, nm: "NodeMapping", columns: list[str]) -> Any:
+    """``row``, the name of a WITH's row that holds ``nm`` in ``columns`` (:func:`row_columns`),
+    marked as it is to be read where it is read whole (:func:`served_rows`)."""
+    shown = [c for c in columns if not c.startswith(_APART)]
+    row.meta[_ROW] = (shown, nm.label if nm.key_hidden else None)
+    return row
+
+
+def served_rows(tree: exp.Expr) -> None:
+    """Read each WITH's row ``tree`` reads whole (ORDER BY a, max(a)) as the columns the role is
+    served of it, in place: the row holds the key beside them. Refused where the key is hidden, as
+    a node answered is."""
+    rows = [c for c in tree.find_all(exp.Column) if _ROW in c.meta]
+    hidden = {label for c in rows if (label := c.meta[_ROW][1]) is not None}
+    if hidden:
+        raise refused(sorted(hidden))
+    for row in rows:
+        row.replace(exp.Tuple(expressions=[_column(row.name, c) for c in row.meta[_ROW][0]]))
 
 
 def refuse_answered(tree: exp.Expr) -> None:

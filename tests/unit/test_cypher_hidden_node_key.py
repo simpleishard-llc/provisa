@@ -27,6 +27,7 @@ from hashlib import md5
 
 import pytest
 import sqlglot
+import sqlglot.expressions as exp
 
 from provisa.compiler.compiled_query_cache import compiled_query_cache_key
 from provisa.compiler.context import build_context
@@ -144,7 +145,10 @@ def _model(served: str, keyed_by: str):
     context = build_context(
         SchemaInput(
             tables=tables,
-            relationships=[_IN, *(_BY_THE_KEY if keyed_by == "relationship" else [])],
+            relationships=[
+                *([_IN] if keyed_by != "no relationship" else []),
+                *(_BY_THE_KEY if keyed_by == "relationship" else []),
+            ],
             column_types={
                 table: [
                     ColumnMetadata(column_name=c, data_type="varchar", is_nullable=True)
@@ -301,6 +305,8 @@ _GIVE_THE_KEY = [
     "MATCH (a:People) WHERE elementId(a) = '2' RETURN a.name",
     "MATCH (a:People) RETURN a.name ORDER BY a._id",
     "MATCH (a:People) RETURN a.name ORDER BY a",
+    "MATCH (a:People) WITH a RETURN a.name ORDER BY a",
+    "MATCH (n) RETURN n.name ORDER BY n",
     "MATCH (a:People) RETURN collect(a)",
     "MATCH (a:People) RETURN {person: a}",
     "MATCH (a:People) WITH a RETURN a",
@@ -336,9 +342,37 @@ _GIVE_THE_KEY = [
     "MATCH p=(a)-->(b) RETURN p",
 ]
 
+#: Statements that read a node's row whole, which both engines do not give as one value.
+_READ_THE_ROW = [
+    f"{match} RETURN {value}"
+    for match in (
+        "MATCH (a:People) WITH a",
+        "MATCH (a:People) WITH a WITH a AS b, a",
+        "MATCH (a:People)-[:IN]->(t:Teams) WITH a, t",
+        "MATCH (a:People) WITH a MATCH (a)-[:IN]->(t:Teams)",
+    )
+    for value in (
+        "coalesce(a, null)",
+        "max(a)",
+        "CASE WHEN a.name IS NULL THEN null ELSE a END",
+        "collect(coalesce(a, null))",
+    )
+]
+_ORDER_BY_THE_ROW = [
+    "MATCH (a:People) WITH a RETURN a.name ORDER BY a",
+    "MATCH (a:People) WITH a RETURN a.name ORDER BY a.name, a DESC",
+    "MATCH (a:People) WITH a AS b RETURN b.name ORDER BY b LIMIT 1",
+    "MATCH (a:People) WITH a WITH a ORDER BY a LIMIT 1 RETURN a.name",
+    "MATCH (a:People)-[:IN]->(t:Teams) WITH a, t RETURN t.name ORDER BY a",
+]
+
 #: Each node is a JSON value to a role served its key, of which these ask the distinct ones, and
 #: PostgreSQL holds no two JSON values equal (the harness runs the statement as it is governed).
-_ON_DUCKDB_ALONE = {"MATCH (n) WITH DISTINCT n RETURN n.name", "MATCH (a:People) RETURN DISTINCT a"}
+_ON_DUCKDB_ALONE = {
+    "MATCH (n) WITH DISTINCT n RETURN n.name",
+    "MATCH (a:People) RETURN DISTINCT a",
+    *_READ_THE_ROW,
+}
 
 #: Names no property has: what a WITH or a union carries of a key is read by none of them.
 _BY_A_RESERVED_NAME = [
@@ -358,6 +392,14 @@ async def test_nodes_are_told_apart_by_the_models_key(answers, query, keyed_by, 
     expected = await answers(query, "plain", keyed_by)
     assert expected
     assert await answers(query, served, keyed_by) == expected
+
+
+@pytest.mark.parametrize("served", _SERVED[1:])
+@pytest.mark.parametrize("query", [q for q in _TELL_NODES_APART if "--" not in q and "[" not in q])
+async def test_a_model_with_no_relationship_tells_nodes_apart_by_the_key(answers, query, served):
+    expected = await answers(query, "plain", "no relationship")
+    assert expected
+    assert await answers(query, served, "no relationship") == expected
 
 
 @pytest.mark.parametrize("served", _SERVED[1:])
@@ -394,6 +436,31 @@ async def test_a_masked_key_is_answered_as_its_mask(answers, query, keyed_by):
         assert {v.code for v in refused.violations} == {"V005"}
     else:
         assert not _holds_the_key(found)
+
+
+@pytest.mark.parametrize("keyed_by", ["relationship", "name", "compound"])
+@pytest.mark.parametrize("query", [*_READ_THE_ROW, *_ORDER_BY_THE_ROW])
+async def test_a_row_read_whole_holds_no_key_the_role_is_not_served(answers, query, keyed_by):
+    with pytest.raises(GovernanceRefused) as refused:
+        await answers(query, "hidden", keyed_by)
+    assert {v.code for v in refused.value.violations} == {"V003"}
+    assert not _holds_the_key(await answers(query, "masked", keyed_by))
+
+
+@pytest.mark.parametrize("query", _ORDER_BY_THE_ROW)
+def test_rows_are_ordered_by_no_key_the_role_reads_masked(query):
+    context, tables = _model("masked", "name")
+    label_map = CypherLabelMap.from_schema(
+        context,
+        domain_access=["*"],
+        all_tables=tables,
+        masked={PEOPLE: frozenset({"id"})},
+    )
+    sql, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
+    order = apply_graph_rewrites(sql, graph_vars, label_map).find(exp.Order)
+    read = list(order.find_all(exp.Column))
+    assert {c.name for c in read} == {"team_id", "id", "name", "boss_id"}
+    assert all(c.table for c in read)
 
 
 @pytest.mark.parametrize("query", _BY_A_RESERVED_NAME)

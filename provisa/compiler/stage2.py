@@ -2580,7 +2580,7 @@ def _approved_keys(
     members): per table node, its physical names; and each such reference with its table."""
     needed: dict[int, set[str]] = {}
     refs: list[tuple[exp.Column, exp.Table, str]] = []
-    if not gov_ctx.join_keys:
+    if not gov_ctx.join_keys and not walk_checks.keys_marked(tree):
         return needed, refs
     for col in list(tree.find_all(exp.Column)):
         if not col.table or _inside_governed(col) or not approved_join_key(col, gov_ctx):

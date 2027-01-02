@@ -210,3 +210,35 @@ async def test_nl(refusing):
     with pytest.raises(ParameterByEqualityOnly) as refused:
         await execute(_READ, "cypher", _ROLE, refusing.state, deliver=None)
     assert str(refused.value) == _PLAIN
+
+
+@pytest.mark.parametrize("surface", ["http", "neo4j", "nl"])
+async def test_a_surface_tells_nodes_apart_by_the_key_its_role_reads_masked(
+    refusing, monkeypatch, surface
+):
+    """REQ-394: a WITH carries the key a node is counted by apart from the mask, on every surface
+    that runs Cypher, as its label map knows the role's masks."""
+    from provisa.api.rest.neo4j_compat_router import QueryV2Request, neo4j_query_v2
+    from provisa.nl.executor import execute
+    from provisa.pgwire import _pipeline
+    from provisa.security.masking import MaskingRule, MaskType
+
+    sent: list[str] = []
+
+    async def _take(statement: Any, *_a: Any, **_k: Any) -> Any:
+        sent.append(statement.tree.sql(dialect="postgres"))
+        raise ParameterByEqualityOnly("_nf_region", ">")
+
+    monkeypatch.setattr(_pipeline, "_govern_and_route_compiled_planned", _take)
+    (orders,) = (t["id"] for t in refusing.state.tables if t["table_name"] == "orders")
+    rule = MaskingRule(mask_type=MaskType.constant, value=None)
+    refusing.state.masking_rules = {(orders, _ROLE): {"id": (rule, "integer")}}
+    query = "MATCH (o:Orders) WITH o RETURN count(DISTINCT o) AS n"
+    if surface == "http":
+        await _http(query)
+    elif surface == "neo4j":
+        await neo4j_query_v2("neo4j", QueryV2Request(statement=query), _request())
+    else:
+        with pytest.raises(ParameterByEqualityOnly):
+            await execute(query, "cypher", _ROLE, refusing.state, deliver=None)
+    assert sent and all("__told_by_id" in text for text in sent)

@@ -146,10 +146,11 @@ async def _execute_cypher(
     from provisa.pgwire._pipeline import _govern_and_route_compiled, _execute_plan
 
     ctx = _get_ctx(app_state, role)
-    from provisa.security.rights import require_role
+    from provisa.api.rest.cypher_plan import GraphModel
 
+    model = GraphModel(app_state, role, ctx, query)
     label_map = CypherLabelMap.from_schema(
-        ctx, domain_access=require_role(app_state.roles, role)["domain_access"]
+        ctx, domain_access=model.role["domain_access"], masked=model.masked()
     )
     # The role's label map: an unbound name that is a bound variable's property is offered as it
     # in the refusal the NL retry gives back to the model (REQ-778).

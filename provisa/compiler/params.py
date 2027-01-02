@@ -24,6 +24,7 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.walk_checks import keys_marked
 from provisa.core.domain_policy import trusted_mark
 
 
@@ -209,6 +210,9 @@ IMPLIED_VALUE = trusted_mark("provisa_implied_value")  # REQ-039: keyed
 #: REQ-603: on the root of a statement compiled from a Cypher query whose comment opts out of the
 #: relationship guard, as the SQL comment does: the statement's half of the one bypass rule.
 GUARD_OPTED_OUT = trusted_mark("provisa_relationship_guard_opted_out")
+
+#: On a statement's root: which of its columns are marked as keys (:attr:`EntryStatement.unsaid`).
+_KEYS_MARKED = trusted_mark("provisa_keys_marked")
 _GUARD_OPT_OUT_COMMENT = _re.compile(r"(?:--)?\s*relationship-guard\s*=\s*false\s*", _re.IGNORECASE)
 
 
@@ -253,6 +257,17 @@ class EntryStatement:  # REQ-913, REQ-1877
     def opts_out(self) -> bool:
         """Whether its query opts out of the relationship guard (:data:`GUARD_OPTED_OUT`)."""
         return GUARD_OPTED_OUT in self.tree.meta
+
+    @property
+    def unsaid(self) -> tuple[Any, ...]:
+        """What governance reads of ``tree`` that ``text`` does not say, the rest of the
+        statement's key: ``implied``, and which columns the graph compiler reads as a node's key
+        (``walk_checks.keys_marked``) -- count(a) and count(a.id) are one text."""
+        keys = self.tree.meta.get(_KEYS_MARKED)
+        if keys is None:
+            # Kept on the tree, which every request of a kept statement shares: read once.
+            keys = self.tree.meta[_KEYS_MARKED] = tuple(keys_marked(self.tree))
+        return (self.implied, *keys)
 
     def as_sent(self, text: str) -> str:
         """``text``, a form of this statement, with the values its caller wrote back in it."""

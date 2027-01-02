@@ -451,6 +451,8 @@ class TranslatorExprContext:
         row = exp.column(alias)
         if alias != name:
             row.meta[VARIABLE_OF] = name
+        if isinstance(meta, NodeMapping) and meta.key_carried:
+            return node_keys.whole_row(row, meta, self._t._node_columns(meta))
         return row
 
     def _json_node_property(

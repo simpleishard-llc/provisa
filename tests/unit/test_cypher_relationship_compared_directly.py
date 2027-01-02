@@ -136,8 +136,12 @@ def _translated(columns: tuple[str, ...], query: str) -> exp.Expr:
     return _translated_in(model_context(columns), TABLES, query)
 
 
-def _translated_in(context: CompilationContext, tables: list[dict], query: str) -> exp.Expr:
-    label_map = CypherLabelMap.from_schema(context, domain_access=["*"], all_tables=tables)
+def _translated_in(
+    context: CompilationContext, tables: list[dict], query: str, masked: dict | None = None
+) -> exp.Expr:
+    label_map = CypherLabelMap.from_schema(
+        context, domain_access=["*"], all_tables=tables, masked=masked
+    )
     sql, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
     return apply_graph_rewrites(sql, graph_vars, label_map)
 
