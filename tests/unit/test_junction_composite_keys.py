@@ -91,7 +91,7 @@ def _guard(sql: str, ctx, gov) -> list[str]:
 def test_every_pair_of_each_composite_leg_is_approved_in_both_directions():
     ctx, _ = _model()
     approved = approved_joins(ctx)
-    assert {
+    assert approved == {
         (1, 3, "a", "sa"),
         (1, 3, "b", "sb"),
         (3, 1, "sa", "a"),
@@ -100,10 +100,15 @@ def test_every_pair_of_each_composite_leg_is_approved_in_both_directions():
         (3, 2, "q", "y"),
         (2, 3, "x", "p"),
         (2, 3, "y", "q"),
-        (1, 2, "a", "x"),
-        (1, 2, "b", "y"),
-    } <= approved
+    }
     assert not any("," in col for *_, c1, c2 in approved for col in (c1, c2))
+
+
+def test_direct_join_across_junction_ends_is_refused():
+    ctx, gov = _model()
+    said = _guard("SELECT l.name FROM left_t l JOIN right_t r ON l.a = r.x AND l.b = r.y", ctx, gov)
+    assert len(said) == 2, said
+    assert all("left_t" in s and "right_t" in s for s in said), said
 
 
 def test_sql_joining_through_the_junction_on_the_whole_key_is_approved():
@@ -160,8 +165,6 @@ def test_a_single_column_junction_is_unchanged():
         target_column="x",
     )
     assert approved_joins(ctx) == {
-        (1, 2, "a", "x"),
-        (2, 1, "x", "a"),
         (1, 3, "a", "sa"),
         (3, 1, "sa", "a"),
         (3, 2, "p", "x"),

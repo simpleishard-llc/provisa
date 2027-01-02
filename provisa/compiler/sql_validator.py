@@ -1165,9 +1165,10 @@ def relationship_keys(
             # (computed_joins), not an equality of the two columns it is computed from.
             continue
         source_key, target_key = key_list(jm.source_column), key_list(jm.target_column)
-        add(src.table_id, jm.target.table_id, source_key, target_key)
         via = jm.via
-        if via is not None:
+        if via is None:
+            add(src.table_id, jm.target.table_id, source_key, target_key)
+        else:
             via_id = via.table.table_id
             add(src.table_id, via_id, source_key, tuple(via.source_columns))
             add(via_id, jm.target.table_id, tuple(via.target_columns), target_key)
