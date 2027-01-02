@@ -275,7 +275,7 @@ def _audited_as(monkeypatch, srv, call) -> tuple[str, str]:
         query, "run_on_connection_loop", lambda coro, **kwargs: __import__("asyncio").run(coro)
     )
     role = srv._role(call)
-    assert query._plan_for_scan(srv._state, "SELECT 1", role) == "plan"
+    assert query._plan_for_scan(srv._state, "SELECT 1", role, answer=None) == "plan"
     return seen["role"], seen["user"]
 
 

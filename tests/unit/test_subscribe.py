@@ -98,7 +98,7 @@ def _governed(monkeypatch, answers: dict):
     rows the subscriber's governed read returns for it (absent: the read returns nothing)."""
     calls: list[tuple] = []
 
-    async def _rows(sql, key, params=None):
+    async def _rows(sql, key, params=None, answer=None):  # noqa: ARG001
         calls.append((sql, key, params))
         return answers.get(params[0], []) if params else []
 
@@ -161,7 +161,7 @@ class TestGovernedChanges:
         answers = {1: [{"id": 1, "region": "us"}]}
         calls: list = []
 
-        async def _rows(sql, key, params=None):
+        async def _rows(sql, key, params=None, answer=None):  # noqa: ARG001
             calls.append(params)
             # The second read finds the row moved out of the key's rules.
             return answers.get(params[0], []) if len(calls) == 1 else []

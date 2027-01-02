@@ -130,15 +130,17 @@ class TestHTTPMiddleware:
         asyncio.run(egress.EgressMeterMiddleware(app)(scope, None, send))
 
     def test_response_body_bytes_are_metered_to_the_scope_org(self):
-        self._run({"type": "http", "state": {"active_org_id": "acme"}}, [b"abcd", b"ef"])
+        self._run(
+            {"type": "http", "method": "GET", "state": {"active_org_id": "acme"}}, [b"abcd", b"ef"]
+        )
         assert egress.take_pending() == {"acme": 6}
 
     def test_a_request_with_no_org_meters_nothing(self):
-        self._run({"type": "http", "state": {}}, [b"abcd"])
+        self._run({"type": "http", "method": "GET", "state": {}}, [b"abcd"])
         assert egress.take_pending() == {}
 
     def test_the_response_start_frame_is_not_a_body(self):
-        self._run({"type": "http", "state": {"active_org_id": "acme"}}, [])
+        self._run({"type": "http", "method": "GET", "state": {"active_org_id": "acme"}}, [])
         assert egress.take_pending() == {}
 
     def test_a_websocket_scope_passes_straight_through(self):

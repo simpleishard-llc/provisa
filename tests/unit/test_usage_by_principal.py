@@ -25,6 +25,8 @@ import sqlalchemy as sa
 from sqlalchemy import insert
 
 from provisa.api import region_ops_views as ops
+from provisa.api._meta_views import _OPS_REPORT_VIEWS, _ops_table_usage_ddl
+from provisa.api.startup_seed import _seed_view
 from provisa.core import process_region
 from provisa.core.model_change import ModelPlane
 from provisa.core.region_stores import open_org_stores
@@ -37,6 +39,7 @@ from provisa.core.schema_org import (
     user_directory,
 )
 from tests.unit.test_region_ops_views import (  # noqa: F401  (fixtures)
+    _meta_view,
     _registered,
     _restore_region,
     model_engine,  # noqa: F811
@@ -137,6 +140,8 @@ async def test_usage_is_summed_by_principal_product_surface_and_day(control_plan
     db = control_plane.org()
     await _seed(db, db)
     async with db.acquire() as conn:
+        await _seed_view(conn, _ops_table_usage_ddl())
+        await _seed_view(conn, _OPS_REPORT_VIEWS["usage_by_principal"])
         # Each connection's zone is its client's; the day is UTC's.
         await conn.execute_core(sa.text("SET LOCAL TIME ZONE 'Asia/Tokyo'"))
         found = (
@@ -163,6 +168,7 @@ async def test_a_regions_node_reads_the_usage_it_served(
     await ops.lay_out(bound.record_db, ops.RECORD)
     await ops.lay_out(bound.tenant_db, ops.STATE)
     await _seed(bound.model_db, bound.record_db)
+    await _meta_view(bound.model_db, "tags")  # tags_meta, which another of the views reads
 
     runtime = DuckDBFederationRuntime(materialize_dsn=f"duckdb:///{tmp_path / 'mat.duckdb'}")
     try:

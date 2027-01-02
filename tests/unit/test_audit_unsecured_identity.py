@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 import textwrap
 from types import SimpleNamespace
 
@@ -141,4 +142,6 @@ def test_bolt_binds_the_anonymous_principal_when_the_client_named_none():
     import provisa.bolt.session as session
 
     source = inspect.getsource(session)
-    assert 'audit_identity_scope(self._sign_in.user_id or ANONYMOUS_USER, "bolt")' in source
+    scope = re.search(r"audit_identity_scope\(\s*([^()]*?)\s*\)", source)
+    assert scope is not None
+    assert scope.group(1).startswith('self._sign_in.user_id or ANONYMOUS_USER, "bolt"')

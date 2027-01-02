@@ -111,27 +111,20 @@ async def drain_job() -> None:
 # --- the HTTP seam --------------------------------------------------------------------------- #
 
 
-async def send_metered(scope: dict, message: dict, send: Any, answer: "Answer") -> None:
-    """Send an ASGI ``message`` to the client of ``scope`` and report its body bytes, for its org
-    and on the records of the statements it answers (REQ-1174). Those records go to the audit
-    writer before the answer begins where its length is known, so a request whose record the full
-    queue does not take is still refused (503); else with the message that ends the body, before it
-    is sent."""
+def before_sending(scope: dict, message: dict, answer: "Answer") -> None:
+    """Count the ASGI ``message`` about to be sent to the client of ``scope`` on the records of the
+    statements it answers (REQ-1174). Those records go to the audit writer before the answer begins
+    where its length is known, so a request whose record the full queue does not take is still
+    refused (503); else with the message that ends the body. What more there is to come after is
+    counted once it is sent (:func:`meter_response`)."""
     if message["type"] == "http.response.start":
         length = _declared_length(scope, message)
         if length is not None:
             answer.sent(length)
             answer.done()
-        await send(message)
     elif message["type"] == "http.response.body" and not message.get("more_body", False):
         answer.sent(len(message.get("body", b"")))
         answer.done()
-        await send(message)
-    else:
-        await send(message)
-        if message["type"] == "http.response.body":
-            answer.sent(len(message.get("body", b"")))
-    _meter_response(scope, message)
 
 
 def _declared_length(scope: dict, message: dict) -> int | None:
@@ -144,13 +137,15 @@ def _declared_length(scope: dict, message: dict) -> int | None:
     return None
 
 
-def _meter_response(scope: dict, message: dict) -> None:
+def meter_response(scope: dict, message: dict, answer: "Answer") -> None:
     """Report the body bytes of an ASGI ``message`` already sent to the client of ``scope``."""
     if message["type"] == "http.response.body":
         body = message.get("body", b"")
         if body:
             # Read per chunk, not once: auth resolves the org after the request begins.
             report(scope.get("state", {}).get("active_org_id"), len(body))
+            if message.get("more_body", False):
+                answer.sent(len(body))
 
 
 def open_answer(scope: dict) -> "Answer":
@@ -183,7 +178,9 @@ class EgressMeterMiddleware:
         answer = open_answer(scope)
 
         async def counting_send(message: dict) -> None:
-            await send_metered(scope, message, send, answer)
+            before_sending(scope, message, answer)
+            await send(message)
+            meter_response(scope, message, answer)
 
         try:
             await self.app(scope, receive, counting_send)

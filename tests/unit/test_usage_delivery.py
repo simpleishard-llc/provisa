@@ -20,7 +20,7 @@ from dataclasses import replace
 
 import pytest
 
-from provisa.audit.context import answer_scope, audit_identity_scope, current_answer
+from provisa.audit.context import audit_identity_scope, current_answer
 from provisa.audit.writer import AuditRecord, AuditWriter
 from provisa.usage.delivery import Answer, answering, by_frame, shared
 from tests.unit.test_audit_log_setting import _record as _audit_record
@@ -56,9 +56,14 @@ def _record(user: str, *, status: int = 200, rows: int = 1, language: str = "sql
     return replace(made, user_id=user, row_count=rows, language=language, answer=current_answer())
 
 
+def _asked(answer: Answer):
+    """A caller's statements, answered with ``answer``."""
+    return audit_identity_scope("ann", "http", answer)
+
+
 def test_a_row_waits_for_its_answer_and_has_its_bytes(rows):
     answer = Answer()
-    with answer_scope(answer):
+    with _asked(answer):
         rows.enqueue(_record("ann"))
     assert rows() == {}
     answer.sent(40)
@@ -69,7 +74,7 @@ def test_a_row_waits_for_its_answer_and_has_its_bytes(rows):
 
 def test_a_refusal_or_a_failure_is_written_at_once_with_no_bytes(rows):
     answer = Answer()
-    with answer_scope(answer):
+    with _asked(answer):
         rows.enqueue(_record("refused", status=403))
         rows.enqueue(_record("failed", status=500))
     assert rows() == {"refused": None, "failed": None}
@@ -80,13 +85,13 @@ def test_a_row_of_no_answer_or_of_one_that_is_over_has_no_bytes(rows):
     answer = Answer()
     answer.sent(9)
     answer.done()
-    with answer_scope(answer):
+    with _asked(answer):
         rows.enqueue(_record("late"))
     assert rows() == {"scheduler": None, "late": None}
 
 
 def test_an_answer_dropped_before_its_end_leaves_its_row(rows):
-    with answering(Answer()) as answer:
+    with audit_identity_scope("ann", "flight"), answering(Answer()) as answer:
         rows.enqueue(_record("ann"))
         parts = answer.streaming([b"12345", b"678"], len)
         del answer
@@ -98,7 +103,11 @@ def test_an_answer_dropped_before_its_end_leaves_its_row(rows):
 
 
 def test_a_failure_while_answering_leaves_the_rows_made(rows):
-    with pytest.raises(RuntimeError), answering(Answer()) as answer:
+    with (
+        pytest.raises(RuntimeError),
+        audit_identity_scope("ann", "flight"),
+        answering(Answer()) as answer,
+    ):
         rows.enqueue(_record("ann"))
         answer.sent(3)
         raise RuntimeError("the client left")
@@ -106,7 +115,7 @@ def test_a_failure_while_answering_leaves_the_rows_made(rows):
 
 
 def test_an_answer_of_several_statements_is_shared_by_their_rows(rows):
-    with answering(Answer()) as answer:
+    with audit_identity_scope("ann", "flight"), answering(Answer()) as answer:
         rows.enqueue(_record("ann", rows=3))
         rows.enqueue(_record("bob", rows=1))
         answer.sent(101)
@@ -114,7 +123,7 @@ def test_an_answer_of_several_statements_is_shared_by_their_rows(rows):
 
 
 def test_a_graphql_requests_own_row_has_all_the_bytes_and_its_fields_none(rows):
-    with answering(Answer()) as answer:
+    with audit_identity_scope("ann", "flight"), answering(Answer()) as answer:
         rows.enqueue(_record("field a", rows=3))
         rows.enqueue(_record("field b", rows=1))
         rows.enqueue(_record("request", rows=4, language="graphql"))
@@ -131,7 +140,7 @@ def test_the_shares_add_up_to_what_was_sent(n_bytes, weights):
 
 def test_an_identity_bound_inside_an_answer_is_part_of_it():
     answer = Answer()
-    with answer_scope(answer), audit_identity_scope("ann", "mcp"):
+    with _asked(answer), audit_identity_scope("ann", "mcp"):
         assert current_answer() is answer
     assert current_answer() is None
 
@@ -144,7 +153,35 @@ async def test_each_frame_of_a_subscription_answers_what_was_read_for_it(rows):
             rows.enqueue(_record(user))
             yield user.encode()
 
-    with answer_scope(answer):
+    with _asked(answer):
         async for frame in by_frame(frames()):
             answer.sent(len(frame))
     assert rows() == {"first": 5, "second": 6}
+
+
+@pytest.mark.parametrize(
+    ("method", "headers", "parts", "recorded"),
+    [
+        ("POST", [(b"content-length", b"9")], [b"123456789"], 9),
+        ("POST", [], [b"1234", b"567", b""], 7),
+        ("POST", [], [b"1234"], 4),
+        # A HEAD says the length of a body it does not send.
+        ("HEAD", [(b"content-length", b"9")], [b""], 0),
+    ],
+    ids=["declared", "streamed", "one part", "head"],
+)
+async def test_an_http_answers_bytes_are_its_bodys(rows, method, headers, parts, recorded):
+    from provisa.core.egress import EgressMeterMiddleware
+
+    async def app(scope, _receive, send):
+        with audit_identity_scope("ann", "http", scope["state"]["answer"]):
+            rows.enqueue(_record("ann"))
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        for at, body in enumerate(parts, 1):
+            await send({"type": "http.response.body", "body": body, "more_body": at < len(parts)})
+
+    async def send(_message):
+        pass
+
+    await EgressMeterMiddleware(app)({"type": "http", "method": method}, None, send)
+    assert rows() == {"ann": recorded}

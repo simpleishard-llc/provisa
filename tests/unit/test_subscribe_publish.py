@@ -48,7 +48,7 @@ async def test_change_events_published_as_sse_frames():
     ]
     provider = _FakeProvider(events)
 
-    async def _governed(_sql, _key, params=None):
+    async def _governed(_sql, _key, params=None, answer=None):  # noqa: ARG001
         return [{"id": params[0], "status": "new"}]
 
     import provisa.live.governed as governed

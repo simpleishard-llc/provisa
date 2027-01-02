@@ -131,7 +131,7 @@ def _reads_made(monkeypatch) -> list[tuple[str, Any, list | None]]:
     """The governed reads the stream makes, each answered with the row its key names."""
     reads: list[tuple[str, Any, list | None]] = []
 
-    async def _rows(sql, key, params=None):
+    async def _rows(sql, key, params=None, answer=None):  # noqa: ARG001
         reads.append((sql, key, params))
         return [{"id": params[0]}] if params else []
 

@@ -45,7 +45,12 @@ from provisa.api.model_change_middleware import (
 from provisa.api.odata.headers import ODataResponseHeaders, is_odata_path
 from provisa.api.query_gate import QueryUiGate
 from provisa.auth.middleware import AuthMiddleware
-from provisa.core.egress import EgressMeterMiddleware, open_answer, send_metered
+from provisa.core.egress import (
+    EgressMeterMiddleware,
+    before_sending,
+    meter_response,
+    open_answer,
+)
 from provisa.core.statement_warnings import collecting
 
 _DATA = "/data/"
@@ -118,7 +123,9 @@ class DataPathMiddleware:
                             message = auth.challenge(message)
                         message = with_headers(message, extra, warnings)
                         await commit_before_answer(change)
-                    await send_metered(scope, message, send, sent)
+                    before_sending(scope, message, sent)
+                    await send(message)
+                    meter_response(scope, message, sent)
 
                 try:
                     await auth.serve(scope, receive, answer)
