@@ -113,7 +113,17 @@ def _config(spec_path: str):
             "mail": {"smtp": {"host": "smtp.test", "password": "${env:IT_SMTP_PW}"}},
             "auth": {"provider": "oidc", "oidc": {"client_id": "c",
                      "client_secret": "${env:IT_OIDC_SECRET}"}},
-            "metadata_export": {"api_key": "${env:IT_EXPORT_KEY}"},
+            "catalogs": [
+                {
+                    "id": "mz",
+                    "type": "data_catalog",
+                    "direction": "export",
+                    "provider": "openlineage",
+                    "endpoint": "http://mz.test",
+                    "domains": ["sales"],
+                    "api_key": "${env:IT_EXPORT_KEY}",
+                }
+            ],
             "domains": [{"id": "sales"}],
             "roles": [{"id": "seller", "description": "Test role.", "capabilities": [], "domain_access": ["sales"]}],
             "sources": [

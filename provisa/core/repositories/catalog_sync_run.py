@@ -10,9 +10,11 @@
 
 """The runs of a Syncing entry's direction: scheduled ones nobody watched, and Run now (REQ-2247).
 
-One row per run: the entry, the direction, how it was started (``schedule`` or ``manual``), its outcome (``ok``
-or ``failed``), what it applied and what it held, each a list of ``{kind, object, reason_code, params}``, and
-the error of a run that failed. The entry's page shows its last run with what it applied and held.
+One row per run: the entry, the direction, how it was started (``schedule``, ``manual``, or ``change``, an
+Export of a change as it happens), its outcome (``ok`` or ``failed``), and the error of a run that failed.
+Of an Import, what it applied and what it held, each a list of ``{kind, object, reason_code, params}``; of an
+Export, what it published as ``{kind, count}`` and what the catalog rejected as ``{object, message}``, in the
+same two columns. The entry's page shows each direction's last run, whichever server ran it.
 """
 
 # Requirements: REQ-2247
@@ -35,10 +37,12 @@ OK = "ok"
 FAILED = "failed"
 OUTCOMES = (OK, FAILED)
 
-#: How a run was started: by the direction's schedule, or by an administrator's Run now.
+#: How a run was started: by the direction's schedule, by an administrator's Run now, or by the
+#: model change an Export publishes as it happens (REQ-1072).
 SCHEDULE = "schedule"
 MANUAL = "manual"
-TRIGGERS = (SCHEDULE, MANUAL)
+CHANGE = "change"
+TRIGGERS = (SCHEDULE, MANUAL, CHANGE)
 
 
 @dataclass(frozen=True)
@@ -89,13 +93,22 @@ async def record(
     )
 
 
-async def runs(conn: "Connection", entry: str, direction: str) -> list[SyncRun]:
-    """``entry``'s recorded runs in ``direction``, latest first."""
+async def last(conn: "Connection", entry: str, direction: str) -> SyncRun | None:
+    """``entry``'s latest recorded run in ``direction``; None when it has none."""
+    latest = await runs(conn, entry, direction, limit=1)
+    return latest[0] if latest else None
+
+
+async def runs(
+    conn: "Connection", entry: str, direction: str, *, limit: int | None = None
+) -> list[SyncRun]:
+    """``entry``'s recorded runs in ``direction``, latest first; the latest ``limit`` when given."""
     result = await conn.execute_core(
         select(catalog_sync_runs)
         .where(catalog_sync_runs.c.entry == entry)
         .where(catalog_sync_runs.c.direction == direction)
         .order_by(catalog_sync_runs.c.id.desc())
+        .limit(limit)
     )
     return [
         SyncRun(

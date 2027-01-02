@@ -17,9 +17,12 @@ Two paths, one publish:
   publishes, and completes it. A *claim* rather than a repeater read, because two processes
   publishing the same change to the same catalog is the failure this substrate exists to
   prevent.
-* **Scheduled reconcile.** ``reconcile_org`` republishes the whole snapshot on the org's
-  ``reconcile_cron``, correcting drift from an event that never arrived or a catalog restored
-  from a backup.
+* **Scheduled reconcile.** ``reconcile_entry`` republishes the whole snapshot to one Syncing entry
+  on that entry's ``export_cron`` (REQ-2247), correcting drift from an event that never arrived or
+  a catalog restored from a backup.
+
+Every publish to an entry, whatever started it, is recorded as that entry's Export run
+(``catalog_sync_run``), so the Syncing page shows its last result whichever server ran it.
 
 Both publish the *full* snapshot. A delta on the event path would be cheaper and would need its
 own builder, its own ordering argument and its own correctness proof — while the full snapshot
@@ -67,8 +70,13 @@ from provisa.control_plane.entitlements import (
     require_feature,
 )
 from provisa.api.metadata_export.model import AssetKind
-from provisa.core.models import CatalogsConfig, MetadataExportConfig, MetadataExportTarget
-from provisa.core.repositories import catalog_publish, exported_uri
+from provisa.core.models import (
+    ORG_WIDE_EXPORT_SCHEDULE_REMOVED,
+    CatalogsConfig,
+    MetadataExportTarget,
+    SyncDirectionOff,
+)
+from provisa.core.repositories import catalog_publish, catalog_sync_run, exported_uri
 from provisa.core.repositories.catalog_publish import ProductOutcome
 from provisa.dq.contract import model_contexts
 from provisa.events import queue
@@ -159,10 +167,9 @@ async def notify_model_changed(org_id: str, *, reason: str) -> int | None:
 
 async def _export_config(
     org_id: str, *, only: str | None = None
-) -> tuple[MetadataExportConfig, list[MetadataExportTarget]]:
-    """The org's reconcile schedule and what a publish reaches: every data catalog entry whose
-    direction includes Export, or the one entry ``only`` (REQ-2247), refused unless the org may
-    publish.
+) -> tuple[CatalogsConfig, list[MetadataExportTarget]]:
+    """The org's entries and what a publish reaches: every data catalog entry whose direction
+    includes Export, or the one entry ``only`` (REQ-2247), refused unless the org may publish.
 
     Entitlement is checked here rather than only at the admin endpoint (REQ-1073): a scheduled
     reconcile has no request behind it, so an entry saved while the org was entitled would
@@ -183,14 +190,13 @@ async def _export_config(
         # fault to surface rather than a state to publish an empty catalog from.
         raise ExportNotAllowed(f"org {org_id!r} has no tenant database bound")
     resolved = await resolve_org_config(model_db)
-    config = MetadataExportConfig(**dict(resolved.get("metadata_export") or {}))
     catalogs = CatalogsConfig(catalogs=list(resolved.get("catalogs") or []))
     if only is not None and only not in catalogs.by_id():
         raise ExportNotAllowed(f"org {org_id!r} has no entry {only!r}")
     targets = catalogs.export_targets(only)
     if not targets:
         raise ExportNotAllowed(f"org {org_id!r} has no entry whose direction includes Export")
-    return config, targets
+    return catalogs, targets
 
 
 async def _model_for_export() -> "ProvisaConfig":
@@ -524,9 +530,12 @@ async def entry_profiles(
         return await published_profiles(snapshot, latest)
 
 
-async def publish_snapshot(org_id: str, *, only: str | None = None) -> dict[str, PublishResult]:
+async def publish_snapshot(
+    org_id: str, *, trigger: str, only: str | None = None
+) -> dict[str, PublishResult]:
     """Publish the org's full metadata snapshot to every data catalog entry that exports, by entry
     id (REQ-2118: one snapshot, each entry in turn), or to the one entry ``only`` (REQ-2247).
+    ``trigger`` is what started it (``catalog_sync_run.TRIGGERS``), kept with each entry's run.
 
     The single publish path: the admin's **Publish now**, the event drain and the scheduled
     reconcile all arrive here, so what a reconcile sends is what the admin saw it send —
@@ -536,6 +545,9 @@ async def publish_snapshot(org_id: str, *, only: str | None = None) -> dict[str,
     One publish of an org runs at a time, on every process of the deployment: the scheduled
     reconcile firing during a **Publish now** sent the same catalog two snapshots at once, and
     Atlas answered the concurrent creates of one typedef, glossary and entity with 409 and 500.
+
+    What stops the publish is raised, and recorded as the failed run of each entry it did not
+    reach: a run that fails quietly leaves a catalog drifting with nothing to say so.
     """
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
@@ -545,15 +557,25 @@ async def publish_snapshot(org_id: str, *, only: str | None = None) -> dict[str,
         _, targets = await _export_config(org_id, only=only)
         model_db = state.model_db
         assert model_db is not None  # _export_config refuses without one
-        async with model_db.advisory_lock(publish_lock_key(org_id), hold_s=_PUBLISH_HOLD_S):
-            # Read under the lock: a publish that waited sends the snapshot of its own moment.
-            snapshot = await org_snapshot(org_id)
-            async with model_db.acquire() as conn:
-                # REQ-2294: recorded before it is sent, so a URI a catalog took from a publish that
-                # then failed is still an alias after the next rename.
-                held = await exported_uri.load(conn)
-                await exported_uri.record(conn, advance(held, published_objects(snapshot)))
-            return await _publish_targets(state, model_db, snapshot, targets)
+        run = _ExportRun(trigger, datetime.now(timezone.utc))
+        results: dict[str, PublishResult] = {}
+        try:
+            async with model_db.advisory_lock(publish_lock_key(org_id), hold_s=_PUBLISH_HOLD_S):
+                # Read under the lock: a publish that waited sends the snapshot of its own moment.
+                snapshot = await org_snapshot(org_id)
+                async with model_db.acquire() as conn:
+                    # REQ-2294: recorded before it is sent, so a URI a catalog took from a publish
+                    # that then failed is still an alias after the next rename.
+                    held = await exported_uri.load(conn)
+                    await exported_uri.record(conn, advance(held, published_objects(snapshot)))
+                await _publish_targets(state, model_db, snapshot, targets, run, results)
+        except Exception as exc:
+            for target in targets:
+                if target.id not in results:
+                    stopped = _not_sent(target, client_text(f"{type(exc).__name__}: {exc}"))
+                    await _record_publish(model_db, target.id, stopped, (), run)
+            raise
+        return results
     finally:
         reset_current_org(token)
 
@@ -571,6 +593,14 @@ def publish_lock_key(org_id: str) -> int:
     return (_PUBLISH_LOCK_CLASS << 32) | zlib.crc32(org_id.encode())
 
 
+@dataclasses.dataclass(frozen=True)
+class _ExportRun:  # REQ-2247
+    """What started a publish and when: kept with the run of each entry it reaches."""
+
+    trigger: str
+    started_at: datetime
+
+
 def _not_sent(target: MetadataExportTarget, message: str) -> PublishResult:
     """The outcome of an entry whose whole publish ``message`` stopped, reported against itself."""
     return PublishResult(
@@ -580,22 +610,28 @@ def _not_sent(target: MetadataExportTarget, message: str) -> PublishResult:
 
 
 async def _publish_targets(
-    state: Any, model_db: Any, snapshot: "MetadataSnapshot", targets: list[MetadataExportTarget]
-) -> dict[str, PublishResult]:
-    """Publish ``snapshot`` to each of ``targets`` in turn, by entry id (see publish_snapshot)."""
+    state: Any,
+    model_db: Any,
+    snapshot: "MetadataSnapshot",
+    targets: list[MetadataExportTarget],
+    run: _ExportRun,
+    results: dict[str, PublishResult],
+) -> None:
+    """Publish ``snapshot`` to each of ``targets`` in turn, putting each one's outcome in
+    ``results`` by entry id once it is recorded (see publish_snapshot)."""
     from provisa.core.repositories import catalog_binding, catalog_exchange
 
-    results: dict[str, PublishResult] = {}
     for target in targets:
         if target.role is None:
             # REQ-2152 (Q1): a catalog is published as a role; one naming none is sent nothing.
-            results[target.id] = _not_sent(
+            unsent = _not_sent(
                 target,
                 f"catalog {target.id!r} names no role to publish as: set the role whose reads it "
                 "is sent",
             )
             # REQ-2259: nothing was sent, so no product has an outcome; the entry's failure is kept.
-            await _record_publish(model_db, target.id, results[target.id], ())
+            await _record_publish(model_db, target.id, unsent, (), run)
+            results[target.id] = unsent
             continue
         exporter = metadata_export(target)
         try:
@@ -610,10 +646,11 @@ async def _publish_targets(
             # REQ-2375: what one entry is sent is read as its own role. A read of it that fails is
             # that entry's failure, and the entries after it are still published.
             logger.exception("catalog %s: what it is sent could not be read", target.id)
-            results[target.id] = _not_sent(
+            unsent = _not_sent(
                 target, f"what it is sent could not be read: {client_text(str(exc))}"
             )
-            await _record_publish(model_db, target.id, results[target.id], ())
+            await _record_publish(model_db, target.id, unsent, (), run)
+            results[target.id] = unsent
             continue
         async with model_db.acquire() as conn:
             # REQ-1389: hand the provider the vendor ids captured by its earlier publishes,
@@ -662,9 +699,8 @@ async def _publish_targets(
             for r in published.record_rules
             if r.failure is not None
         )
-        await _record_publish(model_db, target.id, result, sent.data_products)
+        await _record_publish(model_db, target.id, result, sent.data_products, run)
         results[target.id] = result
-    return results
 
 
 def _refused(error: AssetError, product: "DataProductAsset") -> bool:
@@ -704,11 +740,27 @@ def product_outcomes(
 
 
 async def _record_publish(
-    model_db: Any, entry_id: str, result: PublishResult, products: "Iterable[DataProductAsset]"
+    model_db: Any,
+    entry_id: str,
+    result: PublishResult,
+    products: "Iterable[DataProductAsset]",
+    run: _ExportRun,
 ) -> None:
-    """REQ-2259: keep this publish of ``entry_id`` and each sent product's outcome in it."""
+    """Keep this publish of ``entry_id``: each sent product's outcome in it (REQ-2259), and the
+    entry's Export run, with what it published and what the catalog rejected (REQ-2247)."""
     entry_error, outcomes = product_outcomes(entry_id, result, products)
-    async with model_db.acquire() as conn:
+    async with model_db.acquire() as conn, conn.transaction():
+        await catalog_sync_run.record(
+            conn,
+            entry_id,
+            "export",
+            trigger=run.trigger,
+            outcome=catalog_sync_run.OK if result.ok else catalog_sync_run.FAILED,
+            applied=[{"kind": kind, "count": n} for kind, n in result.published.items()],
+            held=[{"object": e.asset.fqn(), "message": e.message} for e in result.errors],
+            started_at=run.started_at,
+            error=entry_error,
+        )
         await catalog_publish.record(
             conn,
             entry_id,
@@ -775,34 +827,34 @@ async def entry_snapshot(org_id: str, domains: list[str], role: str) -> "Metadat
 
 
 @read_as(SystemReader.METADATA_EXPORT)  # REQ-203
-async def reconcile_org(org_id: str) -> dict[str, PublishResult] | None:
-    """The scheduled full reconcile for one org (REQ-1072).
+async def reconcile_entry(org_id: str, entry_id: str) -> PublishResult | None:
+    """The scheduled full publish to one entry (REQ-1072, REQ-2247): what its export schedule
+    fires.
 
-    An org that is disabled or unentitled is not an error on this path — the job fires on a
-    schedule nobody re-armed for that state — so it is logged and skipped. Anything else is
-    logged with its traceback and re-raised, because a reconcile that fails quietly leaves a
-    catalog drifting with nothing to say so.
+    An entry whose Export was turned off or that was removed, and an org that is unentitled, is not
+    an error on this path (the job fires on a schedule nobody re-armed for that state), so it is
+    logged and skipped. Anything else is logged with its traceback and re-raised, because a
+    reconcile that fails quietly leaves a catalog drifting with nothing to say so.
     """
     try:
-        results = await publish_snapshot(org_id)
-    except ExportNotAllowed as exc:
+        results = await publish_snapshot(org_id, only=entry_id, trigger=catalog_sync_run.SCHEDULE)
+    except (ExportNotAllowed, SyncDirectionOff) as exc:
         logger.debug("metadata export reconcile skipped: %s", exc)
         return None
     except Exception:
-        logger.exception("metadata export reconcile failed for org %s", org_id)
+        logger.exception("metadata export reconcile failed for org %s to %s", org_id, entry_id)
         raise
-    for target_id, result in results.items():
-        if not result.ok:
-            logger.warning(
-                "metadata export reconcile for org %s to %s published %d assets with %d "
-                "rejected: %s",
-                org_id,
-                target_id,
-                result.total_published(),
-                len(result.errors),
-                "; ".join(f"{e.asset.fqn()}: {e.message}" for e in result.errors[:5]),
-            )
-    return results
+    result = results[entry_id]
+    if not result.ok:
+        logger.warning(
+            "metadata export reconcile for org %s to %s published %d assets with %d rejected: %s",
+            org_id,
+            entry_id,
+            result.total_published(),
+            len(result.errors),
+            "; ".join(f"{e.asset.fqn()}: {e.message}" for e in result.errors[:5]),
+        )
+    return result
 
 
 async def drain(
@@ -824,7 +876,7 @@ async def drain(
     )
     if not claimed:
         return None
-    results = await publish_snapshot(org_id)
+    results = await publish_snapshot(org_id, trigger=catalog_sync_run.CHANGE)
     rejected = {t: r for t, r in results.items() if not r.ok}
     if rejected:
         logger.warning(
@@ -868,67 +920,76 @@ async def drain_org(org_id: str) -> dict[str, PublishResult] | None:
         reset_current_org(token)
 
 
-def reconcile_job_id(org_id: str) -> str:
-    return f"metadata_export:reconcile:{org_id}"
-
-
 def drain_job_id(org_id: str) -> str:
-    return f"metadata_export:drain:{org_id}"
+    # It ends in the org, as every job a deleted org's schedule is cleared of does
+    # (scheduler.jobs.unschedule_org).
+    return f"metadata_export:drain:org_{org_id}"
 
 
 async def register_org_jobs(scheduler: AsyncIOScheduler, org_id: str) -> None:
-    """Arm — or re-arm — this org's drain and reconcile jobs (REQ-1072).
+    """Arm, or re-arm, this org's publish jobs (REQ-1072): the drain of its changes, and one
+    scheduled publish per entry that has an export schedule (REQ-2247).
 
-    Called at startup for every built org and again whenever an admin saves the settings, so a
-    changed schedule or a newly-configured target takes effect without a restart. An org that
-    may not publish has both jobs removed rather than left armed: a job that fires only to skip
-    reports a reconcile cadence the org does not have.
+    Called at startup for every built org and again whenever the org's entries are saved, on this
+    server or another, so a changed schedule or a newly-configured target takes effect without a
+    restart. An org that may not publish has every one of them removed rather than left armed: a
+    job that fires only to skip reports a schedule the org does not have.
     """
+    from provisa.api.metadata_export import entry_schedules
     from provisa.core.request_context import reset_current_org, set_current_org
 
     token = set_current_org(org_id)
     try:
-        config, targets = await _export_config(org_id)
+        await _report_org_wide_schedule(org_id)
+        catalogs, targets = await _export_config(org_id)
     except ExportNotAllowed:
-        for job_id in (drain_job_id(org_id), reconcile_job_id(org_id)):
-            if scheduler.get_job(job_id) is not None:
-                scheduler.remove_job(job_id)
+        if scheduler.get_job(drain_job_id(org_id)) is not None:
+            scheduler.remove_job(drain_job_id(org_id))
+        entry_schedules.arm(scheduler, org_id, "export", reconcile_entry, {})
         return
     finally:
         reset_current_org(token)
 
-    from provisa.core.cron import cron_trigger
     from apscheduler.triggers.interval import IntervalTrigger
 
-    scheduler.add_job(
-        drain_org,
-        trigger=IntervalTrigger(seconds=DRAIN_SECONDS),
-        args=[org_id],
-        id=drain_job_id(org_id),
-        name=f"metadata_export:drain:{org_id}",
-        replace_existing=True,
-        # One publish at a time per org: overlapping drains would send two snapshots of
-        # different vintages to the same catalog with no ordering between them.
-        max_instances=1,
-        coalesce=True,
-    )
-    scheduler.add_job(
-        reconcile_org,
-        trigger=cron_trigger(config.reconcile_cron),
-        args=[org_id],
-        id=reconcile_job_id(org_id),
-        name=f"metadata_export:reconcile:{org_id}",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-    )
+    if scheduler.get_job(drain_job_id(org_id)) is None:  # armed already, its next run stands
+        scheduler.add_job(
+            drain_org,
+            trigger=IntervalTrigger(seconds=DRAIN_SECONDS),
+            args=[org_id],
+            id=drain_job_id(org_id),
+            name=drain_job_id(org_id),
+            # One publish at a time per org: overlapping drains would send two snapshots of
+            # different vintages to the same catalog with no ordering between them.
+            max_instances=1,
+            coalesce=True,
+        )
+    scheduled = catalogs.scheduled("export")
+    entry_schedules.arm(scheduler, org_id, "export", reconcile_entry, scheduled)
     logger.info(
-        "metadata export publishing armed for org %s: drain every %ds, reconcile %s -> %s",
+        "metadata export publishing armed for org %s: drain every %ds to %s; scheduled: %s",
         org_id,
         DRAIN_SECONDS,
-        config.reconcile_cron,
         ", ".join(t.id for t in targets),
+        ", ".join(f"{entry_id} {cron}" for entry_id, cron in scheduled.items()) or "none",
     )
+
+
+async def _report_org_wide_schedule(org_id: str) -> None:
+    """Say, by name, that ``org_id`` still holds the former organisation-wide export schedule in its
+    settings. It runs nothing; the next save of the Syncing page removes it (``set_syncing``).
+    Called with the org bound."""
+    from provisa.api.app import state
+    from provisa.core.org_settings import resolve_org_config
+
+    if state.model_db is None:
+        return  # no settings are held: _export_config refuses this org by name
+    if (await resolve_org_config(state.model_db)).get("metadata_export"):
+        logger.error(
+            "org %s: %s The stored setting is removed when the Syncing page is next saved.",
+            org_id,
+            ORG_WIDE_EXPORT_SCHEDULE_REMOVED,
+        )
 
 
 async def register_all_orgs(scheduler: AsyncIOScheduler) -> None:

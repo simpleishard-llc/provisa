@@ -144,7 +144,7 @@ class _Org:
         monkeypatch.setattr(publishing, "build_snapshot", builder.build_snapshot)
 
     async def publish(self) -> MetadataSnapshot:
-        result = (await publishing.publish_snapshot("acme"))["catalog"]
+        result = (await publishing.publish_snapshot("acme", trigger="manual"))["catalog"]
         assert result.ok, result.errors
         return self.catalog.sent[-1]
 

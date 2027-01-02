@@ -95,7 +95,7 @@ def surface(monkeypatch, control_plane):
     import provisa.core.org_settings as org_settings_mod
 
     monkeypatch.setattr(capmod, "_resolved_capabilities", lambda identity, state: {"org_settings"})
-    settings: dict = {"catalogs": [], "metadata_export": {}}
+    settings: dict = {"catalogs": []}
     written: dict = {}
 
     async def _resolve(_db):
@@ -113,7 +113,6 @@ def surface(monkeypatch, control_plane):
     monkeypatch.setattr(org_settings_mod, "resolve_org_config", _resolve)
     monkeypatch.setattr(org_settings_mod, "write_org_overrides", _write)
     monkeypatch.setattr(mod, "_domain_ids", _domains)
-    monkeypatch.setattr(mod, "_LAST_RUN", {})
     monkeypatch.setattr(
         "provisa.api.app.state",
         RoleState(
@@ -241,7 +240,7 @@ async def test_the_read_reports_each_entry_with_its_type_direction_and_export_se
         "delta_share": False,
     }
     assert (entries["terms"]["type"], entries["terms"]["direction"]) == ("ontology", "import")
-    # Nothing has run in this process yet.
+    # Nothing has run yet.
     assert entries["mz"]["last_run"] is None
 
 
@@ -257,10 +256,12 @@ async def test_the_read_names_the_providers_not_yet_proven_as_beta(surface):
 
 
 @pytest.mark.asyncio
-async def test_the_read_carries_the_entitlement_flag_and_the_schedule(surface):
-    surface.settings["metadata_export"] = {"reconcile_cron": "*/5 * * * *"}
+async def test_the_read_carries_the_entitlement_flag_and_each_entrys_schedule(surface):
+    surface.settings["catalogs"] = [_catalog(export_cron="*/5 * * * *"), _catalog(id="dh")]
     body = await _get()
-    assert (body["entitled"], body["reconcile_cron"]) == (True, "*/5 * * * *")
+    assert body["entitled"] is True
+    assert {e["id"]: e["export_cron"] for e in body["entries"]} == {"mz": "*/5 * * * *", "dh": ""}
+    assert "reconcile_cron" not in body
     surface.org(tier="standard")
     body = await _get()
     assert body["entitled"] is False
@@ -385,10 +386,51 @@ async def test_a_catalog_with_no_endpoint_is_refused_naming_the_setting(surface)
 
 
 @pytest.mark.asyncio
-async def test_the_schedule_is_kept_once_for_the_organisation(surface):
-    await _put([], reconcile_cron="*/10 * * * *")
+async def test_each_entry_keeps_its_own_export_schedule(surface):
+    await _put([_catalog(export_cron="*/10 * * * *"), _catalog(id="dh", export_cron="0 3 * * *")])
 
-    assert surface.written["metadata_export"] == {"reconcile_cron": "*/10 * * * *"}
+    assert [(c["id"], c["export_cron"]) for c in surface.written["catalogs"]] == [
+        ("mz", "*/10 * * * *"),
+        ("dh", "0 3 * * *"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("over", "code"),
+    [
+        ({"direction": "import"}, "syncing.export_cron_not_exporting"),
+        ({"export_cron": "not a cron"}, "syncing.export_cron_invalid"),
+    ],
+)
+async def test_a_refused_export_schedule_names_the_entry_and_the_field(surface, over, code):
+    with pytest.raises(ApiError) as exc:
+        await _put([_catalog(**{"export_cron": "0 3 * * *", **over})])
+
+    assert (exc.value.status_code, exc.value.code) == (400, code)
+    assert (exc.value.params["entry"], exc.value.params["field"]) == ("mz", "export_cron")
+    assert surface.written == {}
+
+
+@pytest.mark.asyncio
+async def test_saving_the_org_wide_schedule_is_refused_saying_where_it_goes(surface):
+    with pytest.raises(ApiError) as exc:
+        await _put([_catalog()], reconcile_cron="*/10 * * * *")
+
+    assert (exc.value.status_code, exc.value.code) == (400, "syncing.reconcile_cron_removed")
+    assert "metadata_export.reconcile_cron" in str(exc.value.detail)
+    assert "export_cron on each entry" in str(exc.value.detail)
+    assert surface.written == {}
+
+
+@pytest.mark.asyncio
+async def test_a_save_of_the_entries_takes_a_stored_org_wide_schedule_away(surface):
+    await _put([_catalog()])
+    assert "metadata_export" not in surface.written
+
+    surface.settings["metadata_export"] = {"reconcile_cron": "*/10 * * * *"}
+    await _put([_catalog()])
+    assert surface.written["metadata_export"] is None  # None deletes the row
 
 
 # --- the tier gate (REQ-1073) ----------------------------------------------------------------
@@ -416,10 +458,11 @@ async def test_below_the_tier_an_exporting_entry_kept_as_it_was_can_still_be_edi
 
 
 @pytest.mark.asyncio
-async def test_below_the_tier_the_schedule_cannot_be_changed(surface):
+async def test_below_the_tier_an_export_schedule_cannot_be_changed(surface):
+    surface.settings["catalogs"] = [_catalog(direction="export")]
     surface.org(tier="standard")
     with pytest.raises(ApiError) as exc:
-        await _put([], reconcile_cron="*/1 * * * *")
+        await _put([_catalog(direction="export", export_cron="*/1 * * * *")])
     assert exc.value.status_code == 403
 
 
@@ -556,7 +599,10 @@ async def test_publish_now_returns_the_assets_the_entry_rejected_and_keeps_it_as
     assert outcome["errors"] == [{"asset": "wh.public.orders", "message": "422 unknown field type"}]
     # The page shows the last outcome on the entry without re-publishing to find out what it was.
     (entry,) = (await _get())["entries"]
-    assert entry["last_run"] == outcome
+    last = entry["last_run"]
+    assert {key: last[key] for key in outcome} == outcome
+    assert last["trigger"] == "manual"
+    assert last["started_at"] <= last["finished_at"]
 
 
 @pytest.mark.asyncio

@@ -594,6 +594,27 @@ async def reschedule_text_scan(org_id: str, env: str) -> None:
     await text_scan.register(state._scheduler, org_id, env)
 
 
+async def reschedule_syncing(org_id: str, env: str) -> None:
+    """Arm the org's Syncing jobs as its entries now stand, on this worker's scheduler (REQ-1072,
+    REQ-2247): the drain of its changes and each entry's export and import schedule. By the worker
+    that saved the entries, each that reads them again, and each that builds the org. Every worker
+    holds the jobs; only the scheduler's holder runs them (REQ-1900). Prod's entries alone are
+    scheduled, and a demo template runs no scheduled job (``register_org_triggers``)."""
+    from provisa.api.admin.syncing_import import register_import_jobs
+    from provisa.api.app import state
+    from provisa.api.metadata_export.publishing import register_org_jobs
+    from provisa.core.environments import PROD
+    from provisa.core.org_ids import is_template_org, runs_jobs_of
+
+    scheduler = getattr(state, "_scheduler", None)
+    if scheduler is None:
+        return  # this process runs no scheduler
+    if env != PROD or not runs_jobs_of(org_id) or is_template_org(org_id):
+        return
+    await register_org_jobs(scheduler, org_id)
+    await register_import_jobs(scheduler, org_id)
+
+
 async def prune_region_state(rt: "OrgRuntime") -> None:
     """Remove this region's state rows whose model owner no longer exists (REQ-1922;
     ``integrity.prune_state_parts``)."""
@@ -740,6 +761,7 @@ async def reload_org_settings(rt: "OrgRuntime") -> None:
     before = rt.settings_overrides.get("naming")
     before_redaction = rt.settings_overrides.get("redaction")
     before_scan = rt.settings_overrides.get("text_scan")
+    before_entries = rt.settings_overrides.get("catalogs")
     await load_org_settings(rt)
     if rt.settings_overrides.get("redaction") != before_redaction:
         # REQ-2087: the org's redaction rules, saved on another worker.
@@ -748,6 +770,9 @@ async def reload_org_settings(rt: "OrgRuntime") -> None:
         await refresh_org(rt.org_id)
     if rt.settings_overrides.get("text_scan") != before_scan:
         await reschedule_text_scan(rt.org_id, rt.env)
+    if rt.settings_overrides.get("catalogs") != before_entries:
+        # REQ-2247: the org's Syncing entries, saved on another worker.
+        await reschedule_syncing(rt.org_id, rt.env)
     if rt.settings_overrides.get("naming") == before:
         return
 
