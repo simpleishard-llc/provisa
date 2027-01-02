@@ -254,20 +254,12 @@ async def test_a_runner_that_cannot_be_registered_leaves_the_event_loop_wired(mo
     assert "replica build runner could not be registered" in caplog.text
 
 
-@pytest.mark.parametrize(("org_id", "scans"), [("acme", True), ("sbxtplopioids", False)])
-async def test_a_demo_templates_texts_are_not_scanned_on_a_schedule(org_id, scans):
-    """REQ-2006: a demo template runs no scheduled job of its own. A scan cycle on its event
-    loop refreshes the entity views its texts name, and one refreshing as a sandbox opens is an
-    open refused. Each sandbox copied from it schedules its own."""
-    from provisa.core.request_context import reset_current_org, set_current_org
-
+async def test_the_event_loop_schedules_no_text_scan():
+    """REQ-2282: an org's one scan is scheduled with its triggers (scheduler/text_scan.py); a second
+    here would read its budget twice over."""
     sched = _Sched()
-    token = set_current_org(org_id)
-    try:
-        assert await wire_event_loop(sched, state=_state(), log=_LOG) == 1
-    finally:
-        reset_current_org(token)
-    assert any(job.startswith("entities:text_scan:") for job in sched.jobs) is scans
+    assert await wire_event_loop(sched, state=_state(), log=_LOG) == 1
+    assert [job for job in sched.jobs if "text_scan" in job] == []
 
 
 async def test_registers_source_node_and_runtime_jobs():

@@ -34,6 +34,9 @@ vi.mock("../graphScene", () => ({
         "focus",
         "setFlat",
         "setArcs",
+        "watchView",
+        "readerView",
+        "showView",
       ])
         (this as Record<string, unknown>)[m] = vi.fn();
     }

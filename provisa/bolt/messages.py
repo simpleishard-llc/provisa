@@ -80,3 +80,14 @@ class BoltMessage:
     @property
     def meta(self) -> dict:
         return self.fields[-1] if self.fields and isinstance(self.fields[-1], dict) else {}
+
+
+def notification(code: str, message: str) -> dict[str, Any]:
+    """A server warning (REQ-1350) as a SUCCESS says it."""
+    return {
+        "code": f"Provisa.{code}",
+        "severity": "WARNING",
+        "category": "GENERIC",
+        "title": code,
+        "description": message,
+    }

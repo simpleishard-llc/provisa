@@ -22,7 +22,7 @@ import pytest
 
 from provisa.core.request_context import current_org
 from provisa.entities.plans import EntityPlan
-from provisa.entities.runner import ScanBook
+from provisa.entities.runner import ScanBook, clear_removed
 from provisa.entities.served import hub_table, link_table
 from tests.helpers import HubKeyring, store_ref
 from tests.unit.test_entities_runner import Signals
@@ -60,6 +60,7 @@ class Service:
         self.con, self.store = engine, store
         self.plans: list[EntityPlan] = []
         self.book = ScanBook()
+        self.signals = Signals()
         self.keys = HubKeyring()
         registry = MVRegistry()
         views = [link_table("crm"), link_table("docs"), hub_table("company"), hub_table("party")]
@@ -96,6 +97,11 @@ class Service:
 
         asyncio.run(entity_views.refresh(self.state, None, edges=False))
 
+    def sweep(self, *removed: str) -> None:
+        """What the sweep takes out of domain crm of entities ``removed`` (entities.removal), in
+        another worker than this one: this one's book is not told."""
+        asyncio.run(clear_removed(self.store, removed, ["crm"], book=ScanBook()))
+
     def restart(self) -> None:
         self.book = ScanBook()
 
@@ -126,7 +132,7 @@ def service(con, former, monkeypatch):  # noqa: F811
         return list(held.plans)
 
     async def signals_read(_state, _tagged):
-        return Signals()
+        return held.signals
 
     async def recorded(*_args) -> None:
         return None
@@ -222,3 +228,72 @@ def test_a_domain_is_searched_once_while_the_same_entities_feed_it(service):
     sent.clear()
     service.refresh()
     assert not [s for s in sent if "_" * 32 in s]
+
+
+def test_an_entity_removed_and_restored_has_its_links_again(service):
+    """REQ-2281: its rows left the domain's tables with it, and its sources' rows are as they were:
+    their signal alone said nothing was to be read again, and it was resolved from nothing."""
+    service.signals.by_domain = {"crm": "wm:1"}
+    service.plans = [_plan(COMPANY), _plan(PARTY)]
+    service.refresh()
+    links = _rows(service.con, service.store, link_table("crm"), "entity, hub_key, raw_value")
+    service.plans = [_plan(PARTY)]
+    service.sweep("company")
+    assert "company" not in service.entities("crm") and "party" in service.entities("crm")
+    service.plans = [_plan(COMPANY), _plan(PARTY)]
+    service.refresh()
+    again = _rows(service.con, service.store, link_table("crm"), "entity, hub_key, raw_value")
+    assert sorted(again, key=repr) == sorted(links, key=repr)
+
+
+def test_an_entity_restored_after_its_tables_were_dropped_is_built_again(service):
+    """REQ-2281: in the process that built it, its sources' signal unchanged."""
+    from provisa.entities.removal import Stored
+    from provisa.entities.served import HUB, values_table
+    from provisa.entities.sql_tree import drop
+
+    service.signals.by_domain = {"crm": "wm:1"}
+    service.plans = [_plan(COMPANY), _plan(PARTY)]
+    service.refresh()
+
+    def built() -> list:
+        read = (
+            (hub_table("company"), "hub_key, display_name"),
+            (values_table("company"), "hub_key, role, value"),
+            (link_table("crm"), "entity, hub_key, row_key, raw_value"),
+        )
+        return [
+            sorted(_rows(service.con, service.store, t, columns), key=repr) for t, columns in read
+        ]
+
+    before = built()
+    assert all(before)
+    service.plans = [_plan(PARTY)]
+    service.sweep("company")
+    for table in Stored(HUB, "company").tables():
+        asyncio.run(service.store.run(drop(service.store.node(table))))
+    service.plans = [_plan(COMPANY), _plan(PARTY)]
+    service.refresh()
+    assert built() == before
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_an_entity_left_with_no_source_keeps_its_hub_and_loses_its_links(service, restarted):
+    """REQ-2281, run 53090296329: its only source table removed, the entity stays in service. Its
+    hub's build, in the process that built it or after a start, ends, with every hub row retired."""
+    service.signals.by_domain = {"crm": "wm:1"}
+    service.plans = [_plan(COMPANY), _plan(PARTY)]
+    service.refresh()
+    hub = hub_table("company")
+    before = _rows(service.con, service.store, hub, "hub_key")
+    assert before
+    if restarted:
+        service.restart()
+    service.plans = [EntityPlan(5, COMPANY, [], []), _plan(PARTY)]
+    service.build(link_table("crm"), hub)
+    after = _rows(service.con, service.store, hub, "hub_key, retired")
+    assert sorted(k for k, _ in after) == sorted(k for (k,) in before)
+    assert {retired for _, retired in after} == {True}
+    assert "party" in service.entities("crm")
+    if not restarted:
+        assert "company" not in service.entities("crm")

@@ -97,6 +97,12 @@
     "agentHint": "Actúa por usted, dentro de lo que aprobó en su página. Sin una aprobación no hace nada.",
     "personLabel": "Actúa por",
     "validationAgentRequired": "Elija el agente que inicia.",
-    "agentsLoadFailed": "No se pudieron leer los agentes: {{error}}"
+    "agentsLoadFailed": "No se pudieron leer los agentes: {{error}}",
+    "kindTextScan": "Análisis de texto",
+    "textScanName": "Análisis de texto en busca de entidades",
+    "everyMinutes": "Cada {{minutes}} min",
+    "intervalLabel": "Intervalo",
+    "setInLabel": "Se configura en",
+    "setInEntities": "Entidades, pestaña Configuración"
   }
 }

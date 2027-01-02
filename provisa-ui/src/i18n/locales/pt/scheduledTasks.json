@@ -97,6 +97,12 @@
     "agentHint": "Ele age por você, dentro do que você aprovou na página dele. Sem uma aprovação, ele não faz nada.",
     "personLabel": "Age por",
     "validationAgentRequired": "Escolha o agente que ele inicia.",
-    "agentsLoadFailed": "Não foi possível ler os agentes: {{error}}"
+    "agentsLoadFailed": "Não foi possível ler os agentes: {{error}}",
+    "kindTextScan": "Varredura de texto",
+    "textScanName": "Varredura de texto em busca de entidades",
+    "everyMinutes": "A cada {{minutes}} min",
+    "intervalLabel": "Intervalo",
+    "setInLabel": "Definido em",
+    "setInEntities": "Entidades, aba Configurações"
   }
 }

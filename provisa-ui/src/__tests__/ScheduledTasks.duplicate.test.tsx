@@ -29,6 +29,7 @@ const TASKS = [
     name: "Nightly Rollup",
     firesOn: "schedule",
     cronExpression: "0 2 * * *",
+    everyMinutes: null,
     onTable: null,
     onEvent: null,
     webhookUrl: null,

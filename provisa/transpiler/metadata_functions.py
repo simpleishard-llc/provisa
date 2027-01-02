@@ -79,7 +79,7 @@ from provisa.transpiler.metadata_server_forms import (
 from provisa.transpiler.metadata_settings import setting
 from provisa.transpiler.pg_forms_system import SERVER_STATE
 from provisa.transpiler.pg_literals import array_input
-from provisa.transpiler.server_functions import READS_THE_SERVER
+from provisa.transpiler.server_functions import ACTS_WHERE_THE_TABLE_IS, READS_THE_SERVER
 
 #: The search path a definition names a table against (catalog_data's search_path).
 _ON_THE_PATH = "('public', 'pg_catalog')"
@@ -1069,9 +1069,15 @@ class MetadataFunctionRefused(ValueError):
 
 
 #: What the admin terminal refuses, once forms are written: a form calls none of these, so a statement
-#: still naming one came from a surface that writes no forms (HTTP SQL over meta) and would run it.
+#: still naming one came from a surface that writes no forms (HTTP SQL over meta) and would run it. Nor
+#: is the seed of random() set there: the connection's next reader, of any role, would be given the
+#: numbers that follow it.
 _REFUSED_ON_THE_PLANE = frozenset(
-    {*READS_THE_SERVER, *(name for name, _ in (*SCALAR_FORMS, *TABLE_FORMS))}
+    {
+        *READS_THE_SERVER,
+        *ACTS_WHERE_THE_TABLE_IS,
+        *(name for name, _ in (*SCALAR_FORMS, *TABLE_FORMS)),
+    }
 )
 
 

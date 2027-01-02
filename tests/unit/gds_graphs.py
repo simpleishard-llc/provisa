@@ -16,7 +16,7 @@ a relationship ``type``; one that says none is a ``Node`` or a ``LINK`` with non
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from functools import cached_property
 from typing import Any
 
@@ -73,6 +73,17 @@ def view(graph: nx.MultiDiGraph) -> View:
     """All of ``graph``, whose nodes may be anything, as an algorithm is given it."""
     numbered = nx.relabel_nodes(graph, {node: i for i, node in enumerate(graph)})
     return _Named(compiled_graph(numbered).view(None, None), list(graph))
+
+
+def by_node(graph: View, values: np.ndarray | Sequence[Any]) -> dict[Any, Any]:
+    """An algorithm's ``values``, one for each node of ``graph`` in its order, by the node."""
+    held = values.tolist() if isinstance(values, np.ndarray) else values
+    return dict(zip(graph, held, strict=True))
+
+
+def scored(values: dict[int, Any]) -> tuple[np.ndarray, Column]:
+    """``values`` as ``catalog.mutate`` takes them: the nodes, and the value of each."""
+    return _ids(values), column_of([*values.values()])
 
 
 def nodes_of(graph: compiled.Graph) -> dict[int, dict[str, Any]]:

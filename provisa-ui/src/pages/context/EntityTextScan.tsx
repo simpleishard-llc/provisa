@@ -90,7 +90,8 @@ export function TextScanLine() {
 /**
  * REQ-2282 (amended 2026-12-02): the org's setting for the types the statistical model detects in
  * prose. Each type (Person and the rest) is handled add, review or ignore, and optionally resolved
- * against table-based entities; then the placement and its budget. Value types are never listed. Read by anyone reaching the Entities
+ * against table-based entities; then the placement, its budget and the minutes
+ * between scans, which the Triggers page lists. Value types are never listed. Read by anyone reaching the Entities
  * domain, saved by the org's administrators.
  */
 export function TextScanSettingsForm() {
@@ -99,6 +100,7 @@ export function TextScanSettingsForm() {
   const [types, setTypes] = useState<TextScanType[]>([]);
   const [placement, setPlacement] = useState<TextScanPlacement>("server");
   const [budget, setBudget] = useState<number | string>(0);
+  const [minutes, setMinutes] = useState<number | string>(0);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -107,6 +109,7 @@ export function TextScanSettingsForm() {
     setTypes(s.types);
     setPlacement(s.placement);
     setBudget(s.budget);
+    setMinutes(s.interval_minutes);
   };
 
   useEffect(() => {
@@ -131,6 +134,7 @@ export function TextScanSettingsForm() {
           })),
           placement,
           budget: typeof budget === "number" ? budget : Number(budget),
+          interval_minutes: typeof minutes === "number" ? minutes : Number(minutes),
         }),
       );
       notifySuccess(t("entityTextScan.saved"));
@@ -234,6 +238,21 @@ export function TextScanSettingsForm() {
                 disabled={readOnly}
                 onChange={setBudget}
                 data-testid="text-scan-budget"
+              />
+            </FormField>
+            <FormField
+              size="short"
+              help={t("entityTextScan.intervalHelp")}
+              docs="ontology/#text-scanning"
+            >
+              <NumberInput
+                label={t("entityTextScan.intervalLabel")}
+                min={1}
+                allowDecimal={false}
+                value={minutes}
+                disabled={readOnly}
+                onChange={setMinutes}
+                data-testid="text-scan-interval"
               />
             </FormField>
           </FieldGroup>

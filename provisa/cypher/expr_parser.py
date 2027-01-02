@@ -89,6 +89,11 @@ def _e(x: Any) -> CypherExpr:
     return cast(CypherExpr, _val(x))
 
 
+def _bracketed(inner: CypherExpr) -> CypherExpr:
+    """``(inner)``: a variable in brackets is that variable, so (n).k is n.k; no precedence is lost."""
+    return inner if isinstance(inner, Variable) else Paren(inner=inner)
+
+
 def _opt_e(x: Any) -> CypherExpr | None:
     v = _val(x)
     return cast("CypherExpr | None", v) if v is not None else None
@@ -407,7 +412,7 @@ def _build_grammar() -> pp.ParserElement:
         lambda t: MapLiteral([(str(e[0]), _e(e[1])) for e in t])
     )
 
-    paren = (_LPAR + expr + _RPAR).set_parse_action(lambda t: Paren(inner=_e(t[0])))
+    paren = (_LPAR + expr + _RPAR).set_parse_action(lambda t: _bracketed(_e(t[0])))
 
     # A pattern written as a predicate, (n)-[:R]->(): whether it matches, EXISTS { the pattern }.
     pattern_node = r"\(\s*\w*(?:\s*:\s*\w+)*\s*(?:\{[^{}]*\})?\s*\)"

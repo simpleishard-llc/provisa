@@ -50,6 +50,7 @@ from provisa.api.jsonapi.pagination import (
     parse_page_total,
 )
 from provisa.api.jsonapi.resource_id import (
+    NullReads,
     key_reads_null,
     relationship_links,
     resource_id_columns,
@@ -92,7 +93,6 @@ from provisa.compiler.request_names import (
     order_from_surface,
     with_field_args,
 )
-from provisa.security.masking import columns_read_as_null
 
 log = logging.getLogger(__name__)
 
@@ -236,7 +236,7 @@ def _get_relationship_fields(
 
 
 def _included_id_columns(
-    ctx: Any, join: Any, to_gql: dict[str, str], state: Any, role_id: str
+    ctx: Any, join: Any, to_gql: dict[str, str], nulls: NullReads
 ) -> list[str] | None:
     """REQ-1929: an included resource's id columns, physical. Reached by a many-to-one (or
     one-to-one) relationship: the column it points at, or None when the role cannot read it.
@@ -245,13 +245,13 @@ def _included_id_columns(
     its position among its parent's included resources, so no row collapses into another."""
     if join.cardinality == "one-to-many":
         keys = ctx.pk_columns.get(join.target.table_id) or []
-        if key_reads_null(ctx, join.target.table_id, state, role_id):
+        if key_reads_null(ctx, join.target, nulls):
             return []
         return list(keys) if keys and all(k in to_gql for k in keys) else []
     if join.target_expr is not None or join.target_column not in to_gql:
         return None
-    nulled = columns_read_as_null(state.masking_rules, join.target.table_id, role_id)
-    return [] if join.target_column in nulled else [join.target_column]
+    columns = [join.target_column]
+    return [] if nulls.any_of(join.target, columns) else columns
 
 
 class _IncludePlan:
@@ -266,6 +266,19 @@ class _IncludePlan:
         self.keys: dict[str, list[str]] = {}
         self.names: dict[str, tuple[str, dict[str, str]]] = {}
         self.fields: dict[str, list[str]] = {}
+        #: Each path's target table.
+        self.targets: dict[str, int] = {}
+
+    def keep_types_apart(self) -> None:
+        """Paths ending in one relationship name are resources of one type, that name. Where they
+        do not all reach one table by the same id columns, two rows may have one key: each of
+        those paths' resources has its position along its path instead."""
+        by_type: dict[str, list[str]] = {}
+        for path in self.keys:
+            by_type.setdefault(path.rpartition(".")[2], []).append(path)
+        for paths in by_type.values():
+            if len({(self.targets[p], *self.keys[p]) for p in paths}) > 1:
+                self.keys.update({p: [] for p in paths})
 
 
 def _plan_includes(  # REQ-257, REQ-1929
@@ -275,8 +288,7 @@ def _plan_includes(  # REQ-257, REQ-1929
     obj_type: GraphQLObjectType,
     paths: list[str],
     sparse: dict[str, list[str]],
-    state: Any,
-    role_id: str,
+    nulls: NullReads,
 ) -> _IncludePlan | AppJSONResponse:
     """The include plan for ``paths`` (physical, REQ-1417) from the base type, or the 400 for a
     segment that names no approved relationship or a ``fields[<type>]`` naming no column."""
@@ -304,7 +316,7 @@ def _plan_includes(  # REQ-257, REQ-1929
                     ctx, join.target.type_name, join.target.table_id, target_type
                 )
                 to_physical, to_gql = scalar_name_maps(ctx, join.target.table_id, target_scalars)
-                keys = _included_id_columns(ctx, join, to_gql, state, role_id)
+                keys = _included_id_columns(ctx, join, to_gql, nulls)
                 if keys is None:
                     return _jsonapi_error_response(
                         400,
@@ -331,11 +343,13 @@ def _plan_includes(  # REQ-257, REQ-1929
                 for name in selected:
                     child.setdefault(name, served_fields(target_type.fields[name].type))
                 plan.keys[path] = keys
+                plan.targets[path] = join.target.table_id
                 if depth > 0:
                     plan.names[path] = (gql_rel, to_physical)
             tree = tree[gql_rel]
             type_name, table_id = join.target.type_name, join.target.table_id
             here = target_type
+    plan.keep_types_apart()
     return plan
 
 
@@ -1027,7 +1041,8 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
 
         # A resource's id is made of its key columns (serializer.resource_id): every one is
         # selected, whatever the sparse fieldset asks for. None: its id is its position (REQ-1929).
-        base_keys = resource_id_columns(ctx, table_meta.table_id, physical_to_gql, state, role_id)
+        nulls = NullReads(state, surface, role_id)
+        base_keys = resource_id_columns(ctx, table_meta, physical_to_gql, nulls)
         lookup_filters: dict[str, dict[str, Any]] = {}
         if resource_id is not None:
             lookup = _lookup_filters(
@@ -1335,8 +1350,7 @@ def create_jsonapi_router(state: Any) -> APIRouter:  # REQ-256, REQ-257, REQ-266
             base_type,
             physical_include_names,
             all_sparse,
-            state,
-            role_id,
+            nulls,
         )
         if not isinstance(includes, _IncludePlan):
             return includes

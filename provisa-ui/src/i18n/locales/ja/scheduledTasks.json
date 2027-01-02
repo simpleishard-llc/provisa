@@ -97,6 +97,12 @@
     "agentHint": "そのページであなたが承認した範囲で、あなたの代わりに行動します。承認がなければ何も行いません。",
     "personLabel": "代わりに行動する相手",
     "validationAgentRequired": "開始するエージェントを選択してください。",
-    "agentsLoadFailed": "エージェントを読み取れませんでした: {{error}}"
+    "agentsLoadFailed": "エージェントを読み取れませんでした: {{error}}",
+    "kindTextScan": "テキストスキャン",
+    "textScanName": "エンティティのテキストスキャン",
+    "everyMinutes": "{{minutes}} 分ごと",
+    "intervalLabel": "間隔",
+    "setInLabel": "設定場所",
+    "setInEntities": "エンティティの「設定」タブ"
   }
 }
