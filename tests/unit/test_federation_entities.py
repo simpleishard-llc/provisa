@@ -146,14 +146,11 @@ def _surface(member_reads: dict | None = None):
     )
 
 
-@pytest.fixture(scope="module")
-def surface():
-    return _surface()
-
-
 @pytest.fixture
-def fed(surface):
-    return fed_mod.federated(surface, "org-a", "partner", surface.schema)
+def fed():
+    # Self-contained: another module imports it. The form lives as long as its surface does.
+    surface = _surface()
+    yield fed_mod.federated(surface, "org-a", "partner", surface.schema)
 
 
 def _read(
