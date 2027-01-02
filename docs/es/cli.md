@@ -226,7 +226,7 @@ provisa metadata export \
 # 0 6 * * *  provisa metadata export --api https://acme.provisa.org >> /var/log/provisa-export.log 2>&1
 ```
 
-[Metadata Export](metadata-export.md#from-the-command-line) tiene la referencia completa de configuración, con proveedores, credenciales, `reconcile_cron` y el contenido de la instantánea.
+[Metadata Export](metadata-export.md#from-the-command-line) tiene la referencia completa de configuración, con proveedores, credenciales, `export_cron` y el contenido de la instantánea.
 
 ---
 

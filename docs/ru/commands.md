@@ -708,7 +708,7 @@ def refund_order(payload, session):
 `provisa metadata export` является заданием уровня shell и выполняется вне пути управляемого RPC. Оно запускает публикацию метаданных по запросу на работающем сервере, отправляя запрос на `/admin/syncing/publish`, ту публикацию, которую запускает кнопка **Publish now** на странице Context Sync, для каждой записи, чьё направление включает Export.
 
 Используйте её, чтобы запускать экспорты по расписанию из cron или CI, когда настроенного
-расписания `reconcile_cron` недостаточно по гранулярности:
+расписания `export_cron` недостаточно по гранулярности:
 
 ```bash
 provisa metadata export --api https://acme.provisa.org --token "$PROVISA_API_TOKEN"

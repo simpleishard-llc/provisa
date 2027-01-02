@@ -681,7 +681,7 @@ def refund_order(payload, session):
 
 `provisa metadata export` הוא משימה בשכבת ה-shell ורץ מחוץ לנתיב ה-RPC הממושל. הוא מפעיל את פרסום המטא-דאטה לפי דרישה של השרת הפועל בשליחה אל `/admin/syncing/publish`, הפרסום ש-**Publish now** בדף Context Sync מריץ, לכל רשומה שהכיוון שלה כולל Export.
 
-השתמשו בה כדי להניע ייצואים מתוזמנים מ-cron או מ-CI כשלוח הזמנים המוגדר ב-`reconcile_cron`
+השתמשו בה כדי להניע ייצואים מתוזמנים מ-cron או מ-CI כשלוח הזמנים המוגדר ב-`export_cron`
 אינו גרעיני מספיק:
 
 ```bash

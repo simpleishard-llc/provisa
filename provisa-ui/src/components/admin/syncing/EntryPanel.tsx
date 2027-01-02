@@ -10,12 +10,12 @@
 
 // REQ-2247: one Syncing entry in the page's detail panel. Read, it is its fields drawn read-only,
 // and for a data catalog its connection test, Publish now (only while its direction includes
-// Export) and the result of its last publish. Edited, it is the same fields with Save and Cancel
+// Export) and the result of its last publish: when, what started it, and what was rejected. Edited, it is the same fields with Save and Cancel
 // in the panel's head. A type with no run of its own yet is offered none. A data catalog's
 // comparison with its catalog (its differences and standing choices, EntrySync) opens below.
 // While its direction includes Import, a data catalog offers Run import now and shows its last
 // Import run: when, how it was started, its outcome, and what it applied and held with why. A
-// refused import schedule is shown on its field.
+// refused schedule, of either direction, is shown on its field.
 // Duplicate, beside Edit and Delete, opens the create form filled from the entry (SyncingTab);
 // that form says when the entry's credentials have to be entered again (`note`).
 
@@ -28,9 +28,11 @@ import {
   importsFrom,
   SyncingRefused,
   type EntryHealth,
+  type ExportRun,
   type ImportRun,
   type ImportRunItem,
   type PublishOutcome,
+  type ScheduleField,
   type SyncEntry,
   type SyncSecretField,
 } from "../../../api/syncing";
@@ -44,9 +46,14 @@ import { EntrySync } from "./EntrySync";
 import { EntryFields, type EntryFieldsProps, type Secrets } from "./EntryFields";
 import { notifySuccess } from "../../../lib/notifySuccess";
 
-/** The result of a publish: what it published, and each asset the system refused with why. */
-export function LastRun({ outcome }: { outcome: PublishOutcome }) {
-  const { t } = useTranslation();
+/** The fields a refusal of a schedule names. */
+const isScheduleField = (field: string | null): field is ScheduleField =>
+  field === "export_cron" || field === "import_cron";
+
+/** The entry's last Export run: when, what started it, what it published, and each asset the
+ *  system refused with why. */
+export function LastRun({ outcome }: { outcome: ExportRun }) {
+  const { t, i18n } = useTranslation();
   return (
     <Stack gap={4} data-testid="syncing-last-run">
       <Title order={6}>{t("syncingTab.lastRun")}</Title>
@@ -59,6 +66,11 @@ export function LastRun({ outcome }: { outcome: PublishOutcome }) {
                 failed: outcome.errors.length,
               })}
         </Badge>
+        <Text size="sm" c="dimmed" data-testid="syncing-last-run-when">
+          {t(`syncingTab.exportTrigger_${outcome.trigger}`, {
+            when: new Date(outcome.started_at).toLocaleString(i18n.language),
+          })}
+        </Text>
       </Group>
       {outcome.errors.length > 0 && (
         <Table data-testid="syncing-last-run-errors">
@@ -168,7 +180,7 @@ export function LastImport({ run }: { run: ImportRun }) {
 
 type Shared = Omit<
   EntryFieldsProps,
-  "entry" | "secrets" | "isNew" | "onChange" | "onSecret" | "entitled" | "importCronProblem"
+  "entry" | "secrets" | "isNew" | "onChange" | "onSecret" | "entitled" | "scheduleProblems"
 >;
 
 export function EntryPanel({
@@ -207,7 +219,9 @@ export function EntryPanel({
   const [draft, setDraft] = useState<SyncEntry>(entry);
   const [secrets, setSecrets] = useState<Secrets>({});
   const [problem, setProblem] = useState<string | null>(null);
-  const [importCronProblem, setImportCronProblem] = useState<string | undefined>(undefined);
+  const [scheduleProblems, setScheduleProblems] = useState<Partial<Record<ScheduleField, string>>>(
+    {},
+  );
   const [busy, setBusy] = useState("");
   // A refused connection test stays in place; one the catalog accepted is a toast (REQ-2386).
   const [refusedHealth, setRefusedHealth] = useState<EntryHealth | null>(null);
@@ -219,16 +233,16 @@ export function EntryPanel({
   if (editing) {
     const save = async () => {
       setProblem(null);
-      setImportCronProblem(undefined);
+      setScheduleProblems({});
       try {
         await onSave(draft, secrets);
         setSecrets({});
         setEditing(false);
       } catch (e) {
-        // A refused import schedule of this entry is shown on its field; any other refusal above
-        // the buttons.
-        if (e instanceof SyncingRefused && e.field === "import_cron" && e.entry === draft.id) {
-          setImportCronProblem(e.message);
+        // A refused schedule of this entry is shown on its field; any other refusal above the
+        // buttons.
+        if (e instanceof SyncingRefused && isScheduleField(e.field) && e.entry === draft.id) {
+          setScheduleProblems({ [e.field]: e.message });
           return;
         }
         setProblem(e instanceof Error ? e.message : String(e));
@@ -255,9 +269,13 @@ export function EntryPanel({
           secrets={secrets}
           isNew={isNew}
           entitled={entitled}
-          importCronProblem={importCronProblem}
+          scheduleProblems={scheduleProblems}
           onChange={(p) => {
-            if ("import_cron" in p) setImportCronProblem(undefined);
+            // A schedule being changed is no longer the one refused.
+            setScheduleProblems((prev) => ({
+              export_cron: "export_cron" in p ? undefined : prev.export_cron,
+              import_cron: "import_cron" in p ? undefined : prev.import_cron,
+            }));
             setDraft((prev) => ({ ...prev, ...p }));
           }}
           onSecret={(field: SyncSecretField, value: string) =>
@@ -276,7 +294,7 @@ export function EntryPanel({
             setDraft(entry);
             setSecrets({});
             setProblem(null);
-            setImportCronProblem(undefined);
+            setScheduleProblems({});
             setEditing(false);
           }}
           saveProps={{

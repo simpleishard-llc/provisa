@@ -215,6 +215,7 @@ catalogs:
     endpoint: http://marquez:5000
     auth_mode: api_key       # api_key | bearer | basic | entra | google_service_account
     api_key: ${MARQUEZ_API_KEY}
+    export_cron: "0 * * * *"
     timeout_seconds: 30
     domains: [sales, finance]
     role: catalog_reader
@@ -241,9 +242,6 @@ catalogs:
   - id: enterprise-terms
     type: ontology
     direction: import
-
-metadata_export:
-  reconcile_cron: "0 * * * *"
 ```
 
 Entry settings:
@@ -265,13 +263,15 @@ Entry settings:
 | `role` | The role a data catalog is published as. The catalog is sent exactly what that role reads: the columns it is served, the tables holding one, the data products with such a table, and the relationships, lineage, tags and glossary links among them. An entry naming no role is sent nothing, and its publish reports the missing role. |
 | `datazone_project_id` | The project that owns the data products published to a `datazone` catalog. A `datazone` catalog whose direction includes Export without it is refused when it is saved. |
 | `delta_share` | Whether a `unity_catalog` catalog also gets each product as a Delta Share. |
+| `export_cron` | Cron schedule of a data catalog's Export: each run publishes the full snapshot to that catalog alone. Empty means no schedule, and the catalog is still published to on a change and on demand. An entry whose direction does not include Export, or a value that is not a crontab, is refused when it is saved. See [How the target stays current](#how-the-target-stays-current). |
 | `import_cron` | Cron schedule of a data catalog's Import. Each run reads the catalog's differences with Provisa and decides each by the steward's standing choice for its kind: a catalog value is taken only when the catalog alone moved since the last exchange, so an unattended run never overwrites a local edit; everything else is held for review. Empty means no schedule. An entry whose direction does not include Import, or a value that is not a crontab, is refused when it is saved. |
 
-Export schedule:
+Each schedule is re-armed when you save, so a change takes effect without a restart. On an install
+of several servers each run happens on one of them.
 
-| Setting | Meaning |
-| --- | --- |
-| `reconcile_cron` | Cron schedule for this org's full-snapshot reconcile to every entry that exports. Re-armed when you save, so a change takes effect without a restart. See [How the target stays current](#how-the-target-stays-current). |
+There is no schedule for the organization as a whole. A configuration that still has a
+`metadata_export` section with a `reconcile_cron` is refused when it is loaded, and the message names
+`export_cron`, the setting on each entry that takes its place.
 
 Credentials are **write-only through the UI**. The Context Sync page reports each entry's credentials as
 set or not set and never returns a stored value, so leaving a credential field blank keeps the one
@@ -285,17 +285,19 @@ stored for that entry and clearing it removes it.
   shows the outcome on the entry, including the per-asset reasons behind a partial publish. A
   catalog that rejects one table does not cost the publish the rest: each rejection is reported
   against the asset it belongs to.
+- **Last publish** on a data catalog is the last one recorded for it on any server: when it ran,
+  whether a schedule, a person or a change started it, and what the catalog rejected.
 
 The page is available to holders of the `org_settings` right. On a self-hosted install nothing else
 gates it. On the hosted service the organization's plan must include metadata export to publish,
-turn an entry's Export on, change its export settings or change the schedule: the plan sets the
+turn an entry's Export on or change its export settings, its schedule among them: the plan sets the
 org's tier, which a platform administrator can change in **Admin → Orgs**. Both the page and every
 endpoint behind it enforce that.
 
 ### From the command line
 
 `provisa metadata export` posts to `/admin/syncing/publish`, the same publish **Publish now** runs, to every entry whose direction includes Export, so there is one publish path. Run it from cron or CI when you need
-a timed export outside the `reconcile_cron` schedule.
+a timed export outside the entries' own `export_cron` schedules.
 
 ```bash
 provisa metadata export \
@@ -487,7 +489,7 @@ Three paths publish, and all three send the same full snapshot.
 - **Change-driven.** A governed model change queues a publish for the org and a drain sends it
   within about fifteen seconds. The work item is *claimed*, so two Provisa processes never
   publish the same change to the same catalog.
-- **Scheduled reconcile.** The org's `reconcile_cron` republishes the whole snapshot, correcting
+- **Scheduled reconcile.** An entry's `export_cron` republishes the whole snapshot to it, correcting
   drift from an event that never arrived or a catalog restored from a backup.
 - **On demand.** **Publish now** on the Context Sync page, or `provisa metadata export` from the command line. Both call the same endpoint and return the same result.
 
@@ -500,9 +502,9 @@ A publish the catalog rejected is not marked done. The work item stays claimed, 
 lapses, and the next drain retries it, so a target that was briefly unreachable catches up on
 its own rather than waiting for the reconcile.
 
-Both scheduled paths are armed per org and re-armed when an admin saves the settings, so a
-changed `reconcile_cron` takes effect without a restart. An org that is disabled or below the
-Premium tier has both jobs removed rather than left firing.
+The change drain is armed for each org and a reconcile for each entry with an `export_cron`. They are
+re-armed when an admin saves the settings, so a changed schedule takes effect without a restart. An
+org that is disabled or below the Premium tier has these jobs removed rather than left firing.
 
 ## Related
 

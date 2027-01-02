@@ -55,7 +55,8 @@ unknown tier raises; the error names the feature and the org.
     surfaced, not swallowed.
 - `provisa/api/metadata_export/config.py`: `MetadataExportConfig` pydantic model
   (`enabled`, `provider`, `endpoint`, credential fields, `reconcile_cron`), mounted on
-  `ProvisaConfig` as `metadata_export`, the same shape as `MailConfig`.
+  `ProvisaConfig` as `metadata_export`, the same shape as `MailConfig`. (REQ-2247: these are now
+  the settings of each entry of `ProvisaConfig.catalogs`, and the schedule is its `export_cron`.)
 - `provisa/api/metadata_export/registry.py`: `metadata_export(config)` factory mirroring
   `provisa/core/mail.py:130 email_sender()`. Unknown provider name → raise.
 - Directionality is a structural invariant: the module exposes no read/ingest entry point.
@@ -165,9 +166,10 @@ Shipped as `provisa/api/metadata_export/publishing.py`.
   exactly the dispatch rule REQ-942 states. The injector sits at `_rebuild_schemas`, the one
   chokepoint every model mutation already passes through, so a new mutation cannot forget to
   publish.
-- Reconcile: a per-org cron job on the embedded APScheduler. NOT in
+- Reconcile: a cron job for each entry with an `export_cron` (REQ-2247; it was one per org)
+  on the embedded APScheduler. NOT in
   `provisa/scheduler/jobs.py` as planned. That module builds jobs from deployment config,
-  while `reconcile_cron` is an org setting that has to be re-armed when an admin saves it.
+  while `export_cron` is an entry's setting that has to be re-armed when an admin saves it.
   The jobs are armed at startup and again on every save, and removed when an org loses the
   entitlement rather than left firing into a skip.
 - Open decision 1 resolved AGAINST the plan's recommendation: the event path publishes the
