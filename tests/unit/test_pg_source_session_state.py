@@ -169,3 +169,10 @@ def test_a_server_is_sent_what_it_takes_alone(made):
             assert _whole(drv, session) == opened
     finally:
         asyncio.run(drv.close())
+
+
+def test_a_server_that_refuses_for_another_reason_is_not_connected(made):
+    drv = PostgreSQLDriver(undo=("RESET ALL", "SELECT 1 / 0"))
+    with pytest.raises(psycopg.errors.DivisionByZero):
+        asyncio.run(drv.connect("127.0.0.1", made.port, DATABASE, ROLE, PASSWORD, 1, 1))
+    assert not drv.is_connected

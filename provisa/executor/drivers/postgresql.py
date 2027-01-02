@@ -1194,7 +1194,13 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
             for statement in self._undo:
                 try:
                     conn.execute(_q(statement))
-                except (psycopg.ProgrammingError, psycopg.NotSupportedError) as refused:
+                # REQ-2404: a server that has no such statement or function has nothing it would
+                # undo. Any other refusal fails the connect.
+                except (
+                    psycopg.errors.UndefinedFunction,
+                    psycopg.errors.FeatureNotSupported,
+                    psycopg.errors.SyntaxError,
+                ) as refused:
                     log.warning("%s does not take %r: %s", pool.name, statement, refused)
                 else:
                     taken.append(statement)

@@ -1018,6 +1018,32 @@ def test_a_seed_a_request_sets_is_its_own(on, postgres):
     assert len(set(given)) == len(given)
 
 
+def test_a_seed_is_set_on_no_connection_of_the_control_plane(on):
+    """REQ-2190: a statement the catalog answers runs on one the next caller is given."""
+
+    def client(role: str) -> psycopg.Connection[Any]:
+        return psycopg.connect(
+            host="127.0.0.1",
+            port=on.boot.ports["pgwire"],
+            user=role,
+            password="provisa",
+            dbname="provisa",
+            autocommit=True,
+        )
+
+    with client("analyst") as one, client("masked") as other:
+        given = []
+        for _ in range(6):
+            with pytest.raises(psycopg.Error, match="setseed"):
+                one.execute("SELECT setseed(0.5) AS v, pg_get_userbyid(10) AS u")
+            row = other.execute(
+                "SELECT random() AS r, (SELECT count(*) FROM pg_catalog.pg_class) AS n"
+            ).fetchone()
+            assert row is not None
+            given.append(row[0])
+    assert len(set(given)) == len(given)
+
+
 @pytest.mark.parametrize(
     "sql, own, may",
     [
