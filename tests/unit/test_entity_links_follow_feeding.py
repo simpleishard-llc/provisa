@@ -244,3 +244,34 @@ def test_an_entity_removed_and_restored_has_its_links_again(service):
     service.refresh()
     again = _rows(service.con, service.store, link_table("crm"), "entity, hub_key, raw_value")
     assert sorted(again, key=repr) == sorted(links, key=repr)
+
+
+def test_an_entity_restored_after_its_tables_were_dropped_is_built_again(service):
+    """REQ-2281: in the process that built it, its sources' signal unchanged."""
+    from provisa.entities.removal import Stored
+    from provisa.entities.served import HUB, values_table
+    from provisa.entities.sql_tree import drop
+
+    service.signals.by_domain = {"crm": "wm:1"}
+    service.plans = [_plan(COMPANY), _plan(PARTY)]
+    service.refresh()
+
+    def built() -> list:
+        read = (
+            (hub_table("company"), "hub_key, display_name"),
+            (values_table("company"), "hub_key, role, value"),
+            (link_table("crm"), "entity, hub_key, row_key, raw_value"),
+        )
+        return [
+            sorted(_rows(service.con, service.store, t, columns), key=repr) for t, columns in read
+        ]
+
+    before = built()
+    assert all(before)
+    service.plans, service.removed = [_plan(PARTY)], {"company"}
+    service.build(link_table("crm"))
+    for table in Stored(HUB, "company").tables():
+        asyncio.run(service.store.run(drop(service.store.node(table))))
+    service.plans, service.removed = [_plan(COMPANY), _plan(PARTY)], set()
+    service.refresh()
+    assert built() == before

@@ -89,6 +89,7 @@ class _Stores:
     def __init__(self, state: _State, monkeypatch) -> None:
         self.state = state
         self.now = 1000.0
+        self.monkeypatch = monkeypatch
         monkeypatch.setattr(removal.time, "time", lambda: self.now)
         monkeypatch.setattr("provisa.federation.replica_converge.drop_grace_seconds", lambda: 60.0)
         self.swept = removal.RemovedTables(state)
@@ -377,6 +378,50 @@ async def test_the_sweep_clears_a_registered_domain_of_a_removed_entity(stores, 
         return await held.read(tree_select([col("entity")], held.node(CRM.view)))
 
     assert await stores.at(PROD, left) == [("vendor",)]
+
+
+async def test_rows_written_after_the_removal_go_with_the_hub(stores, control_plane):
+    """A build under way when the entity was removed writes its rows after the sweep first took
+    them out."""
+    async with _conn(control_plane) as conn:
+        await _party(conn)
+        await store.create_entity(conn, await _entity_term(conn, "vendor"), by="steward")
+        await views.sync(conn)
+        await stores.build(PROD, PARTY, CRM)
+        await _remove(conn, "party")
+    await stores.swept.sweep()
+
+    async def late(held) -> None:
+        link = [lit("party") if n == "entity" else null_of(k) for n, k in LINK_COLUMNS]
+        await held.run(insert_values(held.node(CRM.view), LINK_COLUMNS, [link]))
+        hub = PARTY.view
+        key = [lit("k-party") if n == "hub_key" else null_of(k) for n, k in hub.columns]
+        await held.run(insert_values(held.node(hub), hub.columns, [key]))
+        await held.run(create_table(held.node(CRM_EDGES.view), EDGE_COLUMNS))
+        edge = [lit("k-party") if n == "from_key" else null_of(k) for n, k in EDGE_COLUMNS]
+        await held.run(insert_values(held.node(CRM_EDGES.view), EDGE_COLUMNS, [edge]))
+
+    await stores.at(PROD, late)
+    # The domain's edge view is registered, as one with edges of its own is.
+    found = removal._registered
+
+    async def with_edges(conn):
+        return await found(conn) | {CRM_EDGES}
+
+    stores.monkeypatch.setattr(removal, "_registered", with_edges)
+    stores.now += 61.0
+    await stores.swept.sweep()
+
+    async def left(held):
+        from provisa.entities.sql_tree import count, select as tree_select
+
+        return [
+            (await held.read(tree_select([count()], held.node(one.view))))[0][0]
+            for one in (CRM, CRM_EDGES)
+        ]
+
+    assert await stores.at(PROD, left) == [0, 0]
+    assert not await stores.names(PROD, PARTY) & await stores.standing(PROD)
 
 
 # -- a retired source --------------------------------------------------------------------------

@@ -185,22 +185,19 @@ async def find(state: Any) -> Found:
     )
 
 
-async def _drop(state: Any, store: "EntityStore", stored: Stored) -> bool:
-    """Drop what stands of ``stored``, its builds' records first. Whether any did."""
+async def _drop(state: Any, store: "EntityStore", stored: Stored) -> None:
+    """Drop what stands of ``stored``, its builds' records first."""
     from sqlalchemy import delete
 
     from provisa.core.schema_org import mv_build_state
     from provisa.entities.sql_tree import drop
 
-    if not await store.exists(stored.view):
-        return False
     builds = [view.mv_id for view in stored.views]
     async with state.tenant_db.acquire() as conn:
         # Restored, its view is not read until it is built again.
         await conn.execute_core(delete(mv_build_state).where(mv_build_state.c.mv_id.in_(builds)))
     for table in stored.tables():
         await store.run(drop(store.node(table)))
-    return True
 
 
 class RemovedTables:
@@ -243,7 +240,7 @@ class RemovedTables:
 
     async def _sweep_bound(self, bound: tuple[str, str]) -> None:
         from provisa.api._entity_tables import ENTITY_LOCKS, held, scan_book
-        from provisa.entities.runner import clear_removed
+        from provisa.entities.runner import ScanBook, clear_removed
         from provisa.entities.views import entity_store
         from provisa.federation.replica_converge import drop_grace_seconds
 
@@ -267,9 +264,15 @@ class RemovedTables:
             # The lock of its view's refresh: a build under way when it was removed has ended, and
             # one of it restored has not begun.
             async with held(ENTITY_LOCKS, (*bound, stored.view.mv_id)):
-                if stored not in (await find(state)).gone:
-                    continue
-                if await _drop(state, store, stored):
+                if await store.exists(stored.view):
+                    now_found = await find(state)
+                    if stored not in now_found.gone:
+                        continue
+                    if stored.kind == HUB:
+                        # Again, while its hub still holds the keys its edges name: a build under
+                        # way when it was removed may have written its rows after the first time.
+                        await clear_removed(store, {stored.key}, now_found.domains, book=ScanBook())
+                    await _drop(state, store, stored)
                     log.info(
                         "dropped the %s tables of %r, which was removed", stored.kind, stored.key
                     )

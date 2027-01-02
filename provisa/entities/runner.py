@@ -1126,8 +1126,6 @@ async def refresh_plan(
     )
     try:
         newly_built = not await store.exists(hub)
-        if newly_built:
-            book.keyed.discard(name)  # its keys' tables went with the hub
         await store.prepare()
         scored = (
             entity.fuzzy_threshold is not None

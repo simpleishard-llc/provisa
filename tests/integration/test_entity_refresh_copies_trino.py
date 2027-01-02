@@ -321,6 +321,7 @@ async def test_a_removed_entitys_tables_go_and_its_sources_copy_stays(copied, mo
 @pytest.mark.parametrize("copied", ["start"], indirect=True)
 async def test_a_server_starts_after_an_entitys_only_source_is_removed(copied):
     import provisa.api.app as app_mod
+    from provisa.core import model_change
     from provisa.entities import views
 
     assert await copied.refresh() == ("built", None)
@@ -333,8 +334,9 @@ async def test_a_server_starts_after_an_entitys_only_source_is_removed(copied):
         )
         assert done["success"], done["message"]
     with as_deployment_org():
-        # The start's own load: the store read, the schemas built, the views checked.
-        await app_mod._load_and_build(apply=False)
+        # A start's own load: the store read, the schemas built, the views checked.
+        async with model_change.scope("boot"):
+            await app_mod._load_and_build(apply=False)
         async with app_mod.state.model_db.acquire() as conn:
             held = await views.registered(conn)
     assert not [n for n, row in held.items() if copied.key[2] in (row["view_sql"] or "")]
