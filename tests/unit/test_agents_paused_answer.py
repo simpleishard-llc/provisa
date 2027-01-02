@@ -64,7 +64,7 @@ def _reads(**tables: str) -> str:
 
 
 def _reading(reads: str) -> standing_approval.Reading:
-    return standing_approval.Reading(reads, IDS, lambda ids: ids)
+    return standing_approval.Reading(reads, IDS, lambda ids: ids, lambda: False)
 
 
 def _note_reads(monkeypatch: Any) -> None:
@@ -75,7 +75,8 @@ def _note_reads(monkeypatch: Any) -> None:
         ids = tuple(
             IDS[f"{t.db}.{t.name}"] for t in sqlglot.parse_one(sql).find_all(sqlglot.exp.Table)
         )
-        note_plan_read(SimpleNamespace(table_ids=ids, read_table_ids=ids, views_expanded=()))
+        plan = {"table_ids": ids, "read_table_ids": ids, "views_expanded": (), "classes_read": ()}
+        note_plan_read(SimpleNamespace(**plan))
         return await answered(state, role, sql, **given)
 
     monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
@@ -362,7 +363,7 @@ async def test_a_table_registered_as_it_was_answered_ends_it(
 ):
     """How the role read it is not known, so a rule put on it since could not be told."""
     monkeypatch.setitem(IDS, "sales.orders", 9)
-    began = standing_approval.Reading(_reads(), {"sales.orders": 1}, lambda ids: ids)
+    began = _reading(_reads())._replace(ids={"sales.orders": 1})
     monkeypatch.setattr(standing_approval, "reading_of", lambda _state, _role: began)
     model.script([SALES, CHOICE])
     talk = [QUESTION, *_resumed(await desk.say([QUESTION]))]

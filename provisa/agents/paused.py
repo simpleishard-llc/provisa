@@ -55,7 +55,8 @@ class NotKept(ValueError):
 
 def _of_those_read(reading: Reading, read: TablesRead) -> str:
     """``reading.read_as``, of the tables ``read`` alone and those their rows come from. Of every
-    table where it cannot be said which were, as of a command's rows (REQ-2469). How a table
+    table where it cannot be said which were: of a command's rows, or where the model moved since
+    the turn began, as when a view was saved again over other tables (REQ-2469). How a table
     registered since the turn began was read is not known, so it is kept as None, which no later
     reading is: the answer is not gone on with."""
     whole = json.loads(reading.read_as)
@@ -63,7 +64,7 @@ def _of_those_read(reading: Reading, read: TablesRead) -> str:
     unknown = {f"table {table}": None for table in read.ids - known}
     if unknown:
         return json.dumps({**whole, "tables": {**whole["tables"], **unknown}}, sort_keys=True)
-    if read.any_table:
+    if read.any_table or reading.moved():
         return reading.read_as
     ids = reading.with_behind(read.ids)
     if not ids <= known:  # an entity's values are copied from a table the role cannot name

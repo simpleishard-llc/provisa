@@ -380,17 +380,21 @@ def reads_as_every(state: Any, role: str) -> str:
 class Reading(NamedTuple):
     """How a role reads every table it reads (:func:`reads_as_every`), and the id of the table
     each name is of, read from one governance context. ``with_behind``: tables by id, and those
-    their rows come from: behind a view answered from its stored rows, or copied to an entity's."""
+    their rows come from: behind a view answered from its stored rows, or copied to an entity's.
+    ``moved``: whether the model is another by now than the one it was read from, so that a view
+    may have been read over tables ``with_behind`` does not know."""
 
     read_as: str
     ids: Mapping[str, int]
     with_behind: Callable[[Set[int]], Set[int]]
+    moved: Callable[[], bool]
 
 
 def reading_of(state: Any, role: str) -> Reading:
     """``role``'s :class:`Reading` now."""
     from provisa.mv.view_read import tables_copied_behind, views_behind
 
+    model_at = model_now(state)  # before anything is read from it
     gov = _governance(state, role)
     views = state.view_sql_map
 
@@ -398,7 +402,12 @@ def reading_of(state: Any, role: str) -> Reading:
         found = read | views_behind(read, views, state, gov)
         return found | tables_copied_behind(found, views, state, gov)
 
-    return Reading(_reads_as_of(gov, None, _values(state, role)), dict(gov.table_map), with_behind)
+    return Reading(
+        _reads_as_of(gov, None, _values(state, role)),
+        dict(gov.table_map),
+        with_behind,
+        lambda: model_now(state) != model_at,
+    )
 
 
 def model_now(state: Any) -> ModelVersion:

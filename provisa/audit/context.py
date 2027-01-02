@@ -357,7 +357,8 @@ def noting_tables_read(into: TablesRead) -> Iterator[None]:
 
 def note_plan_read(plan: Any) -> None:
     """``plan``, a governed statement's, is about to run: the tables it reads, those a row rule
-    reads and the views it was expanded from among them (``served_plan.tables_read``)."""
+    reads and the views it was expanded from among them (``served_plan.tables_read``), and the
+    ontology Classes it reads rows as."""
     read = _tables_read.get()
     if read is None:
         return
@@ -365,8 +366,10 @@ def note_plan_read(plan: Any) -> None:
 
     read.ids.update(tables_read(plan))
     # REQ-2469: a plan whose route did not record them says nothing of what else it reads.
-    if plan.read_table_ids is None or plan.views_expanded is None:
+    if plan.read_table_ids is None or plan.views_expanded is None or plan.classes_read is None:
         read.any_table = True
+    if plan.classes_read is not None:
+        read.ids.update(plan.classes_read)
 
 
 def note_command_run() -> None:

@@ -68,6 +68,7 @@ def _governed(sql: str = _MERGE, table_ids=(1, 2)):
         metric_semantic_sql=None,
         table_ids=table_ids,
         views_read=(),
+        classes_read=(),
         governed_semantic=sql,
         tree=sqlglot.parse_one(sql, read="postgres"),
         settings_read=frozenset(),

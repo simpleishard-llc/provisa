@@ -859,15 +859,16 @@ def statement_as_read(
     return tree if expanded is None else expanded
 
 
-def _ruled_classes(tree: "exp.Expr", gov: "GovernanceContext") -> dict[str, int]:  # REQ-2515
-    """The ontology Classes with a row rule for this reader whose rows of one table a GRAPH_TABLE
-    in ``tree`` reads (``ontology_classes.IN_CLASS``): view key -> table id."""
+def classes_read(tree: "exp.Expr", gov: "GovernanceContext") -> dict[str, int]:  # REQ-2515
+    """The ontology Classes, ruled or not, whose rows of one table a GRAPH_TABLE in ``tree`` reads
+    (``ontology_classes.IN_CLASS``): view key -> table id. Read before a view of ``tree`` is
+    replaced by its SQL."""
     from sqlglot import exp  # noqa: PLC0415
 
     from provisa.compiler.ontology_classes import IN_CLASS  # noqa: PLC0415
     from provisa.compiler.stage2 import view_table_id  # noqa: PLC0415
 
-    ruled: dict[str, int] = {}
+    read: dict[str, int] = {}
     for table in tree.find_all(exp.Table):
         view = table.meta.get(IN_CLASS)
         if view is None:
@@ -875,6 +876,14 @@ def _ruled_classes(tree: "exp.Expr", gov: "GovernanceContext") -> dict[str, int]
         class_id = view_table_id(view, gov.table_map)
         if class_id is None:
             raise PermissionError(f"[V001] {view!r} is not accessible to this role")
+        read[view] = class_id
+    return read
+
+
+def _ruled_classes(tree: "exp.Expr", gov: "GovernanceContext") -> dict[str, int]:  # REQ-2515
+    """Those of :func:`classes_read` with a row rule for this reader."""
+    ruled: dict[str, int] = {}
+    for view, class_id in classes_read(tree, gov).items():
         if any(masked == class_id for masked, _column in gov.masking_rules):
             # A column's mask is its table's (REQ-2163): the model gives a Class none of its own,
             # and one would not be read here, where the table's own columns are.

@@ -38,7 +38,7 @@ An agent's answer pauses when it asks you to choose something or to confirm a ch
 - The conversation has gone unused for 7 days.
 - You continue it as another person, in another role or with another agent.
 
-A change to a table the answer did not read leaves the conversation going. The tables it read include those a row rule looks up and those behind a view.
+A change to a table the answer did not read leaves the conversation going. The tables it read include those a row rule looks up and those behind a view. The names and descriptions of tables and columns the agent looked up stay in a kept answer, even if your role can no longer see them.
 
 Provisa cannot tell which tables some steps read, such as a command, a metric, statistics, a drawn graph, an entity lookup, a text search, or a question the agent turned into a query. After such a step, a change to any table your role reads ends the conversation.
 

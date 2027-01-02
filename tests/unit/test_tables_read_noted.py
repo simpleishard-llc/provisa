@@ -75,8 +75,9 @@ async def test_a_view_and_the_table_behind_it(monkeypatch, kept):
 
 
 def test_a_plan_that_did_not_say_what_it_reads_may_have_read_any_table():
-    for unsaid in ({"read_table_ids": None}, {"views_expanded": None}):
-        plan = {"table_ids": (1,), "read_table_ids": (1,), "views_expanded": ()} | unsaid
+    said = {"read_table_ids": (1,), "views_expanded": (), "classes_read": ()}
+    for unsaid in said:
+        plan = {"table_ids": (1,), **said, unsaid: None}
         read = TablesRead()
         with noting_tables_read(read):
             note_plan_read(SimpleNamespace(**plan))
