@@ -26,7 +26,7 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.parser import GraphQLValidationError, parse_query
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_types import SchemaInput
-from provisa.compiler.stage2 import build_governance_context
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context
 from provisa.gql.translator_types import CypherTranslateError
 from provisa.security.rights import DEFAULT_TIER_META_TABLES, META_DOMAIN_ID
 from tests.unit.test_far_end_served import (
@@ -204,6 +204,7 @@ def _between(rel_id: str, source: int, target: int, field: str, *, hidden: bool 
         "computed_cypher_alias": None,
         "hide_target_meta": False,
         "hide_ends_meta": hidden,
+        "generated": True,
     }
 
 
@@ -211,14 +212,14 @@ _RELATIONSHIPS = [
     _between("party_has_account", _CUSTOMERS, _ACCOUNTS, "partyAccounts"),
     _between("party_has_customer", _ACCOUNTS, _CUSTOMERS, "partyCustomers"),
     _between("same_entity_as", _BILLING_LINKS, _CRM_LINKS, "crmLinks"),
-    # The hub's own, which describe their ends as any relationship does.
+    # The hub's own, which no user made: they describe neither end (REQ-1132).
     _between("has_account", _HUB, _ACCOUNTS, "accounts", hidden=False),
     _between("is_party", _CUSTOMERS, _HUB, "party", hidden=False),
 ]
 
 
-def _rule(role_id: str, table_id: int) -> str:
-    """The row rule ``role_id`` reads meta table ``table_id`` by, as SQL."""
+def _governance(role_id: str, relationships: list[dict]) -> GovernanceContext:
+    """What ``role_id`` reads the meta tables under."""
     tables = _model()
     role = {
         "id": role_id,
@@ -230,7 +231,7 @@ def _rule(role_id: str, table_id: int) -> str:
     ctx = build_context(
         SchemaInput(
             tables=tables,
-            relationships=_RELATIONSHIPS,
+            relationships=relationships,
             column_types={
                 t["id"]: [ColumnMetadata(c["column_name"], "varchar", True) for c in t["columns"]]
                 for t in tables
@@ -240,16 +241,20 @@ def _rule(role_id: str, table_id: int) -> str:
             domains=[{"id": d} for d in ("crm", "billing", "entities", META_DOMAIN_ID)],
         )
     )
-    gov = build_governance_context(
+    return build_governance_context(
         role_id,
         RLSContext(rules={}, domain_rules={}, action_rules={}),
         {},
         ctx,
         tables,
         role,
-        relationships=_RELATIONSHIPS,
+        relationships=relationships,
     )
-    return gov.rls_rules[table_id].sql(dialect="duckdb")
+
+
+def _rule(role_id: str, table_id: int) -> str:
+    """The row rule ``role_id`` reads meta table ``table_id`` by, as SQL."""
+    return _governance(role_id, _RELATIONSHIPS).rls_rules[table_id].sql(dialect="duckdb")
 
 
 def _names_read(role_id: str) -> set[str]:
@@ -270,27 +275,64 @@ def _names_read(role_id: str) -> set[str]:
     return {name for (name,) in found}
 
 
-#: The hub's own relationship, told of to the reader of a table it is related to (REQ-1132).
-_HUBS = {"accounts", "HAS_ACCOUNT"}
-
-
 def test_the_names_table_lists_a_reader_of_one_end_none_of_its_names():
-    assert _names_read(_CRM) == {"party", "IS_PARTY", "a column", *_HUBS}
-    assert _names_read(_BILLING) == _HUBS
+    """Nor any of the hub's, a table neither role reads."""
+    assert _names_read(_CRM) == {"a column"}
+    assert _names_read(_BILLING) == set()
 
 
-def test_a_neighbour_of_the_hub_is_an_end_not_served():
-    """A reader of crm and the hub is described accounts, one relationship from the hub, and is
-    not served it: neither direction is listed, the one filed under accounts included."""
-    assert _names_read(_CRM_HUB) == {"party", "IS_PARTY", "a column", *_HUBS}
+def test_a_reader_of_the_hub_is_told_no_name_of_a_source_it_does_not_read():
+    assert _names_read(_CRM_HUB) == {"party", "IS_PARTY", "a column"}
 
 
 def test_the_names_table_lists_a_reader_of_both_ends_every_one():
     assert _names_read(_BOTH) == {
         *("partyAccounts", "PARTY_HAS_ACCOUNT", "partyCustomers", "PARTY_HAS_CUSTOMER"),
-        *("crmLinks", "SAME_ENTITY_AS", "party", "IS_PARTY", "a column"),
-        *_HUBS,
+        *("crmLinks", "SAME_ENTITY_AS", "a column"),
     }
+
+
+_META = {_NAMES, _TAGS, _TAG_ROWS}
+
+
+@pytest.mark.parametrize(
+    ("role_id", "described"),
+    [
+        (_CRM, {_CUSTOMERS, _CRM_LINKS}),
+        (_BILLING, {_ACCOUNTS, _BILLING_LINKS}),
+        (_BOTH, {_CUSTOMERS, _ACCOUNTS, _CRM_LINKS, _BILLING_LINKS, _KEY_MAP}),
+        (_CRM_HUB, {_CUSTOMERS, _CRM_LINKS, _HUB}),
+    ],
+)
+def test_the_catalog_describes_no_table_through_the_hub(role_id, described):
+    """The scope meta's rows and the SQL catalog's (pg_catalog, information_schema) are read by."""
+    scope = _governance(role_id, _RELATIONSHIPS).meta_scope
+    assert scope is not None
+    assert {int(i) for i in scope.strip("{}").split(",")} - _META == described
+
+
+def test_a_relationship_a_user_made_describes_its_neighbour_and_nothing_past_it():
+    """REQ-1132: one hop. The neighbour's own relationship to a third table names that table."""
+    made = [
+        {**_between("has_account", _CUSTOMERS, _ACCOUNTS, "accounts", hidden=False)},
+        {**_between("has_links", _ACCOUNTS, _BILLING_LINKS, "billingLinks", hidden=False)},
+    ]
+    for rel in made:
+        del rel["generated"]
+    gov = _governance(_CRM, made)
+    assert gov.meta_scope is not None
+    assert {int(i) for i in gov.meta_scope.strip("{}").split(",")} - _META == {
+        *(_CUSTOMERS, _CRM_LINKS, _ACCOUNTS)
+    }
+    rule = gov.rls_rules[_NAMES].sql(dialect="duckdb")
+    with duckdb.connect() as conn:
+        conn.execute("CREATE TABLE n (object_kind TEXT, table_id BIGINT, physical_name TEXT)")
+        conn.execute(
+            "INSERT INTO n VALUES ('relationship', 7, 'accounts'), "
+            "('relationship', 9, 'billingLinks'), ('column', 9, 'billingLinks')"
+        )
+        found = conn.execute(f"SELECT object_kind, physical_name FROM n WHERE {rule}").fetchall()
+    assert set(found) == {("relationship", "accounts"), ("column", "billingLinks")}
 
 
 @pytest.mark.parametrize(

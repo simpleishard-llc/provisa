@@ -20,6 +20,7 @@ address" is bound to email and total."""
 
 from __future__ import annotations
 
+import duckdb
 import pytest
 from sqlalchemy import insert, text
 
@@ -193,17 +194,17 @@ def _column(name: str, granted: list[str], scope: str = "domain") -> dict:
     return {"column_name": name, "visible_to": granted, "scope": scope, "native_filter_type": None}
 
 
-def _rule(staff_columns: list[dict], role: dict = READER) -> str:
-    """The rows of the junction ``role`` reads."""
+def _rule(staff_columns: list[dict], role: dict = READER, view: str = "tagged") -> str:
+    """The rows of the junction, or of meta's ``view``, that ``role`` reads."""
     ctx = CompilationContext()
-    ctx.tables["tagged"] = TableMeta(
+    ctx.tables[view] = TableMeta(
         table_id=TAGGED,
-        field_name="tagged",
+        field_name=view,
         type_name="Tagged",
         source_id="provisa-admin",
         catalog_name="main",
         schema_name="public",
-        table_name="tagged",
+        table_name=view,
         domain_id=META_DOMAIN_ID,
     )
     described = [
@@ -306,3 +307,53 @@ async def test_a_role_that_only_lists_a_table_reads_no_tag_of_its_other_columns(
     rows = await _read_under(control_plane, _rule(LISTED, both))
     # The table's own tag, and the listed column's; the salary's is not named.
     assert {r for r in rows if r[0] == STAFF} == {(STAFF, None), (STAFF, "2:name")}
+
+
+async def _staff_tagged(db) -> None:
+    async with db.acquire() as conn:
+        for column in ("name", "salary"):
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=STAFF, domain_id="hr", column_name=column, data_type="varchar"
+                )
+            )
+            await conn.execute_core(
+                insert(tag_assignments).values(
+                    **_assigned(
+                        "pii",
+                        "column",
+                        f"column:{STAFF}:{column}",
+                        table_id=STAFF,
+                        column_name=column,
+                    )
+                )
+            )
+
+
+@pytest.mark.parametrize("reached", [["sales"], ["sales", "hr"]], ids=["outside", "in its domain"])
+async def test_the_tags_of_columns_name_no_unlisted_column(control_plane, tagged, reached):
+    """REQ-2153: meta.effective_column_tags, read in SQL, names a listed table's listed columns
+    alone to a role that only lists it, as meta.table_columns does."""
+    db = control_plane.org()
+    await _staff_tagged(db)
+    rule = _rule(LISTED, {**READER, "domain_access": reached}, "effective_column_tags")
+    async with db.acquire() as conn:
+        read = await conn.execute_core(
+            text(f"SELECT table_id, column_name FROM effective_column_tags WHERE {rule}")
+        )
+        rows = {tuple(r) for r in read.fetchall()}
+    await db.close()
+    assert {r for r in rows if r[0] == STAFF} == {(STAFF, "name")}
+    assert (ORDERS, "email") in rows
+
+
+def test_the_names_table_names_no_unlisted_column():
+    rule = _rule(LISTED, view="model_names_meta")
+    with duckdb.connect() as conn:
+        conn.execute("CREATE TABLE n (object_kind TEXT, table_id BIGINT, physical_name TEXT)")
+        conn.executemany(
+            "INSERT INTO n VALUES (?, ?, ?)",
+            [("column", STAFF, "name"), ("column", STAFF, "salary"), ("table", STAFF, "staff")],
+        )
+        found = conn.execute(f"SELECT physical_name FROM n WHERE {rule}").fetchall()
+    assert {name for (name,) in found} == {"name", "staff"}

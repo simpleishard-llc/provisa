@@ -1517,6 +1517,7 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             if getattr(tm, "domain_id", None) != META_DOMAIN_ID or tm.table_name not in (
                 "table_columns_meta",
                 "column_details",
+                "effective_column_tags",
             ):
                 continue
             row = [exp.column("table_id"), exp.column("column_name")]
@@ -1537,24 +1538,28 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             )
 
     served_ids = served_table_ids(role, tables)
-    # REQ-2281: a relationship generated between two domains has no name for a role not served
-    # both its ends, whichever of them the row is filed under.
-    unstated = unstated_relationships(served_ids, relationships)
     for tm in {tm.table_id: tm for tm in ctx.tables.values()}.values():
         if getattr(tm, "domain_id", None) != META_DOMAIN_ID:
             continue
-        if tm.table_name == "model_names_meta" and unstated:
-            named = _not_in(
-                [exp.column("table_id"), exp.column("physical_name")],
-                [
-                    [exp.Literal.number(table_id), exp.Literal.string(field)]
-                    for table_id, field in sorted(unstated)
-                ],
-            )
-            other = exp.NEQ(
-                this=exp.column("object_kind"), expression=exp.Literal.string("relationship")
-            )
-            _and_rule(gov, tm.table_id, exp.paren(exp.Or(this=other, expression=named)))
+        if tm.table_name == "model_names_meta":
+            # REQ-2281: a relationship generated between two domains has no name for a role not
+            # served both its ends, whichever of them the row is filed under. REQ-1132: nor has
+            # one reaching a table the role is not described, nor an unlisted column (REQ-2153).
+            for kind, untold in (
+                ("relationship", unstated_relationships(served_ids, meta_scope, relationships)),
+                ("column", unlisted),
+            ):
+                if not untold:
+                    continue
+                named = _not_in(
+                    [exp.column("table_id"), exp.column("physical_name")],
+                    [
+                        [exp.Literal.number(table_id), exp.Literal.string(name)]
+                        for table_id, name in sorted(untold)
+                    ],
+                )
+                other = exp.NEQ(this=exp.column("object_kind"), expression=exp.Literal.string(kind))
+                _and_rule(gov, tm.table_id, exp.paren(exp.Or(this=other, expression=named)))
         # REQ-1443: a derived tag names the tables the role reads. A role described the whole
         # catalog (no scope) is told every table's.
         elif tm.table_name == "derived_tags" and meta_scope is not None:

@@ -1102,9 +1102,9 @@ def compute_meta_row_scope(
     ``relationships`` registry holds only user relationships; auto-derived FK/catalog edges are
     never stored there, so they are excluded by construction). Discovery is bidirectional, EXCEPT a
     relationship flagged ``hide_target_meta`` suppresses the TARGET from discovery via that edge
-    (the source stays discoverable from the target side), and one flagged ``hide_ends_meta`` (an
-    entity's, generated between two domains: REQ-2281, amended 2026-12-20) discovers neither end.
-    Computed (function-target) relationships
+    (the source stays discoverable from the target side). One Provisa generated (an entity's,
+    between its hub, its golden records and its sources: REQ-2281) is no user's, so it discovers
+    neither end: a reader of the hub is told of no source table it does not read. Computed (function-target) relationships
     have no concrete target table and contribute no neighbour.
     """
     accessible = cast("list[str]", role["domain_access"])
@@ -1136,7 +1136,7 @@ def compute_meta_row_scope(
         tid = rel.get("target_table_id")
         if sid is None or tid is None or tid == "":
             continue  # computed/function relationship: no concrete target table
-        if rel.get("hide_ends_meta"):
+        if rel.get("generated"):
             continue
         if sid in directly and not rel.get("hide_target_meta"):
             visible.add(tid)
@@ -1151,17 +1151,25 @@ def served_table_ids(role: dict, tables: Iterable[dict]) -> set[int]:
 
 
 def unstated_relationships(
-    served: Collection[int], relationships: Iterable[dict] | None
+    served: Collection[int],
+    described: Collection[int] | None,
+    relationships: Iterable[dict] | None,
 ) -> set[tuple[int, str]]:
-    """The (source table id, GraphQL field) of each relationship that does not exist for a role
-    served the tables ``served``: one hiding its ends (``hide_ends_meta``: an entity's, generated
-    between two domains, REQ-2281) of which the role is not served both."""
-    return {
-        (rel["source_table_id"], rel["graphql_field"])
-        for rel in relationships or []
-        if rel.get("hide_ends_meta")
-        and not (rel["source_table_id"] in served and rel["target_table_id"] in served)
-    }
+    """The (source table id, GraphQL field) of each relationship whose names a role is not told:
+    one hiding its ends (``hide_ends_meta``: an entity's, generated between two domains, REQ-2281)
+    of which the role is not served both, and one reaching a table outside ``described``, the
+    tables the catalog describes to it (:func:`compute_meta_row_scope`; None is every table): the
+    relationship is named for the table it reaches."""
+    unstated: set[tuple[int, str]] = set()
+    for rel in relationships or []:
+        source, target = rel["source_table_id"], rel["target_table_id"]
+        if rel.get("hide_ends_meta") and not (source in served and target in served):
+            unstated.add((source, rel["graphql_field"]))
+        elif described is not None and source in described:
+            # A computed relationship reaches a function, no table.
+            if target is not None and target not in described:
+                unstated.add((source, rel["graphql_field"]))
+    return unstated
 
 
 def unserved_key_map_objects(served: Collection[int], tables: Iterable[dict]) -> list[str]:
