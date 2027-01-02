@@ -119,24 +119,22 @@ def _recorded_call(
     name: str, args: dict, state, role_id: str
 ) -> contextlib.AbstractContextManager[None]:
     """Record a call, which the block runs (:func:`_recording`)."""
-    enforced = {"command": {"name": name, "arguments": list(args)}}
-    return _recording(f"CALL {name}({', '.join(args)})", enforced, state, role_id)
+    return _recording(_open_call(name, args, state, role_id), state)
 
 
 def recorded_statement(
     text: str, state, role_id: str
 ) -> contextlib.AbstractContextManager[None]:  # REQ-2515
     """Record a statement that changes the model itself, which the block runs."""
-    return _recording(text, {}, state, role_id)
+    return _recording(_open(text, {}, state, role_id), state)
 
 
 @contextlib.contextmanager
-def _recording(text: str, enforced: dict, state, role_id: str) -> Iterator[None]:
-    """Record what the block runs: before it runs; and at Guaranteed (REQ-2410) its start before it
-    runs, and how it ended after."""
+def _recording(pending: "PendingAudit | None", state) -> Iterator[None]:
+    """Record what the block runs, opened as ``pending``: before it runs; and at Guaranteed
+    (REQ-2410) how it ended after, its start being committed already."""
     from provisa.audit.pipeline import enqueue_audit
 
-    pending = _open(text, enforced, state, role_id)
     if pending is None or pending.start is None:
         enqueue_audit(pending, 200, state, route="command")
         yield
