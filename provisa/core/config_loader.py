@@ -2642,10 +2642,11 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_replicate(config)
     _validate_landing_ttl(config)
     failed_feeds = await _check_change_feeds(config)
-    from provisa.mv import source_rules
+    from provisa.mv import source_rules, source_tags
 
     # REQ-1922: a demo rebuild makes its views anew, so none of their columns was there before.
     rules_before = source_rules.Stored() if replace else await source_rules.stored_rules(conn)
+    tags_before = {} if replace else await source_tags.derived_columns(conn)  # REQ-1375
     await _upsert_tables(conn, engine, config, openapi_specs, replace=replace)
     # REQ-1986 (amended 2026-12-08): a parameterized table with no read declared has its read
     # derived, named as the table as registered, and registered with the config's own commands.
@@ -2655,6 +2656,8 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     )
     # REQ-1922: once the tags and column rules its sources are masked by are in place.
     await source_rules.copy_source_rules(conn, rules_before, declared=config.tables)
+    # REQ-1375: after them, which register the views of an entity the file declares.
+    await source_tags.copy_source_tags(conn, tags_before, declared=config.tables)
     if compiled is not None:
         await compiled.require(conn, saved={m.name for m in config.metrics})
     await function_repo.ask_for_freshness_contracts(conn, contracts, contract_right)

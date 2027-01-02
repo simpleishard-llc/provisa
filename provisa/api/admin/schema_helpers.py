@@ -47,9 +47,11 @@ from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.ir_types import measured_type
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.mv.source_rules import copied_from
+from provisa.mv.source_tags import still_held
 from provisa.api.admin._table_reads import TableReads
 from provisa.api.admin.types import (
     ComputedColumnType,
+    CopiedTagType,
     ImplicitMeasureType,
     MutationResult,
     RegisteredTableType,
@@ -309,6 +311,8 @@ class TableListing:
     # table id -> its columns tagged pii (REQ-1494), each with the term it carries pii through,
     # None when the column is tagged itself (REQ-2145)
     pii: dict[int, dict[str, str | None]]
+    # table id -> each of its columns' own tags, as (column, base tag id) (REQ-1375)
+    tagged: dict[int, set[tuple[str, str]]]
     sources: dict[str, tuple[str, str | None]]  # source id -> (type, path)
     grants: dict[int, list[dict]]  # table id -> its write grants (REQ-2074)
     products: dict[int, list[str]]  # table id -> the products it is a member of (REQ-1634)
@@ -321,6 +325,9 @@ class TableListing:
     # OpenAPI source -> why its document could not be read: its tables are listed all the same,
     # saying so, since one source out of reach fails no listing.
     endpoint_errors: dict[str, str] = field(default_factory=dict)
+    # The tables in service by source, schema and name, where any of theirs holds a copied tag: what
+    # it was copied from is stored by name (REQ-1375).
+    addresses: dict[tuple[str, str, str], int] = field(default_factory=dict)
     # What the set's lazily resolved fields read, once for the set when one is first asked for.
     reads: TableReads = field(default_factory=TableReads)
 
@@ -373,7 +380,10 @@ async def table_listing(conn, rows: list[dict]) -> TableListing:
     from provisa.core.term_tags import effective_column_tags
 
     pii: dict[int, dict[str, str | None]] = {}
+    tagged: dict[int, set[tuple[str, str]]] = {}
     for (table_id, column), tags in (await effective_column_tags(conn, set(ids))).items():
+        own = {(column, t["base_tag_id"]) for t in tags if t["via"] == "column"}
+        tagged.setdefault(table_id, set()).update(own)
         through = [t for t in tags if t["base_tag_id"] == "pii"]
         if through:
             pii.setdefault(table_id, {})[column] = next(
@@ -408,9 +418,18 @@ async def table_listing(conn, rows: list[dict]) -> TableListing:
             operations = _openapi_operations(source_id)
             if operations is not None:
                 endpoints[source_id] = operations
+    addresses: dict[tuple[str, str, str], int] = {}
+    if any(r["copied_tags"] for r in rows):
+        rt = registered_tables.c
+        named = await conn.execute_core(
+            select(rt.id, rt.source_id, rt.schema_name, rt.table_name).where(rt.retired.is_(False))
+        )
+        addresses = {(r.source_id, r.schema_name, r.table_name): r.id for r in named.fetchall()}
     return TableListing(
+        addresses=addresses,
         columns=columns,
         pii=pii,
+        tagged=tagged,
         sources=known,
         grants=await write_grant_repo.for_tables(conn, ids),
         products=await data_product_repo.table_memberships(conn),
@@ -589,6 +608,16 @@ async def _fetch_table_with_columns(
             )
             for c in row["computed_columns"]
         ],  # REQ-2378
+        copied_tags=[  # REQ-1375
+            CopiedTagType(
+                column=tag.column,
+                tag_id=tag.tag_id,
+                sources=[".".join(address) for address in tag.sources],
+                hidden=0,
+                read_from=[(listing.addresses.get((s, n, t)), c) for s, n, t, c in tag.sources],
+            )
+            for tag in still_held(row["copied_tags"], listing.tagged.get(row["id"], ()))
+        ],
         api_endpoint=api_endpoint,
         api_endpoint_error=listing.endpoint_errors.get(row["source_id"]),
         role_ttl=[

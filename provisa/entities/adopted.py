@@ -118,6 +118,7 @@ async def follow(conn: "Connection", golden: Mapping[str, "Declared"]) -> bool:
     where it is declared) is left as it is. True when a view changed."""
     from provisa.core.schema_org import registered_tables as rt
     from provisa.mv.source_rules import copy_source_rules, stored_rules
+    from provisa.mv.source_tags import copy_source_tags, derived_columns
 
     rows = (
         await conn.execute_core(
@@ -138,14 +139,21 @@ async def follow(conn: "Connection", golden: Mapping[str, "Declared"]) -> bool:
     for table_id, declared in following.items():
         await _restore_returned(conn, table_id, declared)
     before = await stored_rules(conn)
+    tags_before = await derived_columns(conn)
     changed = False
     for table_id, declared in following.items():
         changed = await _follow(conn, table_id, declared) or changed
     # Asked of each, written again or not: a source its entity gains for a value it had leaves the
     # view's SQL as it was.
     await copy_source_rules(conn, before, only=set(following))
+    await copy_source_tags(conn, tags_before, only=set(following))  # REQ-1375
     after = await stored_rules(conn)
-    return changed or any(after.columns.get(i) != before.columns.get(i) for i in following)
+    tags_after = await derived_columns(conn)
+    return changed or any(
+        after.columns.get(i) != before.columns.get(i)
+        or tags_after[i].record != tags_before[i].record
+        for i in following
+    )
 
 
 def _offered(declared: "Declared") -> list[str]:

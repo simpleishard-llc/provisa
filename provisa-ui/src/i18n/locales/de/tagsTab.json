@@ -36,6 +36,11 @@
     "paramPolicyDesc": "Ob eine Zuweisung einen Wert nennt, wie in entity:customer",
     "paramPolicy_none": "Keiner",
     "paramPolicy_required": "Erforderlich",
+    "copyToDerivedLabel": "Auf abgeleitete Spalten kopieren",
+    "copyToDerivedDesc": "Ob eine Ansichtsspalte oder berechnete Spalte, die aus einer Spalte mit diesem Tag entsteht, den Tag ebenfalls erhält. Gleiche Werte: nur wenn sie die Werte der Quelle unverändert enthält. Jede Verwendung: immer wenn sie aus der Quelle berechnet wird. Wer sie anlegt, kann den Tag entfernen.",
+    "copyToDerived_never": "Nie",
+    "copyToDerived_same_values": "Gleiche Werte",
+    "copyToDerived_any_use": "Jede Verwendung",
     "editValues": "Die von {{id}} akzeptierten Werte bearbeiten",
     "deleteValue": "{{value}} entfernen",
     "noValues": "Noch keine Werte. Fügen Sie einen hinzu, bevor Sie eine Zuweisung vornehmen.",
@@ -45,8 +50,6 @@
     "policy_hidden": "Ausgeblendet",
     "policy_optional": "Optional",
     "policy_required": "Erforderlich",
-    "sensitiveLabel": "Sensible Daten",
-    "sensitiveDesc": "Eine Spalte mit diesem Tag ist eine sensible Spalte. Wer ändert, wie sie verborgen wird, braucht das Recht sensitive_data. Zum Ein- oder Ausschalten ist dieses Recht in jeder Domäne nötig.",
     "requiredLabel": "Erforderlich",
     "requiredDesc": "Jedes Objekt der unter „Gilt für“ genannten Arten muss dieses Tag tragen. Fehlt es, erscheint das Objekt im Tag-Bericht als fehlend.",
     "createButton": "Tag erstellen",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Vorlage",
     "noMatch": "Keine Tags entsprechen dem Filter",
-    "scope_domain": "Domäne"
+    "scope_domain": "Domäne",
+    "sensitiveLabel": "Sensible Daten",
+    "sensitiveDesc": "Eine Spalte mit diesem Tag ist eine sensible Spalte. Wer ändert, wie sie verborgen wird, braucht das Recht sensitive_data. Zum Ein- oder Ausschalten ist dieses Recht in jeder Domäne nötig."
   }
 }
