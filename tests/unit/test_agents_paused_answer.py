@@ -67,14 +67,8 @@ def _reading(reads: str) -> standing_approval.Reading:
     return standing_approval.Reading(reads, IDS, lambda ids: ids)
 
 
-@pytest.fixture
-def desk(control_plane, monkeypatch, data):  # noqa: F811
-    """``say(messages, ...)``: one request of a person who holds the chat right alone, its events.
-    ``db`` is the organization's state store and ``reads`` how the role reads its tables. A
-    statement's plan notes the tables it names, as the pipeline does."""
-    monkeypatch.setattr(Person, "explores", lambda _self: False)
-    held = SimpleNamespace(reads=_reads(), db=control_plane.org(holds="state"))
-    monkeypatch.setattr(standing_approval, "reading_of", lambda _state, _role: _reading(held.reads))
+def _note_reads(monkeypatch: Any) -> None:
+    """A statement's plan notes the tables it names, as the pipeline does."""
     answered = mcp_tools.run_sql
 
     async def run_sql(state, role, sql, **given):
@@ -85,6 +79,16 @@ def desk(control_plane, monkeypatch, data):  # noqa: F811
         return await answered(state, role, sql, **given)
 
     monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+
+
+@pytest.fixture
+def desk(control_plane, monkeypatch, data):  # noqa: F811
+    """``say(messages, ...)``: one request of a person who holds the chat right alone, its events.
+    ``db`` is the organization's state store and ``reads`` how the role reads its tables."""
+    monkeypatch.setattr(Person, "explores", lambda _self: False)
+    held = SimpleNamespace(reads=_reads(), db=control_plane.org(holds="state"))
+    monkeypatch.setattr(standing_approval, "reading_of", lambda _state, _role: _reading(held.reads))
+    _note_reads(monkeypatch)
 
     async def say(
         messages: list[dict],

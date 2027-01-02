@@ -81,10 +81,13 @@ async def held(
     agent: str,
     reading: Reading,
     read: TablesRead,
+    requests: dict[str, dict],
 ) -> dict:
     """``event``, a paused answer, with its rounds kept here for ``person`` and the mark in their
     place. ``reading`` is how ``role`` read its tables as the turn began, and ``read`` those the
-    answer read. The rows unused for :data:`IDLE` are deleted."""
+    answer read. ``requests`` is what :func:`request_held` reads back: for each improvement request
+    the answer waits to send, by call id, what was run for the answer it is about. The rows unused
+    for :data:`IDLE` are deleted."""
     from provisa.encryption.runtime import encryption_service
     from provisa.security.redaction import note_live_credential
 
@@ -100,6 +103,7 @@ async def held(
         "said": event["assistant_content"],
         "results": event["server_tool_results"],
         "read_as": await asyncio.to_thread(_of_those_read, reading, read),
+        "requests": requests,
     }
     async with state.tenant_db.acquire() as conn:
         await conn.execute_core(delete(paused_agent_answers).where(_t.used_at < now - IDLE))
@@ -181,6 +185,17 @@ async def restored(
             results = []
         out.append(message)
     return out
+
+
+async def request_held(
+    state: Any, ref: str, call: str, *, person: str, role: str, agent: str
+) -> dict:
+    """What was run for the answer the improvement request ``call`` of the paused answer ``ref`` is
+    about. It holds no row, so how the role reads its tables now is not asked."""
+    [rounds] = (await _kept(state, {ref}, person=person, role=role, agent=agent)).values()
+    if call not in rounds["requests"]:
+        raise NotKept()
+    return rounds["requests"][call]
 
 
 async def _kept(

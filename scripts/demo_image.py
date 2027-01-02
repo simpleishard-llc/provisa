@@ -14,7 +14,8 @@
     for each published demo the sandbox and regions tiers offer
     (packaging/linux/demo-stores/sandbox-tier-bundles and regions-tier-bundles; a demo whose
     demo.yaml says ``published: false`` is left out, named), the newest bundle published from SHA
-    or a commit before it in this checkout's history is pulled into ``DIR/<name>/<version>``, and
+    or a commit before it in this checkout's history, of those built from the demo as it is at SHA
+    when there are any (:func:`newest_version`), is pulled into ``DIR/<name>/<version>``, and
     ``DIR/demo-image.json`` records the commit and each version (provisa.core.demo_image). A bundle
     built from a later commit, or from one outside that history (a dispatch on another branch), is
     never staged: code and its demos travel together. A published demo with no such bundle fails
@@ -142,14 +143,24 @@ def _check_history(commit: str) -> None:
 
 
 def newest_version(name: str, commit: str, registry: bundles.Registry) -> str | None:
-    """The newest version of demo ``name`` published from ``commit`` or a commit before it; None
-    when there is none."""
-    return next((v for v in reversed(registry.versions(name)) if built_before(v, commit)), None)
+    """Of the versions of demo ``name`` published from ``commit`` or a commit before it, the newest
+    built from the demo as it is at ``commit``, or the newest of them when none was; None when there
+    is none at all. The last published is not always built from the newest demo: an older release
+    publishes its own after main has published a changed one, and is then merged into ``commit``'s
+    history (release 524's provisioning, run 53218546338)."""
+    newest: str | None = None
+    for version in reversed(registry.versions(name)):
+        if not built_before(version, commit):
+            continue
+        if changed_since(version, name, commit) is None:
+            return version
+        if newest is None:
+            newest = version
+    return newest
 
 
 def versions_for(names: list[str], commit: str, registry: bundles.Registry) -> dict[str, str]:
-    """For each demo of ``names``, the newest version published from ``commit`` or a commit
-    before it. Refused by name when any demo has none."""
+    """For each demo of ``names``, its version for ``commit`` (:func:`newest_version`). Refused by name when any demo has none."""
     _check_history(commit)
     chosen: dict[str, str] = {}
     missing: list[str] = []

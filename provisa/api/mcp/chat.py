@@ -5136,7 +5136,24 @@ async def run_chat(
                 ):
                     if asking is None:
                         raise RuntimeError("an agent's answer that pauses names its reader")
-                    event = await paused.held(state, event, **asking)
+                    # REQ-2467: what an improvement request says was run stays here with the rest.
+                    event = await paused.held(
+                        state,
+                        event,
+                        requests=improvement_tools.what_ran(event["pending"]),
+                        **asking,
+                    )
+                    [mark] = event["assistant_content"]
+                    event["pending"] = [
+                        improvement_tools.without_what_ran(call, mark["id"])
+                        for call in event["pending"]
+                    ]
+                elif (
+                    event["type"] == "tool_use"
+                    and event.get("client")
+                    and _statements_withheld(agent, person)
+                ):
+                    event = improvement_tools.without_what_ran(event)
                 yield event
     except BaseException as failure:
         turn_log.finish(failure)
