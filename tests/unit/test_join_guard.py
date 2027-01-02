@@ -521,7 +521,9 @@ def test_only_a_graphql_built_statement_is_exempt_and_its_caller_says_so():
     # The compiled stage validates the statement as the raw stage does, the relationship guard
     # skipped only for the SDL's joins or by the one bypass rule.
     governing = inspect.getsource(_pipeline._govern_compiled)
-    assert "validate_sql(" in governing and "relationship_guard_bypassed(" in governing
+    # Called off the loop (REQ-1882), so by name: ``_off_loop(validate_sql, ...)``.
+    assert re.search(r"violations = await _off_loop\(\s*validate_sql,", governing)
+    assert "relationship_guard_bypassed(" in governing
     assert "bypass_relationship_guard=sdl_joins" in governing
     package = _REPO / "provisa"
     for surface in (

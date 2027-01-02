@@ -194,7 +194,7 @@ def test_no_mask_changes_nothing():
 
 
 def _pipeline_calls(function: str) -> list[str]:
-    """The calls ``function`` in the pipeline makes, in source order."""
+    """The calls ``function`` in the pipeline makes, in source order. ``_off_loop(f, ...)`` calls ``f``."""
     import ast
     from pathlib import Path
 
@@ -204,11 +204,12 @@ def _pipeline_calls(function: str) -> list[str]:
     body = next(
         n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == function
     )
-    calls = [
-        (n.lineno, n.col_offset, n.func.id)
+    called = [
+        n.args[0] if isinstance(n.func, ast.Name) and n.func.id == "_off_loop" else n.func
         for n in ast.walk(body)
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+        if isinstance(n, ast.Call)
     ]
+    calls = [(f.lineno, f.col_offset, f.id) for f in called if isinstance(f, ast.Name)]
     return [name for _l, _c, name in sorted(calls)]
 
 
