@@ -338,19 +338,89 @@ async def _requested(info: Any, view: Any, record: GoldenRecord) -> dict | None:
     return {"code": queued.code, "message": client_text(queued.message), "params": queued.params}
 
 
+async def _golden_columns(conn: "Connection", name: str) -> list["golden.RecordColumn"]:
+    """The columns of entity ``name``'s records, or why it has none to adopt."""
+    try:
+        return golden.record_columns(name, await groundings.entity_sources(conn, name))
+    except EntityRefused as exc:
+        error = ApiError(409, exc.code, str(exc))
+        error.params = dict(exc.params)
+        raise error from exc
+
+
+def _adoption(name: str, view: str, domain_id: str, columns: list["golden.RecordColumn"]) -> Any:
+    """The materialized view that adopts entity ``name``'s records, as a registration takes it."""
+    from provisa.api.admin.types import ColumnInput, TableInput
+
+    return TableInput(
+        source_id=DERIVED_SOURCE_ID,
+        domain_id=domain_id,
+        schema_name="views",
+        table_name=view,
+        description=f"Golden records of entity {name}: one row per resolved {name}",
+        columns=[
+            ColumnInput(name=n, visible_to=[], data_type="varchar", is_primary_key=n == "hub_key")
+            for n in golden.column_names(columns)
+        ],
+        view_sql=golden.record_sql(name, columns),
+        materialize=True,
+    )
+
+
+def _declined(value: Any) -> list:  # REQ-1375
+    """The tags the adoption leaves off, each a column and a tag."""
+    from provisa.api.admin.types import DeclinedTagInput
+
+    given = [] if value is None else value
+    if not isinstance(given, list) or not all(
+        isinstance(d, dict) and set(d) == {"column", "tag_id"} for d in given
+    ):
+        raise ApiError(
+            400,
+            "entity.bad_golden_tags",
+            "declined_tags is a list of the tags to leave off, each with its column and tag_id",
+        )
+    return [DeclinedTagInput(column=str(d["column"]), tag_id=str(d["tag_id"])) for d in given]
+
+
+@router.get("/{name}/golden/tags")
+async def golden_record_tags(request: Request, name: str, domain_id: str) -> dict:
+    """REQ-1375 (amended 2026-12-30): the tags adopting entity ``name``'s records in ``domain_id``
+    would put on their columns, for the form that shows them before it is saved."""
+    from provisa.api.admin.schema_mutation_ops import copied_tags
+
+    _require_reader(request)
+    require_right_in_domains_request(request, VIEW_RIGHTS, {domain_id})
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        c = cast("Connection", conn)
+        await _entity(c, name)
+        columns = await _golden_columns(c, name)
+    info = cast("Any", types.SimpleNamespace(context={"request": request}))
+    # Named as no adoption is (_view_name): the records are not saved yet, whatever name they take.
+    view = _adoption(name, f"records of {name}", domain_id, columns)
+    tags = await copied_tags(info, view, golden_record=GoldenRecord(entity=name))
+    return {
+        "tags": [
+            {"column": t.column, "tagId": t.tag_id, "sources": t.sources, "hidden": t.hidden}
+            for t in tags
+        ]
+    }
+
+
 @router.post("/{name}/golden")
 async def adopt_golden_records(request: Request, name: str) -> dict:
     """Materialize entity ``name``'s record view as ``table_name`` in ``domain_id``, rebuilt every
     ``refresh_interval`` seconds. A caller who may not author the view, or may not materialize it
     (REQ-2516), is answered the ``request`` raised in its place, and nothing is made."""
     from provisa.api.admin.schema_mutation_ops import register_table
-    from provisa.api.admin.types import ColumnInput, TableInput
 
     _require_reader(request)
     body = await request.json()
     domain_id = str(body.get("domain_id") or "")
     view = _view_name(body.get("table_name"))
     interval = _interval(body.get("refresh_interval"))
+    declined = _declined(body.get("declined_tags"))
     require_right_in_domains_request(request, VIEW_RIGHTS, {domain_id})
     pool = await _pool()
     async with pool.acquire() as conn:
@@ -365,31 +435,15 @@ async def adopt_golden_records(request: Request, name: str) -> dict:
             )
         await _require_built(entity)
         await _require_free(c, view, domain_id)
-        try:
-            columns = golden.record_columns(name, await groundings.entity_sources(c, name))
-        except EntityRefused as exc:
-            error = ApiError(409, exc.code, str(exc))
-            error.params = dict(exc.params)
-            raise error from exc
+        columns = await _golden_columns(c, name)
     by = getattr(getattr(request.state, "identity", None), "user_id", None)
     info = types.SimpleNamespace(context={"request": request})
     # The caller's rights were judged above against the domains the view really touches, so the
     # registration asks none again: it would look the hub's name up among the registered tables,
     # where a hub is not, and judge an unrelated table of that name.
-    adopted_view = TableInput(
-        source_id=DERIVED_SOURCE_ID,
-        domain_id=domain_id,
-        schema_name="views",
-        table_name=view,
-        description=f"Golden records of entity {name}: one row per resolved {name}",
-        columns=[
-            ColumnInput(name=n, visible_to=[], data_type="varchar", is_primary_key=n == "hub_key")
-            for n in golden.column_names(columns)
-        ],
-        view_sql=golden.record_sql(name, columns),
-        materialize=True,
-        mv_refresh_interval=interval,
-    )
+    adopted_view = _adoption(name, view, domain_id, columns)
+    adopted_view.mv_refresh_interval = interval
+    adopted_view.declined_tags = declined
     record = GoldenRecord(
         entity=name,
         made_by=by,

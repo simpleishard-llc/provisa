@@ -15,19 +15,31 @@ is a no-op), and governed physical SQL runs against the warehouse over the datab
 Databricks produces Arrow natively (Cloud Fetch ``EXTERNAL_LINKS``), so the read transport is Arrow
 end-to-end — ``run_arrow``/``run_arrow_stream`` deliver ``pyarrow`` without Python row materialization,
 surfaced through the Provisa Arrow Flight server. Conforms to the NativeEngineBackend runtime protocol.
+
+Connections: the connector's connection is not shared between threads (DB-API ``threadsafety`` 1).
+Its requests take turns under one lock, a retry's wait included, so two statements on one wait for
+each other; and a request the deadline's raise cuts before it is sent stays in the connection's
+buffer, in front of the next statement's, which is then answered with the cut one's rows. Each
+statement, landing, attach and cache session therefore runs on a connection of its own, borrowed
+from a pool, and one that was cut is closed. No session holds state another needs: every name sent
+is fully qualified and the warehouse commits each statement as it ends.
 """
 
-# Requirements: REQ-987, REQ-1657
+# Requirements: REQ-987, REQ-1657, REQ-1882, REQ-1905
 
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterator
+from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
+from provisa.core.source_pool_size import SOURCE_POOL_MAX
+from provisa.core.sync_pool import BlockingPool
 from provisa.federation.land_guard import LandGuard
 from provisa.executor.result import QueryResult, ResultStream
 from provisa.security.redaction import note_live_credential, note_secret_value
@@ -39,6 +51,28 @@ from provisa.federation.runtime_support import (
 )
 
 _ARROW_CHUNK_ROWS = 65_536  # rows per lazy Cloud Fetch chunk (REQ-1216)
+
+#: How long a statement waits for one of the pool's connections when all are checked out (the
+#: direct drivers' wait, ``executor.drivers.pooled``).
+_POOL_WAIT_S = 10.0
+
+
+def _connection_lost(exc: BaseException) -> bool:
+    """Whether ``exc`` ended the connection it was raised on, as the direct driver classes them
+    (``DatabricksDriver``): the transport's errors and a closed session's. The connector reports a
+    request the deadline cut as one of the transport's."""
+    from databricks.sql.exc import InterfaceError, OperationalError
+
+    return isinstance(exc, (OperationalError, InterfaceError))
+
+
+def _close_connection(conn: Any) -> None:
+    """Close ``conn``, first dropping a request the deadline cut before it was sent. The connector
+    keeps those bytes and sends them ahead of its close request: the warehouse would run the
+    statement, a landing's INSERT included, after its request had failed, and keep the session.
+    It offers no way to drop them, so its transport's write buffer is replaced."""
+    conn.session.backend._transport._THttpClient__wbuf = BytesIO()
+    conn.close()
 
 
 class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
@@ -75,12 +109,34 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
 
         # A replica build writes on a connection of its own (REQ-1915), opened by the same call.
         self._open = _open
-        self._conn = _open()
-        # One store connection, so one write on it at a time (two lands interleaving on it was a
-        # confirmed regression). A lock serializes it, and each write runs on the thread that asked
-        # for it — a read-triggered land stays on its request's thread (REQ-1882), where a
-        # one-worker pool took it off.
+        # One connection opens now, so an unreachable warehouse or a refused token fails here.
+        self._pool: BlockingPool[Any] = BlockingPool(
+            _open,
+            _close_connection,
+            minsize=1,
+            maxsize=SOURCE_POOL_MAX,
+            wait_s=_POOL_WAIT_S,
+            name=f"databricks engine:{u.hostname}{http_path}",
+        )
+        # One landing at a time (two lands interleaving was a confirmed regression). A lock
+        # serializes them, and each write runs on the thread that asked for it — a read-triggered
+        # land stays on its request's thread (REQ-1882), where a one-worker pool took it off.
         self._land_guard = LandGuard("Databricks store connection")
+
+    def borrowed(self) -> contextlib.AbstractContextManager[Any]:
+        """One of the pool's connections, for the block alone."""
+        return self._pool.connection(is_broken=_connection_lost)
+
+    @contextlib.contextmanager
+    def _cursor(self) -> Iterator[Any]:
+        """A cursor on a borrowed connection: closed, and the connection given back, as the block
+        ends."""
+        with self.borrowed() as conn:
+            cur = open_cursor(conn)
+            try:
+                yield cur
+            finally:
+                close_cursor(cur)
 
     @property
     def dialect(self) -> str:
@@ -120,8 +176,7 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         from provisa.federation.replica_guard import refuse_live_in_write_surface
 
         refuse_live_in_write_surface(schema, table)  # REQ-1912
-        cur = open_cursor(self._conn)
-        try:
+        with self._cursor() as cur:
             from provisa.federation.sql_nodes import create_schema, drop_table
             from provisa.federation.sql_nodes import table as table_node
 
@@ -144,8 +199,6 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
                 properties=properties,
             )
             cur.execute(_dbx(external))
-        finally:
-            close_cursor(cur)
         return None
 
     def detach_source(self, source: Any) -> None:
@@ -157,14 +210,11 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         if self._engine_for().resolve(source).mechanism not in LIVE_IN_PLACE:
             return
         catalog, schema, table = self._phys_parts(source)
-        cur = open_cursor(self._conn)
-        try:
+        with self._cursor() as cur:
             from provisa.federation.sql_nodes import drop_table
             from provisa.federation.sql_nodes import table as table_node
 
             cur.execute(_dbx(drop_table(table_node(catalog, schema, table))))
-        finally:
-            close_cursor(cur)
 
     def _phys_parts(self, source: Any) -> tuple[str, str, str]:
         """The (catalog, schema, table) the compiler emits for a source the engine reads in place —
@@ -242,11 +292,8 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         parts = (self._catalog, schema, table)
 
         def _run() -> bool:
-            cur = open_cursor(self._conn)
-            try:
+            with self._cursor() as cur:
                 return object_exists(cur, parts)
-            finally:
-                close_cursor(cur)
 
         return await self._land_guard.run(_run)
 
@@ -282,10 +329,10 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
             )
         catalog = self._catalog
         stage = self._stage_from_env()
-        cur = open_cursor(self._conn)
-        try:
-            await self._land_guard.run(
-                lambda: land_databricks_native(
+
+        def _run() -> None:
+            with self._cursor() as cur:
+                land_databricks_native(
                     cur,
                     catalog=catalog,
                     schema=schema,
@@ -296,10 +343,9 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
                     watermark_column=watermark_column,
                     stage=stage,
                     pk_columns=pk_columns,
-                ),
-            )
-        finally:
-            close_cursor(cur)
+                )
+
+        await self._land_guard.run(_run)
         return f"{catalog}.{schema}.{table}"
 
     async def reconcile_replica(
@@ -317,20 +363,19 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         from provisa.federation.databricks_store import reconcile_databricks_native
 
         catalog = self._catalog
-        cur = open_cursor(self._conn)
-        try:
-            return await self._land_guard.run(
-                lambda: reconcile_databricks_native(
+
+        def _run() -> str:
+            with self._cursor() as cur:
+                return reconcile_databricks_native(
                     cur,
                     catalog=catalog,
                     schema=schema,
                     table=table,
                     columns=columns,
                     pk_columns=pk_columns,
-                ),
-            )
-        finally:
-            close_cursor(cur)
+                )
+
+        return await self._land_guard.run(_run)
 
     async def reconcile_landed_metadata(self, plan: Any) -> int:
         """Apply the replicated model's keys, descriptions and tags (REQ-1657): informational
@@ -343,24 +388,17 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         targets = plan_targets(plan)
 
         def _run() -> int:
-            cur = open_cursor(self._conn)
-            try:
+            with self._cursor() as cur:
                 return reconcile_metadata_native(
                     cur, targets=targets, edges=plan.edges, known_tags=plan.known_tags
                 )
-            finally:
-                close_cursor(cur)
 
         return await self._land_guard.run(_run)
 
     @property
-    def connection(self):
-        return self._conn
-
-    @property
     def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
-        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
-        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        """None: no connection is shared. Each statement and cache session borrows its own
+        (``borrowed``)."""
         return contextlib.nullcontext()
 
     # -- execution -------------------------------------------------------------
@@ -381,53 +419,41 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
     def run_arrow(self, sql: str, params: list | None = None) -> Any:
         """Execute Databricks-dialect SQL and return a ``pyarrow.Table`` — Databricks delivers Arrow
         natively via Cloud Fetch, so no Python rows are materialized for the Flight transport."""
-        cur = open_cursor(self._conn)
-        try:
+        with self._cursor() as cur:
             with request_deadline.cancel_on_deadline(cur.cancel):
                 cur.execute(sql, params or None)
                 return cur.fetchall_arrow()
-        finally:
-            close_cursor(cur)
 
     def run_arrow_stream(self, sql: str, params: list | None = None) -> tuple[Any, Any]:
         """Execute Databricks-dialect SQL and return ``(schema, batch_generator)`` for lazy
         record-batch streaming through the Flight server's GeneratorStream (REQ-987, REQ-1216, REQ-1217).
 
         Genuinely lazy: ``fetchmany_arrow`` pulls Cloud Fetch chunks from the server on demand, so the
-        full result never materializes — peak memory is bounded by one chunk. The cursor closes when the
-        generator drains or the consumer stops early. A zero-row result yields an empty-schema stream."""
-        cur = open_cursor(self._conn)
-        try:
+        full result never materializes — peak memory is bounded by one chunk. The cursor closes, and
+        its connection goes back, when the generator drains or the consumer stops early. A zero-row
+        result yields an empty-schema stream."""
+        # The stream is begun here, as far as its schema, so dropping it unread ends it too.
+        stream = self._stream(sql, params)
+        return next(stream), stream
+
+    def _stream(self, sql: str, params: list | None) -> Iterator[Any]:
+        """The result's schema, then its record batches."""
+        with self._cursor() as cur:
             with request_deadline.cancel_on_deadline(cur.cancel):
                 cur.execute(sql, params or None)
-                first = cur.fetchmany_arrow(_ARROW_CHUNK_ROWS)
-        except BaseException:
-            # A statement the deadline cut short, or one that failed: no stream will own the
-            # cursor, so it is closed here (REQ-1905).
-            close_cursor(cur)
-            raise
-        if first.num_rows == 0:  # exhausted immediately — carries the column schema, no rows
-            schema = first.schema
-            close_cursor(cur)
-            return schema, iter(())
-        schema = first.schema
-
-        def _batches():
-            try:
-                yield from first.to_batches()
-                while True:
-                    with request_deadline.cancel_on_deadline(cur.cancel):
-                        tbl = cur.fetchmany_arrow(_ARROW_CHUNK_ROWS)
-                    if tbl.num_rows == 0:
-                        break
-                    yield from tbl.to_batches()
-            finally:
-                close_cursor(cur)
-
-        return schema, _batches()
+                chunk = cur.fetchmany_arrow(_ARROW_CHUNK_ROWS)
+            schema, empty = chunk.schema, not chunk.num_rows
+            if not empty:
+                yield schema
+            while chunk.num_rows:
+                yield from chunk.to_batches()
+                with request_deadline.cancel_on_deadline(cur.cancel):
+                    chunk = cur.fetchmany_arrow(_ARROW_CHUNK_ROWS)
+        if empty:  # its connection is given back already
+            yield schema
 
     def close(self) -> None:
-        self._conn.close()
+        self._pool.closeall()
 
 
 def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseException], ...]]:

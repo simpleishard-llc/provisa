@@ -24,6 +24,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from decimal import Decimal as _Decimal
+from uuid import UUID as _UUID
 
 from provisa.core.ir_types import to_ir
 
@@ -43,7 +44,7 @@ _TYPE_ACCEPTS: dict[str, tuple[type, ...]] = {
     "double": (float, int),
     "numeric": (float, int, _Decimal),
     "text": (str,),
-    "uuid": (str,),
+    "uuid": (str, _UUID),  # a PostgreSQL or SQL Server driver gives the object
     "date": (str, _dt.date),  # datetime.datetime subclasses datetime.date, so date covers both
     "timestamp": (str, _dt.date),
     "time": (str, _dt.time),

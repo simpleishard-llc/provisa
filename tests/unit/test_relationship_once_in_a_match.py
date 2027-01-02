@@ -105,10 +105,11 @@ def _matches(
         for start in [held[left]] if left in held else every:
             if left_label and start[0] != left_label:
                 continue
+            at_start = {**held, left: start}
             for end, used in onward(start, 0, taken):
-                if (right_label and end[0] != right_label) or held.get(right, end) != end:
+                if (right_label and end[0] != right_label) or at_start.get(right, end) != end:
                     continue
-                yield from bound(rest[1:], {**held, left: start, right: end}, used)
+                yield from bound(rest[1:], {**at_start, right: end}, used)
 
     names = sorted({n for p in patterns for n in (p.left[0], p.right[0])})
     return Counter(tuple(m[n][1] for n in names) for m in bound(patterns, held or {}, frozenset()))
@@ -292,14 +293,33 @@ def test_two_shortest_paths_take_one_relationship():
         assert any(b == c and hops == 1 for _, b, c, hops in rows) or not rows, seed
 
 
+#: How each engine reads the names of a trail of two, its fields 2 and 3: split_part, which is
+#: written for Trino of its own split, as PostgreSQL answers a field past the end (REQ-2171).
+_TRAIL_NAMES = {
+    "postgres": ["SPLIT_PART(_t2.\"trail\", '|', 2)", "SPLIT_PART(_t2.\"trail\", '|', 3)"],
+    "duckdb": ["SPLIT_PART(_t2.\"trail\", '|', 2)", "SPLIT_PART(_t2.\"trail\", '|', 3)"],
+    "trino": [
+        "ELEMENT_AT(CONCAT(SPLIT(_t2.\"trail\", '|'), ARRAY['']), 2)",
+        "ELEMENT_AT(CONCAT(SPLIT(_t2.\"trail\", '|'), ARRAY['', '']), 3)",
+    ],
+}
+
+
 @pytest.mark.parametrize("target", ["postgres", "trino", "duckdb"])
 @pytest.mark.parametrize("match", ["walk, hop from its start", "two walks", "hop of no type"])
 def test_no_engine_is_given_a_function_of_another(match, target):
-    """What holds a walk apart is written in functions every engine has: no list is split."""
+    """What holds a walk apart is written in the engine's own functions, and a trail is split only to
+    tell two walks apart."""
     patterns = _MATCHES[match]
     sql, _ = sql_of(f"MATCH {_text(patterns)} RETURN {_names(patterns)}", target=target)
     assert not {"STRING_SPLIT", "LIST_FILTER", "UNNEST"} & set(re.findall(r"[A-Z_]+", sql))
-    assert ("SPLIT_PART" in sql) == (match == "two walks")
+    split = re.findall(r"\b(?:SPLIT_PART|SPLIT|ELEMENT_AT)\(", sql)
+    if match != "two walks":
+        assert not split
+        return
+    names = _TRAIL_NAMES[target]
+    assert [sql.count(name) for name in names] == [1, 1]
+    assert len(split) == sum(len(re.findall(r"SPLIT_PART|SPLIT|ELEMENT_AT", n)) for n in names)
 
 
 _IN_DOMAIN = ("x", "Social")
@@ -361,3 +381,177 @@ def test_a_key_that_holds_the_trails_own_bar_names_one_relationship(monkeypatch)
             for row in con.execute(sql, values).fetchall()
         )
         assert got == _matches(graph, patterns), seed
+
+
+_E, _F = ("e", "Person"), ("f", "Person")
+_ALONE = {
+    "walk": P(C, "KNOWS", "right", (1, 2), B),
+    "either way": P(C, "KNOWS|LIKES", "none", (1, 2), B),
+    "none or more": P(C, "KNOWS", "right", (0, 2), B),
+    "written back": P(C, "KNOWS", "left", (1, 2), B),
+    "back to its start": P(C, "KNOWS", "right", (1, 3), C),
+    "to any node": P(C, "KNOWS", "right", (1, 2), ANY),
+    "from any node": P(ANY, "", "right", (1, 2), D),
+    "between two labels": P(C, "", "right", (1, 2), D),
+    "one join": P(C, "WORKS_AT", "right", (1, 1), D),
+    "nothing leads there": P(D, "KNOWS", "right", (1, 2), B),
+}
+
+
+def _each(graph: Graph, patterns: list[P]) -> list[tuple[dict[str, int], int]]:
+    """Each match of ``patterns``, of one MATCH, the ids it binds by name, and how many there are."""
+    names = sorted({n for p in patterns for n in (p.left[0], p.right[0])})
+    return [(dict(zip(names, m)), n) for m, n in _matches(graph, patterns).items()]
+
+
+def _beside(graph: Graph, walk: P, keep=lambda row: True, *, optional: bool) -> Counter[tuple]:
+    """Every person, ``e``, beside every match of ``walk`` that ``keep`` keeps; one beside none is
+    beside nulls where ``optional``."""
+    names = sorted({walk.left[0], walk.right[0]})
+    rows: Counter[tuple] = Counter()
+    for e in range(1, PEOPLE + 1):
+        found = [(m, n) for m, n in _each(graph, [walk]) if keep({**m, "e": e})]
+        for m, n in found:
+            rows[(e, *(m[name] for name in names))] += n
+        if optional and not found:
+            rows[(e, *(None for _ in names))] += 1
+    return rows
+
+
+def _asked(walk: P) -> str:
+    return f"RETURN e.id, {_names([walk])}"
+
+
+@pytest.mark.parametrize("walk", _ALONE)
+@pytest.mark.parametrize(
+    "between",
+    [" MATCH ", ", ", " WITH e MATCH ", " OPTIONAL MATCH ", " WITH e OPTIONAL MATCH "],
+    ids=["match", "comma", "with", "optional", "with optional"],
+)
+def test_a_walk_from_a_node_nothing_else_holds_is_beside_every_row(walk, between):
+    of = _ALONE[walk]
+    _on_every_graph(
+        f"MATCH (e:Person){between}{_text([of])} {_asked(of)}",
+        lambda graph: _beside(graph, of, optional="OPTIONAL" in between),
+    )
+
+
+@pytest.mark.parametrize("before", ["MATCH", "OPTIONAL MATCH"])
+@pytest.mark.parametrize("walk", ["walk", "between two labels", "one join"])
+@pytest.mark.parametrize(
+    "where",
+    ["{0}.id = e.id", "{1}.id = e.id", "{1}.id = 2", "{0}.id = 2 AND e.id > 1", "e.id = 3"],
+    ids=["start is the row's", "end is the row's", "end", "start", "the row alone"],
+)
+def test_its_where_relates_it_to_the_rows_beside_it(before, walk, where):
+    of = _ALONE[walk]
+    start, end = of.left[0], of.right[0]
+    keep = {
+        "{0}.id = e.id": lambda m: m[start] == m["e"],
+        "{1}.id = e.id": lambda m: m[end] == m["e"],
+        "{1}.id = 2": lambda m: m[end] == 2,
+        "{0}.id = 2 AND e.id > 1": lambda m: m[start] == 2 and m["e"] > 1,
+        "e.id = 3": lambda m: m["e"] == 3,
+    }[where]
+    _on_every_graph(
+        f"MATCH (e:Person) {before} {_text([of])} WHERE {where.format(start, end)} {_asked(of)}",
+        lambda graph: _beside(graph, of, keep, optional=before.startswith("OPTIONAL")),
+    )
+
+
+@pytest.mark.parametrize("apart", [", ", " MATCH "], ids=["comma", "match"])
+@pytest.mark.parametrize("walk_of", ["KNOWS", "KNOWS|LIKES"])
+def test_a_walk_beside_a_hop_it_shares_no_node_with(apart, walk_of):
+    """Of one MATCH, they take no relationship together; of two, each takes its own."""
+    hop, walk = P(_E, "KNOWS", "right", None, _F), P(C, walk_of, "right", (1, 2), B)
+
+    def expected(graph: Graph) -> Counter[tuple]:
+        if apart == ", ":
+            return _matches(graph, [hop, walk])
+        rows: Counter[tuple] = Counter()
+        for m, n in _each(graph, [hop]):
+            for w, k in _each(graph, [walk]):
+                rows[(w["b"], w["c"], m["e"], m["f"])] += n * k
+        return rows
+
+    _on_every_graph(
+        f"MATCH {_text([hop])}{apart}{_text([walk])} RETURN b.id, c.id, e.id, f.id", expected
+    )
+
+
+def test_two_walks_from_nodes_of_no_name_start_apart():
+    walk = P(A, "KNOWS", "right", (1, 2), B)
+
+    def expected(graph: Graph) -> Counter[tuple]:
+        ends = [(m["b"], n) for m, n in _each(graph, [walk])]
+        rows: Counter[tuple] = Counter()
+        for b, n in ends:
+            for c, k in ends:
+                rows[(b, c)] += n * k
+        return rows
+
+    of_no_name = "(:Person)-[:KNOWS*1..2]->"
+    _on_every_graph(
+        f"MATCH {of_no_name}(b:Person) MATCH {of_no_name}(c:Person) RETURN b.id, c.id", expected
+    )
+
+
+def test_two_walks_to_nodes_of_no_name_end_apart():
+    walk = P(A, "KNOWS", "right", (1, 2), B)
+
+    def expected(graph: Graph) -> Counter[tuple]:
+        starts = [(m["a"], n) for m, n in _each(graph, [walk])]
+        rows: Counter[tuple] = Counter()
+        for a, n in starts:
+            for c, k in starts:
+                rows[(a, c)] += n * k
+        return rows
+
+    to_no_name = "-[:KNOWS*1..2]->(:Person)"
+    _on_every_graph(
+        f"MATCH (a:Person){to_no_name} MATCH (c:Person){to_no_name} RETURN a.id, c.id", expected
+    )
+
+
+@pytest.mark.parametrize("before", ["MATCH", "OPTIONAL MATCH"])
+@pytest.mark.parametrize("func", ["shortestPath", "allShortestPaths"])
+def test_a_shortest_path_from_a_node_nothing_else_holds_is_beside_every_row(before, func):
+    path = f"{func}((c:Person)-[:KNOWS*1..3]->(b:Person))"
+    alone, values = sql_of(f"MATCH p = {path} RETURN b.id, c.id, length(p)")
+
+    def expected(graph: Graph) -> Counter[tuple]:
+        found = graph.tables().execute(alone, values).fetchall()
+        return Counter((e, *row) for e in range(1, PEOPLE + 1) for row in found)
+
+    _on_every_graph(
+        f"MATCH (e:Person) {before} p = {path} RETURN e.id, b.id, c.id, length(p)", expected
+    )
+
+
+@pytest.mark.parametrize("before", ["MATCH", "OPTIONAL MATCH"])
+def test_a_named_walk_beside_every_row_answers_its_path(before):
+    walk = "p = (c:Person)-[r:KNOWS*1..2]->(b:Person)"
+    alone, values = sql_of(f"MATCH {walk} RETURN c.id, length(p), size(r), p")
+
+    def expected(graph: Graph) -> Counter[tuple]:
+        found = graph.tables().execute(alone, values).fetchall()
+        return Counter((e, *row) for e in range(1, PEOPLE + 1) for row in found)
+
+    _on_every_graph(
+        f"MATCH (e:Person) {before} {walk} RETURN e.id, c.id, length(p), size(r), p", expected
+    )
+
+
+def test_a_walk_after_a_with_and_another_match():
+    walk = _ALONE["walk"]
+
+    def expected(graph: Graph) -> Counter[tuple]:
+        people = range(1, PEOPLE + 1)
+        beside = _beside(graph, walk, optional=False)
+        return Counter({(f, *row): n for row, n in beside.items() for f in people})
+
+    _on_every_graph(
+        f"MATCH (f:Person) WITH f MATCH (e:Person) MATCH {_text([walk])} "
+        "RETURN f.id, e.id, b.id, c.id",
+        expected,
+    )

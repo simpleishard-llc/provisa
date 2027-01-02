@@ -205,7 +205,7 @@ def ontology_rows(tree: Mapping[str, Mapping[str, Any]]) -> dict[str, list[dict[
     holds no surrogate key, so a term's identity across commits is its name, and the ids join the
     rows of one instant only. ``tenant_id`` is a storage column no commit holds
     (env_files.STORAGE_COLUMNS), so it is NULL; the org's schema is the tenancy a read is in."""
-    from provisa.core.glossary import term_grounding, term_status
+    from provisa.core.glossary import TableLink, grounding_edge_kind, term_grounding, term_status
 
     term_ids, edges, rooted = term_graph(tree)
     table_paths = sorted(p for p in tree if _is_table_path(p) and p not in term_ids)
@@ -271,6 +271,17 @@ def ontology_rows(tree: Mapping[str, Mapping[str, Any]]) -> dict[str, list[dict[
         for path in table_paths
         for c in tree[path].get("columns", [])
     }
+    # REQ-2141: a table's file holds the relationships it is the source of, a target by its path.
+    links = [
+        link
+        for path in table_paths
+        for rel in tree[path].get("relationships", [])
+        if (link := TableLink.read(rel, path, rel.get("target"), rel.get("via"))) is not None
+    ]
+    primary_keys = {
+        path: {c["column_name"] for c in tree[path].get("columns", []) if c.get("is_primary_key")}
+        for path in table_paths
+    }
     term_refs = [
         {
             "id": rid,
@@ -286,6 +297,13 @@ def ontology_rows(tree: Mapping[str, Mapping[str, Any]]) -> dict[str, list[dict[
             "term_domains": scope[term],
             "table_alias": tree[path].get("alias"),
             "column_alias": column_aliases.get((path, column)),
+            "edge_kind": grounding_edge_kind(
+                path,
+                column,
+                classed=set(classes.get(term, [])),
+                primary_key=primary_keys[path],
+                links=links,
+            ),
         }
         for rid, (path, column, term) in enumerate(refs, 1)
     ]

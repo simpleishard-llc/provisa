@@ -599,6 +599,7 @@ class SnowflakeHorizonExport(MetadataExport):  # REQ-1635
     DataProducts, ``publish`` is a documented no-op."""
 
     provider_name = "snowflake_horizon"
+    serves_data = True
     # REQ-1912: every object this adapter addresses is in the engine's own store, where a
     # replica-served table is published through its export view.
     needs_export_views = True

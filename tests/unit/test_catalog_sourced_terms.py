@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 import pytest
 from sqlalchemy import insert
 
-from provisa.api.catalog_import.reader import CatalogTerm
+from provisa.api.catalog_import.reader import BroaderTerm, CatalogTerm
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import domains
 from provisa.ontology_import import align, catalog_terms
@@ -77,16 +77,21 @@ async def test_create_yields_a_draft_with_definition_broader_and_provenance(cont
         existing = await glossary_repo.create_abstract_term(
             conn, "party", definition="Anyone.", domains=set()
         )
-        created = await catalog_terms.create_drafts(
+        party = CatalogTerm("Party", None, (), "om-0")
+        await catalog_terms.merge(conn, party, existing, catalog="om", at=AT)
+        taken = [
+            # Listed narrower first: both exist before either is linked.
+            CatalogTerm(
+                "Enterprise Customer", "A large buyer.", (BroaderTerm("Customer", "om-1"),), "om-2"
+            ),
+            CatalogTerm("Customer", "A buyer.", (BroaderTerm("Party", "om-0"),), "om-1"),
+        ]
+        created = await catalog_terms.create_drafts(conn, taken, catalog="om", at=AT, domains=set())
+        await catalog_terms.link_broader(
             conn,
-            [
-                # Listed narrower first: the broader term of the same call is created before it.
-                CatalogTerm("Enterprise Customer", "A large buyer.", ("Customer",), "om-2"),
-                CatalogTerm("Customer", "A buyer.", ("Party",), "om-1"),
-            ],
+            catalog_terms.Hierarchy.of([party, *taken], {}),
             catalog="om",
-            at=AT,
-            domains=set(),
+            taken={"om-1", "om-2"},
         )
         assert set(created) == {"Enterprise Customer", "Customer"}
         enterprise = await _by_name(conn, "enterprise customer")
@@ -105,12 +110,12 @@ async def test_create_yields_a_draft_with_definition_broader_and_provenance(cont
 @pytest.mark.asyncio
 async def test_a_broader_term_in_neither_place_is_left_unlinked(control_plane):
     async with _conn(control_plane) as conn:
+        region = CatalogTerm("Region", "An area.", (BroaderTerm("Geography", "g"),), "r")
         created = await catalog_terms.create_drafts(
-            conn,
-            [CatalogTerm("Region", "An area.", ("Geography",), "r")],
-            catalog="om",
-            at=AT,
-            domains=set(),
+            conn, [region], catalog="om", at=AT, domains=set()
+        )
+        await catalog_terms.link_broader(
+            conn, catalog_terms.Hierarchy.of([region], {}), catalog="om", taken={"r"}
         )
         assert [e for e in await glossary_repo.term_edges(conn) if created["Region"] in e[:2]] == []
         assert await _by_name(conn, "geography") is None

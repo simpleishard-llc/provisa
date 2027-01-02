@@ -58,6 +58,7 @@
     "routinesOffered_one": "{{count}} routine in this schema is on offer",
     "routinesOffered_other": "{{count}} routines in this schema are on offer",
     "outputColumnsTitle": "Output Dataset Columns",
+    "answersNothing": "{{name}} gives back values, but this command has no output columns. Saved this way, it will answer nothing.",
     "addOutputColumn": "+ Add Output Column",
     "removeOutputColumn": "remove output column {{name}}",
     "inputColumnsTitle": "Input Dataset Columns",

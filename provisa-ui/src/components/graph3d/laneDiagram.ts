@@ -17,6 +17,7 @@
 // focus's hops are counted before the lanes (graphModel's reach: each hop a step between terms,
 // amended 2026-11-12), in 2D as in 3D. Pure data: LaneStage draws what this decides.
 
+import type { GroundingEdge } from "../../api/glossary";
 import type { GraphData, GraphEdge, GraphNode } from "./graphModel";
 import { edgeClass } from "./layeredLayout";
 import {
@@ -60,6 +61,8 @@ export interface LaneLink {
   to: string;
   /** A term link's type, named on the line. */
   label?: string;
+  /** REQ-2141: what a term's grounding is to it, named on the line. */
+  grounding?: GroundingEdge;
 }
 
 export interface LaneDiagram {
@@ -152,7 +155,13 @@ export function laneDiagram(
     // Term links of two types between two terms are two lines (graphModel's rule).
     const id = edgeId(e);
     edges.push({ ...e, id });
-    links.push({ id, from, to, ...(e.kind === "term_edge" && e.label ? { label: e.label } : {}) });
+    links.push({
+      id,
+      from,
+      to,
+      ...(e.kind === "term_edge" && e.label ? { label: e.label } : {}),
+      ...(e.grounding ? { grounding: e.grounding } : {}),
+    });
   };
 
   // Between the terms drawn, every link the filters keep, each type its own: a rank edge sets the
@@ -180,7 +189,13 @@ export function laneDiagram(
       if (!drawn.has(end.id) && !(end.parent && lane.get(end.parent) === "table")) continue;
       bound.add(end.id);
     } else if (lane.get(end.id) !== "table") continue;
-    bindings.push({ a: e.a, b: e.b, kind: "term_binding", label: e.label });
+    bindings.push({
+      a: e.a,
+      b: e.b,
+      kind: "term_binding",
+      label: e.label,
+      ...(e.grounding ? { grounding: e.grounding } : {}),
+    });
   }
 
   // Each table's columns: the bound ones, and the rest as one node until expanded.
@@ -365,13 +380,14 @@ export function connectedTo(d: LaneDiagram, id: string): Connected {
 }
 
 /** The diagram as Mermaid ``flowchart LR`` text, one subgraph per lane drawn, left to right; a
- * term link is dotted and named by its type, and so is a line of what only refers to an entity. A lane
+ * term link is dotted and named by its type, a grounding is named class, own or ref (REQ-2141); dotted too is a line of what only refers to an entity. A lane
  * in sections holds one subgraph for each. */
 export function laneMermaid(
   d: LaneDiagram,
   laneTitle: (lane: Lane) => string,
   moreLabel: (count: number) => string,
   sectionTitle: (section: Section) => string,
+  groundingName: (grounding: GroundingEdge) => string,
 ): string {
   const ids = new Map<string, string>();
   const idOf = (id: string) => {
@@ -408,12 +424,14 @@ export function laneMermaid(
   // A term link runs in its own direction: the narrower term KIND_OF the broader one.
   const dotted = (from: string, to: string, label?: string) =>
     `  ${idOf(from)} -.->${label ? `|${quote(label)}|` : ""} ${idOf(to)}`;
-  for (const k of d.links)
+  for (const k of d.links) {
+    const name = k.grounding ? `|${quote(groundingName(k.grounding))}|` : "";
     out.push(
       inTerms(k)
         ? dotted(k.to, k.from, k.label)
-        : `  ${idOf(k.to)} ${d.refers.has(k.id) ? "-.->" : "-->"} ${idOf(k.from)}`,
+        : `  ${idOf(k.to)} ${d.refers.has(k.id) ? "-.->" : "-->"}${name} ${idOf(k.from)}`,
     );
+  }
   for (const k of d.arcs) out.push(dotted(k.from, k.to, k.label));
   return out.join("\n");
 }

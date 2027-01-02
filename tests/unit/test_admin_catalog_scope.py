@@ -227,6 +227,7 @@ def _model(monkeypatch):
             domain_id=row["domain_id"],
             table_name=row["table_name"],
             view_sql="SELECT 1",
+            copied_tags=[],
             columns=[
                 types.SimpleNamespace(
                     column_name=c,

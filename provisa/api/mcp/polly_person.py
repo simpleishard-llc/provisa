@@ -58,6 +58,10 @@ class Person:
         """Whether the Explore query pages are open to them (REQ-2469)."""
         return Capability.QUERY_DEVELOPMENT.value in self.rights
 
+    def builds_agents(self) -> bool:
+        """Whether they may define agents in some domain (REQ-2465)."""
+        return Capability.AGENT_RW.value in self.rights
+
     def offered(self, name: str) -> bool:
         return tool_groups.offered_to_polly(name, self.rights, self.kinds())
 

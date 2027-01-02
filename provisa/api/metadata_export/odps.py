@@ -206,7 +206,7 @@ def _port_terms(snapshot: "MetadataSnapshot", table: "TableAsset") -> list[dict[
     by_column = snapshot.column_terms()
     terms = {
         term.term_id: term
-        for column in table.columns
+        for column in table.served_columns
         if (term := by_column.get(column.ref.fqn())) is not None
     }
     return [term_definition(term) for term in sorted(terms.values(), key=lambda t: str(t.name))]
@@ -886,7 +886,7 @@ def _contract_document(
             on_column.get(column.name, []),
             terms.get(column.ref.fqn()),
         )
-        for column in table.columns
+        for column in table.served_columns
     ]
     schema_object: dict[str, Any] = {
         "name": table.name,

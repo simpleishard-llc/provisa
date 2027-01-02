@@ -77,7 +77,10 @@ export interface SearchHit {
   snippet: string;
   /** search_text's score, comparable between sources: the list's Score column. */
   score: number;
+  /** What matched the row, as the server says: its meaning, a word of the question, or both. The
+   *  snippet quotes one part of the text, which need not hold the word. */
   byMeaning: boolean;
+  byKeyword: boolean;
   mentions: SearchMention[];
   /** A library document's result: its document's title and its section's heading and page, as the
    *  reader reads them (REQ-2282, amended 2026-12-17); absent for any other result. */
@@ -143,13 +146,15 @@ export function answerOf(rows: readonly Record<string, unknown>[]): SearchAnswer
       continue;
     }
     const rowKey = String(r.row_key);
+    const rankedBy = String(r.ranked_by).split("+");
     answer.hits.push({
       ...place,
       id: JSON.stringify([place.domain, place.table, place.column, rowKey]),
       rowKey,
       snippet: String(r.snippet),
       score: Number(r.score),
-      byMeaning: String(r.ranked_by).split("+").includes("meaning"),
+      byMeaning: rankedBy.includes("meaning"),
+      byKeyword: rankedBy.includes("keyword"),
       mentions: JSON.parse(String(r.mentions)) as SearchMention[],
       // Only the streamed answer names a document hit's document (text_search_stream.py).
       ...(r.document === undefined ? {} : { document: r.document as HitDocument }),

@@ -104,7 +104,7 @@ def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads()
         target_table_name="party", via_table_name="entity_links", naming_rules=[]
     )
     assert row["generated"] is True
-    assert row["id"] == "entity:party:customers"
+    assert row["id"] == "entity:party:crm:customers"
     assert (row["source_table_id"], row["target_table_id"], row["via_table_id"]) == (
         7,
         HUB,
@@ -117,6 +117,25 @@ def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads()
     assert row["graphql_alias"] == row["graphql_field"]
     assert row["target_table_name"] == "party"
     assert row["via_table_name"] == "entity_links"
+
+
+def test_two_domains_tables_of_one_name_each_have_their_own_relationship_id():
+    accounts = exp.table_("accounts", quoted=True)
+    crm_accounts = GroundedColumn(
+        12, "pg", "crm", Grounding("crm", "accounts", accounts, "email", "identifier", "email")
+    )
+    rels = generated_relationships(
+        "party",
+        [BILLING, crm_accounts],
+        hub_table_id=HUB,
+        link_table_id=LINKS.__getitem__,
+        registered=[],
+        owned=frozenset(),
+    )
+    assert {r.source_table_id: r.id for r in rels} == {
+        9: "entity:party:billing:accounts",
+        12: "entity:party:crm:accounts",
+    }
 
 
 def test_no_grounded_column_generates_nothing():
@@ -145,7 +164,7 @@ def test_a_table_with_several_grounded_columns_relates_to_the_hub_once():
         owned=frozenset(),
     )
     assert [(r.id, r.source_column, r.via_type_value) for r in rels] == [
-        ("entity:lei:gleif", "lei", "gleif.lei")
+        ("entity:lei:crm:gleif", "lei", "gleif.lei")
     ]
 
 

@@ -43,6 +43,7 @@ from sqlalchemy import select
 
 from provisa.api.errors import ApiError
 from provisa.api.metadata_export import sync_values as sv
+from provisa.api.metadata_export.model import unnoted
 from provisa.core.repositories import catalog_exchange
 from provisa.core.repositories import glossary
 from provisa.ontology_import import catalog_terms
@@ -120,6 +121,8 @@ class NewTerm(Difference):  # REQ-2247, REQ-2355
     is a draft term, or, with ``into``, merged into that existing term."""
 
     candidate: catalog_terms.Candidate
+    #: The whole catalog's, the terms decided before included: one of them may be this one's narrower.
+    hierarchy: catalog_terms.Hierarchy
     into: int | None = None
 
     @property
@@ -131,7 +134,7 @@ class NewTerm(Difference):  # REQ-2247, REQ-2355
         return {
             **super().view(),
             "new_term": {
-                "broader": list(self.candidate.term.broader),
+                "broader": [b.name for b in self.candidate.term.broader],
                 "matches": [
                     {"term_id": m.term_id, "name": m.name, "rel_type": m.rel_type}
                     for m in self.candidate.matches
@@ -157,6 +160,7 @@ async def new_terms(
     entry: CatalogConnection,
     terms: list[CatalogTerm],
     last: dict[sv.Key, catalog_exchange.Exchange],
+    hierarchy: catalog_terms.Hierarchy,
 ) -> list[Difference]:
     """The catalog's ``terms`` no steward or standing choice has taken yet, by name, each with the
     entry's existing terms it may duplicate. One taken before is exchanged, and stays decided even
@@ -169,6 +173,7 @@ async def new_terms(
             theirs=sv.SyncValue(sv.NEW_TERM, c.term.name, c.term.ref, c.term.definition or ""),
             last=None,
             candidate=c,
+            hierarchy=hierarchy,
         )
         for c in await catalog_terms.candidates(conn, waiting, domains=entry.domains)
     ]
@@ -181,10 +186,14 @@ def differences(
     last: dict[sv.Key, catalog_exchange.Exchange],
 ) -> list[Difference]:
     """Every value the catalog holds that differs from Provisa's. A value the catalog does not
-    hold (an asset it has not been published) is not a difference: publishing is what sends it."""
+    hold (an asset it has not been published) is not a difference: publishing is what sends it.
+    Nor is the note Provisa wrote on an object while it was retired, which the catalog still shows
+    when the object is back in service and not published since (REQ-1387)."""
     out = []
     for key, value in theirs.items():
         mine = ours[key]  # the catalog is read for the snapshot's own assets
+        if isinstance(value.value, str):
+            value = replace(value, value=unnoted(value.value))
         if mine.value != value.value:
             out.append(Difference(mine, value, last.get(key)))
     order = {kind: i for i, kind in enumerate(sv.KINDS)}
@@ -359,7 +368,9 @@ def _name_taken(name: str) -> ApiError:
 
 async def _source_terms(conn: "Connection", entry: CatalogConnection, diffs: list[NewTerm]) -> None:
     """Merge each new term into the term chosen for it, and make the others drafts of the entry's
-    domains, together, so each is linked to the broader ones taken with it."""
+    domains, then link each to its broader and narrower ones already in Provisa or taken with it."""
+    if not diffs:
+        return
     at = datetime.now(timezone.utc)
     for diff in diffs:
         if diff.into is not None:
@@ -374,6 +385,12 @@ async def _source_terms(conn: "Connection", entry: CatalogConnection, diffs: lis
         )
     except glossary.TermNameTaken as exc:  # taken since the list was read
         raise _name_taken(exc.name) from exc
+    await catalog_terms.link_broader(
+        conn,
+        diffs[0].hierarchy,  # one read of the catalog lists them all, so all hold the same
+        catalog=entry.id,
+        taken={d.candidate.term.ref for d in diffs},
+    )
 
 
 async def announce_terms(org_id: str, diffs: list[Difference]) -> None:

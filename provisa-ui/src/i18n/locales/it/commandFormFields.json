@@ -59,6 +59,7 @@
     "routinesOffered_many": "{{count}} di routine di questo schema sono disponibili",
     "routinesOffered_other": "{{count}} routine di questo schema sono disponibili",
     "outputColumnsTitle": "Colonne del dataset di output",
+    "answersNothing": "{{name}} restituisce dei valori, ma questo comando non ha colonne di output. Salvato così, non risponderà nulla.",
     "addOutputColumn": "+ Aggiungi colonna di output",
     "removeOutputColumn": "rimuovi la colonna di output {{name}}",
     "inputColumnsTitle": "Colonne del dataset di input",

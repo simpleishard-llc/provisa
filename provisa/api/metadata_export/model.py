@@ -80,6 +80,8 @@ class DomainAsset:  # REQ-609, REQ-1070
     semantic_uri: str = ""
     # REQ-1377: the registry tags on the domain itself, sorted; never put on its tables.
     tags: tuple[str, ...] = ()
+    # REQ-1387 (ENDINGS ARE PUBLISHED): retired; its description says so.
+    retired: bool = False
 
 
 @dataclass
@@ -94,6 +96,9 @@ class ColumnAsset:  # REQ-1070
     previous_uris: tuple[str, ...] = ()
     # REQ-2171, REQ-2118: the subtype data_type registers as (inet, money, ...); None for none.
     subtype: str | None = None
+    # REQ-1387 (ENDINGS ARE PUBLISHED): what a catalog is told of a retired column; None for one in
+    # service.
+    ending: str | None = None
 
     @property
     def consumer_name(self) -> str:
@@ -134,6 +139,16 @@ class TableAsset:  # REQ-1070
     # grant on it -- a contract's roles, read and write.
     readers: tuple[str, ...] = ()
     writers: tuple[str, ...] = ()
+    # REQ-1387 (ENDINGS ARE PUBLISHED): what a catalog is told of a retired table; None for one in
+    # service. ``retired_columns`` are the retired columns of a table in service, which reach
+    # ``columns`` only in what a target holding them is sent (endings.for_target).
+    ending: str | None = None
+    retired_columns: list[ColumnAsset] = field(default_factory=list)
+
+    @property
+    def served_columns(self) -> list[ColumnAsset]:
+        """The columns in service: what a contract promises. A retired one is not served."""
+        return [column for column in self.columns if column.ending is None]
 
 
 def listed(product: "DataProductAsset") -> bool:
@@ -467,6 +482,38 @@ class DataQualityAssertion:  # REQ-1443
     owner_product_ids: tuple[str, ...] = ()
 
 
+#: REQ-1387 (ENDINGS ARE PUBLISHED): what opens every note Provisa writes of an ending, and how
+#: it knows such a note for its own when the object returns to service.
+ENDING_PREFIX = "[Retired in Provisa]"
+
+
+def ending_note(reason: str | None, replaced_by: tuple[str, ...] = ()) -> str:  # REQ-1387
+    """What a catalog is told of a retired object: that it is retired, the reason a person gave,
+    and its successor only when a person named one."""
+    parts = [ENDING_PREFIX]
+    if reason:
+        reason = " ".join(reason.split())  # one paragraph, so a note ends where it says
+        parts.append(reason if reason.endswith((".", "!", "?")) else f"{reason}.")
+    if replaced_by:
+        parts.append(f"Replaced by {', '.join(replaced_by)}.")
+    return " ".join(parts)
+
+
+def noted(note: str | None, description: str) -> str:  # REQ-1387
+    """``description`` opened by the ``note`` of an ending; as it is when there is none."""
+    if note is None:
+        return description
+    return f"{note}\n\n{description}" if description else note
+
+
+def unnoted(text: str) -> str:  # REQ-1387, REQ-2247
+    """``text`` as a catalog holds it without the note of an ending (:func:`noted`): the note is
+    Provisa's own, so it is no edit made in the catalog."""
+    if not text.startswith(ENDING_PREFIX):
+        return text
+    return text.partition("\n\n")[2]
+
+
 @dataclass
 class GlossaryTermAsset:  # REQ-1387
     """One business-glossary term: the normalized vocabulary entry over the semantic layer.
@@ -488,8 +535,8 @@ class GlossaryTermAsset:  # REQ-1387
     is_abstract: bool
     deprecated: bool
     # REQ-1387, REQ-2144: the term's status -- an exported term was approved by a steward, so
-    # approved, or deprecated when a curator deprecated it since -- for each catalog to map to its
-    # own (OpenMetadata Approved/Deprecated, Collibra Accepted/Deprecated, DataHub's deprecation).
+    # approved, deprecated when a curator deprecated it since, or retired when it was taken out of
+    # service -- for each catalog to map to its own (OpenMetadata Approved/Deprecated, Collibra Accepted/Deprecated, DataHub's deprecation).
     status: str
     # REQ-1387: its grounding, computed over what this export publishes: grounded,
     # grounded_pending or not_grounded.
@@ -504,13 +551,34 @@ class GlossaryTermAsset:  # REQ-1387
     # REQ-2294: the URIs it was published under before a rename or a move, oldest first.
     previous_uris: tuple[str, ...] = ()
     domains: tuple[str, ...] = ()  # REQ-1591: the term's domains, sorted
+    # REQ-1387 (ENDINGS ARE PUBLISHED): the names of the published terms a person named as a
+    # retired term's successor; empty when none was named.
+    replaced_by: tuple[str, ...] = ()
 
     @property
     def in_deprecation(self) -> bool:
-        """REQ-2144: deprecated in the catalogs -- a curator deprecated it (retired on
-        ``retire_on``). A term whose derivation lost its last column (``deprecated``) is never
-        exported, so the status is what each catalog's deprecation reflects."""
-        return self.status == "deprecated"
+        """REQ-2144, REQ-1387: deprecated in the catalogs -- a curator deprecated it (retired on
+        ``retire_on``), or it is retired, which a catalog has no other word for. A term whose
+        derivation lost its last column (``deprecated``) is never exported, so the status is what
+        each catalog's deprecation reflects."""
+        return self.status in ("deprecated", "retired")
+
+    @property
+    def described(self) -> str:
+        """The definition as a catalog with no deprecation of its own for a term is sent it
+        (REQ-1387): opened by the note of the ending when the term is retired."""
+        definition = self.definition or ""
+        if self.status != "retired":
+            return definition
+        return noted(ending_note(self.status_reason, self.replaced_by), definition)
+
+    def deprecation_note(self, unstated: str) -> str:
+        """What a catalog's deprecation says of this term: the reason a curator gave, or
+        ``unstated`` for a deprecation given none; for a retired term that it is retired, why, and
+        what replaced it when a person named it (REQ-1387)."""
+        if self.status != "retired":
+            return self.status_reason or unstated
+        return ending_note(self.status_reason, self.replaced_by)
 
     def assigned_to(self) -> tuple[AssetRef, ...]:
         """The published assets a catalog assigns this term to (REQ-1389): a Class its tables,
@@ -738,6 +806,15 @@ class MetadataSnapshot:  # REQ-1070
     model_tags: list[ModelTag] = field(default_factory=list)  # REQ-1377/1378
     glossary_terms: list[GlossaryTermAsset] = field(default_factory=list)  # REQ-1387
     glossary_edges: list[GlossaryTermEdge] = field(default_factory=list)  # REQ-1387
+    # REQ-1387 (ENDINGS ARE PUBLISHED): the retired terms, and the REPLACES edges naming what
+    # succeeds them. Apart from ``glossary_terms``, which is what is in service: a target is sent
+    # those an earlier publish put in it (endings.for_target).
+    retired_terms: list[GlossaryTermAsset] = field(default_factory=list)
+    retired_term_edges: list[GlossaryTermEdge] = field(default_factory=list)
+    # The retired tables, the sources they sit in, and the retired domains they sit in.
+    retired_tables: list[TableAsset] = field(default_factory=list)
+    retired_table_sources: list[SourceAsset] = field(default_factory=list)
+    retired_domains: list[DomainAsset] = field(default_factory=list)
     glossary_axioms: list[GlossaryAxiom] = field(default_factory=list)  # REQ-2163
     # REQ-2238: the terms an agent may see, named or as hops, and the edges between them. What a
     # data product's exports name as each field's grounded term.
