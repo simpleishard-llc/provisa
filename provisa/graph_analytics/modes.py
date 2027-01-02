@@ -604,13 +604,11 @@ def _local_clustering_coefficient(call: Call) -> Answer:
     if prop is None:
         triangles = algorithms.triangle_count(call.graph)
     else:
-        held = call.graph.column(str(prop))
+        held = call.graph.property(str(prop))
         # triangleCount answers -1 for a node above its maxDegree, whose triangles it did not count.
-        if held is None or held.kind != "whole" or held.held is not None:
+        if any(not isinstance(c, int) or not 0 <= c <= algorithms.LARGEST for c in held):
             raise call.refused("triangleCountProperty", "a triangle count every node holds")
-        triangles = np.frombuffer(held.values, dtype=np.int64)
-        if (triangles < 0).any():
-            raise call.refused("triangleCountProperty", "a triangle count every node holds")
+        triangles = np.array(held, dtype=np.int64)
     found = algorithms.local_clustering_coefficient(call.graph, triangles)
     return Answer(found, {"nodeCount": len(found)})
 

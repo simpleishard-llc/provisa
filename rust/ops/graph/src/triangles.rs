@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use crate::led::Led;
 use crate::run::{Run, Spare, Stopped};
 
+/// The nodes a piece of the count is from: a busy node's part is long.
+const AT_ONCE: usize = 64;
+
 /// Which triangles are counted.
 pub struct Counted {
     /// A node of more relationships is left out, with its triangles, and answers -1.
@@ -42,11 +45,13 @@ pub fn count(led: &Led, run: &Run, counted: &Counted) -> Result<Vec<i64>, Stoppe
     let counts: Vec<AtomicU64> = (0..size).map(|_| AtomicU64::new(0)).collect();
     // By node, the last one (and 1) that it is a neighbour after.
     let marks = Spare::default();
-    run.over(size, |nodes| {
+    run.each(size.div_ceil(AT_ONCE), |piece| {
+        let nodes = piece * AT_ONCE..size.min((piece + 1) * AT_ONCE);
         marks.with(
             || vec![0u32; size],
             |marks| {
                 for first in nodes {
+                    run.go_on()?;
                     let mark = first as u32 + 1;
                     after.to(first).iter().for_each(|to| marks[*to as usize] = mark);
                     for second in after.to(first) {
@@ -62,6 +67,7 @@ pub fn count(led: &Led, run: &Run, counted: &Counted) -> Result<Vec<i64>, Stoppe
                         }
                     }
                 }
+                Ok(())
             },
         )
     })?;
@@ -135,6 +141,24 @@ mod tests {
             };
             assert_eq!(count(&held, &run, &asked).unwrap(), some);
         }
+    }
+
+    #[test]
+    fn a_count_over_few_busy_nodes_stops() {
+        // Every two of 1,000 nodes are neighbours: 166 million triangles, seconds of this build.
+        let count_of = 1000;
+        let stop = AtomicBool::new(false);
+        let never = AtomicBool::new(false);
+        let others = |node: usize, some: &mut Vec<u32>| some.extend((0..count_of).filter(|to| *to != node as u32));
+        let held = Led::of(count_of as usize, &Run::on(4, &never), others).unwrap();
+        std::thread::scope(|scope| {
+            let counting = scope.spawn(|| count(&held, &Run::on(2, &stop), &every(&held)));
+            std::thread::sleep(std::time::Duration::from_millis(1000));
+            let told = std::time::Instant::now();
+            stop.store(true, Relaxed);
+            assert_eq!(counting.join().unwrap(), Err(Stopped));
+            assert!(told.elapsed() < std::time::Duration::from_secs(1));
+        });
     }
 
     #[test]

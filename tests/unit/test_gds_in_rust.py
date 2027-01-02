@@ -33,6 +33,7 @@ from provisa.api.errors import ApiError
 from provisa.core import request_deadline
 from provisa.graph_analytics import algorithms, catalog, modes, paths, relationship_modes
 from provisa.graph_analytics.arrays import View, off_the_loop
+from tests.unit.gds_graphs import compiled_graph
 
 
 def _drawn(nodes: int, size: int, seed: int, *, undirected: bool = False) -> compiled.Graph:
@@ -212,6 +213,22 @@ def test_triangles_and_clustering_are_networkxs(both_ways):
     kept = nx.triangles(simple)
     expected = [kept.get(at, -1) for at in range(len(both_ways))]
     assert algorithms.triangle_count(both_ways, most).tolist() == expected
+
+
+@pytest.mark.parametrize("others", [None, 0.5, "text"])
+def test_a_triangle_count_is_read_of_the_nodes_chosen(others):
+    """What the other nodes of the projection hold under its name, nothing included, is no matter."""
+    joined = nx.MultiDiGraph()
+    for node in range(3):
+        joined.add_node(node, labels=("A",), properties={"count": 1})
+    held = {} if others is None else {"count": others}
+    joined.add_node(3, labels=("B",), properties=held)
+    joined.add_edges_from((a, b) for a, b in itertools.permutations(range(3), 2))
+    chosen = View(compiled_graph(joined).view(["A"], None))
+    algorithm = modes.local_clustering_coefficient_stream.__self__
+    config = {**modes.CONFIG, **algorithm.config, "triangleCountProperty": "count"}
+    call = modes.Call("p", chosen, config, True, frozenset({"triangleCountProperty"}))
+    assert algorithm.compute(call).values.tolist() == [1.0, 1.0, 1.0]
 
 
 @pytest.mark.parametrize("seed", range(4))

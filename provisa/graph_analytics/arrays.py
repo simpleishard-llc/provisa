@@ -198,13 +198,7 @@ class View:
         named = [tuple(held) for held in sets]
         return [named[i] for i in np.frombuffer(of, dtype=np.uint32).tolist()]
 
-    def column(self, name: str) -> Column | None:
-        """What each node holds as property ``name``; None where no node of the projection holds
-        one."""
-        column = self._view.property(name)
-        return None if column is None else Column(*column)
-
     def property(self, name: str) -> list[Any]:
-        """:meth:`column` as values, :data:`MISSING` where a node holds none."""
-        column = self.column(name)
-        return [MISSING] * len(self) if column is None else values_of(column)
+        """What each node holds as property ``name``, :data:`MISSING` where it holds none."""
+        column = self._view.property(name)
+        return [MISSING] * len(self) if column is None else values_of(Column(*column))
