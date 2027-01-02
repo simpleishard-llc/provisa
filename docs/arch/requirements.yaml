@@ -1641,7 +1641,22 @@
     whose role may not bypass approved relationships, answers that person as SQL / Cypher does: all of SQL
     and Cypher, over approved relationships only. The agent lends nobody the bypass. Maintainer 2027-01-01:
     "I think its ok if the agent allows sql/cypher even though executing principal does not have the ignore
-    relationships right."'
+    relationships right." (Amended 2027-01-02, maintainer, ONLY A PHYSICAL LIMIT STOPS A WALK: "the idea
+    that its OK with limited types or relationships will not be satisfactory. What we need is something
+    that clearly errors out when a physical limit is hit.") A walk is served for any number of node types
+    and relationship types; a count of them is never the reason a walk is refused, and the forms chosen
+    by such a count are an interim state, not the goal. What stops a walk is time, memory or temporary disk:
+    each ends the query with an error that names the limit reached and its setting, the connection answers
+    the next query, and the server goes on serving other requests meanwhile. This holds for walks that ask
+    for every path as well as for distinct ends. What an engine itself cannot run is still refused by name
+    (Trino, REQ-348). The default values of these limits, and what becomes of graph.depth_limit, are not
+    decided. (Amended 2027-01-02, maintainer, A WALK THAT CANNOT WORK IS REFUSED EARLY: "some depth limits
+    is fine if they encompass most useful results. Its OK to be able to identify a query that clearly will
+    not work early.") A depth limit may stay where it covers most useful queries; graph.depth_limit keeps
+    its value of 1000, and any lower depth, for an engine or a form, is the maintainer''s decision. A query
+    that clearly cannot finish may be refused before it runs, with an error that says why and what to change;
+    one that may only be slow is run, and time, memory or temporary disk ends it if need be. There is still
+    no cap on the number of node types or relationship types.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
