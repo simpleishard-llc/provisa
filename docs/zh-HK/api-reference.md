@@ -1762,7 +1762,7 @@ SSE 訂閱位於 `GET /data/subscribe/{table}`。 通知傳遞採用依數據來
 search_terms(query, role=None, limit=25)
 ```
 
-以不區分大小寫的子字串比對搜尋術語名稱與定義，最多傳回 `limit` 筆結果，範圍是 AI 可以看到的術語：位於通往數據的路徑上的已批准術語，以及位於持有已批准術語之路徑上的已定義草稿。每筆結果帶有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、實體參照（帶有 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每條路徑從該術語向下走到第一個持有繫結的術語。一個步驟是一個具名術語 `{term_id, name, status}`，或是一個未定義的術語，以匿名的 `{hop}` 表示，每個術語各不相同；數據端也列出它的 `bindings`。
+以不區分大小寫的子字串比對搜尋術語名稱與定義，最多傳回 `limit` 筆結果，範圍是已批准的術語（不論是否有數據與其關聯），以及位於通往數據且持有已批准術語之路徑上的已定義草稿。每筆結果帶有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded`、`grounded_pending`，或在沒有數據與該術語關聯時為 `not_grounded`，此時其參照、`bindings` 和 `paths` 均為空）、實體參照（帶有 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每條路徑從該術語向下走到第一個持有繫結的術語。一個步驟是一個具名術語 `{term_id, name, status}`，或是一個未定義的術語，以匿名的 `{hop}` 表示，每個術語各不相同；數據端也列出它的 `bindings`。
 
 在撰寫 SQL 之前使用 `search_terms`，可依名稱找出代表某個概念的每一個實體欄位。例如搜尋 `"order date"` 會傳回該術語，以及每個已註冊資料表中所有的 `order_dt`、`orderDate`、`ORDER_DATE` 欄位。
 

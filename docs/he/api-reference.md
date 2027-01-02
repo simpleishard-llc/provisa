@@ -1762,7 +1762,7 @@ Subscriptions מסוג SSE זמינים בכתובת `GET /data/subscribe/{table
 search_terms(query, role=None, limit=25)
 ```
 
-מחפש שמות והגדרות של מונחים עם התאמת תת-מחרוזת לא-תלוית-רישיות, עד `limit` תוצאות, בין המונחים ש-AI רשאי לראות: מונחים מאושרים על נתיב לנתונים, וטיוטות מוגדרות על נתיב שמחזיק מונח מאושר. לכל תוצאה יש `name`, `definition`, `status` (`approved` או `draft`), `grounding` (`grounded` או `grounded_pending`), Refs פיזיים (עם `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` ו-`paths`. כל נתיב רץ מהמונח למטה עד המונח הראשון שמחזיק קישור. צעד הוא מונח בעל שם, `{term_id, name, status}`, או מונח לא מוגדר כ-`{hop}` אנונימי, שונה לכל מונח; קצה הנתונים מפרט גם את ה-`bindings` שלו.
+מחפש שמות והגדרות של מונחים עם התאמת תת-מחרוזת לא-תלוית-רישיות, עד `limit` תוצאות, בין מונחים מאושרים, בין שקשורים אליהם נתונים ובין שלא, וטיוטות מוגדרות על נתיב לנתונים שמחזיק מונח מאושר. לכל תוצאה יש `name`, `definition`, `status` (`approved` או `draft`), `grounding` (`grounded`, `grounded_pending`, או `not_grounded` כאשר אין נתונים הקשורים למונח, ואז ה-Refs, ה-`bindings` וה-`paths` שלו ריקים), Refs פיזיים (עם `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` ו-`paths`. כל נתיב רץ מהמונח למטה עד המונח הראשון שמחזיק קישור. צעד הוא מונח בעל שם, `{term_id, name, status}`, או מונח לא מוגדר כ-`{hop}` אנונימי, שונה לכל מונח; קצה הנתונים מפרט גם את ה-`bindings` שלו.
 
 השתמשו ב-`search_terms` לפני כתיבת SQL כדי למצוא כל שדה פיזי המייצג מושג לפי שם. לדוגמה, חיפוש `"order date"` מחזיר את המונח וכל עמודות `order_dt`, `orderDate`, `ORDER_DATE` על-פני כל טבלה רשומה.
 
