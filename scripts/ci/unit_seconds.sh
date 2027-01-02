@@ -17,8 +17,8 @@
 # every run was red, so the split that overfilled a shard (run 51506489200) was dealt again each time.
 # On any branch, not only main: a file with no record counts as the mean file, one of them took 218 s
 # and its shard 21:52 (run 49197486083), and a branch merges main before its run. A release line and
-# a pull request may be far from main, so their runs are left out; so are a cancelled run and one
-# that ended before its shards wrote a junit.
+# a pull request may be far from main, so their runs are left out; so are a cancelled run
+# (one with nothing to test ends so, unit_due.sh) and one that ended before its shards wrote a junit.
 set -euo pipefail
 
 out=$1
