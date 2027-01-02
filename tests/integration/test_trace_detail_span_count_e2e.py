@@ -420,7 +420,10 @@ _PLAIN_GQL = "query { td__events(where: {id: {eq: 7}}) { id amount } }"
 # transport -> (one request, the provisa.transport its request span reports)
 _REQUESTS = {
     "http-sql": (lambda s: _http(s, "/data/sql", {"sql": _SQL, "role": _ROLE}), "sql"),
-    "http-cypher": (lambda s: _http(s, "/data/cypher", {"query": _CYPHER, "params": {}}), "cypher"),
+    "http-cypher": (
+        lambda s: _http(s, "/data/cypher", {"query": _CYPHER, "variables": {}}),
+        "cypher",
+    ),
     "flight-sql": (lambda s: _flight(s, _SQL), "flight"),
     "flight-graphql": (lambda s: _flight(s, _PLAIN_GQL), "flight"),
     "bolt": (_bolt, "bolt"),

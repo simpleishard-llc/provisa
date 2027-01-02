@@ -304,7 +304,7 @@ def _http_cypher(server: _Server, tag: int) -> int:
 
     resp = httpx.post(
         f"{server.srv.base_url}/data/cypher",
-        json={"query": _cypher(tag), "params": {}},
+        json={"query": _cypher(tag), "variables": {}},
         headers={"X-Provisa-Role": _ROLE},
         timeout=120,
     )

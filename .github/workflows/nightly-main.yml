@@ -97,9 +97,22 @@ jobs:
           path: unit-seconds.json
           if-no-files-found: error
 
+  # The Rust toolchain the code source tests build with, fetched once per pin and not by each shard.
+  coverage-map-rust-toolchain:
+    name: "coverage map: the pinned Rust toolchain"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: prime
+
   coverage-map-shard:
     name: "coverage map: tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}"
-    needs: coverage-map-plan
+    needs: [coverage-map-plan, coverage-map-rust-toolchain]
     runs-on: ubuntu-latest
     # Per-test contexts slow a shard's ten minutes of tests about twofold.
     timeout-minutes: 60
@@ -120,6 +133,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
+
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          phase: restore
 
       - uses: actions/download-artifact@v4
         with:

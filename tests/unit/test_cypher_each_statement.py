@@ -59,7 +59,7 @@ async def test_each_statement_is_run_on_its_own_and_answered_in_order(monkeypatc
     body = CypherRequest(
         query="MATCH (a:Pets) RETURN a; MATCH (s:Secret) RETURN s; "
         "MATCH (b:Broken) RETURN b; MATCH (o:Owners) WHERE o.id = $id RETURN o",
-        params={"id": 7},
+        variables={"id": 7},
         results="each",
     )
     answered = await cypher_router._each_statement(body, _request(), "true")
@@ -67,7 +67,7 @@ async def test_each_statement_is_run_on_its_own_and_answered_in_order(monkeypatc
 
     # Each statement alone, in order, with the shared parameters.
     assert [r.query for r in ran] == [r["statement"] for r in results]
-    assert all(r.results == "last" and r.params == {"id": 7} for r in ran)
+    assert all(r.results == "last" and r.variables == {"id": 7} for r in ran)
     assert [r["status"] for r in results] == [200, 403, 400, 200]
     assert results[0]["body"]["rows"] == [["MATCH (a:Pets) RETURN a"]]
     # A refusal is answered by the app's own handler for it; the statements after it still run.

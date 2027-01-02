@@ -32,7 +32,7 @@
 
 ### 申請 {: #bids }
 
-已登入的申請者針對某個方案提出申請並說明理由。Provisa 不決定申請：申請會觸發對外的請求掛鉤，由接收它的一方決定。如果方案在申請之後有變更，接受會被拒絕，申請者需重新申請。拒絕需說明理由。申請者可以撤回待處理的申請，或取消已被接受的申請；兩者都是取消，經由同一個掛鉤送出。
+已登入的申請者針對某個方案提出申請並說明目的。Provisa 不決定申請：申請會觸發對外的請求掛鉤，由接收它的一方決定。如果方案在申請之後有變更，接受會被拒絕，申請者需重新申請。拒絕需說明理由。申請者可以撤回待處理的申請，或取消已被接受的申請；兩者都是取消，經由同一個掛鉤送出。
 
 ### 請求掛鉤 {: #request-hooks }
 
@@ -42,10 +42,10 @@
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-取消帶有申請的條款，即 `"kind": "cancel"`，以及它所取消的請求的 id（在 `cancels` 中）。
+取消帶有該申請的條款和 `purpose`、`"kind": "cancel"`、其自身的 `reason`，以及它所取消的請求的 id（在 `cancels` 中）。
 
 沒有設定掛鉤，也沒有身分提供者持有存取權時，請求會進入產品自己的佇列：擁有者角色在那裏接受或拒絕它，取消則立即套用。當身分提供者持有存取權（`auth.assignments_source: claims`）時，沒有設定掛鉤的請求會被拒絕。
 
@@ -83,7 +83,7 @@
 
 產品所有合約共有的內容，只在產品上寫一次：擁有者、描述（`purpose`、`usage`、`limitations`）、`freshness`（讀取可以落後於其數據來源的秒數；沒有它時，適用每個數據集自己的快取新鮮度）和支援。
 
-每當方案被儲存，它的合約就會重新衍生。條款有變更的合約會取得下一個版本：重大變更（移除或遮罩欄位、新增列規則、數據減少、撤回數據品質結果或剖析、期限縮短）取得下一個主要版本，其他任何變更取得下一個次要版本。每個版本都會連同與前一版本的差異一併保留。
+每當方案被儲存，它的合約就會重新衍生。條款有變更的合約會取得下一個版本：重大變更（移除或遮罩欄位、新增列規則、數據減少、撤回數據品質結果或剖析、期限縮短、限制有變更）取得下一個主要版本，其他任何變更取得下一個次要版本。每個版本都會連同與前一版本的差異一併保留。
 
 方案合約取代人手撰寫的逐表合約。
 
@@ -96,7 +96,7 @@ ODPS 匯出會為每個方案和數據集寫出一個輸出埠，由該方案的
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | 各方案，每個方案附其合約和呼叫者的延長摘要 |
 | `GET /admin/data-products/{id}/grantable-roles` | 網域中的 `data_product_rw` | 呼叫者可以放入方案的角色 |
 | `POST /admin/data-products/{id}/offers`、`PUT .../offers/{offer_id}`、`DELETE .../offers/{offer_id}` | 網域中的 `data_product_rw`，以及產品的列規則 | 新增、更改或移除方案。移除方案會拒絕其待處理的申請 |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登入的申請者 | 申請，並說明 `reason`；觸發請求掛鉤。對公開方案（`query_now`）會被拒絕 |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登入的申請者 | 申請，並說明 `purpose`；觸發請求掛鉤。對公開方案（`query_now`）會被拒絕 |
 | `GET /admin/data-products/{id}/bids` | 擁有者角色看到每個申請，其他人只看到自己的 | 申請，最新的在前 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`、`.../decline`（附 `reason`） | `data_product_read` 以及產品的擁有者角色 | 在本地佇列中決定申請，經由決定掛鉤 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`、`.../cancel`（附 `reason`） | `data_product_read`，以申請者身分 | 取消待處理或已被接受的申請 |

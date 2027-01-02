@@ -14,16 +14,18 @@ A ``source_procedure`` command calls a function of its source as ``SELECT * FROM
 binding names ``procedure`` calls a stored procedure instead, in its source's own form
 (:mod:`provisa.transpiler.procedure_call`). The binding lists the procedure's parameters in their
 declared order, as the source's catalog has them: ``{"procedure": [{"name", "mode", "type"}]}``,
-``mode`` one of in, out and inout, ``type`` the source's own type. A command registered in the
-admin gets it from the catalog; one in a configuration file writes it.
+``mode`` one of in, out and inout, ``type`` the source's own type. It is the catalog's own, never
+its writer's: a registration takes it from there, a load of a configuration is checked against it,
+and a call is written from it (:mod:`provisa.executor.procedure_catalog`).
 """
 
 # Requirements: REQ-205
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from typing import Any, Protocol
 
 #: The binding's key that makes a source_procedure command a stored procedure's.
 BINDING_KEY = "procedure"
@@ -84,6 +86,73 @@ def is_the_databases_own(dialect: str, schema: str) -> bool:
     """Whether ``schema`` holds the routines a database of ``dialect`` ships with."""
     name = schema.strip().lower()
     return name in _OWN_SCHEMAS.get(dialect, ()) or name.startswith(_OWN_PREFIXES.get(dialect, ()))
+
+
+class RoutineArgument(Protocol):
+    name: str
+    type: str
+
+
+class Routine[A: RoutineArgument](Protocol):
+    """A routine as its source's catalog lists it; ``procedure`` is None for a function."""
+
+    @property
+    def routine_name(self) -> str: ...
+    @property
+    def arguments(self) -> Sequence[A]: ...
+    @property
+    def procedure(self) -> tuple[ProcedureParameter, ...] | None: ...
+
+
+class RoutineRefused(ValueError):
+    """A command naming no one routine of its source that a command may call."""
+
+    def __init__(self, code: str, message: str, **params: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params = params
+
+
+class RoutineNotListed(RoutineRefused):
+    """The source's catalog lists no such routine: it has none, or the routine is its own."""
+
+    def __init__(self, command: str, source: str, schema: str, function: str) -> None:
+        super().__init__(
+            "actions.procedure_not_listed",
+            f"command {command!r}: source {source!r} lists no stored procedure "
+            f"{schema}.{function} that a command may call",
+            name=command,
+            source=source,
+            function=function,
+        )
+
+
+def called_routine[R: Routine](
+    routines: Sequence[R] | None,
+    *,
+    command: str,
+    source: str,
+    schema: str,
+    function: str,
+    arguments: Iterable[str],
+) -> R:
+    """The one of ``routines``, the catalog's listing of ``schema``, that ``command`` calls: by its
+    name, and among overloads by the names of its arguments. None: the source lists no routines."""
+    named = [r for r in routines or [] if r.routine_name == function]
+    if not named:
+        raise RoutineNotListed(command, source, schema, function)
+    if len(named) > 1 and any(r.procedure is not None for r in named):
+        given = set(arguments)
+        named = [r for r in named if {a.name for a in r.arguments} == given]
+        if len(named) != 1:
+            raise RoutineRefused(
+                "actions.procedure_ambiguous",
+                f"command {command!r}: source {source!r} has more than one routine named "
+                f"{function!r}; give the argument names of the one it calls",
+                name=command,
+                function=function,
+            )
+    return named[0]
 
 
 def procedure_binding(parameters: Iterable[ProcedureParameter]) -> dict:

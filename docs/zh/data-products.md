@@ -32,7 +32,7 @@
 
 ### 申请（Bid） {: #bids }
 
-已登录的申请者针对某个 offer 提出申请（bid）并说明理由。Provisa 不决定该申请：申请会触发出站请求钩子，由接收它的一方决定。如果申请之后 offer 发生了变化，接受会被拒绝，申请者需重新提出申请。拒绝时须说明理由。申请者可以撤回待处理的申请，或取消已被接受的申请；二者都属于取消，通过同一个钩子发送。
+已登录的申请者针对某个 offer 提出申请（bid）并说明目的。Provisa 不决定该申请：申请会触发出站请求钩子，由接收它的一方决定。如果申请之后 offer 发生了变化，接受会被拒绝，申请者需重新提出申请。拒绝时须说明理由。申请者可以撤回待处理的申请，或取消已被接受的申请；二者都属于取消，通过同一个钩子发送。
 
 ### 请求钩子 {: #request-hooks }
 
@@ -42,10 +42,10 @@
 {"id": "…", "kind": "bid", "requester": "u1", "product": "c360",
  "offer": {"name": "default", "role": "viewer", "data_level": "full", "sample_views": [],
            "dq_results": true, "profiles": false, "duration_days": null},
- "contracts": {"sales.orders": "1.0.0"}, "reason": "churn study"}
+ "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-取消请求会带有该申请的条款、`"kind": "cancel"`，以及在 `cancels` 中它所取消的请求的 id。
+取消请求会带有该申请的条款和 `purpose`、`"kind": "cancel"`、其自身的 `reason`，以及在 `cancels` 中它所取消的请求的 id。
 
 未配置钩子、也没有标识提供程序持有访问权限时，请求会进入产品自己的队列：所有者角色在那里接受或拒绝它，取消则立即生效。当标识提供程序持有访问权限（`auth.assignments_source: claims`）时，未配置钩子的请求会被拒绝。
 
@@ -83,7 +83,7 @@
 
 一个产品所有合约共有的内容在产品上只写一次：其所有者、描述（`purpose`、`usage`、`limitations`）、`freshness`（读取可以落后于其数据源的秒数；没有它时，适用每个数据集自身的缓存新鲜度）和支持。
 
-offer 每次保存时，其合约都会重新派生。条款发生变化的合约会取得其下一个版本：破坏性变更（移除或脱敏某列、添加行规则、数据减少、撤回数据质量结果或画像、期限缩短）取下一个主版本，任何其他变更取下一个次版本。每个版本都与其前一个版本的差异一起保存。
+offer 每次保存时，其合约都会重新派生。条款发生变化的合约会取得其下一个版本：破坏性变更（移除或脱敏某列、添加行规则、数据减少、撤回数据质量结果或画像、期限缩短、限制发生更改）取下一个主版本，任何其他变更取下一个次版本。每个版本都与其前一个版本的差异一起保存。
 
 offer 合约取代了手工编写的按表合约。
 
@@ -96,7 +96,7 @@ ODPS 导出为每个 offer 和数据集写出一个输出端口，由该 offer �
 | `GET /admin/data-products/{id}/offers` | `data_product_read` | offer 列表，每个都带有其合约和调用者的延长摘要 |
 | `GET /admin/data-products/{id}/grantable-roles` | 该域中的 `data_product_rw` | 调用者可以放入 offer 的角色 |
 | `POST /admin/data-products/{id}/offers`、`PUT .../offers/{offer_id}`、`DELETE .../offers/{offer_id}` | 该域中的 `data_product_rw`，以及产品的行规则 | 添加、修改或移除 offer。移除某个 offer 会拒绝其待处理的申请 |
-| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登录的申请者 | 提出申请并说明 `reason`；触发请求钩子。对开放的 offer 会被拒绝（`query_now`） |
+| `POST /admin/data-products/{id}/offers/{offer_id}/bids` | 已登录的申请者 | 提出申请并说明 `purpose`；触发请求钩子。对开放的 offer 会被拒绝（`query_now`） |
 | `GET /admin/data-products/{id}/bids` | 所有者角色可看到每一个申请，其他人只能看到自己的 | 申请列表，最新的在前 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/accept`、`.../decline`（带 `reason`） | `data_product_read` 以及产品的所有者角色 | 在本地队列中通过决定钩子对申请做出决定 |
 | `POST /admin/data-products/{id}/bids/{bid_id}/withdraw`、`.../cancel`（带 `reason`） | `data_product_read`，作为申请者 | 取消待处理或已被接受的申请 |

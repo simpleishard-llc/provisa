@@ -26,7 +26,7 @@ from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql
 from provisa.transpiler.shortest_steps import each_step_read_once
-from provisa.transpiler.transpile import transpile, transpile_to_trino
+from provisa.transpiler.transpile import transpile, transpile_to_trino, trino_lowered
 from tests.unit.shortest_path_graphs import PEOPLE, Graph, answered, generated, label_map
 
 pytestmark = pytest.mark.unit
@@ -109,6 +109,21 @@ def test_a_path_of_no_hops_is_a_nodes_own(function):
         assert answered(con, query, sql=_on_duckdb(query))[(1, 1)] == {((("Person", 1),), ()): 1}
 
 
+@pytest.mark.parametrize("hops", [3, 5])
+@pytest.mark.parametrize("function", _FUNCTIONS)
+def test_a_path_held_to_a_length_is_found_past_a_shorter_one(function, hops):
+    """REQ-603: the shorter way that does not meet the condition hides no longer one that does."""
+    query = (
+        f"MATCH p = {function}((a:Person)-[:WORKS_AT|RUN_BY*..{hops}]->(b:Company)) WHERE length(p) >= 2 "
+        "RETURN a.id, b.id, length(p)"
+    )
+    for _, con in _worlds():
+        given = Counter(
+            con.execute(transpile(_governed(query), "duckdb", generated=True)).fetchall()
+        )
+        assert given and Counter(con.execute(_on_duckdb(query)).fetchall()) == given
+
+
 def _reads(tree: exp.Expr) -> int:
     """The tables ``tree`` reads where each CTE is written out wherever it is read."""
     queries = {c.alias: c.this for c in tree.find_all(exp.CTE)}
@@ -150,6 +165,57 @@ def test_an_engine_that_computes_a_step_once_is_given_the_search_as_it_is(dialec
     assert each_step_read_once(said, tree.copy(), dialect) == tree
 
 
+def _written_in_steps(query: str) -> Counter[str]:
+    """What a search's steps say: the reads of a step, the node objects, and all of it."""
+    steps = [
+        cte
+        for cte in sqlglot.parse_one(_governed(query), read="postgres").find_all(exp.CTE)
+        if re.match(r"_(near|far|met)_t", cte.alias)
+    ]
+    assert steps, "a search by length writes its steps"
+    names = {cte.alias for cte in steps}
+    counts: Counter[str] = Counter()
+    for cte in steps:
+        counts["reads"] += sum(t.name in names for t in cte.this.find_all(exp.Table))
+        counts["nodes"] += cte.this.sql(dialect="postgres").count("'tableLabel'")
+        counts["written"] += len(cte.this.sql(dialect="postgres"))
+    return counts
+
+
+@pytest.mark.parametrize(
+    ("types", "direction", "where", "hops"),
+    [
+        (":KNOWS", "->", "a.id = 1", 6),
+        (":KNOWS", "->", "a.id = 1 AND b.id = 2", 12),
+        (":KNOWS|LIKES", "-", "a.id = 1 AND b.id = 2", 5),
+        ("", "-", "a.id = 1", 3),
+    ],
+    ids=["one-end", "both-ends", "two-types", "through-companies"],
+)
+@pytest.mark.parametrize("function", _FUNCTIONS)
+def test_a_search_of_twice_the_hops_says_twice_as_much(function, types, direction, where, hops):
+    """REQ-603: the first run of a search compiles all it says. Each step said again every step
+    before it, and each node three times over, so a search near the limit took seconds."""
+    one, two = (
+        _written_in_steps(
+            f"MATCH p = {function}((a:Person)-[{types}*..{limit}]{direction}(b:Person)) "
+            f"WHERE {where} RETURN p"
+        )
+        for limit in (hops, 2 * hops)
+    )
+    for said in ("reads", "nodes", "written"):
+        assert two[said] <= 2.7 * one[said], (said, one, two)
+
+
+@pytest.mark.parametrize("function", _FUNCTIONS)
+def test_a_step_writes_the_node_it_reaches_once_a_way(function):
+    """REQ-603: the path's nodes and both ends of the relationship read the one object."""
+    query = f"MATCH p = {function}((a:Person)-[:KNOWS*..4]->(b:Person)) WHERE a.id = 1 RETURN p"
+    said = sqlglot.parse_one(_governed(query), read="postgres")
+    steps = {c.alias: c.this.sql(dialect="postgres") for c in said.find_all(exp.CTE)}
+    assert [steps[f"_near_t_{n}"].count("'tableLabel'") for n in range(1, 5)] == [1, 1, 1, 1]
+
+
 def _json_lists(sql: str) -> list[exp.Expression]:
     """Each item of each list Trino is given as ARRAY(JSON)."""
     return [
@@ -181,6 +247,25 @@ def test_trino_is_given_a_walks_nodes_as_objects_and_its_path_as_json(pattern):
         assert re.search(
             rf"'{key}': JSON_FORMAT\(CAST\(\w+\.\"\w+\" AS JSON\)\) FORMAT JSON", sql
         ), sql
+
+
+@pytest.mark.parametrize("types", [":KNOWS", ":WORKS_AT|RUN_BY|KNOWS"], ids=["one", "several"])
+def test_trino_is_given_a_relationships_ends_and_properties_as_json(types):
+    """REQ-348: what a step holds of a node or a relationship is text on Trino, a JSON string where
+    an object takes it unless it is said to be JSON."""
+    tree = trino_lowered(
+        _governed(
+            f"MATCH p = shortestPath((a:Person)-[{types}*..3]-(b:Person)) WHERE a.id = 1 RETURN p"
+        ),
+        generated=True,
+    )
+    held = [
+        pair
+        for pair in tree.find_all(exp.JSONKeyValue)
+        if pair.this.name in ("startNode", "endNode", "properties")
+    ]
+    assert {pair.this.name for pair in held} == {"startNode", "endNode", "properties"}
+    assert all(isinstance(pair.expression, exp.FormatJson) for pair in held), held
 
 
 def test_trino_is_given_an_item_that_is_json_already_as_it_is():

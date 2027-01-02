@@ -400,7 +400,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         const res = await fetch(`/data/cypher${selectedDomainsQuery(viewDomains)}`, {
           method: "POST",
           headers: hdrs,
-          body: JSON.stringify({ query, params: {}, results: "each" }),
+          body: JSON.stringify({ query, variables: {}, results: "each" }),
           signal: controller.signal,
         });
         const elapsed = Date.now() - start;

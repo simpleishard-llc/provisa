@@ -104,6 +104,8 @@ const golden = () => ({
           made_at: BUILT,
           refresh_interval: 300,
           relationships: [],
+          kept: [],
+          kept_hidden: 0,
         },
       ]
     : [],

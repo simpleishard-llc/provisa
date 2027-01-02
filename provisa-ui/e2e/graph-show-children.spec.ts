@@ -47,11 +47,11 @@ test("show children for two nodes keeps both visible", async ({ page }) => {
   // step that actually stalled.
   const PREWARM_MS = 60000;
   await page.request.post(`${BACKEND_URL}/data/cypher`, {
-    data: { query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", params: {} },
+    data: { query: "MATCH (n:PetStore:Inquiries) RETURN n LIMIT 5", variables: {} },
     timeout: PREWARM_MS,
   });
   await page.request.post(`${BACKEND_URL}/data/cypher`, {
-    data: { query: "MATCH (n:PetStore:Pets) RETURN n LIMIT 5", params: {} },
+    data: { query: "MATCH (n:PetStore:Pets) RETURN n LIMIT 5", variables: {} },
     timeout: PREWARM_MS,
   });
   // Set pending query before navigation so the page auto-runs it on mount

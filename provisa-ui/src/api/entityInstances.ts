@@ -80,14 +80,14 @@ async function answer<T>(op: string, resp: Response): Promise<T> {
 async function cypher(
   op: string,
   query: string,
-  params: Record<string, string>,
+  variables: Record<string, string>,
 ): Promise<Record<string, unknown>[]> {
   const body = await answer<{ rows: Record<string, unknown>[] }>(
     op,
     await fetch(`${API_BASE}/data/cypher`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query, params }),
+      body: JSON.stringify({ query, variables }),
     }),
   );
   return body.rows;

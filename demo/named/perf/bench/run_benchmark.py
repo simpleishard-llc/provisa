@@ -606,7 +606,7 @@ class HttpTransport(Transport):
         # query (HttpTransport only runs `cypher` queries, none of which are large_result), so the
         # once-materialized `dict_rows` list is bounded and this is not the same risk.
         assert self._client is not None
-        resp = self._client.post("/data/cypher", json={"query": cypher, "params": params})
+        resp = self._client.post("/data/cypher", json={"query": cypher, "variables": params})
         checked(resp)
         body = resp.json()
         columns, rows = body["columns"], body["rows"]

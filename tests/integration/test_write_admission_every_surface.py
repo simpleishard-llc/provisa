@@ -598,7 +598,7 @@ def test_a_write_on_any_surface_is_followed_by_the_same_steps(server, source, su
 
 
 def _cypher_http_params(boot, role: str, query: str, params: dict) -> tuple[bool, str]:
-    status, body = _http(boot, role, "POST", "/data/cypher", {"query": query, "params": params})
+    status, body = _http(boot, role, "POST", "/data/cypher", {"query": query, "variables": params})
     return status == 200, f"{status} {body}"
 
 

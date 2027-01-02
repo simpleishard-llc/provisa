@@ -185,7 +185,10 @@
       "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}",
       "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。",
       "statement_not_served": "不支持此语句：仅支持查询、数据写入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及会话自身的临时表。",
-      "view_not_built": "视图 {{view}} 尚未构建。首次构建完成后即可读取。"
+      "view_not_built": "视图 {{view}} 尚未构建。首次构建完成后即可读取。",
+      "question_not_answered": "未能回答：{{reason}}",
+      "invalid_field_args": "无效的字段参数：{{error}}",
+      "not_an_object": "{{name}} 必须是对象"
     },
     "discovery": {
       "adapter_missing_discover_schema": "'{{source_type}}' 的适配器未实现 discover_schema",
@@ -1089,7 +1092,11 @@
       "unknown_kind": "{{kind}} 不是一种差异类型。",
       "unknown_choice": "{{choice}} 不是固定选择。",
       "import_cron_not_importing": "{{entry}} 不导入，因此没有导入计划。",
-      "import_cron_invalid": "{{cron}} 不是 Cron 表达式，例如 0 3 * * *。"
+      "import_cron_invalid": "{{cron}} 不是 Cron 表达式，例如 0 3 * * *。",
+      "new_term_not_exported": "Provisa 中没有可发送的术语 {{term}}。",
+      "term_name_taken": "名为 {{term}} 的术语已存在，因此无法创建同名草稿。请改为合并到该术语。",
+      "merge_not_a_term": "{{difference}} 不是新术语，因此无法合并。",
+      "merge_not_proposed": "{{term}} 只能合并到为其建议的术语。请重新读取列表。"
     },
     "wikidata": {
       "no_credential": "Wikidata 查询服务不需要凭据",

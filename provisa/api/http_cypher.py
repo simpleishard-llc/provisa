@@ -121,7 +121,7 @@ class ObservedCypher(ObservedStatement):
 
             async def read(role: dict[str, Any]) -> Read:
                 return await self._read(
-                    state, role, role_id, planned, translation, body.params, tail
+                    state, role, role_id, planned, translation, body.variables, tail
                 )
 
             await self.keep_answered(

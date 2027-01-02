@@ -346,6 +346,16 @@ def extract_directives_from_sql_comments(sql: str) -> QueryDirectives:  # REQ-27
     return _directives_from_comments(sql, _COMMENT_RE)
 
 
+def sql_statement_directives(sql: str) -> QueryDirectives:  # REQ-279, REQ-544
+    """The ``-- @provisa`` directives of the SQL statement ``sql``: those its comments hold, never one
+    a string literal (a client's value) holds."""
+    if "@provisa" not in sql:
+        return QueryDirectives()
+    from provisa.compiler.params import line_comments
+
+    return extract_directives_from_sql_comments("\n".join(line_comments(sql)))
+
+
 def _directives_from_comments(text: str, comment_re: re.Pattern[str]) -> QueryDirectives:
     result = QueryDirectives()
 
@@ -482,7 +492,7 @@ def cache_hint_for(language: str, text: str) -> CacheHint:  # REQ-544
     elif language == "cypher":
         d = extract_directives_from_cypher_comments(text)
     elif language == "sql":
-        d = extract_directives_from_sql_comments(text)
+        d = sql_statement_directives(text)
     elif language == "sparql":
         d = extract_directives_from_sparql_comments(text)
     else:

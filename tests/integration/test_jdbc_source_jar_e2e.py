@@ -85,6 +85,47 @@ async def test_a_jdbc_url_reads_lists_and_writes_through_the_customers_driver(hi
         await pool.close_all()
 
 
+@pytest.mark.parametrize("run", ["execute", "open_stream"])
+async def test_each_write_is_saved_as_it_ends(hints, run):
+    """An insert, an update and a delete are each read back from a second connection while the
+    source's own is still open."""
+    writes = [
+        ("INSERT INTO orders VALUES (4, 'north')", (4, "north"), True),
+        ("UPDATE orders SET region = 'south' WHERE id = 1", (1, "south"), True),
+        ("DELETE FROM orders WHERE id = 2", (2, "west"), False),
+    ]
+    pool = SourcePool()
+    await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
+    other = sqlite3.connect(hints["url"].removeprefix("jdbc:sqlite:"))
+    try:
+        driver = pool.now("a test").get("shop")
+        for text, row, there in writes:
+            await getattr(driver, run)(pool.bound("shop", text, ()))
+            assert (row in other.execute("SELECT id, region FROM orders").fetchall()) is there, text
+    finally:
+        other.close()
+        await pool.close_all()
+
+
+async def test_a_row_another_connection_adds_is_in_the_next_read(hints):
+    """In WAL mode a transaction reads from the snapshot its first read took, so a source that
+    kept one open would never see the row."""
+    pool = SourcePool()
+    other = sqlite3.connect(hints["url"].removeprefix("jdbc:sqlite:"))
+    try:
+        assert other.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
+        await pool.add("shop", "jdbc", "", 0, "", "", "", extra=hints, made_at=0)
+        handles = pool.now("a test")
+        count = pool.bound("shop", "SELECT count(*) FROM orders", ())
+        assert (await handles.execute("shop", count)).rows == [(3,)]
+        other.execute("INSERT INTO orders VALUES (4, 'north')")
+        other.commit()
+        assert (await handles.execute("shop", count)).rows == [(4,)]
+    finally:
+        other.close()
+        await pool.close_all()
+
+
 async def test_detect_runs_through_the_driver_and_offers_no_attach(hints):
     from provisa.federation.engine import build_duckdb_engine
 
