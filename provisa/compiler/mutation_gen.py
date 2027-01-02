@@ -274,7 +274,7 @@ def _written(statement: exp.Expr, ctx: CompilationContext) -> str:
     translated on its tree here: an ISO 8601 value is written as its epoch number, and RETURNING
     reads it back as the temporal. A value written into a natively nested column is marked with
     the column's type, which its source casts it into (REQ-2320)."""
-    refuse_drifted_reads(statement, ctx.drifted_columns)
+    refuse_drifted_reads(statement, ctx.drifted_columns, ctx.registered_columns)
     translate_epoch_temporal_columns_tree(statement, ctx.epoch_columns)
     mark_native_nested_reads_tree(statement, ctx.nested_columns)
     statement.meta[STORED_NAMES] = True  # REQ-039: governance binds its names as it built them

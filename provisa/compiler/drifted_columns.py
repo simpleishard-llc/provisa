@@ -12,19 +12,31 @@
 and of one missing at its remote source (``missing_at_source``, REQ-1387).
 
 ``provisa.api.column_drift`` finds such a column and the build marks its row (``drifted_to``).
-Every statement in physical names that references one is refused by the column's name."""
+Every statement in physical names that reads one -- by its name, by a ``*`` or as part of a whole
+row -- is refused by the column's name."""
 
 # Requirements: REQ-2320, REQ-1387
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.cte_utils import (
+    cte_in_scope,
+    relation_gives,
+    relation_name,
+    relation_named,
+    relations_around,
+    relations_starred,
+)
 from provisa.compiler.native_nested import reads_any, resolve_column, scope_of
 from provisa.core.json_refusal import JsonColumnDrift
+
+if TYPE_CHECKING:
+    from provisa.compiler.native_subtype import RegisteredColumns
 
 #: What a drifted column is refused with: its table, its name, its source's type as recorded and as
 #: it is now -- None: the source no longer has the column (REQ-1387).
@@ -43,20 +55,87 @@ def drifted(table_name: str, column: Mapping[str, Any]) -> Drifted | None:
     return (table_name, column["column_name"], column["listed_type"], current)
 
 
-def refuse_drifted_reads(tree: exp.Expr, columns: DriftedColumns) -> None:
-    """Refuse the statement ``tree`` (PostgreSQL dialect, physical table names) where it
-    references a drifted column, naming it."""
+def refuse_drifted_reads(
+    tree: exp.Expr, columns: DriftedColumns, registered: RegisteredColumns
+) -> None:
+    """Refuse the statement ``tree`` (PostgreSQL dialect, physical table names) where it reads a
+    drifted column, naming it. Governance writes a ``*`` and a whole row out as the columns they
+    are; a view's definition is lowered as its administrator wrote it, so they are read here too.
+    ``registered``: every column of each table, which tells a column from the row of a table of
+    its name."""
     from provisa.compiler.sql_rewrite import _scope_tables
 
     if not reads_any(tree, columns):
         return
     for col in tree.find_all(exp.Column):
         scope = scope_of(col)
-        if scope is None or isinstance(col.this, exp.Star):
-            continue
+        if scope is None or isinstance(col.this, exp.Star) or col.arg_key == "except_":
+            continue  # a star is read below, and what it leaves out is not read
         found = resolve_column(col, _scope_tables(scope), columns)
+        if found is None and not col.table:
+            found = _read_in_row(col, columns, registered)
         if found is not None:
             raise JsonColumnDrift(*found)
+    for star, relation in _starred(tree):
+        found = _read_by_star(star, _drifted_of(relation, columns))
+        if found is not None:
+            raise JsonColumnDrift(*found)
+
+
+def _drifted_of(relation: exp.Expr, columns: DriftedColumns) -> Mapping[str, Drifted]:
+    """The drifted columns of ``relation``: none of one that is no table, whose own query is read
+    where it stands."""
+    if not isinstance(relation, exp.Table) or cte_in_scope(relation) is not None:
+        return {}
+    return columns.get((relation.db.lower(), relation.name.lower()), {})
+
+
+def _starred(tree: exp.Expr) -> Iterator[tuple[exp.Star, exp.Expr]]:
+    """Each ``*`` and ``t.*`` of ``tree`` that stands for columns, with each relation it stands for.
+    ``count(*)`` stands for none."""
+    for star in tree.find_all(exp.Star):
+        parent = star.parent
+        if isinstance(parent, exp.Column):
+            relation = relation_named(parent)
+            if relation is not None:
+                yield star, relation
+        elif isinstance(parent, exp.Select) and star.arg_key == "expressions":
+            for relation in relations_starred(parent):
+                yield star, relation
+
+
+def _read_by_star(star: exp.Star, drifted_columns: Mapping[str, Drifted]) -> Drifted | None:
+    """The first of ``drifted_columns`` that ``star`` reads: not one it leaves out or gives another
+    value for (``* EXCLUDE (c)``, ``* REPLACE (1 AS c)``), by any of the column's names."""
+    said = [*(star.args.get("except_") or []), *(star.args.get("replace") or [])]
+    names = {item.alias_or_name.lower() for item in said}
+    unread = {found for name, found in drifted_columns.items() if name in names}
+    return next((found for found in drifted_columns.values() if found not in unread), None)
+
+
+def _read_in_row(
+    col: exp.Column, columns: DriftedColumns, registered: RegisteredColumns
+) -> Drifted | None:
+    """The drifted column the unqualified ``col`` reads as the row of a table (``to_jsonb(t)``), or
+    as the field it takes of that row (``(t).c``). PostgreSQL reads a column of that name first;
+    where nothing says whether there is one, it is taken for the row: refused, never nulls."""
+    around = list(relations_around(col))
+    row = next((r for r in around if relation_name(r) == col.name.lower()), None)
+    of = {} if row is None else _drifted_of(row, columns)
+    if not of:
+        return None
+
+    def columns_of(table: exp.Table) -> frozenset[str] | None:
+        return registered.get((table.db.lower(), table.name.lower()))
+
+    if any(relation_gives(r, col, columns_of, any_case=True) for r in around):
+        return None
+    at: exp.Expr = col
+    while isinstance(at.parent, exp.Paren):
+        at = at.parent
+    if isinstance(at.parent, exp.Dot) and at.arg_key == "this" and not at.parent.is_star:
+        return of.get(at.parent.expression.name.lower())
+    return next(iter(of.values()))
 
 
 __all__ = ["Drifted", "DriftedColumns", "drifted", "refuse_drifted_reads"]
