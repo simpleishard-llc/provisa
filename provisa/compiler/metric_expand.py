@@ -796,9 +796,18 @@ def _refuse_drifted_metric(  # REQ-2320
             raise JsonColumnDrift(*drift, reader=("metric", name))
 
 
+def _names_metric(table: exp.Table) -> bool:
+    """Whether ``table`` is written in the reserved ``metrics`` schema. Where a registered table
+    the role is not told of has the same name, the statement holds it hidden (REQ-2153,
+    ``untold_names.hide_untold``): the metric is read all the same."""
+    from provisa.compiler.view_expand import without_marks
+
+    return without_marks(table.db) == METRICS_SCHEMA
+
+
 def reads_metric(tree: Expr) -> bool:
     """Whether ``tree`` reads the reserved ``metrics`` schema."""
-    return any(t.db == METRICS_SCHEMA for t in tree.find_all(exp.Table))
+    return any(_names_metric(t) for t in tree.find_all(exp.Table))
 
 
 class MetricNotCompiled(ModelNotServable):  # REQ-2438
@@ -926,7 +935,7 @@ def expand_metric_query(  # REQ-1317
     if not isinstance(from_clause.this, exp.Table):
         return None
     src = from_clause.this
-    if src.db != METRICS_SCHEMA:
+    if not _names_metric(src):
         return None
     if src.args.get("pivots"):  # REQ-2474
         raise ValueError(

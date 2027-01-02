@@ -17,6 +17,10 @@ marked here in the statement the role wrote, before any rule reads it. No table,
 the marked name, so every later stage answers as it does a name nobody registered, and the mark is
 taken off what the refusal says (``view_expand.without_marks``). The audit still records the table
 (:func:`hidden_table`).
+
+A mark stays in the pipeline: a command in the statement is given its arguments without them, and
+governs a query among them itself. A metric is read by its own name whatever table has it too
+(``metric_expand``), as no metric is a table.
 """
 
 # Requirements: REQ-2153, REQ-1386

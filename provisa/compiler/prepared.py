@@ -326,9 +326,10 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
         return parsed_input, None
 
     normalized_sql = expanded.sql(dialect="postgres")
+    from provisa.compiler.view_expand import without_marks
     from provisa.observability.stage_trace import trace_stage
 
-    trace_stage("metric.expand", normalized_sql)
+    trace_stage("metric.expand", without_marks(normalized_sql))
     return expanded, normalized_sql
 
 
@@ -455,9 +456,10 @@ async def prepare_front_end(
         assert mode == "template" and template is not None
         spliced = _splice_current_literals(template, parsed_input, cache_key=key)
         normalized_sql = spliced.sql(dialect="postgres")
+        from provisa.compiler.view_expand import without_marks
         from provisa.observability.stage_trace import trace_stage
 
-        trace_stage("metric.expand", normalized_sql)
+        trace_stage("metric.expand", without_marks(normalized_sql))
         return PreparedFrontEnd(
             normalized_sql=normalized_sql,
             parsed=spliced,

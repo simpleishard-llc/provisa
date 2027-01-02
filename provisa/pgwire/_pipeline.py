@@ -2386,11 +2386,16 @@ async def _localize_inline_commands(tree, role_id: str, state) -> bool:
     capped = current_catalog_request.get() is not None or not capped_by_its_statement(tree)
 
     from provisa.api.data.argument_literals import UnknownLiteral
+    from provisa.compiler.view_expand import without_marks
     from provisa.pgwire.function_call import typed_arguments
 
     async def _run(name: str, args: dict) -> list[dict]:
         # Each argument is read as a call on its own reads it: a quoted one as its declared type.
-        values = [UnknownLiteral(v) if isinstance(v, str) else v for v in args.values()]
+        # REQ-2153: a query given as one is the text the caller wrote, whose names are hidden again
+        # where it is governed.
+        values = [
+            UnknownLiteral(without_marks(v)) if isinstance(v, str) else v for v in args.values()
+        ]
         given = typed_arguments(name, values, state, role_id)
         return await invoke_tracked_function(name, given, state, role_id, capped=capped)
 

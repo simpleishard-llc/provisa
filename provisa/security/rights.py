@@ -1161,7 +1161,8 @@ def untold_tables(
     which the catalog does not describe to it (``described``, :func:`compute_meta_row_scope`; None
     is every table). ``far_ends``: the tables one relationship from one it is served, which a
     refusal says it is served no column of (REQ-444). A table of a system domain is refused for
-    want of the capability that holds the domain, and is none of these."""
+    want of the capability that holds the domain, and is none of these; nor is one registered with
+    no domain, which is outside no role's."""
     if described is None:
         return frozenset()
     return frozenset(
@@ -1169,8 +1170,9 @@ def untold_tables(
         for t in tables
         if t["id"] not in described
         and t["id"] not in far_ends
-        and t.get("domain_id") not in SYSTEM_DOMAINS
-        and not reaches_domain(role["domain_access"], cast("str", t.get("domain_id")))
+        and t.get("domain_id")
+        and t["domain_id"] not in SYSTEM_DOMAINS
+        and not reaches_domain(role["domain_access"], t["domain_id"])
     )
 
 
