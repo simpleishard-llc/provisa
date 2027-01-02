@@ -490,7 +490,7 @@ class SessionWalkMixin:  # REQ-348
             # A node a hop of the pattern holds as its value (_build_session_hop): its graph
             # identity, which the node carries.
             assert var is not None
-            held = exp.column(var, table=self._all_rels_var_alias.get(var))
+            held = self._value_column(var, self._all_rels_var_alias.get(var))  # type: ignore[attr-defined]
             graph_id = exp.Anonymous(
                 this="JSON_EXTRACT_SCALAR", expressions=[held, exp.Literal.string("$.graphId")]
             )
