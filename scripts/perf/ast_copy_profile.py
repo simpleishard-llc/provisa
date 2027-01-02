@@ -260,7 +260,7 @@ async def plan_cypher(text: str, params: dict) -> Any:
     """POST /data/cypher up to its plan (cypher_router.planned_read)."""
     from provisa.api.rest.cypher_router import CypherRequest, planned_read
 
-    planned = await planned_read(CypherRequest(query=text, params=params), _http_request())
+    planned = await planned_read(CypherRequest(query=text, variables=params), _http_request())
     plan = getattr(planned, "plan", None)
     if plan is None:
         raise RuntimeError(f"the Cypher request was refused: {getattr(planned, 'body', planned)!r}")

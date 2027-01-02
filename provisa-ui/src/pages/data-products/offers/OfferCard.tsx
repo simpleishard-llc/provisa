@@ -131,7 +131,7 @@ export function BidForm({
   const ready = approver !== null && consumerKind !== null && purpose.trim() !== "" && agreed;
   const submit = () =>
     bidForOffer(productId, offer.id, {
-      reason: purpose.trim(),
+      purpose: purpose.trim(),
       consumer_kind: consumerKind as ConsumerKind,
       agreed,
     }).then(onDone, (e: unknown) => setError(message(e)));

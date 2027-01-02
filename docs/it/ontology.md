@@ -684,7 +684,7 @@ SPARQL restituisce l'ontologia nei vocabolari standard, così uno strumento RDF 
 - una relazione di tipo tra proprietà è `rdfs:subPropertyOf`;
 - ogni termine ha il suo nome come `skos:prefLabel` e la sua definizione come `skos:definition`.
 
-Un termine è nominato dal suo IRI di vocabolario, `<your Provisa address>/vocab/term/<name>`, l'IRI che tipizza le righe delle tabelle che ancora. Un termine ritirato non enuncia nulla.
+Un termine è nominato dal suo IRI di vocabolario, `<your Provisa address>/vocab/term/<name>`, l'IRI che tipizza le righe delle tabelle che ancora. Un termine ritirato non vi figura più come classe o proprietà. Mantiene la sua etichetta e la sua definizione, enuncia `owl:deprecated` con valore `true` e rimanda al successore con `dcterms:isReplacedBy` quando un curatore ne ha nominato uno.
 
 ```sparql
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>

@@ -1,0 +1,13 @@
+{
+  "termClasses": {
+    "section_property": "类",
+    "section_class": "属性和相关类",
+    "classes": "所属类",
+    "noClass": "无类",
+    "properties": "属性",
+    "noProperties": "无属性",
+    "refersTo": "引用",
+    "referredToBy": "被引用于",
+    "more": "还有 {{count}} 个"
+  }
+}

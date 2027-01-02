@@ -592,7 +592,7 @@ def _stored_answer(body: str) -> bool | None:
     views, state = {"public.v": body}, SimpleNamespace(relationships=[])
 
     def lineage(view: str):
-        return read_lineage(2, views[view], gov, state, views, {}, expands=False)
+        return read_lineage(2, views[view], gov, state, views, {}, bodies=(), expands=False)
 
     return ThroughViews(gov, views, {}, (), lineage, lambda _view: {1}).answer("public.v", "code")
 

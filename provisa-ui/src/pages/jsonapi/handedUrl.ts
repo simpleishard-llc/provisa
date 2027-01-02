@@ -40,16 +40,25 @@ export function parseHandedUrl(navUrl: string, filterOps: string[]): HandedUrl |
   let sort: HandedUrl["sort"] = null;
   const fieldsKey = `fields[${tableName}]`;
   const handedParams: [string, string][] = [];
+  // The filter, sort and page-size pickers are the row read's: an aggregate's or a group-by's
+  // request takes none of them, so what the URL says of those is sent as handed (REQ-062).
+  const rowRead = aggregateParam === null && !params.get("groupBy");
   const pickerKeys = new Set(["aggregate", "groupBy", "includeNodes", "include", fieldsKey]);
   // The page sets these itself: the acting role, and the total its result count shows.
   const pageKeys = new Set(["role", "page[size]", "page[total]"]);
   params.forEach((value, key) => {
-    if (pickerKeys.has(key) || pageKeys.has(key)) return;
+    if (pickerKeys.has(key)) return;
+    if (pageKeys.has(key) && (rowRead || key !== "page[size]")) return;
+    if (!rowRead) {
+      handedParams.push([key, value]);
+      return;
+    }
     const filterKey = key.match(FILTER_KEY);
     const op = filterKey?.[2] ?? "eq";
     if (filterKey && filter === null && filterOps.includes(op)) {
       filter = { field: filterKey[1], op, value };
-    } else if (key === "sort" && !value.includes(",")) {
+    } else if (key === "sort" && /^-?\w+$/.test(value)) {
+      // One column: several, a related one's path or a null placement is past the picker.
       sort = value.startsWith("-")
         ? { field: value.slice(1), dir: "desc" }
         : { field: value, dir: "asc" };

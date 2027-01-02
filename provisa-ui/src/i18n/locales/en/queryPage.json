@@ -1,5 +1,7 @@
 {
   "queryPage": {
+    "seeItIn": "See it in {{surface}}",
+    "openApi": "OpenAPI",
     "selectRole": "Select a role.",
     "redirectLabel": "Redirect",
     "thresholdLabel": "Threshold",

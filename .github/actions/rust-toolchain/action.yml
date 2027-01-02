@@ -1,0 +1,143 @@
+name: Rust toolchain of a code source
+description: >-
+  The pinned toolchain a Rust code source is compiled with (REQ-2227, provisa/rustlang/toolchain.py),
+  in ~/.cache/provisa/runtime_deps/code, where the unit tests resolve it. It is 267 MB from
+  static.rust-lang.org: every shard whose tests build Rust fetched it on every run, and Unit Tests
+  run 53065272035 lost 12 tests to a download still going after 300 s.
+
+  It is cached by its pins (provisa/runtime_deps/code_runtimes.py: each component's version and
+  SHA-256, which the download is checked against before it is extracted) and fetched once per pin,
+  by one job. `phase: prime` is that job's: it restores the cache, and on a miss fetches the
+  toolchain and uploads it as the run's artifact beside what it restored. `phase: restore` is every
+  parallel job's, in a job that `needs:` the priming one: a cache miss takes the toolchain from that
+  artifact, never from the network. `phase: keep` is `prime` without the run's artifact: main's
+  entry, which every branch restores (.github/workflows/pgwire-bundle-cache.yml), and a job that
+  runs alone. main and release/* save what they fetched; another ref only when its pins are not
+  main's.
+
+  On a miss, prime and keep set up the project's Python themselves, so a job that needs another
+  environment runs setup-python after this action.
+inputs:
+  phase:
+    description: prime | restore | keep
+    required: true
+outputs:
+  cache-hit:
+    description: Whether the toolchain came from the cache.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain phase
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+      run: |
+        if [ "$PHASE" != prime ] && [ "$PHASE" != restore ] && [ "$PHASE" != keep ]; then
+          echo "::error::phase must be prime, restore or keep, not '$PHASE'"; exit 1
+        fi
+        if [ "$RUNNER_OS-$RUNNER_ARCH" != Linux-X64 ]; then
+          echo "::error::the kept Rust toolchain is Linux x86_64's, and this runner is $RUNNER_OS-$RUNNER_ARCH"; exit 1
+        fi
+
+    - name: Rust toolchain pins
+      id: pins
+      shell: bash
+      run: |
+        python3 "$GITHUB_ACTION_PATH/pins.py" < provisa/runtime_deps/code_runtimes.py >> "$GITHUB_OUTPUT"
+
+    # The components alone: the sysroot joined from them is hard links, made again in a moment.
+    - name: Restore the Rust toolchain
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          ~/.cache/provisa/runtime_deps/code/rustc
+          ~/.cache/provisa/runtime_deps/code/cargo
+          ~/.cache/provisa/runtime_deps/code/rust-std
+          ~/.cache/provisa/runtime_deps/code/rust-std-x86_64-unknown-linux-musl
+        key: ${{ steps.pins.outputs.key }}
+        # A restoring job's miss is answered below by the run's artifact, never by a download: the
+        # cache is branch-scoped and evictable.
+        fail-on-cache-miss: false
+
+    - name: Whether this ref saves its own copy
+      id: own
+      if: inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        KEY: ${{ steps.pins.outputs.key }}
+      run: |
+        "$GITHUB_ACTION_PATH/../pgwire-bundles/own.sh" provisa/runtime_deps/code_runtimes.py "$GITHUB_ACTION_PATH/pins.py" "key=$KEY"
+
+    - name: Set up Python to fetch the Rust toolchain
+      if: inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'
+      uses: ./.github/actions/setup-python
+
+    - name: Fetch the Rust toolchain
+      if: inputs.phase != 'restore' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        uv run --no-sync python - <<'PY'
+        from provisa.runtime_deps.pgwire_bundles import default_cache_root
+        from provisa.rustlang.toolchain import ensure_toolchain, host_triple, static_target
+
+        print(ensure_toolchain(default_cache_root(), [static_target(host_triple())]))
+        PY
+
+    - name: Cache the Rust toolchain
+      if: steps.own.outputs.save == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          ~/.cache/provisa/runtime_deps/code/rustc
+          ~/.cache/provisa/runtime_deps/code/cargo
+          ~/.cache/provisa/runtime_deps/code/rust-std
+          ~/.cache/provisa/runtime_deps/code/rust-std-x86_64-unknown-linux-musl
+        key: ${{ steps.pins.outputs.key }}
+
+    # One tar, not the directories: an artifact keeps no executable bit.
+    - name: Pack the run's Rust toolchain
+      if: inputs.phase == 'prime'
+      shell: bash
+      run: |
+        tar -C "$HOME/.cache/provisa/runtime_deps/code" --zstd -cf "$RUNNER_TEMP/rust-toolchain.tar.zst" \
+          rustc cargo rust-std rust-std-x86_64-unknown-linux-musl
+
+    - name: Upload the run's Rust toolchain
+      if: inputs.phase == 'prime'
+      uses: actions/upload-artifact@v4
+      with:
+        name: rust-toolchain
+        path: ${{ runner.temp }}/rust-toolchain.tar.zst
+        if-no-files-found: error
+        overwrite: true
+        compression-level: 0
+        retention-days: 1
+
+    - name: Download the run's Rust toolchain
+      if: inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/download-artifact@v4
+      with:
+        name: rust-toolchain
+        path: ${{ runner.temp }}/rust-toolchain
+
+    - name: Unpack the run's Rust toolchain
+      if: inputs.phase == 'restore' && steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.cache/provisa/runtime_deps/code"
+        tar -C "$HOME/.cache/provisa/runtime_deps/code" --zstd -xf "$RUNNER_TEMP/rust-toolchain/rust-toolchain.tar.zst"
+        rm -f "$RUNNER_TEMP/rust-toolchain/rust-toolchain.tar.zst"
+
+    - name: Verify the Rust toolchain
+      shell: bash
+      env:
+        FILES: ${{ steps.pins.outputs.files }}
+      run: |
+        missing=0
+        for file in $FILES; do
+          [ -f "$HOME/.cache/provisa/runtime_deps/code/$file" ] || { echo "::error::$file is missing after the Rust toolchain step"; missing=1; }
+        done
+        exit "$missing"

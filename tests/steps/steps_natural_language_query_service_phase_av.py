@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 from pytest_bdd import given, when, then, scenarios
 
+from provisa.agents.contract import SQL_CYPHER
 from provisa.nl.job import (
     InMemoryJobStore,
     NlJob,
@@ -56,7 +57,7 @@ class _FakeAppState:
         self.rls_contexts = {}
         self.masking_rules = {}
         self.engine_conn = None
-        # REQ-603: the role may bypass the relationship guard, so non-strict runs as asked.
+        # REQ-603: the role may bypass the relationship guard, so any join would be its to ask for.
         self.roles = {
             "default": {
                 "id": "default",
@@ -147,6 +148,7 @@ def job_id_and_pollable_result(shared_data: dict) -> None:
                 shared_data["app_state"],
                 store,
                 shared_data["llm"],
+                SQL_CYPHER,
                 deliver=None,
             )
 
@@ -337,7 +339,7 @@ def all_three_loops_complete(shared_data: dict, job_store: InMemoryJobStore) -> 
         app_state = _FakeAppState()
         app_state.contexts[role] = CompilationContext()
         # The acting role as the state holds it: table selection reads the domains it reaches.
-        # REQ-603: non-strict NL is a role's that may bypass the relationship guard.
+        # REQ-603: any join is a role's that may bypass the relationship guard.
         app_state.roles = {
             role: {
                 "description": "Test role.",
@@ -384,11 +386,12 @@ def results_are_returned(shared_data: dict) -> None:
             scope=None,
             paths="",
             context=None,
+            any_join,
         ):
             return ("SELECT id, name FROM persons LIMIT 10", None)
 
         async def _fake_table_selection(
-            u_nodes, nl_query, sql_dom, tbl_to_type, config=None, api_keys=None
+            u_nodes, nl_query, sql_dom, tbl_to_type, *, junctions=(), config=None, api_keys=None
         ):
             return set()
 
@@ -405,6 +408,7 @@ def results_are_returned(shared_data: dict) -> None:
                         shared_data["app_state"],
                         store,
                         shared_data["llm"],
+                        SQL_CYPHER,
                         deliver=None,
                     )
 

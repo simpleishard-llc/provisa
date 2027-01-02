@@ -142,7 +142,7 @@ def _sql(boot, sql: str, role: str = _ADMIN) -> httpx.Response:
 
 
 def _cypher(boot, query: str, role: str = _ADMIN) -> httpx.Response:
-    return _post(boot, "/data/cypher", {"query": query, "params": {}}, role)
+    return _post(boot, "/data/cypher", {"query": query, "variables": {}}, role)
 
 
 def _call(command: str, *args: str | None, quote: str = "''") -> str:

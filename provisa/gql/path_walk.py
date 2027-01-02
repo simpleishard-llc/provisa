@@ -36,8 +36,23 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
-from provisa.gql.expr_ast import CypherExpr, FunctionCall, Variable
-from provisa.gql.ir import MatchClause, NodePattern, PathFunction, PathPattern, RelPattern
+from provisa.gql.expr_ast import (
+    CypherExpr,
+    FunctionCall,
+    PatternComprehension,
+    SubqueryExpr,
+    Variable,
+)
+from provisa.gql.group_by import AGGREGATES
+from provisa.gql.ir import (
+    CypherAST,
+    MatchClause,
+    MatchStep,
+    NodePattern,
+    PathFunction,
+    PathPattern,
+    RelPattern,
+)
 from provisa.gql.label_map import (
     GRAPH_ID,
     LABELS_COLUMN,
@@ -302,6 +317,40 @@ def reads_trail(statement: object, var: str) -> bool:
         ):
             lengths += 1
     return refs > lengths
+
+
+#: The aggregates whose value is the same whether a row is there once or several times.
+_OF_A_SET = frozenset({"min", "max"})
+#: The functions that give each row a value of its own, so that no two rows are the same.
+_BY_ROW = frozenset({"rand", "randomuuid"})
+
+
+def asks_distinct_ends(ast: CypherAST, names: set[str]) -> bool:
+    """Whether ``ast`` answers the same however many walks join two nodes, so that a walk may give
+    each node it reaches once (REQ-603, REQ-348): it is MATCHes and a RETURN of distinct rows, or
+    of aggregates of distinct values alone, and names neither the walk's path nor its relationships
+    (``names``). One with a statement or a pattern among its expressions is not read into: a walk
+    of theirs is counted there."""
+    returned = ast.return_clause
+    if returned is None or ast.call_subqueries or ast.parts is not None or ast.construct:
+        return False
+    if not all(isinstance(step, MatchStep) for step in ast.pipeline):
+        return False
+    aggregates = False
+    for e in _expressions(ast):
+        if isinstance(e, (SubqueryExpr, PatternComprehension)):
+            return False
+        if isinstance(e, Variable) and e.name in names:
+            return False
+        if isinstance(e, FunctionCall):
+            called = e.name.lower()
+            if called in _BY_ROW:
+                return False
+            if called in AGGREGATES:
+                if not (e.distinct or called in _OF_A_SET):
+                    return False
+                aggregates = True
+    return returned.distinct or aggregates
 
 
 def _distinct(

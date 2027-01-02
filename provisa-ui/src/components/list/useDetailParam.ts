@@ -68,7 +68,13 @@ export const DETAIL_VIEWS = {
   },
   // `open` names a term by its name instead: a demo tour's step names a term so, whatever id the
   // org gave it (REQ-2010).
-  ontology: { route: "/context/ontology", param: "term", alsoNames: ["open"] },
+  // REQ-2141: ``section`` names a section of the term's page, opened and scrolled to.
+  ontology: {
+    route: "/context/ontology",
+    param: "term",
+    alsoClears: ["section"],
+    alsoNames: ["open"],
+  },
   // REQ-2208: ``at`` marks a section on the Sections tab (entityHref's ``section``).
   library: {
     route: "/context/documents",

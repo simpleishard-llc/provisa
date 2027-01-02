@@ -25,6 +25,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from tests.warehouse_connections import pool_over
 
 from tests.bound_statements import authored
 from provisa.core import request_deadline
@@ -412,7 +413,7 @@ def test_mssql_warehouse_stream_cancels_its_cursor() -> None:
             pass
 
     rt = MssqlWarehouseRuntime.__new__(MssqlWarehouseRuntime)
-    rt._conn = type("_Conn", (), {"cursor": lambda self: _Cur()})()  # type: ignore[attr-defined]
+    rt._pool = pool_over(type("_Conn", (), {"cursor": lambda self: _Cur()})())
     _expect_deadline_cancel(lambda: rt.run_arrow_stream("SELECT 1"), b)
 
 
