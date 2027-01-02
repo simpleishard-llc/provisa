@@ -224,6 +224,7 @@ def test_build_dmg_publish_job_depends_on_all_builds():
         "build-windows-container",
         "build-jdbc",
         "build-python-client",
+        "package-trino-tier-images",
         "package-obs-images",
         "package-demo-images",
         "package-core-images",
@@ -275,6 +276,7 @@ _ASSETS: dict[tuple[str, str], tuple[str, ...]] = {
     ("release-prebuilt.yml", "package-plugins"): ("outputs.plugins_name",),
     ("release-prebuilt.yml", "pull-images-core"): ("outputs.trino_image_name",),
     ("release-prebuilt.yml", "pull-images-core-amd64"): ("outputs.trino_image_amd64_name",),
+    ("release-prebuilt.yml", "package-trino-tier-images"): ("outputs.trino_tier_images_name",),
     ("release-prebuilt.yml", "package-obs-images"): ("outputs.obs_images_name",),
     ("release-prebuilt.yml", "package-demo-images"): ("outputs.demo_images_name",),
     # The core images: one asset per image (parts for a large one) and the manifest listing them.
@@ -1426,6 +1428,7 @@ def test_every_image_package_is_size_checked_before_a_dry_run_keeps_it():
     through the check action."""
     jobs = _load("release-prebuilt.yml")["jobs"]
     checked = {
+        "package-trino-tier-images": "Upload Trino tier images tarball",
         "package-obs-images": "Upload obs images tarball",
         "package-demo-images": "Upload demo images tarball",
         "pull-images-core": "Upload trino image tarball",
