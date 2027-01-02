@@ -27,7 +27,12 @@ reach alone; and each relationship's, beside it.
 The relations' columns: ``__s<i>`` the start's key, ``__k<i>`` the key of the node reached, each in
 the type its table holds it in; ``__trail`` the relationships taken; for a walk the statement names,
 ``__nodes`` and ``__rels``, what it took, and ``__node``, the node it stands at. The relation the
-statement reads adds ``__hops``."""
+statement reads adds ``__hops``.
+
+A walk the statement asks less of is joined by its tables' keys alone, with no trail
+(:func:`walk_by_keys`), which an engine reads from their indexes: one between two nodes each given
+by its key, as one chain of joins for each length; and one asked for its distinct ends alone, as
+such chains or with each node kept once a hop."""
 
 # Requirements: REQ-348, REQ-603
 
@@ -47,7 +52,7 @@ from provisa.compiler.sql_selection import (
     NODE_VALUE_FROM,
     WALKED_ROWS,
 )
-from provisa.compiler.walk_checks import as_key, is_key, record_as_named
+from provisa.compiler.walk_checks import as_key, is_key, record, record_as_named
 from provisa.gql.translator_union import key_names
 
 if TYPE_CHECKING:
@@ -59,6 +64,12 @@ if TYPE_CHECKING:
 _KEYED = "__on_"
 #: The most hops a walk of no bound of its own is written out for: one that goes on is refused.
 MOST_AHEAD = 20
+#: The most hops a walk between two nodes each given by its key is written as chains of joins
+#: for, each telling its relationships apart two by two; and the most one asked for its distinct
+#: ends is, from a node given by its key. A chain meets a node by every path to it, which past
+#: that are more than keeping each node once a hop costs.
+MOST_BETWEEN = 3
+MOST_CHAINED = 4
 HOPS, NODES, RELS = "__hops", "__nodes", "__rels"
 TRAIL = "__trail"
 #: Of a hop's row: whether it takes its relationship against its stored direction, and a member of
@@ -213,6 +224,18 @@ def _seeded_in_place(relations: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
     return hops
 
 
+def _key_columns(nm: "NodeMapping", alias: str, side: str) -> list[Any]:
+    """The key of ``alias``, a row of ``nm``'s table, as the walk's ``side`` (:func:`same_key`)."""
+    return [_as(as_key(_col(n, alias)), f"__{side}{i}") for i, n in enumerate(key_names(nm))]
+
+
+def _together(selects: list[Any], *, distinct: bool = False) -> Any:
+    whole = selects[0]
+    for select in selects[1:]:
+        whole = exp.Union(this=whole, expression=select, distinct=distinct)
+    return whole
+
+
 def same_key(
     nm: "NodeMapping", alias: str, side: str, walk: str, apart: str = ""
 ) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -262,6 +285,8 @@ class WrittenWalk:
     apart: str = ""
     #: Whether it carries the names of the relationships it took (walks_apart).
     beside_another: bool = False
+    #: Whether it carries how many relationships it took: not one of distinct ends.
+    counted: bool = True
 
     def beside_named(self, properties: "list[str]") -> "WrittenWalk":
         """The walk, its columns named as none of ``properties`` is."""
@@ -281,7 +306,7 @@ class WrittenWalk:
         """The columns of an end's relation, but for the key of the node reached."""
         keys = [f"__s{i}" for i in range(len(key_names(self.start)))]
         taken = ((NODES, RELS) if self.traced else ()) + ((TRAIL,) if self.beside_another else ())
-        return [*keys, HOPS, *taken]
+        return [*keys, *([HOPS] if self.counted else []), *taken]
 
     def beside(self, arm: exp.Select, nm: "NodeMapping") -> exp.Select:
         """``arm``, a read of ``nm``'s table, as one row for each walk ending at each node, with
@@ -309,7 +334,8 @@ class WrittenWalk:
         keys = [_col(name, "_seed") for name in key_names(self.start)]
         taken = [_json_list([]) for _ in ((NODES, RELS) if self.traced else ())]
         names = [exp.Literal.string("|")] if self.beside_another else []
-        values = [*keys, exp.Literal.number(0), *taken, *names]
+        count = [exp.Literal.number(0)] if self.counted else []
+        values = [*keys, *count, *taken, *names]
         return select.select(
             *(_as(v, f"{name}{self.apart}") for v, name in zip(values, self.carried, strict=True))
         ).from_(_read(self.start, "_seed"))
@@ -512,6 +538,144 @@ def _written_for(
     return fits
 
 
+@dataclass(frozen=True)
+class WalkEnd:
+    """One end of a walk: its type, the statement's conditions on it alone, over ``_seed``
+    (path_functions._seed_filter), and whether they give its key."""
+
+    nm: "NodeMapping"
+    condition: "exp.Expression | None"  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    given: bool
+
+
+def walk_by_keys(
+    lm: "CypherLabelMap",
+    name: str,
+    start: WalkEnd,
+    end: WalkEnd,
+    hops: "_WalkHops",
+    least: int,
+    most: int,
+    *,
+    distinct: bool,
+) -> WrittenWalk | None:
+    """The walk from ``start`` over ``hops``, each in its one direction, to ``end``, of ``least`` to
+    ``most`` relationships, read by its tables' keys with no trail; None where it is not written so
+    (:func:`written_walk` and the recursion are then).
+
+    - Between two nodes each given by its key, of up to ``MOST_BETWEEN`` hops: a chain of joins for
+      each length, both ends fixed in each, its relationships told apart two by two.
+    - ``distinct``: the statement asks for the walk's distinct ends alone. A walk that takes a
+      relationship twice passes a node twice, and ends where the walk without what lies between
+      does; so the ends of one hop or more are those of the walks that take any relationship again.
+      (Not of two hops or more: what is left may be of one. Nor of a walk in either direction: back
+      over its one relationship, it ends where it started.) Written as chains, made distinct once,
+      from a node given by its key to up to ``MOST_CHAINED`` hops; past that, and from many nodes,
+      each hop keeps each node once for each start.
+
+    Chains are written where the model has one way of each length, a hop a relationship."""
+    rels = [r for r in hops.rels if r.source_label in lm.nodes and r.target_label in lm.nodes]
+    met = {start.nm.type_name, end.nm.type_name}
+    met |= {t for r in rels for t in (r.source_label, r.target_label)}
+    if hops.backward or any(
+        lm.nodes[t].table_name in lm.parts or t in lm.read_as or not known_by_its_key(lm.nodes[t])
+        for t in met
+    ):
+        return None
+    between = start.given and end.given and least > 0 and most <= MOST_BETWEEN
+    distinct = distinct and least == 1
+    ends = {end.nm.type_name}
+    if between or (distinct and start.given and most <= MOST_CHAINED):
+        ways = ways_between(
+            lm, rels, start.nm.type_name, end.nm.type_name, least, most, by_limit=False
+        )
+        if ways and len({len(way) for way in ways}) == len(ways):
+            chains = [_chain(lm, way, hops, start, end, distinct=distinct) for way in ways]
+            if None not in chains:
+                whole = _together(chains, distinct=distinct)
+                return WrittenWalk(
+                    (), dict.fromkeys(ends, whole), start.nm, False, None, (), counted=not distinct
+                )
+    # A hop keeps what the next one reads of its node, which for a computed relationship may be a
+    # value no engine tells apart (PostgreSQL's json).
+    if not distinct or most > MOST_AHEAD or any(r.source_expr is not None for r in rels):
+        return None
+    return written_walk(
+        lm,
+        name,
+        start.nm,
+        ends,
+        hops,
+        least,
+        most,
+        None,
+        start.condition,
+        False,
+        free=False,
+        by_limit=False,
+        tells_short=False,
+        distinct=True,
+    )
+
+
+def _chain(
+    lm: "CypherLabelMap",
+    way: "list[RelationshipMapping]",
+    hops: "_WalkHops",
+    start: WalkEnd,
+    end: WalkEnd,
+    *,
+    distinct: bool,
+) -> exp.Select | None:
+    """The walks that take ``way``, as its joins: their ends' keys and, but for ``distinct`` ends,
+    how many relationships they take, none of them twice. None where a relationship is told by an
+    id of its own."""
+    from provisa.gql.path_functions import _apply_hop
+
+    at = ["_seed", *(f"_hop{n}" for n in range(1, len(way) + 1))]
+    nodes = [start.nm, *(lm.nodes[rel.target_label] for rel in way)]
+    select = exp.select(*_key_columns(nodes[0], at[0], "s"), *_key_columns(nodes[-1], at[-1], "k"))
+    if not distinct:
+        select = select.select(_as(exp.Literal.number(len(way)), HOPS))
+    select = select.from_(_read(nodes[0], at[0]))
+    for n, rel in enumerate(way, 1):
+        select = _apply_hop(select, rel, at[n - 1], nodes[n], at[n], _read(nodes[n], at[n]))
+    _joined_by_key(select)
+    if start.condition is not None:
+        select = select.where(start.condition.copy())
+    if end.condition is not None:
+        of_end = end.condition.copy()
+        for column in of_end.find_all(exp.Column):
+            column.set("table", exp.Identifier(this=at[-1]))
+        select = select.where(of_end)
+    if distinct:
+        return select
+    for n, rel in enumerate(way):
+        for before in (m for m in range(n) if way[m] is rel):
+            if rel.via is not None and rel.via.identity_column is not None:
+                return None
+            apart = [
+                exp.NEQ(
+                    this=as_key(_col(key, at[before + side])),
+                    expression=as_key(_col(key, at[n + side])),
+                )
+                for side in (0, 1)
+                for key in key_names(nodes[n + side])
+            ]
+            if id(rel) in hops.types:
+                # Two types between the same two nodes are two relationships.
+                assert rel.via is not None and rel.via.type_column is not None
+                typed = rel.via.read_as(rel.via.type_column)
+                apart.append(
+                    exp.NEQ(
+                        this=_col(typed, f"{at[before + 1]}__via"),
+                        expression=_col(typed, f"{at[n + 1]}__via"),
+                    )
+                )
+            select = select.where(exp.paren(record(exp.or_(*apart)), copy=False))
+    return select
+
+
 def written_walk(
     lm: "CypherLabelMap",
     name: str,
@@ -528,6 +692,7 @@ def written_walk(
     by_limit: bool,
     tells_short: bool,
     beside: bool = False,
+    distinct: bool = False,
 ) -> WrittenWalk | None:
     """The walk from ``start`` over ``hops`` to a node of the types ``ends``, of ``least`` to
     ``most`` relationships, as relations named after ``name``; None for one that recurses: of nodes
@@ -541,7 +706,9 @@ def written_walk(
     whose rows say it goes on (``past``, REQ-348), if the statement can say so (``tells_short``)
     and the walk's one recursion would be refused (:func:`_told_apart_by_keys`). ``beside``:
     another pattern of its MATCH is held apart from it by the names of what it took
-    (walks_apart), which its rows then carry."""
+    (walks_apart), which its rows then carry. ``distinct``: the walks' distinct ends alone are
+    asked for (:func:`walk_by_keys`): each hop keeps each node once for each start, and takes any
+    relationship, whatever came before it."""
     from provisa.gql.path_functions import (
         _apply_hop,
         _edge_key,
@@ -558,7 +725,7 @@ def written_walk(
     start = lm.nodes[start.type_name]
     rels = [r for r in hops.rels if r.source_label in lm.nodes and r.target_label in lm.nodes]
     met = {start.type_name} | {t for r in rels for t in (r.source_label, r.target_label)}
-    if (len(met) == 1 and not free and start.type_name in ends) or any(
+    if (len(met) == 1 and not (free or distinct) and start.type_name in ends) or any(
         lm.nodes[t].table_name in lm.parts or t in lm.read_as for t in met
     ):
         return None
@@ -588,17 +755,20 @@ def written_walk(
     def named(hop: int, at: str) -> str:
         return f"{name}_{hop}_{numbered[at]}"
 
-    def keyed(nm: "NodeMapping", alias: str, side: str) -> list[Any]:
-        return [_as(as_key(_col(n, alias)), f"__{side}{i}") for i, n in enumerate(key_names(nm))]
-
     def kept(select: exp.Select) -> exp.Select:
         return select if seed_filter is None else select.where(seed_filter.copy())
 
     #: The tables the hops read: the relation each is read as -> the table.
     shared: dict[str, Any] = {}
+    #: Whether each hop reads its tables where it joins them, as the one relationship of a walk of
+    #: distinct ends does: a node read for its key alone is then known for one, and left out where
+    #: a foreign key says it is there (transpiler.key_only_nodes).
+    in_place = distinct and len(rels) == 1
 
     def at_node(at: str) -> Any:
         """``at``'s table, as the hops read it."""
+        if in_place:
+            return _read(lm.nodes[at], "_nxt")
         shared.setdefault(f"{name}_at_{numbered[at]}", _read(lm.nodes[at], "_row"))
         return _of(f"{name}_at_{numbered[at]}", "_nxt")
 
@@ -621,7 +791,8 @@ def written_walk(
         select = _apply_hop(select, rel, cur, there, "_nxt", far)
         if rel.via is not None:
             by, to = select.args["joins"][-2:]
-            by.set("this", by_junction(by.this))
+            if not in_place:
+                by.set("this", by_junction(by.this))
             to.set("this", far)
         return _from_the_last_hop(_joined_by_key(select))
 
@@ -691,12 +862,14 @@ def written_walk(
             in_name(_keys_of(node_key_text("_nxt", there)), there),
         )
         edge = _edge_key(*named_by, id(rel) in (hops.against_stored if beside else hops.backward))
-        select = exp.select(*(_col(s, "_cur") for s in starts), *keyed(there, "_nxt", "k"))
-        taken = concat(_col(TRAIL, "_cur"), edge.copy(), exp.Literal.string("|"))
-        select = select.select(
-            _as(taken, TRAIL), *(_given(n, "_nxt") for n in row_of(rel.target_label, hop))
-        )
+        select = exp.select(*(_col(s, "_cur") for s in starts), *_key_columns(there, "_nxt", "k"))
+        if not distinct:
+            taken = concat(_col(TRAIL, "_cur"), edge.copy(), exp.Literal.string("|"))
+            select = select.select(_as(taken, TRAIL))
+        select = select.select(*(_given(n, "_nxt") for n in row_of(rel.target_label, hop)))
         select = joined(select.from_(_of(named(hop - 1, here.type_name), "_cur")), rel, "_cur")
+        if distinct:
+            return select, {}, False
         for once in _once_at_itself(*named_by, id(rel) in hops.backward):
             select = select.where(once)
         if hop > 1:
@@ -723,7 +896,8 @@ def written_walk(
             if r.target_label == at and r.source_label in standing[hop - 1]
         ]
         if trail is None or not traced(hop):
-            return together([select for select, _, _ in ways])
+            whole = _together([select for select, _, _ in ways], distinct=distinct)
+            return whole.distinct() if distinct and len(ways) == 1 else whole
         same = {
             k: v
             for k, v in ways[0][1].items()
@@ -770,7 +944,7 @@ def written_walk(
             edge = exp.Case(ifs=[exp.If(this=unnamed, true=edge_of(shapes[0]))], default=edge)
         brought = [NODES, RELS, NODE_VALUE_FROM, *map(_member, given)]
         brought += [_BACK] if len(turns) > 1 else []
-        at_it = standing_at(at, together(arms)).select(*(_col(n, "_nxt") for n in brought))
+        at_it = standing_at(at, _together(arms)).select(*(_col(n, "_nxt") for n in brought))
         keys = [f"__k{i}" for i in range(len(key_names(lm.nodes[at])))]
         select = exp.select(*(_col(n, WALKED_ROWS) for n in [*starts, *keys, TRAIL, *carried[at]]))
         return select.select(
@@ -781,8 +955,9 @@ def written_walk(
 
     def at_start() -> exp.Select:
         """The walks of no hop: each start where it is."""
-        select = exp.select(*keyed(start, "_seed", "s"), *keyed(start, "_seed", "k"))
-        select = select.select(_as(exp.Literal.string("|"), TRAIL))
+        select = exp.select(*_key_columns(start, "_seed", "s"), *_key_columns(start, "_seed", "k"))
+        if not distinct:
+            select = select.select(_as(exp.Literal.string("|"), TRAIL))
         select = select.select(*(_given(n, "_seed") for n in carried[start.type_name]))
         select = kept(select.from_(_read(start, "_seed")))
         if trail is None:
@@ -793,12 +968,6 @@ def written_walk(
             _as(_json_list([]), RELS),
             _as(stays.copy(), NODE_VALUE),
         )
-
-    def together(selects: list[Any]) -> Any:
-        whole = selects[0]
-        for select in selects[1:]:
-            whole = exp.Union(this=whole, expression=select, distinct=False)
-        return whole
 
     relations: list[tuple[str, Any]] = []
     if standing[0]:
@@ -830,7 +999,7 @@ def written_walk(
                 *(_col(f"__s{i}", "t") for i in range(len(key_names(start)))),
                 *(_col(f"__k{i}", "t") for i in width),
                 *(_col(n, "t") for n in row_read(at)),
-                _as(exp.Literal.number(hop), HOPS),
+                *([] if distinct else [_as(exp.Literal.number(hop), HOPS)]),
                 *([_col(NODES, "t"), _col(RELS, "t")] if trail is not None else []),
                 *([_col(TRAIL, "t")] if beside else []),
             ).from_(_of(named(hop, at), "t"))
@@ -838,8 +1007,15 @@ def written_walk(
             if at in standing[hop] and named(hop, at) in held
         ]
         if whole:
-            reaching[at] = together(whole)
+            reaching[at] = _together(whole, distinct=distinct)
     ahead = () if searched is None else tuple(named(most, at) for at in sorted(standing[most]))
     return WrittenWalk(
-        tuple(relations), reaching, start, trail is not None, searched, ahead, beside_another=beside
+        tuple(relations),
+        reaching,
+        start,
+        trail is not None,
+        searched,
+        ahead,
+        beside_another=beside,
+        counted=not distinct,
     )

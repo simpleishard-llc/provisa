@@ -298,6 +298,7 @@ def built(request, tmp_path_factory):
     from provisa.api import catalog_commands
     from provisa.api.mcp import column_state as column_state_mod
     from provisa.api.mcp import tools
+    from provisa.compiler.stage2 import GovernanceContext
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entities.text import scope
     from provisa.federation.materialize_broker import get_broker
@@ -376,8 +377,11 @@ def built(request, tmp_path_factory):
         )
         return SimpleNamespace(rows=result.rows)
 
+    def governance(_state, role):
+        return GovernanceContext(role_id=role)
+
     def state_of(gov, _table_id, column):
-        return "masked" if (gov, column) == ("restricted", "memo") else "plain"
+        return "masked" if (gov.role_id, column) == ("restricted", "memo") else "plain"
 
     # The columns' rows as jobs are the control plane's (tests/unit/test_text_embedding_jobs.py);
     # here is the store.
@@ -408,7 +412,7 @@ def built(request, tmp_path_factory):
     mp.setattr(text_runtime, "source_kinds", kinds)
     mp.setattr(text_runtime, "_reads", reads)
     mp.setattr(column_state_mod, "column_state", state_of)
-    mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
+    mp.setattr(catalog_commands, "_role_governance", governance)
     mp.setattr(tools, "enabled_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)

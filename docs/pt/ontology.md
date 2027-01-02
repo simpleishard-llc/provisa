@@ -684,7 +684,7 @@ O SPARQL responde a ontologia nos vocabulários padrão, então uma ferramenta R
 - um relacionamento de tipo entre propriedades é `rdfs:subPropertyOf`;
 - todo termo tem seu nome como `skos:prefLabel` e sua definição como `skos:definition`.
 
-Um termo é nomeado pela sua IRI de vocabulário, `<your Provisa address>/vocab/term/<name>`, a IRI que tipa as linhas das tabelas que ele ancora. Um termo retirado não declara nada.
+Um termo é nomeado pela sua IRI de vocabulário, `<your Provisa address>/vocab/term/<name>`, a IRI que tipa as linhas das tabelas que ele ancora. Um termo retirado deixa de ser ali uma classe ou uma propriedade. Ele mantém seu rótulo e sua definição, declara `owl:deprecated` com o valor `true` e aponta para o sucessor com `dcterms:isReplacedBy` quando um curador nomeou um.
 
 ```sparql
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
