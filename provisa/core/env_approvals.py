@@ -280,8 +280,8 @@ async def decide(
 
     ``agent_right`` is the approver's, asked for every agent the apply changes (REQ-2465): the
     approval is the write; ``view_right`` is theirs too, asked for the views it materializes
-    (REQ-2516), and ``contract_right``, asked for the freshness contracts it brings (REQ-858). One
-    any of them refuses leaves the request waiting."""
+    (REQ-2516), and ``contract_right``, asked for the freshness contracts and the triggers it
+    brings (REQ-858, REQ-1003). One any of them refuses leaves the request waiting."""
     request = await get_request(admin_db, org_id, request_id)
     if request is None:
         raise MergeRequestError(f"organization {org_id!r} has no merge request {request_id}")

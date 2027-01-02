@@ -1439,7 +1439,10 @@ async def _seed_rebuild_and_round_trip(db: Database, raw: dict, new_plane: Any) 
     await _seed_like_the_boot(fresh, raw)
     text = yaml.safe_dump(exported)
     async with fresh.acquire() as conn:
-        await apply_config(parse_config_dict(yaml.safe_load(text)), conn)
+        # Applied by someone who may act as every role its triggers run as (REQ-1003).
+        await apply_config(
+            parse_config_dict(yaml.safe_load(text)), conn, contract_right=lambda *_asked: None
+        )
     _assert_same("the export applied", _given(first), _given(await _model(fresh)))
 
     declared = _as_the_store_holds_it(

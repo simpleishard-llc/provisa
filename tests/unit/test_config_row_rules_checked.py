@@ -25,6 +25,7 @@ import yaml
 from sqlalchemy import select
 
 from provisa.core.config_loader import (
+    _operators_own,
     apply_config,
     dry_run_config,
     parse_config_dict,
@@ -254,5 +255,6 @@ async def test_every_rule_a_shipped_configuration_declares_loads(plane, monkeypa
     monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:9/0")
     declared = parse_config_dict(read_config_with_includes(config))
     async with plane.acquire() as conn:
-        await apply_config(declared, conn)
+        # The deployment's own file, loaded as its operator's (REQ-1003).
+        await apply_config(declared, conn, contract_right=_operators_own)
         assert len(await rls_repo.list_all(conn)) == len(declared.rls_rules)
