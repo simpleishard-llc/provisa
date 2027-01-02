@@ -193,9 +193,11 @@ def text_literal(node: exp.Expr) -> exp.Literal | None:
 
 def values_cast(column: exp.Column) -> exp.Cast | None:
     """The cast the statement says of a column of a VALUES list it reads, by the list's first row:
-    the row PostgreSQL resolves its type from, every other row fitting it."""
-    select = column.find_ancestor(exp.Select)
-    if select is None or select.args.get("joins"):
+    the row PostgreSQL resolves its type from, every other row fitting it. None for a column written
+    in the FROM clause, the list's own rows among it: it is a column of a query outside, whatever
+    its name."""
+    select = column.find_ancestor(exp.Select, exp.From)
+    if not isinstance(select, exp.Select) or select.args.get("joins"):
         return None
     source = select.args.get("from_")
     values = source.this if source is not None else None

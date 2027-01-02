@@ -1695,6 +1695,29 @@ mod here {
             self.0.expire();
         }
 
+        /// The model in force is the one numbered `number`; 0: no connection's socket stays lent
+        /// (../lent.rs).
+        fn under(&self, number: u64) {
+            self.0.under(number);
+        }
+
+        /// The RUNs answered while their connections' sockets were lent, since the start.
+        #[getter]
+        fn lent(&self) -> u64 {
+            self.0.lent()
+        }
+
+        /// Each of them since the last call whose span or metrics are to be written: what its read
+        /// was kept with, its org, when it began and how long it took in nanoseconds, and its rows.
+        fn take_runs(&self, py: Python<'_>) -> Vec<(Py<PyAny>, String, u64, u64, Option<u64>)> {
+            let parts = |run: crate::RunSeen| {
+                let facts: &Py<PyAny> = run.facts.downcast_ref().expect("bolt_keep() gives an object of Python's");
+                let began = run.at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+                (facts.clone_ref(py), run.org.to_string(), began, run.took.as_nanos() as u64, run.rows)
+            };
+            self.0.take_runs().into_iter().map(parts).collect()
+        }
+
         fn take_failure<'py>(&self, py: Python<'py>, named: &str) -> PyResult<Option<FailureParts<'py>>> {
             let Some((field, failure)) = self.0.take_failure(named) else { return Ok(None) };
             parts_of(py, field, failure).map(Some)
@@ -2010,6 +2033,7 @@ pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>
         m.add_class::<bolt::PyGrants>()?;
         m.add_class::<bolt::PyStop>()?;
         m.add_class::<bolt::PyAnswer>()?;
+        m.add_class::<bolt::PyBack>()?;
         m.add_function(wrap_pyfunction!(bolt::bolt_bindable, &m)?)?;
         m.add_function(wrap_pyfunction!(bolt::bolt_holds, &m)?)?;
         m.add_function(wrap_pyfunction!(bolt::bolt_keep, &m)?)?;

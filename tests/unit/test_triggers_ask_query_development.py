@@ -20,6 +20,8 @@ and observability but not query_development is refused each one.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 import provisa.api.app as appmod
@@ -27,6 +29,7 @@ from provisa.api.admin import import_router
 from provisa.api.admin.schema_mutation import Mutation
 from provisa.api.admin.schema_query import Query
 from provisa.auth.models import RoleAssignment
+from provisa.core.models import SCAN_TRIGGER_ID
 from tests.unit.gate_identity import grant, serve_every_column
 
 _WRITE = "INSERT INTO audit.d SELECT '{{YYYY-MM-DD}}'"
@@ -72,8 +75,12 @@ async def test_query_development_lists_and_changes_triggers(model_store, monkeyp
     info = _developer(monkeypatch)
     serve_every_column(monkeypatch)
 
+    ran = datetime(2027, 1, 1, 9, tzinfo=UTC)
+
     async def no_runs(state):
-        return {}
+        return {
+            SCAN_TRIGGER_ID: {"ran_at": ran, "outcome": "failed", "error": "why", "fired_by": None}
+        }
 
     monkeypatch.setattr("provisa.scheduler.trigger_runs.last_runs", no_runs)
     # The catalog the list reads table names against: none registered, none withdrawn.
@@ -88,7 +95,17 @@ async def test_query_development_lists_and_changes_triggers(model_store, monkeyp
     ).success is True
     assert (await Mutation().toggle_scheduled_task(info, task_id="t1", enabled=False)).success
     listed = await Query().scheduled_tasks(info)
-    assert [(t.id, t.name, t.enabled) for t in listed] == [("t1", "T1b", False)]
+    *own, scan = listed
+    assert [(t.id, t.name, t.enabled) for t in own] == [("t1", "T1b", False)]
+    # REQ-2282: the scan of text for entities is listed beside them, and no trigger edit reaches it.
+    assert (scan.id, scan.kind, scan.every_minutes) == (SCAN_TRIGGER_ID, "text_scan", 5)
+    assert (scan.last_run_at, scan.last_outcome) == (ran.isoformat(), "failed")
+    for refused in (
+        await Mutation().toggle_scheduled_task(info, task_id=SCAN_TRIGGER_ID, enabled=False),
+        await Mutation().delete_scheduled_task(info, task_id=SCAN_TRIGGER_ID),
+        await _create(info, SCAN_TRIGGER_ID),
+    ):
+        assert refused.success is False
 
     assert (await Mutation().delete_scheduled_task(info, task_id="t1")).success is True
     assert await _held(model_store) == []

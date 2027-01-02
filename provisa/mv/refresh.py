@@ -1782,6 +1782,7 @@ async def reclamation_loop(  # REQ-234
     config_mv_ids: set[str] | None = None,
     should_run: Callable[[], bool] | None = None,
     engine_serving: Callable[[], Awaitable[bool]] | None = None,
+    removed_entities: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Background STORAGE-RECLAMATION loop (REQ-234): drop MV tables removed from config and
     reap orphaned MV tables past their grace period. It NO LONGER refreshes MVs — the event loop
@@ -1805,6 +1806,9 @@ async def reclamation_loop(  # REQ-234
             ``engine_wake.attach_if_serving``, which attaches the terminal to a live coordinator
             without waking one. False leaves the sweep for a later one. ``None`` sweeps every
             time.
+        removed_entities: Run at the end of each sweep (REQ-2281): drops the tables of the entities
+            that were removed, which stand in the replicas schema this sweep judges nothing of
+            (``entities.removal.RemovedTables``). ``None`` drops none.
     """
     from provisa.federation.replica_address import is_replicas_schema
 
@@ -1849,4 +1853,10 @@ async def reclamation_loop(  # REQ-234
                     )
         except Exception:
             log.exception("Error in MV reclamation loop")
+        if removed_entities is not None:
+            # Of its own: a views schema that could not be swept leaves these to be dropped.
+            try:
+                await removed_entities()
+            except Exception:
+                log.exception("Error in the sweep of removed entities' tables")
         await asyncio.sleep(check_interval)

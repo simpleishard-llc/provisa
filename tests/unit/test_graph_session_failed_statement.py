@@ -29,7 +29,7 @@ from provisa.cypher.parser import split_cypher_statements, writes_in
 from provisa.graph_analytics import catalog
 from tests.unit import test_cypher_page_session as page
 from tests.unit.ephemeral_harness import Session
-from tests.unit.gds_graphs import compiled_graph, nodes_of
+from tests.unit.gds_graphs import compiled_graph, nodes_of, scored
 from tests.unit.test_cypher_page_session import _body, _http_session, _request, _row, _state
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session")]
@@ -321,7 +321,7 @@ async def test_the_projections_of_a_failed_statement_are_undone(ada, writes):
         async with graph_session.session_for(state, "ada", ["analyst"], writes=writes):
             await catalog.add(state, _projected("added"))
             held = await catalog.get(state, "held")
-            await catalog.mutate(state, "gds.x.mutate", held, "pr", {1: 0.5})
+            await catalog.mutate(state, "gds.x.mutate", held, "pr", *scored({1: 0.5}))
             await catalog.drop(state, "dropped")
             raise Failed("its RETURN")
     assert await _projections(state) == before

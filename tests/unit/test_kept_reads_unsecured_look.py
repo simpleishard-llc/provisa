@@ -52,6 +52,9 @@ class _Adapter:
     def take_openings(self) -> list[Any]:
         return []
 
+    def under(self, _number: int) -> None:
+        return None
+
     def publish(self, _front: Any) -> None:
         return None
 

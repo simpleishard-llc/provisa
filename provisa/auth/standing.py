@@ -59,7 +59,7 @@ from provisa.core.environments import PROD
 from provisa.core.request_context import active_env, reset_current_org, set_current_org
 
 if TYPE_CHECKING:
-    from provisa._encoders.token import Planes, Reading
+    from provisa._encoders.token import Planes, Reading, Watch
     from provisa.auth.held_assignments import SignIn
     from provisa.auth.models import AuthIdentity
 
@@ -115,6 +115,21 @@ class EnvironmentEnded(SignInEnded):
     sqlstate = "28000"
 
 
+@dataclass(frozen=True)
+class Terms:
+    """What a sign-in rests on, for what answers its statements without Python (REQ-2404,
+    ``rust/ops/http_graphql/src/lent.rs``): :meth:`Standing.holds`, as it can be looked at there. It
+    says no more than that nothing changed; whatever has is judged by :meth:`Standing.holds`."""
+
+    #: Where the access stamps are read, whose they are, and the platform's, the home org's and the
+    #: org's as they were. None where no control plane is bound.
+    access: tuple[Watch, Planes, int, int, int] | None
+    #: When the first of what it rests on ends, in seconds since 1970.
+    ends: int | None
+    #: How long an outside directory's last answer still holds, in seconds.
+    asked_s: float | None
+
+
 class Standing:
     """One sign-in's own end, and when an outside directory that holds its account was asked. All
     there is to a sign-in where no control plane is bound: nothing then records a grant,
@@ -161,6 +176,13 @@ class Standing:
         if self._again_at is not None and now >= self._again_at:
             return False
         return not self._asks_outside or time.monotonic() - self._asked_at < _ASK_AGAIN_S
+
+    def terms(self) -> Terms | None:
+        """What it rests on, just found to hold; None when only Python can look at it."""
+        asked_s = None
+        if self._asks_outside:
+            asked_s = self._asked_at + _ASK_AGAIN_S - time.monotonic()
+        return Terms(None, _first(self._credential_ends, self._again_at), asked_s)
 
     def _unexpired(self, now: int) -> None:
         if self._credential_ends is not None and now >= self._credential_ends:
@@ -224,6 +246,22 @@ class _Watched(Standing):
             and (self._env_ends is None or at < self._env_ends)
         )
 
+    def terms(self) -> Terms | None:
+        own = super().terms()
+        # An environment's row is read for each statement (admit_statement). A change of the
+        # authentication rules moves the model's number (auth.wiring.bind_auth_config), which is
+        # looked at with these.
+        if own is None or self._env_planes is not None:
+            return None
+        if self._state.auth_reconfig_generation != self._rules:
+            return None
+        access = (self._watch.stamps, self._planes, self._platform, self._at_home, self._org)
+        return Terms(access, _first(own.ends, self._ends, self._env_ends), own.asked_s)
+
+
+def _first(*ends: int | None) -> int | None:
+    return min((end for end in ends if end is not None), default=None)
+
 
 class ReachInForce:
     """What a connection's person reads by beside the roles acted as, as it was when last looked
@@ -235,6 +273,12 @@ class ReachInForce:
         self._until: datetime | None = None
         self._lists: Mapping[str, Any] = {}
         self._attributes: Mapping[str, str] | None = None  # None: not looked at yet
+
+    @property
+    def ends(self) -> int | None:
+        """When the first entry of the lists ends by its own date, in seconds since 1970. Each other
+        change of what is compared here moves the model's number (``model_epochs``)."""
+        return None if self._until is None else int(self._until.timestamp())
 
     def moved(self, state: Any, identity: AuthIdentity, role_ids: Iterable[str]) -> bool:
         """Whether the person's attributes, or the lists of any role looked at before and acted

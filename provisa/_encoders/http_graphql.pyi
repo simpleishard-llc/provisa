@@ -19,7 +19,7 @@ from provisa._encoders.pgexec import Lender
 from provisa._encoders.plans import Epochs
 from provisa._encoders.redis import Store
 from provisa._encoders.sqliteexec import File
-from provisa._encoders.token import Principals, Watch
+from provisa._encoders.token import Planes, Principals, Watch
 
 _Address = tuple[str, int]
 _Headers = list[tuple[str, str]]
@@ -490,6 +490,20 @@ class Adapter:
     def expire(self) -> None:
         """End the statements in flight, as at their deadline: the server is stopping."""
 
+    def under(self, number: int) -> None:
+        """The model in force is the one numbered ``number`` (``model_epochs.current``); 0: no
+        connection's socket stays lent (:meth:`BoltGrants.serve`). Once this returns, no message
+        that comes on one is answered under another."""
+
+    @property
+    def lent(self) -> int:
+        """The RUNs answered while their connections' sockets were lent, since the start."""
+
+    def take_runs(self) -> list[tuple[Any, str, int, int, int | None]]:
+        """Each of them since the last call whose span or metrics are to be written: what its read
+        was kept with, its org, when it began and how long it took in nanoseconds, and its rows
+        (None: not all of them came first)."""
+
     def take_failure(
         self, named: str
     ) -> (
@@ -607,6 +621,7 @@ def bolt_keep(
     offsets: bool,
     numbers: Numbers,
     facts: object,
+    words: tuple[bytes, bytes | None, bool],
     limit: tuple[int, object | None] | None,
     constants: list[tuple[str, str]],
     replicas: list[_Replica],
@@ -623,7 +638,9 @@ def bolt_keep(
     ``template`` binds anew. ``columns``: each one's name and what it holds
     (``answer.columns_of``); ``read``: its type oid and its kind for the reader; ``offsets``:
     whether an instant is told by its offset. ``facts``: given back with each answer
-    (``BoltAnswer.facts``). ``limit``: the rows a client may have where the statement asks for one
+    (``BoltAnswer.facts``). ``words``: what is said of each where Python does not
+    (``BoltGrants.serve``): its columns' names and the notifications of one its row limit cut, each
+    a packed list, and whether it is read whole. ``limit``: the rows a client may have where the statement asks for one
     more, and the AuditRecord of an answer cut there. The rest as ``Org.keep``. False when it is
     not kept: one of its columns is only Python's to write, or it is no such message."""
 
@@ -678,6 +695,83 @@ class BoltGrants:
         ``major``: the version of Bolt spoken; ``register(nodes, edges)``: gives the numbers of
         those that have none (``assembler.registered_numbers``), on this thread. The GIL is let go
         while it is read."""
+
+    def serve(
+        self,
+        adapter: Adapter,
+        fd: int,
+        unread: bytes,
+        *,
+        org: str,
+        under: int,
+        access: tuple[Watch, Planes, int, int, int] | None,
+        ends: int | None,
+        asked_s: float | None,
+        major: int,
+        timeout_s: float,
+        traced: bool,
+        register: Any,
+        in_tx: bool,
+        begins: str | None,
+        next_qid: int,
+        last_qid: int | None,
+    ) -> BoltBack:
+        """Answers what comes on the socket ``fd``, which is this thread's alone, until a message
+        is Python's. ``unread``: what was read of it already. ``org``: whose bytes are metered;
+        ``under``: the number of the model these databases were resolved under; ``access``: where
+        the access stamps are read, whose they are, and what they were; ``ends``: when the first of
+        what the session rests on does, in seconds since 1970; ``asked_s``: how long an outside
+        directory's last answer still holds; ``timeout_s``: how long a request may take;
+        ``traced``: whether each RUN is told of (``Adapter.take_runs``); the last four: where the
+        session stands. The GIL is let go meanwhile. OSError when the socket is none."""
+
+@final
+class BoltBack:
+    """A socket given back."""
+
+    @property
+    def unread(self) -> bytes:
+        """What was read and not answered: the next message, from its start."""
+
+    @property
+    def unsent(self) -> bytes:
+        """What was answered and not sent, to be sent first. It was metered."""
+
+    @property
+    def in_tx(self) -> bool: ...
+    @property
+    def begins(self) -> str | None: ...
+    @property
+    def next_qid(self) -> int: ...
+    @property
+    def last_qid(self) -> int | None: ...
+    @property
+    def run(self) -> bytes | None:
+        """A RUN no kept read answered, whole: ``why`` it is Python's, or how its read failed
+        (``failure``)."""
+
+    @property
+    def why(self) -> str | None: ...
+    @property
+    def failure(self) -> _BoltFailure | None:
+        """Without a RUN: how the open answer ended in the middle of a PULL."""
+
+    @property
+    def answer(self) -> BoltAnswer | None:
+        """The open answer."""
+
+    @property
+    def stop(self) -> BoltStop | None: ...
+    @property
+    def told(self) -> bool:
+        """Whether its client was told that it began."""
+
+    @property
+    def spent_s(self) -> float:
+        """How long ago its RUN came, or that of the one that failed; ``qid``: its number."""
+
+    @property
+    def qid(self) -> int | None: ...
 
 @final
 class BoltAnswer:
