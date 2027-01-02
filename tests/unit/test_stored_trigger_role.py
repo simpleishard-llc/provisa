@@ -548,3 +548,301 @@ async def test_a_load_that_changes_it_asks_the_person_who_makes_it(
     await moves.through(door, HELD_BY)
     landed = await _command(moves.prod)
     assert landed is not None and landed["function_name"] == "w"
+
+
+# -- the commands that command calls -----------------------------------------------------------
+
+OUTER, MIDDLE = "outer_version", "middle_version"
+
+
+def _statement(name: str, sql: str, **over: Any) -> dict[str, Any]:
+    return {
+        "name": name,
+        "domain_id": "sales",
+        "source_id": "",
+        "function_name": name,
+        "returns": "",
+        "kind": "query",
+        "impl_kind": "statement",
+        "arguments": [{"name": "subject", "type": "text"}],
+        "visible_to": ["steward", "owner"],
+        "binding": {"sql": sql},
+        **over,
+    }
+
+
+def _reads(*names: str) -> str:
+    """A statement command's SQL: the rows of each command of ``names``, given its argument."""
+    calls = ", ".join(f"{name}({{{{subject}}}}) AS c{i}" for i, name in enumerate(names))
+    return f"SELECT c0.* FROM {calls}"
+
+
+#: The commands through which a trigger that calls ``OUTER`` calls ``NAME``.
+CHAINS: dict[str, list[dict[str, Any]]] = {
+    "one between": [_statement(OUTER, _reads(NAME))],
+    "two between": [_statement(OUTER, _reads(MIDDLE)), _statement(MIDDLE, _reads(NAME))],
+    "a cycle": [_statement(OUTER, _reads(MIDDLE)), _statement(MIDDLE, _reads(OUTER, NAME))],
+    "an expression": [
+        _statement(OUTER, f"SELECT {MIDDLE}({{{{subject}}}}) AS version"),
+        _statement(MIDDLE, f"upper({NAME}({{subject}}))", impl_kind="sql_expression"),
+    ],
+}
+#: Commands beside it that no run of a trigger that calls ``OUTER`` takes to ``NAME``.
+APART: dict[str, list[dict[str, Any]]] = {
+    "called by one no trigger runs": [
+        _statement(OUTER, "SELECT {{subject}} AS version"),
+        _statement(MIDDLE, _reads(NAME)),
+    ],
+    "named in a text": [_statement(OUTER, f"SELECT {{{{subject}}}} AS s, '{NAME}(1)' AS version")],
+    "a column of its name": [_statement(OUTER, f"SELECT {{{{subject}}}} AS {NAME}")],
+}
+
+
+def _calling_outer(call: str, role: str, **over: Any) -> dict[str, Any]:
+    trigger = _calling(call, role, **over)
+    if "command" in trigger:
+        return trigger | {"command": OUTER}
+    return trigger | {"sql": trigger["sql"].replace(NAME, OUTER)}
+
+
+def _with(others: list[dict[str, Any]], *triggers: dict[str, Any], **command: Any) -> str:
+    """:func:`_model`, with the commands ``others`` beside ``NAME``."""
+    config = yaml.safe_load(_model(*triggers, **command))
+    return yaml.safe_dump({**config, "functions": [*config["functions"], *copy.deepcopy(others)]})
+
+
+@pytest.mark.parametrize("call", CALLS)
+@pytest.mark.parametrize("chain", CHAINS)
+@pytest.mark.parametrize("way", ["update", "create"])
+async def test_one_called_by_the_command_a_trigger_runs_asks_for_its_role_by_hand(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    way,
+    chain,
+    call,
+):
+    await _trusted(db, config_doors, _with(CHAINS[chain], _calling_outer(call, "owner")))
+    held = await _command(db)
+    with pytest.raises(ApiError) as refused:
+        await getattr(by_hand, way)(functionName="w")
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.role_not_assigned")
+    assert "owner" in refused.value.detail
+    assert await _command(db) == (held if way == "update" else None)
+
+
+@pytest.mark.parametrize("chain", CHAINS)
+@pytest.mark.parametrize("door", CONFIG_DOORS)
+async def test_one_called_by_the_command_a_trigger_runs_asks_who_applies_a_configuration(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    door,
+    chain,
+):
+    trigger = _calling_outer("by name", "owner")
+    text = _with(CHAINS[chain], trigger)
+    await _trusted(db, config_doors, text)
+    apply = getattr(config_doors, door)
+    await apply(text)
+    await apply(_with(CHAINS[chain], trigger, description="said better"))
+    standing = config_doors.path.read_text()
+    with pytest.raises(ApiError) as refused:
+        await apply(_with(CHAINS[chain], trigger, function_name="w"))
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.role_not_assigned")
+    saved = await _command(db)
+    assert saved is not None and saved["function_name"] == "v"
+    assert config_doors.path.read_text() == standing
+
+
+@pytest.mark.parametrize("chain", CHAINS)
+@pytest.mark.parametrize("door", CONFIG_DOORS)
+async def test_a_configuration_asks_through_commands_only_the_store_holds(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    door,
+    chain,
+):
+    await _trusted(db, config_doors, _with(CHAINS[chain], _calling_outer("by name", "owner")))
+    config_doors.path.write_text(_model())
+    with pytest.raises(ApiError) as refused:
+        await getattr(config_doors, door)(_model(function_name="w"))
+    assert refused.value.code == "auth.role_not_assigned"
+    saved = await _command(db)
+    assert saved is not None and saved["function_name"] == "v"
+    assert config_doors.path.read_text() == _model()
+
+
+@pytest.mark.parametrize("chain", CHAINS)
+@pytest.mark.parametrize("door", DOORS)
+async def test_one_called_by_the_command_a_trigger_runs_asks_who_loads_it(
+    moves,  # noqa: F811
+    door,
+    chain,
+):
+    await _bring(moves, CHAINS[chain], "v")
+    await moves.through(door, NOT_HELD_BY)
+
+    await _bring(moves, CHAINS[chain], "w")
+    before = await moves.model()
+    with pytest.raises(ApiError) as refused:
+        await moves.through(door, NOT_HELD_BY)
+    assert (refused.value.status_code, refused.value.code) == (403, "auth.role_not_assigned")
+    assert "trigger 'nightly'" in refused.value.detail and HELD_BY in refused.value.detail
+    assert await moves.model() == before
+
+    await moves.through(door, HELD_BY)
+    landed = await _command(moves.prod)
+    assert landed is not None and landed["function_name"] == "w"
+
+
+async def _bring(moves: Any, others: list[dict[str, Any]], runs: str) -> None:  # noqa: F811
+    """prod and dev hold the trigger that calls ``OUTER`` and the commands ``others``; prod's
+    ``NAME`` is the function v, dev's ``runs``."""
+    for store, function_name in ((moves.prod, "v"), (moves.dev, runs)):
+        named = {
+            "name": NAME,
+            "domain_id": "sales",
+            "source_id": "pg",
+            "function_name": function_name,
+        }
+        async with store.acquire() as conn:
+            await conn.execute_core(delete(tracked_functions))
+            for row in (named, *others):
+                await conn.execute_core(insert(tracked_functions).values(**row))
+    trigger = _calling_outer("by name", HELD_BY)
+    await _hold(moves, trigger, copy.deepcopy(trigger))
+
+
+@pytest.mark.parametrize("apart", APART)
+async def test_one_no_trigger_reaches_asks_nobody_by_hand(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    apart,
+):
+    await _trusted(db, config_doors, _with(APART[apart], _calling_outer("by name", "owner")))
+    for way, function_name in (("update", "w"), ("create", "x")):
+        await getattr(by_hand, way)(functionName=function_name)
+        saved = await _command(db)
+        assert saved is not None and saved["function_name"] == function_name
+
+
+@pytest.mark.parametrize("apart", APART)
+@pytest.mark.parametrize("door", CONFIG_DOORS)
+async def test_one_no_trigger_reaches_asks_nobody_in_a_configuration(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    door,
+    apart,
+):
+    trigger = _calling_outer("by name", "owner")
+    await _trusted(db, config_doors, _with(APART[apart], trigger))
+    await getattr(config_doors, door)(_with(APART[apart], trigger, function_name="w"))
+
+
+@pytest.mark.parametrize("apart", APART)
+@pytest.mark.parametrize("door", DOORS)
+async def test_one_no_trigger_reaches_asks_nobody_in_a_load(moves, door, apart):  # noqa: F811
+    await _bring(moves, APART[apart], "w")
+    await moves.through(door, NOT_HELD_BY)
+    landed = await _command(moves.prod)
+    assert landed is not None and landed["function_name"] == "w"
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [_calling_outer("by name", "steward"), _calling_outer("by name", "owner", enabled=False)],
+    ids=["role held", "disabled"],
+)
+@pytest.mark.parametrize("chain", CHAINS)
+async def test_one_called_by_the_command_a_trigger_runs_is_saved_as_before(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    chain,
+    trigger,
+):
+    await _trusted(db, config_doors, _with(CHAINS[chain], trigger))
+    await by_hand.update(functionName="w")
+    saved = await _command(db)
+    assert saved is not None and saved["function_name"] == "w"
+
+
+@pytest.mark.parametrize("chain", CHAINS)
+async def test_what_says_nothing_of_the_run_of_one_called_asks_nobody(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    chain,
+):
+    await _trusted(db, config_doors, _with(CHAINS[chain], _calling_outer("by name", "owner")))
+    await by_hand.update(description="said better", visibleTo=["owner"])
+    saved = await _command(db)
+    assert saved is not None and saved["description"] == "said better"
+
+
+@pytest.mark.parametrize("door", CONFIG_DOORS)
+async def test_one_of_the_cycle_itself_asks_once_it_changes(config_doors, db, door):  # noqa: F811
+    def _circle(sql: str) -> str:
+        changed = _statement(NAME, sql)
+        return _with(
+            [_statement(OUTER, _reads(NAME))], _calling_outer("by name", "owner"), **changed
+        )
+
+    await _trusted(db, config_doors, _circle(_reads(OUTER)))
+    apply = getattr(config_doors, door)
+    await apply(_circle(_reads(OUTER)))
+    with pytest.raises(ApiError) as refused:
+        await apply(_circle(_reads(OUTER, NAME)))
+    assert refused.value.code == "auth.role_not_assigned"
+    saved = await _command(db)
+    assert saved is not None and saved["binding"] == {"sql": _reads(OUTER)}
+
+
+async def test_a_trigger_runs_only_what_someone_of_its_role_stored_through_another(
+    config_doors,  # noqa: F811
+    db,  # noqa: F811
+    by_hand,
+    monkeypatch,
+):
+    """The command it runs calls another, which runs as the trigger's role too."""
+    import sqlglot
+
+    from provisa.api.app import state
+    from provisa.executor import function_dispatch
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire import _pipeline
+    from provisa.scheduler import trigger_runs
+
+    outer = _statement(OUTER, f"SELECT * FROM {NAME}('orders')", arguments=[])
+    trigger = _calling_outer("by name", "owner", args={})
+    await _trusted(db, config_doors, _with([outer], trigger))
+    try:
+        await by_hand.update(functionName="w")
+    except ApiError as refused:
+        assert refused.code == "auth.role_not_assigned"
+
+    ran: list[tuple[str, str | None]] = []
+
+    async def _called(fn: dict, _args: dict, _state: Any, _payload: Any, session: Any) -> list:
+        ran.append((fn["function_name"], session.role_id))
+        return [{"version": "1"}]
+
+    async def _govern(sql: str, role_id: str, **_kw: Any) -> Any:
+        tree = sqlglot.parse_one(sql, read="postgres")
+        assert await _pipeline._localize_inline_commands(tree, role_id, state)
+        return types.SimpleNamespace(embedded=None)
+
+    async def _execute(_plan: Any, _state: Any) -> Any:
+        return QueryResult(rows=[], column_names=["version"])
+
+    monkeypatch.setitem(function_dispatch._EXECUTORS, "source_procedure", _called)
+    monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
+    monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
+    async with db.acquire() as conn:
+        commands = {n: await function_repo.get_function(conn, n) for n in (NAME, OUTER)}
+    commands[OUTER] |= {"contract": {"broken": None}}  # type: ignore[operator]
+    monkeypatch.setattr(state, "tracked_functions", commands, raising=False)
+    [held] = await _held(db)
+    await trigger_runs._run_command(held, {}, state)
+    assert ran == [("v", "owner")]
