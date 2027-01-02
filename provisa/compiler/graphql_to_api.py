@@ -16,14 +16,17 @@ order, the page, a relationship's own arguments -- is said whole, in the API's n
 its own way stays its own: it names each field as it serves it, whatever alias the query gave, and
 an aggregate function answers over every column it applies to where the request cannot narrow it.
 
+A surface whose writer needs more than the compiler's own model (OData, api/odata/request.py) is
+given to :func:`api_requests` by its caller, and writes the same read.
+
 A query with no such request raises :class:`NoEquivalent`, naming the part that has none."""
 
-# Requirements: REQ-062, REQ-1929
+# Requirements: REQ-062, REQ-1929, REQ-2136
 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
@@ -72,16 +75,16 @@ _EXACT_INT = 2**53
 
 
 @dataclass
-class _Rows:
+class Rows:
     """The fields a query reads of a table's rows: its columns (GraphQL names), and each related
     table's under the relationship's field, with that field's arguments."""
 
     meta: TableMeta
     columns: list[str] = field(default_factory=list)
-    related: dict[str, "_Rows"] = field(default_factory=dict)
+    related: dict[str, "Rows"] = field(default_factory=dict)
     args: dict[str, Any] = field(default_factory=dict)
 
-    def walk(self, above: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], "_Rows"]]:
+    def walk(self, above: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], "Rows"]]:
         """Each related table read, with the relationship fields leading to it."""
         for name, rows in self.related.items():
             yield (*above, name), rows
@@ -89,7 +92,7 @@ class _Rows:
 
 
 @dataclass
-class _Read:
+class Read:
     """One root field of the query."""
 
     meta: TableMeta
@@ -106,11 +109,11 @@ class _Read:
     native: dict[str, Any]
     #: The root field's other arguments (distinct_on, having, as_of, ...), as the query gives them.
     rest: dict[str, Any]
-    rows: _Rows | None = None
+    rows: Rows | None = None
     #: An aggregate's or a group-by's functions, each with its columns (GraphQL names).
     funcs: dict[str, list[str]] = field(default_factory=dict)
     by: list[str] = field(default_factory=list)
-    nodes: _Rows | None = None
+    nodes: Rows | None = None
 
 
 class _Reader:
@@ -141,12 +144,12 @@ class _Reader:
         }
         return {name: value for name, value in given.items() if value is not None}
 
-    def rows(self, selection: SelectionSetNode | None, meta: TableMeta) -> _Rows:
-        out = _Rows(meta)
+    def rows(self, selection: SelectionSetNode | None, meta: TableMeta) -> Rows:
+        out = Rows(meta)
         self._into(out, selection)
         return out
 
-    def _into(self, out: _Rows, selection: SelectionSetNode | None) -> None:
+    def _into(self, out: Rows, selection: SelectionSetNode | None) -> None:
         for node in self.fields(selection):
             name = node.name.value
             if name == "__typename":
@@ -161,7 +164,7 @@ class _Reader:
             args = self.args(node)
             below = out.related.get(name)
             if below is None:
-                below = out.related[name] = _Rows(join.target, args=args)
+                below = out.related[name] = Rows(join.target, args=args)
             elif below.args != args:
                 raise NoEquivalent(_said(node), "these APIs read a relationship once")
             self._into(below, node.selection_set)
@@ -173,13 +176,13 @@ def _said(node: FieldNode) -> str:
     return print_ast(bare)
 
 
-def _flat_order(entries: Any, above: tuple[str, ...] = ()) -> list[tuple[str, str]]:
+def flat_order(entries: Any, above: tuple[str, ...] = ()) -> list[tuple[str, str]]:
     """``order_by``'s entries as (dot-path, direction), in the order they sort."""
     out: list[tuple[str, str]] = []
     for entry in entries if isinstance(entries, list) else [entries]:
         for name, value in entry.items():
             if isinstance(value, dict):
-                out += _flat_order(value, (*above, name))
+                out += flat_order(value, (*above, name))
             elif value is not None:
                 out.append((".".join((*above, name)), compiled_order_direction(value)))
     return out
@@ -198,7 +201,7 @@ def _read_root(
     reader: _Reader,
     schema: GraphQLSchema,
     path_map: Mapping[str, Mapping[str, Any]],
-) -> _Read:
+) -> Read:
     ctx = reader.ctx
     resolved = names_table.root_field(ctx, node.name.value)
     if resolved is None:
@@ -221,13 +224,13 @@ def _read_root(
     }
     params = {definition.args[n].extensions[PARAMETER_EXTENSION]: v for n, v in native.items()}
     order = args.pop("order_by", None)
-    read = _Read(
+    read = Read(
         meta=meta,
         domain_id=place["domain_id"],
         table_name=place["path_name"],
         kind=kind,
         where=args.pop("where", {}),
-        order=_flat_order(order) if order is not None else [],
+        order=flat_order(order) if order is not None else [],
         limit=args.pop("limit", None) if kind != "aggregate" else None,
         offset=(args.pop("offset", None) or 0) if kind != "aggregate" else 0,
         params=params,
@@ -302,7 +305,7 @@ def _columns_only(where: dict[str, Any], ctx: CompilationContext, meta: TableMet
     return where.keys() <= columns
 
 
-def _field_args(read: _Read, ctx: CompilationContext, names: SurfaceNames) -> dict[str, Any]:
+def _field_args(read: Read, ctx: CompilationContext, names: SurfaceNames) -> dict[str, Any]:
     """The arguments the request gives its fields (request_names.with_field_args), by the field's
     dot-path in the surface's names."""
     out: dict[str, Any] = {}
@@ -325,13 +328,13 @@ def _group_order(path: str) -> tuple[str, str | None]:
     return func, column or None
 
 
-def _asked_funcs(read: _Read) -> list[str]:
+def _asked_funcs(read: Read) -> list[str]:
     if not read.funcs and read.kind == "aggregate":
         raise NoEquivalent(None, "The query reads no aggregate.")
     return list(read.funcs) or ["count"]
 
 
-def _order_keys(read: _Read, ctx: CompilationContext, names: SurfaceNames) -> list[tuple[str, str]]:
+def _order_keys(read: Read, ctx: CompilationContext, names: SurfaceNames) -> list[tuple[str, str]]:
     """The order as REST and JSON:API name its keys: a dot-path, or of a group-by its key's column
     or ``aggregate.<function>[.<column>]``."""
     out: list[tuple[str, str]] = []
@@ -350,7 +353,7 @@ def _order_keys(read: _Read, ctx: CompilationContext, names: SurfaceNames) -> li
 # --- The requests ---------------------------------------------------------------------------------
 
 
-def _rest(read: _Read, ctx: CompilationContext) -> str:
+def _rest(read: Read, ctx: CompilationContext) -> str:
     params: list[tuple[str, str]] = []
     simple = _simple(read.where, _FILTER_OPS) if _columns_only(read.where, ctx, read.meta) else None
     if simple:
@@ -385,7 +388,7 @@ def _rest(read: _Read, ctx: CompilationContext) -> str:
     return f"GET /data/rest/{read.domain_id}/{read.table_name}" + (f"?{query}" if query else "")
 
 
-def _paths(rows: _Rows) -> list[str]:
+def _paths(rows: Rows) -> list[str]:
     """Every column read, by its dot-path of GraphQL names."""
     out = list(rows.columns)
     for path, related in rows.walk():
@@ -396,20 +399,20 @@ def _paths(rows: _Rows) -> list[str]:
 
 
 def _shared_params(
-    read: _Read, ctx: CompilationContext, names: SurfaceNames
+    read: Read, ctx: CompilationContext, names: SurfaceNames
 ) -> list[tuple[str, str]]:
     out = [("params", json.dumps(read.params))] if read.params else []
     field_args = _field_args(read, ctx, names)
     return out + ([("fieldArgs", json.dumps(field_args))] if field_args else [])
 
 
-def _first_page(read: _Read) -> FirstPage | None:
+def _first_page(read: Read) -> FirstPage | None:
     if read.kind == "aggregate" or (read.limit is not None and read.limit <= JSONAPI_MAX_PAGE_SIZE):
         return None
     return FirstPage(JSONAPI_MAX_PAGE_SIZE, read.limit, linked=read.kind == "rows")
 
 
-def _jsonapi(read: _Read, ctx: CompilationContext) -> str:
+def _jsonapi(read: Read, ctx: CompilationContext) -> str:
     surface = "JSON:API"
     params: list[tuple[str, str]] = []
     simple = _simple(read.where, _FILTER_OPS) if _columns_only(read.where, ctx, read.meta) else None
@@ -457,7 +460,7 @@ def _jsonapi(read: _Read, ctx: CompilationContext) -> str:
     return f"/data/jsonapi/{read.domain_id}/{read.table_name}" + (f"?{query}" if query else "")
 
 
-def _jsonapi_fields(read: _Read, rows: _Rows, ctx: CompilationContext) -> list[tuple[str, str]]:
+def _jsonapi_fields(read: Read, rows: Rows, ctx: CompilationContext) -> list[tuple[str, str]]:
     """``include``, and the ``fields[<type>]`` of the table and of each related resource: a
     relationship is a type of its own name (api/jsonapi/generator.py _plan_includes), so what two
     of one name select is selected of both."""
@@ -465,7 +468,7 @@ def _jsonapi_fields(read: _Read, rows: _Rows, ctx: CompilationContext) -> list[t
     include: list[str] = []
     read_whole: set[str] = set()
 
-    def select(type_name: str, of: _Rows) -> None:
+    def select(type_name: str, of: Rows) -> None:
         names = [_physical(ctx, of.meta, c, "JSON:API") for c in of.columns]
         if not names:
             read_whole.add(type_name)  # a resource has a field, so one with none asked has all
@@ -487,7 +490,7 @@ def _jsonapi_fields(read: _Read, rows: _Rows, ctx: CompilationContext) -> list[t
     ]
 
 
-def _included(rows: _Rows, ctx: CompilationContext, names: SurfaceNames, surface: str) -> list[str]:
+def _included(rows: Rows, ctx: CompilationContext, names: SurfaceNames, surface: str) -> list[str]:
     """Each related column a group's rows are read with, by its dot-path."""
     out = []
     for path, related in rows.walk():
@@ -500,7 +503,7 @@ def _included(rows: _Rows, ctx: CompilationContext, names: SurfaceNames, surface
     return out
 
 
-def _grpc(read: _Read, ctx: CompilationContext) -> GrpcRequest:
+def _grpc(read: Read, ctx: CompilationContext) -> GrpcRequest:
     surface = "gRPC"
 
     def proto(meta: TableMeta, gql: str) -> str:
@@ -571,7 +574,7 @@ def _grpc(read: _Read, ctx: CompilationContext) -> GrpcRequest:
     return GrpcRequest(read.meta.field_name, variant, body)
 
 
-def _grpc_nodes(rows: _Rows, ctx: CompilationContext) -> list[str]:
+def _grpc_nodes(rows: Rows, ctx: CompilationContext) -> list[str]:
     """``include``'s entries: the columns of a group's rows and of their to-one relationships,
     which it names by GraphQL field and physical column (grpc/query_ir.py
     _insert_include_path)."""
@@ -599,8 +602,10 @@ def _exact(value: Any) -> Any:
     return value
 
 
-#: The APIs a query is offered on, as the links name them.
+#: The APIs this module writes a query on, as the links name them.
 SEE_IT_IN = ("grpc", "jsonapi", "rest")
+#: How a root field's read is written on one API; raises NoEquivalent where it has no request there.
+Writer = Callable[[Read], Equivalent]
 
 
 def api_requests(
@@ -609,13 +614,14 @@ def api_requests(
     schema: GraphQLSchema,
     ctx: CompilationContext,
     path_map: Mapping[str, Mapping[str, Any]],
+    more: Mapping[str, Writer] | None = None,
 ) -> list[dict[str, Equivalent]]:
     """The same read on each API, for each root field of the validated ``document`` in the order
     the compiler answers them. ``variables`` hold their defaults
-    (``parser.coerce_variable_defaults``)."""
+    (``parser.coerce_variable_defaults``). ``more`` writes it on the APIs it names as well."""
     reader = _Reader(document, ctx, variables)
     return [
-        _root_requests(node, reader, schema, path_map)
+        _root_requests(node, reader, schema, path_map, more or {})
         for definition in document.definitions
         if isinstance(definition, OperationDefinitionNode)
         for node in definition.selection_set.selections
@@ -628,27 +634,31 @@ def _root_requests(
     reader: _Reader,
     schema: GraphQLSchema,
     path_map: Mapping[str, Mapping[str, Any]],
+    more: Mapping[str, Writer],
 ) -> dict[str, Equivalent]:
     try:
         read = _read_root(node, reader, schema, path_map)
     except NoEquivalent as exc:
-        return dict.fromkeys(SEE_IT_IN, Equivalent.refused(exc))
+        return dict.fromkeys((*SEE_IT_IN, *more), Equivalent.refused(exc))
 
-    def grpc() -> Equivalent:
+    def grpc(read: Read) -> Equivalent:
         call = _grpc(read, reader.ctx)
         return Equivalent(
             {"root_field": call.root_field, "variant": call.variant, "body": call.body}
         )
 
-    build = {
+    build: dict[str, Writer] = {
         "grpc": grpc,
-        "jsonapi": lambda: Equivalent(_jsonapi(read, reader.ctx), first_page=_first_page(read)),
-        "rest": lambda: Equivalent(_rest(read, reader.ctx)),
+        "jsonapi": lambda read: Equivalent(
+            _jsonapi(read, reader.ctx), first_page=_first_page(read)
+        ),
+        "rest": lambda read: Equivalent(_rest(read, reader.ctx)),
+        **more,
     }
     out: dict[str, Equivalent] = {}
-    for surface in SEE_IT_IN:
+    for surface, write in build.items():
         try:
-            out[surface] = build[surface]()
+            out[surface] = write(read)
         except NoEquivalent as exc:
             out[surface] = Equivalent.refused(exc)
         except UnknownName as exc:
