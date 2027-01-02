@@ -853,6 +853,8 @@ class Begun:
     secured: bool
     records: list[AuditRecord]
     hit: Any = None  # cache.store.CachedResult, when the response cache answered
+    #: When it was made, before anything was decided.
+    began: float = field(default_factory=time.monotonic)
 
     def hit_keeper(self, org: http_graphql.Org) -> Callable[..., bool]:
         """What of ``org`` keeps a read of this front that the response cache answers."""
@@ -957,7 +959,7 @@ class Observed(Begun):
         _check_request(decided.directives, cached=self.hit is not None)
         kept_reads.check_deployment(state)
         org_id = require_current_org()
-        kept_reads.check_org(state, org_id, decided.role, decided.role_id)
+        kept_reads.check_org(state, org_id, decided.role, decided.role_id, began=self.began)
         for answered in self.fields:
             kept_reads.check_answer(answered.plan, cached=self.hit is not None)
             # REQ-2066: judged per field; a field of a windowed view stays Python's, cached or not.
