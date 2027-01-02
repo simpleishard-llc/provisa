@@ -108,7 +108,7 @@ def without_key_only_nodes(tree: exp.Expr, values: Values) -> exp.Expr:
     if tree.find(exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Lock):
         return tree
     known = _Known(values)
-    # The innermost first, so a CTE before what reads it: a subquery that reads a node no more hides no name of the query around it.
+    # The innermost first: a subquery that reads a node no more hides no name of the query around it.
     for query in reversed(list(tree.find_all(exp.Select, exp.Exists))):
         if isinstance(query, exp.Exists):
             _told_by_its_witness(query, known)
@@ -200,7 +200,13 @@ def _witness_of(relation: exp.Expr, known: _Known) -> _Read | None:
     if cte is None:
         return None
     if id(cte) not in known.ctes:
-        known.ctes[id(cte)] = _given_by(cte, known)
+        # Those it may read first, so that a long chain of them is not followed from its end.
+        assert cte.parent is not None  # a CTE is of a WITH
+        for each in cte.parent.expressions:
+            if id(each) not in known.ctes:
+                known.ctes[id(each)] = _given_by(each, known)
+            if each is cte:
+                break
     return known.ctes[id(cte)]
 
 
@@ -252,12 +258,17 @@ def _given_by(cte: exp.CTE, known: _Known) -> _Read | None:
 
 def _arms(query: exp.Expr) -> list[exp.Select] | None:
     """The SELECTs whose rows together are ``query``'s; None for any other."""
-    if isinstance(query, exp.Select):
-        return [query]
-    if not isinstance(query, exp.Union) or not _held(query) <= {"this", "expression", "distinct"}:
-        return None
-    left, right = _arms(query.this), _arms(query.expression)
-    return None if left is None or right is None else [*left, *right]
+    arms: list[exp.Select] = []
+    left = [query]
+    while left:
+        part = left.pop()
+        if isinstance(part, exp.Select):
+            arms.append(part)
+        elif isinstance(part, exp.Union) and _held(part) <= {"this", "expression", "distinct"}:
+            left += [part.expression, part.this]  # its first arm is taken first
+        else:
+            return None
+    return arms
 
 
 def _keys_given(

@@ -465,3 +465,25 @@ def test_a_key_of_two_columns_is_of_one_relation():
         )
         sent = without_key_only_nodes(sqlglot.parse_one(sql, read="postgres"), known)
         assert sum(t.name == "rooms" for t in sent.find_all(exp.Table)) == left, sent.sql()
+
+
+@pytest.mark.parametrize("form", ["arms", "chain"])
+def test_a_statement_of_very_many_parts_is_read(form):
+    """No part of it is followed within another: it is not refused for its length."""
+    person = Reference(("public", "people"), (("dst_id", "id"),))
+    known = {("public", "knows"): TableValues({}, {}, references=(person,))}
+    tree = sqlglot.parse_one(f'WITH "w" AS ({_ONE}) {_READ}', read="postgres")
+    (cte,) = tree.find_all(exp.CTE)
+    if form == "arms":
+        whole = cte.this
+        for _ in range(3000):
+            whole = exp.Union(this=whole, expression=cte.this.copy(), distinct=False)
+        cte.set("this", whole)
+    else:
+        chain = [cte.this.sql("postgres")]
+        chain += [f'SELECT "c{n}"."e" FROM "c{n}"' for n in range(600)]
+        made = ", ".join(f'"c{n}" AS ({one})' for n, one in enumerate(chain))
+        last = _READ.replace('"w" AS "t"', f'"c{len(chain) - 1}" AS "t"')
+        tree = sqlglot.parse_one(f"WITH {made} {last}", read="postgres")
+    sent = without_key_only_nodes(tree, known)
+    assert not [t for t in sent.find_all(exp.Table) if t.name == "people"]
