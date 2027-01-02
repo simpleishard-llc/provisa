@@ -226,7 +226,7 @@ def _rule(role, expr, table_id=None, domain_id=None):
 class TestMaterializeRls:
     def test_child_inherits_parent_table_rule(self):
         rules = [_rule("reader", "region = 'east'", table_id=10)]
-        out = materialize_rls(rules, TABLES, PARENTS)
+        out = materialize_rls(rules, TABLES, PARENTS, domain_parents={})
         junior = build_rls_context(out, "junior")
         assert junior.rules == rules_of({10: "region = 'east'"})
         assert junior.domain_rules == {}
@@ -236,7 +236,9 @@ class TestMaterializeRls:
             _rule("reader", "region = 'east'", table_id=10),
             _rule("junior", "region = 'west'", table_id=10),
         ]
-        junior = build_rls_context(materialize_rls(rules, TABLES, PARENTS), "junior")
+        junior = build_rls_context(
+            materialize_rls(rules, TABLES, PARENTS, domain_parents={}), "junior"
+        )
         assert junior.rules == rules_of({10: "(region = 'west') AND (region = 'east')"})
 
     def test_a_nearer_domain_rule_and_a_farther_table_rule_are_both_applied(self):
@@ -244,7 +246,9 @@ class TestMaterializeRls:
             _rule("reader", "region = 'east'", table_id=10),
             _rule("analyst", "tenant = 't1'", domain_id="sales"),
         ]
-        junior = build_rls_context(materialize_rls(rules, TABLES, PARENTS), "junior")
+        junior = build_rls_context(
+            materialize_rls(rules, TABLES, PARENTS, domain_parents={}), "junior"
+        )
         assert junior.rules == rules_of(
             {
                 10: "(tenant = 't1') AND (region = 'east')",
@@ -254,7 +258,7 @@ class TestMaterializeRls:
 
     def test_own_domain_rule_stands_where_no_parent_narrows_it(self):
         rules = [_rule("junior", "tenant = 't1'", domain_id="sales")]
-        out = materialize_rls(rules, TABLES, PARENTS)
+        out = materialize_rls(rules, TABLES, PARENTS, domain_parents={})
         junior = build_rls_context(out, "junior")
         assert junior.rules == {}
         assert junior.domain_rules == rules_of({"sales": "tenant = 't1'"})
@@ -262,19 +266,25 @@ class TestMaterializeRls:
 
     def test_parent_domain_rule_lands_per_table_of_that_domain_only(self):
         rules = [_rule("reader", "tenant = 't1'", domain_id="sales")]
-        junior = build_rls_context(materialize_rls(rules, TABLES, PARENTS), "junior")
+        junior = build_rls_context(
+            materialize_rls(rules, TABLES, PARENTS, domain_parents={}), "junior"
+        )
         assert set(junior.rules) == {10, 11}
         assert 12 not in junior.rules
 
     def test_parent_rules_untouched_and_root_roles_untouched(self):
         rules = [_rule("reader", "region = 'east'", table_id=10)]
-        out = materialize_rls(rules, TABLES, PARENTS)
+        out = materialize_rls(rules, TABLES, PARENTS, domain_parents={})
         assert build_rls_context(out, "reader").rules == rules_of({10: "region = 'east'"})
         assert build_rls_context(out, "auditor").rules == {}
 
     def test_inherited_rule_records_its_source(self):
         rules = [_rule("reader", "region = 'east'", table_id=10)]
-        added = [r for r in materialize_rls(rules, TABLES, PARENTS) if r["role_id"] == "junior"]
+        added = [
+            r
+            for r in materialize_rls(rules, TABLES, PARENTS, domain_parents={})
+            if r["role_id"] == "junior"
+        ]
         assert added[0]["inherited_from"] == "reader"
 
 
@@ -317,7 +327,9 @@ class TestSeveralParentsRowRules:
 
     def test_a_parent_with_no_rule_stands_for_every_row(self):
         rules = [_rule("steward", "region = 'east'", table_id=10)]
-        lead = build_rls_context(materialize_rls(rules, TABLES, MULTI_PARENTS), "lead")
+        lead = build_rls_context(
+            materialize_rls(rules, TABLES, MULTI_PARENTS, domain_parents={}), "lead"
+        )
         assert lead.rules == {}
 
     def test_two_parents_rules_are_ored(self):
@@ -325,12 +337,16 @@ class TestSeveralParentsRowRules:
             _rule("steward", "region = 'east'", table_id=10),
             _rule("owner", "owner_id = 7", domain_id="sales"),
         ]
-        lead = build_rls_context(materialize_rls(rules, TABLES, MULTI_PARENTS), "lead")
+        lead = build_rls_context(
+            materialize_rls(rules, TABLES, MULTI_PARENTS, domain_parents={}), "lead"
+        )
         assert lead.rules == rules_of({10: "(region = 'east') OR (owner_id = 7)"})
 
     def test_one_rule_reached_through_both_parents_is_not_repeated(self):
         rules = [_rule("viewer", "region = 'east'", table_id=10)]
-        lead = build_rls_context(materialize_rls(rules, TABLES, MULTI_PARENTS), "lead")
+        lead = build_rls_context(
+            materialize_rls(rules, TABLES, MULTI_PARENTS, domain_parents={}), "lead"
+        )
         assert lead.rules == rules_of({10: "region = 'east'"})
 
     def test_the_childs_own_rule_narrows_its_parents(self):
@@ -339,13 +355,17 @@ class TestSeveralParentsRowRules:
             _rule("owner", "region = 'north'", table_id=10),
             _rule("lead", "tier = 1", table_id=10),
         ]
-        lead = build_rls_context(materialize_rls(rules, TABLES, MULTI_PARENTS), "lead")
+        lead = build_rls_context(
+            materialize_rls(rules, TABLES, MULTI_PARENTS, domain_parents={}), "lead"
+        )
         assert lead.rules == rules_of(
             {10: "(tier = 1) AND ((region = 'east') OR (region = 'north'))"}
         )
 
     def test_no_rule_anywhere_leaves_the_role_unrestricted(self):
-        lead = build_rls_context(materialize_rls([], TABLES, MULTI_PARENTS), "lead")
+        lead = build_rls_context(
+            materialize_rls([], TABLES, MULTI_PARENTS, domain_parents={}), "lead"
+        )
         assert lead.rules == {}
 
     def test_write_grant_row_conditions_follow_the_same_rule(self):  # REQ-2074

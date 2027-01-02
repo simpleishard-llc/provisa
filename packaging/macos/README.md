@@ -19,6 +19,7 @@ Each is an asset of the same release. First launch looks beside `Provisa.app`, i
 | `provisa-compose-<version>.tar.gz` | any Docker deployment: compose files and their config (`build-compose-asset.sh`) |
 | `provisa-trino-plugins-<version>.tar.gz` | any Docker deployment: the Trino connectors the stack mounts |
 | `provisa-trino-image-<version>.tar.gz` | any Docker deployment: the Trino engine image |
+| `provisa-trino-tier-images-<version>.tar.gz` | any Docker deployment: the Hive metastore, MinIO and MinIO client images |
 | `provisa-core-images-arm64-<version>.sha256` and each asset it lists | any Docker deployment: the app and service images |
 | `provisa-obs-images-<version>.tar.gz` | observability on Docker |
 | `provisa-demo-images-<version>.tar.gz` | the demo on Docker |

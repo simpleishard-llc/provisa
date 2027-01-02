@@ -540,7 +540,7 @@ def _rule(role, expr, table_id=None, domain_id=None, rights="R"):
 def _resolved(rules, parents, role, table=10) -> str | None:
     table_rules = {
         r["role_id"]: r["filter_expr"]
-        for r in materialize_rls(rules, TABLES, parents)
+        for r in materialize_rls(rules, TABLES, parents, domain_parents={})
         if r["table_id"] == table
     }
     return table_rules.get(role)
@@ -572,7 +572,7 @@ class TestRowRules:
 
     def test_it_is_one_rule_for_one_role_and_target(self):
         rules = [_rule("p", "a = 1", 10), _rule("c", "x = 3", 10)]
-        out = materialize_rls(rules, TABLES, {"p": [], "c": ["p"]})
+        out = materialize_rls(rules, TABLES, {"p": [], "c": ["p"]}, domain_parents={})
         assert len([r for r in out if r["role_id"] == "c" and r["table_id"] == 10]) == 1
 
     def test_a_childs_domain_rule_is_anded_with_its_parents_table_rule(self):
@@ -591,7 +591,9 @@ class TestRowRules:
 
     def test_a_cycle_is_refused(self):
         with pytest.raises(ValueError, match="cycle"):
-            materialize_rls([_rule("a", "x = 1", 10)], TABLES, {"a": ["b"], "b": ["a"]})
+            materialize_rls(
+                [_rule("a", "x = 1", 10)], TABLES, {"a": ["b"], "b": ["a"]}, domain_parents={}
+            )
 
 
 def test_parent_map_reads_a_role_row():

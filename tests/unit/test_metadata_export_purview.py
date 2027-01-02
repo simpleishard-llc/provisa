@@ -483,12 +483,15 @@ def _relations(api, tid: str, category: str) -> set[tuple[str, str]]:
     }
 
 
-async def test_terms_land_in_their_domain_with_parent_status_and_relationships(api, data_map):
+@pytest.mark.parametrize("status", ["deprecated", "retired"])
+async def test_terms_land_in_their_domain_with_parent_status_and_relationships(
+    api, data_map, status
+):
     snapshot = _snapshot(glossary=_glossary())
-    # REQ-2144: a curator deprecated client; it is still in service, and EXPIRED in Purview.
+    # REQ-2144: a curator deprecated client; it is still in service, and EXPIRED in Purview. So is
+    # one retired (REQ-1387, ENDINGS ARE PUBLISHED).
     snapshot.glossary_terms = [
-        replace(t, status="deprecated") if t.name == "client" else t
-        for t in snapshot.glossary_terms
+        replace(t, status=status) if t.name == "client" else t for t in snapshot.glossary_terms
     ]
     result = await _export().publish(snapshot)
     assert result.ok, result.errors

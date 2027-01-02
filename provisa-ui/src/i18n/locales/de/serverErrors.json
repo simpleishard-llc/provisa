@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
       "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
       "tag_bad_copy_rule": "Auf abgeleitete Spalten kopieren kann nicht {{rule}} sein",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "Der Tabellenname '{{table}}' ist reserviert: Er bezeichnet den eigenen Graphen des registrierten Modells, den GRAPH_TABLE liest. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -791,7 +792,20 @@
       "_modelPartKept": "Die Modelldaten, die diese Anweisung vor dem Fehler geschrieben hat, bleiben erhalten; was sie in die Graph-Sitzung geschrieben hat, wurde rückgängig gemacht.",
       "nested_too_deep": "Die Abfrage ist zu tief verschachtelt, als dass diese Engine sie planen könnte. Jeder Hop eines Pfads fügt eine Ebene hinzu: Geben Sie dem Pfad ein Hop-Limit oder ein niedrigeres.",
       "too_many_stages": "Die Abfrage hat mehr Stufen, als diese Engine in einer Abfrage ausführt. Jeder Hop eines Pfads fügt Stufen hinzu: Geben Sie dem Pfad ein niedrigeres Hop-Limit oder nennen Sie weniger Beziehungstypen.",
-      "relationship_kept_in_session": "Die Beziehung {{type}} wurde nur in der Sitzung behalten: {{reason}}"
+      "relationship_kept_in_session": "Die Beziehung {{type}} wurde nur in der Sitzung behalten: {{reason}}",
+      "export_over_limit": "Ein Export umfasst höchstens {{limit}} Knoten und Beziehungen, dieser enthält mehr. Es wurde nichts exportiert. Schränken Sie ein, was exportiert wird.",
+      "export_cut": "Ein Export ist vollständig oder findet nicht statt, und diese Antwort ist nicht vollständig: {{reason}} Es wurde nichts exportiert.",
+      "export_empty": "Es gibt nichts zu exportieren: Es wurde kein Knoten und keine Beziehung gefunden.",
+      "export_no_graph": "Diese Abfrage gibt keinen Knoten, keine Beziehung und keinen Pfad zurück, es gibt also nichts zu exportieren. Geben Sie eines davon in einer eigenen Spalte zurück.",
+      "export_writes": "Diese Anweisung ändert Daten, und ein Export liest nur. Exportieren Sie eine Abfrage, die liest, was sie geschrieben hat.",
+      "export_runs_command": "Diese Abfrage ruft einen Befehl auf, der keine Abfrage ist, und ein Export liest nur. Es wurde nichts ausgeführt. Exportieren Sie eine Abfrage, die keinen solchen Befehl aufruft.",
+      "export_call_blocks": "Unabhängige CALL-Blöcke führen je eine Anweisung aus: Exportieren Sie jede einzeln.",
+      "neo4j_unreachable": "Neo4j ist nicht erreichbar: {{error}}",
+      "neo4j_timed_out": "Die Anfrage an Neo4j hat zu lange gedauert",
+      "neo4j_commit_unanswered": "Der Export endete, während Neo4j ihn speicherte; die Daten wurden also möglicherweise gespeichert. Sehen Sie in Neo4j nach, bevor Sie erneut exportieren.",
+      "neo4j_auth_failed": "Die Anmeldung bei Neo4j ist fehlgeschlagen",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j hat den Export abgelehnt, und es wurde nichts geschrieben: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Ihr Recht, Beziehungen zu genehmigen, reicht in keine Domäne, die dieser Antrag berührt ({{domains}})",

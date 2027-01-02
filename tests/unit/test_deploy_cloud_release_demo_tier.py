@@ -57,7 +57,7 @@ def _reset(
             "set -Eeuo pipefail",
             f'STAGE="{tmp_path}" RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
             _assignment("RELEASE_KEYS"),
-            "TAG=t SLOT=s OLD_SLOT=base CTL_COPY=c OBJ_COPY=o HAS_SANDBOX=1 PHASE=configured CUTOVER_AT=''",
+            "TAG=t SLOT=s OLD_SLOT=base OLD_NAMESPACE=provisa-engines CTL_COPY=c OBJ_COPY=o HAS_SANDBOX=1 PHASE=configured CUTOVER_AT=''",
             f"TIER_RESET='{reset}'",
             f"NODE=provisa-saas-coordinator-v0-1-0-alpha-521 SANDBOX_NODE={_NEW}",
             "CONTAINERS=coordinators API_CONTAINER=compose-provisa-1",

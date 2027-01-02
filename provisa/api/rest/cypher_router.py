@@ -1072,6 +1072,7 @@ async def planned_read(  # REQ-345, REQ-2222
     *,
     explain: bool | None = None,
     written_by: str | None = None,
+    row_bound: int | None = None,
 ) -> PlannedRead | Response:
     """A Cypher read, translated and handed to the one pipeline, or the refusal as this transport
     answers it. Its one lowering: the route runs the plan, and an EXPLAIN stops here (REQ-2222).
@@ -1083,6 +1084,9 @@ async def planned_read(  # REQ-345, REQ-2222
     ``written_by``: the client's statement, where ``body`` is a read the product makes for it (a
     write's reads of what it matches and returns); None: ``body`` is the client's own. A refusal
     is recorded under the statement the client sent (REQ-1386).
+
+    ``row_bound``: the most rows the read is asked for, whatever the role's own cap, and its rows
+    are answered inline (the Neo4j export's read, REQ-713); None: the role's cap alone.
     """
     from provisa.api.app import state
 
@@ -1133,7 +1137,11 @@ async def planned_read(  # REQ-345, REQ-2222
     # here.
     from provisa.api.redirect_headers import delivery_from_headers
 
-    delivery = None if explain is not None else delivery_from_headers(request.headers, role_id)
+    delivery = (
+        None
+        if explain is not None or row_bound is not None
+        else delivery_from_headers(request.headers, role_id)
+    )
     landed = delivery is not None and not delivery.over_threshold
 
     # REQ-1877: a read this role already translated and was admitted for under this schema
@@ -1179,6 +1187,9 @@ async def planned_read(  # REQ-345, REQ-2222
         if blocks:
             if explain is not None:
                 return _not_explainable("independent CALL blocks run one statement each"), False
+            if row_bound is not None:
+                why = "Independent CALL blocks run one statement each: export each on its own"
+                return cypher_error(400, "cypher.export_call_blocks", why), False
             return blocks, False
 
         # Stages 1-2: Translate + graph rewrites
@@ -1270,6 +1281,15 @@ async def planned_read(  # REQ-345, REQ-2222
             view,
             temp,
         )
+
+    if row_bound is not None:
+        from provisa.compiler.stage2 import apply_row_cap
+
+        # The kept translation is shared: the bound is put on a copy of its tree.
+        translation = replace(
+            translation, semantic=apply_row_cap(translation.semantic.copy(), row_bound)
+        )
+        shared = False
 
     graph_vars = translation.graph_vars
     from provisa.api.rest.cypher_drawing import graph_columns

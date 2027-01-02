@@ -18,6 +18,15 @@
     "statementsImported_other": "{{count}} statements imported.",
     "errorsSuffix_one": " ({{count}} error: {{first}})",
     "errorsSuffix_other": " ({{count}} errors: {{first}})",
-    "keptAsText": "Kept as text, since Neo4j has no type for them: {{names}}"
+    "keptAsText": "Kept as text, since Neo4j has no type for them: {{names}}",
+    "what": "What to export",
+    "drawn": "What is drawn",
+    "query": "This query",
+    "session": "My session",
+    "queryLabel": "Query",
+    "queryHint": "The server runs the query again and exports its whole answer, drawn or not.",
+    "sessionHint": "Your session's nodes and relationships, and the model nodes it labels, changes or links.",
+    "cancelled": "Export cancelled.",
+    "exportCancelled": "Export cancelled. If Neo4j was already storing it, the data may have been stored there."
   }
 }

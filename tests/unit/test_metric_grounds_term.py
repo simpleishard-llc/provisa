@@ -200,11 +200,13 @@ async def test_the_export_roots_a_metric_grounded_term_by_a_published_table(plan
         table_name="accounts",
         columns=[Column(name="id", data_type="integer", visible_to=[])],
     )
-    [asset], _edges = _glossary_assets(glossary, [accounts], set(), "acme")
+    [asset], _edges, retired, replaces = _glossary_assets(glossary, [accounts], set(), "acme")
     assert (asset.name, asset.grounding, asset.role) == ("adoption rate", GROUNDED, "concept")
+    assert (retired, replaces) == ([], [])
     # Its table withheld, the metric roots nothing in the export.
-    [withheld], _edges = _glossary_assets(glossary, [], set(), "acme")
+    [withheld], _edges, retired, replaces = _glossary_assets(glossary, [], set(), "acme")
     assert withheld.grounding == NOT_GROUNDED
+    assert (retired, replaces) == ([], [])
 
 
 # --- drift ------------------------------------------------------------------------------------

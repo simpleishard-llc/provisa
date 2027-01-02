@@ -49,6 +49,7 @@ from provisa.compiler.cte_utils import (
 from provisa.compiler.join_groups import is_join_group, open_columns
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
+from provisa.core.session_terms import as_written
 
 #: The stored columns the model registers for a table of a rule, in registered order; None where
 #: it registers no such table.
@@ -938,8 +939,9 @@ def read_rule_row(row: dict) -> dict:
 
 def rule_text(rule: Rule) -> str:
     """``rule`` written out for a person to read (provenance, an enforcement summary, the rights
-    view): PostgreSQL, its function names as written. Display only; nothing reads it back."""
-    return rule.sql(dialect="postgres", normalize_functions=False)
+    view): PostgreSQL, its function names as written, a role constant's reference as the role holds
+    it (REQ-2086). Display only; nothing reads it back."""
+    return as_written(rule).sql(dialect="postgres", normalize_functions=False)
 
 
 def every_row(rule: Rule | None) -> bool:
@@ -1076,6 +1078,28 @@ class MemberReads:  # REQ-1620
         if self.uniform(column) or any(every_row(self.flags[i]) for i in group):
             return treatments[group[0]]
         return None
+
+    def in_clear(self, column: str) -> bool | None:  # REQ-259
+        """Whether every row reads ``column`` in clear (:func:`read_in_clear`), or none does; None
+        when it depends on the row. A treatment behind one held by a member that admits every row
+        is read by no row."""
+        treatments = self.columns[column]
+        reached: set[bool] = set()
+        for rank in sorted({t[0] for t in treatments}):
+            group = [i for i, t in enumerate(treatments) if t[0] == rank]
+            reached.add(read_in_clear(treatments[group[0]]))
+            if any(every_row(self.flags[i]) for i in group):
+                break
+        return reached.pop() if len(reached) == 1 else None
+
+
+def read_in_clear(treatment: tuple[int, Any, str]) -> bool:  # REQ-259
+    """Whether a member's ``treatment`` of a column (:class:`MemberReads`) serves a value a
+    condition may read: neither hidden nor under a mask that bars conditions on it."""
+    from provisa.security.masking import bars_conditions
+
+    rank, rule, _ = treatment
+    return rank != HIDDEN and (rule is None or not bars_conditions(rule))
 
 
 @dataclass

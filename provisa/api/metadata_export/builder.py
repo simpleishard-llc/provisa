@@ -71,7 +71,13 @@ from provisa.api.metadata_export.refs import (
     term_uri,
 )
 from provisa.core.derived_tags import derived_tags_for_table
-from provisa.core.glossary import agent_paths, agent_view, term_grounding
+from provisa.core.glossary import (
+    agent_paths,
+    agent_view,
+    retired_successors,
+    term_grounding,
+    term_status,
+)
 from provisa.core.models import (
     SYSTEM_TAG_IDS,
     SYSTEM_TAGS,
@@ -789,7 +795,12 @@ def _glossary_assets(
     exported: list[Table],
     published_columns: set[tuple[str, ...]],
     org_id: str | None,
-) -> tuple[list[GlossaryTermAsset], list[GlossaryTermEdge]]:  # REQ-1387
+) -> tuple[
+    list[GlossaryTermAsset],
+    list[GlossaryTermEdge],
+    list[GlossaryTermAsset],
+    list[GlossaryTermEdge],
+]:  # REQ-1387
     """Project the term graph onto the published assets.
 
     A ref publishes only when its column does (data_product + technical filters), so the
@@ -799,9 +810,13 @@ def _glossary_assets(
     On top of that, only approved terms publish (REQ-1387), each with its grounding, computed
     over that narrower rootedness: a person approved the vocabulary a downstream catalog binds
     assets to, so a draft never leaves here. A term an approval was followed by a curator's
-    deprecation of still publishes, as deprecated, for each catalog to mark; a retired one, or one
-    whose derivation lost its last column, does not. ``export_excluded`` withholds a term on top
-    of that. Edges publish when both endpoints do.
+    deprecation of still publishes, as deprecated, for each catalog to mark; one whose derivation
+    lost its last column does not. ``export_excluded`` withholds a term on top of that. Edges
+    publish when both endpoints do.
+
+    Beside them, the retired terms and the edges naming what succeeds each (ENDINGS ARE
+    PUBLISHED): ``endings`` sends each catalog those it holds. Retirement moved a term's columns
+    and tables to its successor, so it is filed by its domains and holds no asset.
     """
     refs_by_term, tables_by_term = _published_bindings(glossary, exported, published_columns)
     classes = set(tables_by_term)
@@ -820,24 +835,35 @@ def _glossary_assets(
         set(refs_by_term) | classes | valued | measured,
     )
     published_roots = set(refs_by_term) | classes
+    succeeded_by = retired_successors(
+        [{"id": t["id"], "status": term_status(t)} for t in glossary.get("terms", [])],
+        [(e["from_term_id"], e["to_term_id"], e["rel_type"]) for e in glossary.get("edges", [])],
+    )
     terms = []
+    retired = []
     for term in glossary.get("terms", []):
+        ended = term["id"] in succeeded_by
         approved = term["approved"] and not term["retired"] and not term["deprecated"]
-        if not approved or term["export_excluded"]:
+        if not (approved or ended) or term["export_excluded"]:
             continue
         # The data_product filter: a term bound to data, none of which publishes, goes with it.
         held = roles[term["id"]] != "concept"
-        if held and term["id"] not in published_roots:
+        if held and not ended and term["id"] not in published_roots:
             continue
         refs = refs_by_term.get(term["id"], [])
-        terms.append(
+        (retired if ended else terms).append(
             GlossaryTermAsset(
                 term_id=term["id"],
                 name=term["name"],
                 definition=term.get("definition"),
                 is_abstract=bool(term["is_abstract"]),
                 deprecated=bool(term["deprecated"]),
-                status="deprecated" if term["deprecation_asserted"] else "approved",  # REQ-2144
+                # REQ-2144
+                status="retired"
+                if ended
+                else "deprecated"
+                if term["deprecation_asserted"]
+                else "approved",
                 grounding=grounding[term["id"]],  # REQ-1387
                 status_reason=term["status_reason"],
                 retire_on=term["retire_on"].isoformat() if term["retire_on"] else None,
@@ -859,7 +885,12 @@ def _glossary_assets(
         for e in glossary.get("edges", [])
         if e["from_term_id"] in published_ids and e["to_term_id"] in published_ids
     ]
-    return terms, edges
+    replaces = [
+        GlossaryTermEdge(from_term_id=successor, to_term_id=term.term_id, rel_type="REPLACES")
+        for term in retired
+        for successor in succeeded_by[term.term_id]
+    ]
+    return terms, edges, retired, replaces
 
 
 def _grounded_terms(
@@ -1015,10 +1046,10 @@ def build_snapshot(
         if edge.source.parts in keep and (edge.target is None or edge.target.parts in keep)
     ]
     published_columns = {column.ref.parts for table in tables for column in table.columns}
-    glossary_terms, glossary_edges = (
+    glossary_terms, glossary_edges, retired_terms, retired_term_edges = (
         _glossary_assets(glossary, exported, published_columns, uri_org_id)
         if glossary is not None
-        else ([], [])
+        else ([], [], [], [])
     )
     grounded_terms, grounded_edges = (
         _grounded_terms(glossary, exported, published_columns, uri_org_id)
@@ -1073,6 +1104,8 @@ def build_snapshot(
         ],
         glossary_terms=glossary_terms,
         glossary_edges=glossary_edges,
+        retired_terms=retired_terms,
+        retired_term_edges=retired_term_edges,
         glossary_axioms=_glossary_axioms(glossary, glossary_terms),
         grounded_terms=grounded_terms,
         grounded_edges=grounded_edges,

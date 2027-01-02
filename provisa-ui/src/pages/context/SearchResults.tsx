@@ -187,15 +187,9 @@ export function SearchResults({
     maximumFractionDigits: 2,
   });
   const words = keywordsOf(question, corrected);
-  const byKeyword = (hit: SearchHit) => {
-    // With no meaning to it, a result was found by its words; one found by meaning was found by
-    // keyword too where its text holds one of them (the snippet is cut around the first).
-    const text = hit.snippet.toLowerCase();
-    return !hit.byMeaning || words.some((w) => text.includes(w));
-  };
   const foundBy = (hit: SearchHit) => [
     ...(hit.byMeaning ? [t("searchPage.meaning")] : []),
-    ...(byKeyword(hit) ? [t("searchPage.keyword")] : []),
+    ...(hit.byKeyword ? [t("searchPage.keyword")] : []),
   ];
   return (
     <SortGroupTable

@@ -120,6 +120,7 @@ describe("a term's role marker", () => {
       laneDiagram(GRAPH, GRAPH, new Set()),
       String,
       (k) => k,
+      (g) => g,
       (r) => `role:${r}`,
     );
     expect(spec.nodes.find((n) => n.id === "term:3")?.lines).toEqual([

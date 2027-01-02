@@ -30,7 +30,7 @@ import pytest
 from sqlalchemy import insert, update
 
 from provisa.api.admin import glossary_router
-from provisa.api.admin.read_rights import DependentsReader
+from provisa.api.admin.read_rights import SERVICE_READER, DependentsReader
 from provisa.api.errors import ApiError
 from provisa.core.models import Column, Table
 from provisa.core.repositories import glossary as glossary_repo
@@ -38,6 +38,7 @@ from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import (
     domains,
     glossary_term_edges,
+    metrics,
     registered_tables,
     sources,
 )
@@ -133,6 +134,7 @@ async def test_the_term_list_names_only_a_grounding_its_caller_is_served(model):
         "domain_id": "sales",
         "column_name": "id",
         "column_alias": None,
+        "edge_kind": "ref",
     }
     assert (await _listed(hidden))["grounded_to"] is None
     assert (await _listed(loose))["grounded_to"] is None
@@ -181,6 +183,88 @@ async def test_a_ref_the_caller_is_not_served_is_answered_as_missing(model):
     with pytest.raises(ApiError) as unserved:
         await glossary_router.term_for_ref(_REQUEST, ids["payroll"], "salary")
     assert unserved.value.code == "glossary.ref_not_found"
+
+
+# --- a column's term, and the term's detail, tell one thing ---------------------------------------
+
+_FIELDS = {
+    "refs": ([("orders", "id")], [("orders", "id"), ("payroll", "salary")]),
+    "ref_count": (1, 2),
+    "table_count": (1, 2),
+    "grounding_metrics": (["order_total"], ["order_total", "pay_total"]),
+    "command_refs": (["refresh_orders"], ["close_payroll", "refresh_orders"]),
+    "commands": (["refresh_orders"], ["close_payroll", "refresh_orders"]),
+}
+
+
+def _told(field: str, term: dict) -> Any:
+    if field == "refs":
+        return [(r["table_name"], r["column_name"]) for r in term["refs"]]
+    if field == "command_refs":
+        return [r["command_name"] for r in term["command_refs"]]
+    return term[field]
+
+
+@pytest.fixture
+async def bound(model, monkeypatch):
+    """The term ``Key`` bound on each side, the caller's and not, by every kind of thing it names."""
+    db, ids = model
+    async with db.acquire() as conn:
+        for table, column, metric, command in (
+            ("orders", "id", "order_total", "refresh_orders"),
+            ("payroll", "salary", "pay_total", "close_payroll"),
+        ):
+            await conn.execute_core(
+                insert(metrics).values(
+                    name=metric, expression=f"SUM({table}.{column})", term_id=ids["term"]
+                )
+            )
+            await glossary_repo.ground_command_column(conn, ids["term"], command, "key")
+            await glossary_repo.link_command(conn, ids["term"], command)
+        # Every write keeps a term that owns columns from grounding tables too (REQ-2141), so the
+        # rows are set here: the count is narrowed in both answers whatever the store holds.
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id.in_([ids["orders"], ids["payroll"]]))
+            .values(class_term_id=ids["term"])
+        )
+    readers = {
+        "reader": DependentsReader(
+            column=lambda table_id, column: table_id == ids["orders"] and column in (None, "id"),
+            metric=lambda row: row["name"] == "order_total",
+            term=lambda term_domains: True,
+            command=lambda name: name == "refresh_orders",
+            agent=lambda row: True,
+        ),
+        "steward": SERVICE_READER,
+    }
+
+    def act_as(who: str) -> None:
+        monkeypatch.setattr(
+            "provisa.api.admin.read_rights.reader_for_request", lambda r: readers[who]
+        )
+
+    return ids, act_as
+
+
+@pytest.mark.parametrize("field", list(_FIELDS))
+async def test_a_columns_term_tells_a_role_only_what_the_terms_detail_does(bound, field):
+    ids, act_as = bound
+    for who, expected in zip(("reader", "steward"), _FIELDS[field], strict=True):
+        act_as(who)
+        by_ref = await glossary_router.term_for_ref(_REQUEST, ids["orders"], "id")
+        detail = await glossary_router.get_term(_REQUEST, ids["term"])
+        assert _told(field, detail) == expected
+        assert _told(field, by_ref) == expected
+
+
+async def test_every_field_a_columns_term_answers_is_the_details(bound):
+    ids, act_as = bound
+    for who in ("reader", "steward"):
+        act_as(who)
+        by_ref = await glossary_router.term_for_ref(_REQUEST, ids["orders"], "id")
+        detail = await glossary_router.get_term(_REQUEST, ids["term"])
+        assert by_ref == {field: detail[field] for field in by_ref}
 
 
 async def test_a_table_the_caller_is_not_served_is_not_grounded(model):

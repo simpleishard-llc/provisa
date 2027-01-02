@@ -19,8 +19,8 @@ name: UI e2e (core lane)
 #
 # REQ-1759: this lane's own container/service fixtures make it expensive — real-world runs
 # consistently ran 30-60+ minutes even after the timeout was raised to cover genuine (not
-# hung/contention) runtime. unit-tests.yml runs on every push/PR instead and is the fast per-commit
-# gate; this lane runs on dispatch (Actions tab -> Run workflow, or gh workflow run --ref <release
+# hung/contention) runtime. unit-tests.yml is the fast gate instead, on every pull request and on
+# main every three hours; this lane runs on dispatch (Actions tab -> Run workflow, or gh workflow run --ref <release
 # branch>), not on any push.
 
 on:

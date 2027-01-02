@@ -392,10 +392,13 @@ async def schedule_build_type_checks(scheduler: Any, org_id: str) -> int:
     (:func:`build_checked_members`) for one type check now, the job the interval checks run
     (``_scheduled_type_check``), so its result is recorded and shown the same way. A member's job
     still pending from an earlier build is replaced: two quick builds give one check, of the newer
-    model. The scheduler's holder runs it, as every org job (REQ-1900). Returns how many are
-    scheduled."""
+    model. The scheduler's holder runs it, as every org job (REQ-1900); none is scheduled on the
+    sandbox tier for the deployment's org (REQ-2006). Returns how many are scheduled."""
     from provisa.api.app import state
+    from provisa.core.org_ids import runs_jobs_of
 
+    if not runs_jobs_of(org_id):
+        return 0
     assert state.model_db is not None, "the org's model store is bound with its runtime"
     async with state.model_db.acquire() as conn:
         tables = await build_checked_members(conn)

@@ -604,6 +604,69 @@ async def test_each_store_ranks_a_row_by_its_best_chunk(built):
         await text_embedding.drop(store, companion)
 
 
+#: A row of no direction, whose key comes first; a row whose one chunk of two has none; and two rows.
+ZERO_ROWS = {
+    "a_zero": [(0, 20, [0.0, 0.0])],
+    "b_far": [(0, 20, [-0.5, 1.0])],
+    "c_part": [(0, 90, [0.0, 0.0]), (80, 170, [1.0, 0.5])],
+    "d_near": [(0, 20, [1.0, 0.0])],
+}
+
+
+async def test_a_zero_vector_is_ranked_last_and_fails_no_search(built):
+    """REQ-427: a vector of no direction has no nearness. Stored, its row is the farthest and every
+    other row ranks as it would without it; asked, no row is nearer than another."""
+    from provisa.vector import text_embedding
+    from provisa.vector.text_runtime import companion_store
+    from provisa.vector.text_search import _Question, _ranked
+
+    store = companion_store(built.state)
+    companion = text_embedding.Companion(TABLE_ID, DOMAIN, "zeros", "body")
+    await text_embedding.declare(store, companion)
+    try:
+        made = [
+            (key, f"h{key}", [text_embedding.Chunk(*c) for c in chunks])
+            for key, chunks in ZERO_ROWS.items()
+        ]
+        await text_embedding.write(
+            store,
+            companion,
+            MODEL,
+            text_embedding.Embedded(made, []),
+            held=[],
+            held_refused=[],
+            now="2026-12-31 12:00:00",
+        )
+        question = _Question([], [1.0, 0.0], MODEL, 3, 15)
+        ranked = await _ranked(store, companion, question, 10)
+        assert [(k, tuple(n.chunk)) for k, n in ranked.items()] == [
+            ("d_near", (0, 20)),
+            ("c_part", (80, 170)),
+            ("b_far", (0, 20)),
+            ("a_zero", (0, 20)),
+        ]
+        assert [n.similarity for n in ranked.values()] == [
+            pytest.approx(1.0, abs=1e-5),
+            pytest.approx(1 / 1.25**0.5, abs=1e-5),
+            pytest.approx(-0.5 / 1.25**0.5, abs=1e-5),
+            0.0,
+        ]
+        some = await _ranked(store, companion, question, 10, keys=["a_zero", "b_far"])
+        assert list(some) == ["b_far", "a_zero"]
+        # Nearest chunks first: the rows with a direction lead, in their order.
+        served = await _ranked(store, companion, question, 10, exact=False)
+        assert list(served)[:3] == ["d_near", "c_part", "b_far"]
+        assert set(served) == set(ZERO_ROWS)
+
+        nowhere = _Question([], [0.0, 0.0], MODEL, 3, 15)
+        ranked = await _ranked(store, companion, nowhere, 10)
+        assert [(k, n.similarity) for k, n in ranked.items()] == [(k, 0.0) for k in ZERO_ROWS]
+        served = await _ranked(store, companion, nowhere, 10, exact=False)
+        assert {k: n.similarity for k, n in served.items()} == dict.fromkeys(ZERO_ROWS, 0.0)
+    finally:
+        await text_embedding.drop(store, companion)
+
+
 async def test_the_text_source_reads_the_table_with_its_keys(built):
     from provisa.api._entity_text import EngineTextSource
     from provisa.vector.text_rows import TableTexts

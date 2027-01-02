@@ -104,6 +104,19 @@ The ODPS export writes one output port per offer and dataset, versioned by and n
 | `GET`, `PUT /admin/data-products/request-hook` | org settings | The org's request hook |
 | `GET /admin/data-products/{id}/profiles` | `data_product_read` | Each dataset's latest profile, sanitized for the caller's role: a masked or PII-tagged column shows its type, null rate and distinct count, and no value |
 
+## Questions
+
+A product's **Ask** row holds questions its owner writes on the product, in the owner's order. Each has its words and, optionally, a saved SQL query.
+
+A reader sees every question with its query, and runs one with **Run**. The query runs as the reader's own role, through `/data/sql`, so masks and row rules apply as they do to any SQL of theirs. If that role may not run the query, the row says so and shows no rows. A question without a query opens in chat, unsent, for readers who hold the `chat` capability.
+
+Whoever may edit the product edits the list. A query can be typed or copied from the editor's own SQL favorites. A configuration file carries the list as `questions`. A file that leaves it out keeps the questions the product has, and an empty list clears them.
+
+| Method and path | Who | What |
+| --- | --- | --- |
+| `GET /admin/data-products/{id}/questions` | `data_product_read` | The questions, each `{question, query}`, in order |
+| `PUT /admin/data-products/{id}/questions` | `data_product_rw` in the domain, and the product's row rules | Replace the whole list |
+
 ## Detail panel sections
 
 Opening a data product in the admin UI shows these panels:
@@ -157,3 +170,4 @@ Only catalogs with a native data-product concept publish it as an entity of its 
 | `publish` | No | `true` to publish Horizon Catalog listings immediately; new listings default to DRAFT |
 | `custom_properties` | No | Arbitrary key-value metadata not covered by the standard fields |
 | `freshness` | No | Seconds a read may trail its source, promised by every contract of the product |
+| `questions` | No | The [questions](#questions) its owner writes, each with `question` and an optional SQL `query` |

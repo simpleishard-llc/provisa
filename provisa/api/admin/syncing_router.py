@@ -579,6 +579,7 @@ async def entry_differences(org_id: str, entry: CatalogConnection) -> tuple[Any,
     from provisa.api.metadata_export.sync_values import provisa_values
     from provisa.core.http_failure import describe_http_failure
     from provisa.core.repositories import catalog_exchange
+    from provisa.ontology_import.catalog_terms import Hierarchy
 
     if entry.type != "data_catalog":
         raise ApiError(
@@ -619,11 +620,15 @@ async def entry_differences(org_id: str, entry: CatalogConnection) -> tuple[Any,
         ) from exc
     async with _model_db().acquire() as conn:
         last = await catalog_exchange.latest(conn, entry.id)
+        ours = {t.name: t.term_id for t in snapshot.glossary_terms}
+        published = [t for t in glossary if reader.publishes(snapshot.org_id, t)]
         new = await syncing_review.new_terms(
             conn,
             entry,
             [t for t in glossary if not reader.publishes(snapshot.org_id, t)],
             last,
+            # A term Provisa published goes by the name it was sent under; a group term is no term.
+            Hierarchy.of(glossary, {t.ref: ours[t.name] for t in published if t.name in ours}),
         )
     return snapshot, syncing_review.differences(provisa_values(snapshot), theirs, last) + new
 
