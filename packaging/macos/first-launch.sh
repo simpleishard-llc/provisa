@@ -637,11 +637,18 @@ stage_native_runtime() {
   }
 
   info "Staging Python runtime..."
+  # An upgrade: the old release's servers run from the runtime replaced here, and `provisa start`
+  # leaves running ones alone.
+  local pids="${PROVISA_HOME}/.native.pid" pid
+  if [ -f "$pids" ]; then
+    for pid in $(cat "$pids"); do kill "$pid" 2>/dev/null || true; done
+    rm -f "$pids"
+  fi
   rm -rf "$venv"
   mkdir -p "$venv"
   cp -R "$src"/. "${venv}/"
   # The copied stamp would mark a runtime whose assets are not staged yet as up to date: it is
-  # written only once the stage command below has succeeded.
+  # written only once the stage command and the checker's install below have succeeded.
   rm -f "${venv}/.runtime-version"
   # Gatekeeper: everything copied off a downloaded DMG carries com.apple.quarantine, and a
   # quarantined .dylib/.so inside the runtime is refused at load time, not just at launch.
@@ -656,9 +663,8 @@ stage_native_runtime() {
     err "The connector bundles and DuckDB extensions did not stage (see above)."
     exit 1
   }
-  printf '%s' "$bundle_ver" > "${venv}/.runtime-version"
-
   install_dq_checker
+  printf '%s' "$bundle_ver" > "${venv}/.runtime-version"
   ok "Native runtime ready."
 }
 
@@ -784,12 +790,15 @@ main() {
     # An upgrade re-opens a NEWER DMG over an existing install, and each tier the install has
     # stays on the old release until this restages it (no-op when the versions already match).
     # The Docker tier's files may have to be downloaded: before the app is replaced.
-    if grep -q '^runtime: docker' "${PROVISA_HOME}/config.yaml"; then
+    # A config that names no runtime is an earlier release's: scripts/provisa runs it on Docker.
+    if ! grep -q '^runtime: native' "${PROVISA_HOME}/config.yaml"; then
       upgrade_docker_tier
     fi
     install_to_applications
     if [ -d "${PROVISA_HOME}/venv" ]; then
-      DQ_CHECKER=none stage_native_runtime
+      # The checker lives in the runtime being replaced. scripts/provisa reads no key as none.
+      DQ_CHECKER="$(sed -n 's/^dq_checker: *//p' "${PROVISA_HOME}/config.yaml")"
+      stage_native_runtime
     fi
     echo "PROGRESS:finalize"
     install_cli
