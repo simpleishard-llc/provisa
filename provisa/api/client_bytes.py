@@ -164,8 +164,10 @@ def counting(protocol: type[Any]) -> type[Any]:
         # What the application's side calls, on the event loop's thread.
 
         def answering(self, answer: Answer) -> Sending:
-            answer.told()
-            return Sending(self, answer)
+            sending = Sending(self, answer)
+            # A part ends on the request's thread.
+            answer.told(functools.partial(self.loop.call_soon_threadsafe, sending.look))
+            return sending
 
         def look(self, sending: Sending, until: int) -> None:
             """Count what the client has for ``sending``; be told when it has ``until``."""

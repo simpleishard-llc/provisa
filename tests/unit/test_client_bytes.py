@@ -18,8 +18,10 @@ took of the answer is then no more than the two sockets' buffers hold, and no le
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import ssl
+import threading
 import time
 
 import pytest
@@ -211,3 +213,41 @@ def test_a_tls_client_that_leaves_is_not_counted_what_it_was_not_sent(
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _RESET)
     (recorded,) = _written(rows)
     assert 0 < recorded < 10_000_000
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("parted", [False, True], ids=["of the same part", "of a part before"])
+def test_a_record_made_after_its_frame_was_sent_does_not_wait_for_the_next(
+    serve,  # noqa: F811
+    rows,  # noqa: F811
+    mode,
+    parted,
+):
+    """A subscription's opening frame has no record; what is then read for no frame is recorded
+    while the connection is quiet, not at its next frame or its end."""
+    quiet = threading.Event()
+
+    async def subscription(scope, receive, send) -> None:
+        answer = scope["state"]["answer"]
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b": open\n\n", "more_body": True})
+        if parted:
+            answer.part()
+        with audit_identity_scope("ann", "http", answer):
+            rows.enqueue(_record("ann"))
+        answer.part()
+        while not quiet.is_set():
+            await asyncio.sleep(0.01)
+        await send({"type": "http.response.body", "body": b""})
+
+    served = serve(mode, around=lambda _app: AnswerMiddleware(subscription))
+    with served.connect() as sock:
+        sock.sendall(_ask("/events"))
+        _until(sock, b": open\n\n")
+        try:
+            until = time.monotonic() + 3
+            while not rows.written and time.monotonic() < until:
+                time.sleep(0.02)
+            assert [row["bytes_sent"] for row in rows.written] == [0 if parted else 8]
+        finally:
+            quiet.set()

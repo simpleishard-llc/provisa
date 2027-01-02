@@ -56,6 +56,7 @@ class Answer:
     __slots__ = (
         "__weakref__",
         "_from",
+        "_ask",
         "_given",
         "_gone",
         "_held",
@@ -73,6 +74,7 @@ class Answer:
         self._writer: "AuditWriter | None" = None  # the one whose records are held
         self._given = 0  # bytes written
         self._reached: int | None = None  # how many of them the caller has; None: every one
+        self._ask: Callable[[], None] | None = None  # has the writer look how many that is
         self._gone = False  # the caller is: it gets no more
         self._from = 0  # where the part being written begins
         # Parts written and not yet the caller's: their records, and where each begins and ends.
@@ -98,9 +100,11 @@ class Answer:
         """``n_bytes`` more of the answer are written."""
         self._given += n_bytes
 
-    def told(self) -> None:
-        """What is written is the caller's only once :meth:`reached` says so."""
+    def told(self, ask: "Callable[[], None]") -> None:
+        """What is written is the caller's only once :meth:`reached` says so. ``ask``, from any
+        thread, has that said of a part that ended with nothing more to write."""
         self._reached = 0
+        self._ask = ask
 
     def reached(self, n_bytes: int) -> None:
         """The caller has the answer's first ``n_bytes``."""
@@ -131,13 +135,17 @@ class Answer:
         with self._lock:
             self._end_part()
             parts = self._whole_parts()
+            ask = self._ask if self._parts else None
         self._hand_over(parts)
+        if ask is not None:
+            ask()
 
     def done(self) -> None:
         """The answer is written, whole or not: its records go as the caller has it. Again does
         nothing."""
         with self._lock:
             self._over = True
+            self._ask = None  # its protocol looks from here on; it holds this answer
             self._end_part()
             parts = self._whole_parts()
         self._hand_over(parts)

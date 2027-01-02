@@ -200,7 +200,7 @@ def _http(app):
 def test_a_part_waits_until_its_caller_has_it(rows):
     """What an answer's writer only hands on is the caller's when its socket has taken it."""
     answer = Answer()
-    answer.told()
+    answer.told(lambda: None)
     with _asked(answer):
         rows.enqueue(_record("first"))
     answer.sent(10)
@@ -221,7 +221,7 @@ def test_a_part_waits_until_its_caller_has_it(rows):
 
 def test_a_record_made_after_the_caller_left_has_what_it_had(rows):
     answer = Answer()
-    answer.told()
+    answer.told(lambda: None)
     answer.sent(100)
     answer.reached(60)
     answer.left()
