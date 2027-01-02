@@ -125,6 +125,7 @@ def _state(
             "tables": [
                 {"id": 1, "source_id": "fx", "domain_id": "fx"},
                 {"id": 2, "source_id": "fx", "domain_id": "fx"},
+                {"id": 4, "source_id": "fx", "domain_id": "fx"},
             ],
         },
         tracked_functions={"rank_suppliers": RANK_SUPPLIERS},
@@ -404,13 +405,18 @@ def test_a_row_rule_on_a_table_read_inside_a_derived_table_is_refused():
         _answered(STATEMENT, state, _reader(row_rule=True))
 
 
-def test_lineage_follows_a_derived_table_to_the_masked_input():
+def test_a_derived_table_over_a_masked_input_is_refused_and_its_plain_twin_masked():
+    """REQ-2131 (amended 2026-12-24): a reader a mask narrows reads a plain definition only."""
     nested = "SELECT s.id, clean_address(s.raw) FROM (SELECT id, raw_address AS raw FROM fx.suppliers) AS s"
-    items = _items(
-        _answered(
-            STATEMENT, _state(MVStatus.FRESH, definition=nested), _reader(masked=("raw_address",))
-        )
-    )
+    state = _state(MVStatus.FRESH, definition=nested)
+    with pytest.raises(PermissionError, match="V003.*'fx.suppliers'.*'clean_suppliers'.*nested"):
+        _answered(STATEMENT, state, _reader(masked=("raw_address",)))
+    assert _items(_answered(STATEMENT, state, _reader())) == {
+        c: f'"clean_suppliers"."{c}"' for c in _OUTPUTS
+    }
+    plain = "SELECT s.id, clean_address(s.raw_address) FROM fx.suppliers AS s"
+    state = _state(MVStatus.FRESH, definition=plain)
+    items = _items(_answered(STATEMENT, state, _reader(masked=("raw_address",))))
     assert items["city"] == "'***'" and items["id"] == '"clean_suppliers"."id"'
 
 
@@ -445,9 +451,9 @@ def _ranked_reader(*, row_rule: bool = False, masked: tuple[str, ...] = ()) -> G
 
 def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked():
     """The reader's row rule on the input the view joins filters the stored rows over the kept
-    column, and on the table the command is given through its relationship to the view; the
-    command's output is computed from every column of the table it is given, so a mask on any of
-    them masks it, while id (from the joined input) stays clear."""
+    column; the command's output is computed from every column of the table it is given, so a
+    mask on any of them masks it. id is joined equal to the command's supplier_id, so it holds
+    that output's value and is masked with it."""
     state = _state(MVStatus.FRESH, {1: _east()}, definition=RANKED)
     state.relationships = [SUPPLIER_TO_VIEW]
     answered = _answered(
@@ -461,7 +467,7 @@ def test_a_code_command_view_read_by_a_restricted_role_gets_only_its_rows_masked
     items = _items(answered)
     # a double output keeps its type: NULL, never '***'
     assert items["score"] == "CAST(NULL AS DOUBLE PRECISION)"
-    assert items["id"] == '"clean_suppliers"."id"'
+    assert items["id"] == "CAST(NULL AS INT)"
     assert "rank_suppliers" not in answered  # no command is called on a read
 
 
@@ -692,10 +698,18 @@ def test_a_table_given_to_two_calls_of_a_command_is_refused():
 
 
 def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
-    """id is the view's key to suppliers.id: a mask on another suppliers column masks score,
-    which the command computed from the whole table, and leaves id in clear."""
+    """id is the view's key to suppliers.id, and the command's own name for it: a mask on another
+    suppliers column masks score, which the command computed from the whole table, and leaves id
+    in clear. Stored under another name than the command's, it is masked as score is."""
     state = _state(MVStatus.FRESH, definition=CALLED_ONLY)
     state.relationships = [SUPPLIER_TO_VIEW]
+    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
+    assert items == {"id": "CAST(NULL AS INT)", "score": "CAST(NULL AS DOUBLE PRECISION)"}
+    named = "SELECT r.id, r.score FROM rank_suppliers('fx.suppliers') AS r"
+    state = _state(MVStatus.FRESH, definition=named)
+    state.relationships = [SUPPLIER_TO_VIEW]
+    outputs = [{"name": "id", "type": "integer"}, {"name": "score", "type": "double"}]
+    state.tracked_functions = {"rank_suppliers": {**RANK_SUPPLIERS, "output_columns": outputs}}
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
     assert items == {"id": '"clean_suppliers"."id"', "score": "CAST(NULL AS DOUBLE PRECISION)"}
     items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("id",))))
@@ -703,18 +717,17 @@ def test_a_key_output_is_masked_only_by_a_mask_on_its_key_column():
 
 
 def test_a_key_output_is_masked_as_what_is_read_beside_the_command():
-    """What the definition itself reads into the key's output is no part of what the command was
-    given: a mask on it holds."""
+    """An output computed from the key and what the definition reads beside it is no key: a mask
+    on that holds, and one on any column the command was given."""
     definition = (
-        "SELECT CASE WHEN s.region = 'east' THEN r.supplier_id END AS id, r.score "
+        "SELECT coalesce(r.supplier_id, length(s.region)) AS id, r.score "
         "FROM rank_suppliers('fx.suppliers') AS r JOIN fx.suppliers AS s ON s.id = r.supplier_id"
     )
     state = _state(MVStatus.FRESH, definition=definition)
     state.relationships = [SUPPLIER_TO_VIEW]
-    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("region",))))
-    assert items["id"] == "CAST(NULL AS INT)"
-    items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=("raw_address",))))
-    assert items["id"] == '"clean_suppliers"."id"'
+    for column in ("region", "raw_address"):
+        items = _items(_answered(RANKED_STATEMENT, state, _ranked_reader(masked=(column,))))
+        assert items["id"] == "CAST(NULL AS INT)"
 
 
 #: suppliers to suppliers through the view, keyed on the view's id at each end: a code resolver
@@ -914,17 +927,23 @@ def test_a_row_rule_on_the_view_below_is_never_left_out():
         _read_over(state, gov, views)
 
 
+_OVER_PLAIN = "SELECT s.id, clean_address(s.raw_address) FROM fx.local_suppliers AS s"
+
+
 def test_a_mask_on_the_view_below_masks_what_is_computed_from_it():
     from provisa.security.masking import MaskingRule, MaskType
 
-    state, gov, views = _over_a_view(_FOLDED)
+    state, gov, views = _over_a_view(_OVER_PLAIN)
     gov.masking_rules[(3, "raw_address")] = (MaskingRule(MaskType.constant, value="***"), "varchar")
     items = _items(_read_over(state, gov, views))
     assert "'***'" in items["city"] and "'***'" not in items["id"]
+    state, _, views = _over_a_view(_FOLDED)
+    with pytest.raises(PermissionError, match="V003.*fx.local_suppliers.*nested"):
+        _read_over(state, gov, views)
 
 
 def test_a_column_the_view_below_hides_is_refused():
-    state, gov, views = _over_a_view(_FOLDED)
+    state, gov, views = _over_a_view(_OVER_PLAIN)
     gov.visible_columns[3] = frozenset({"id", "region"})
     with pytest.raises(PermissionError, match="V003.*raw_address"):
         _read_over(state, gov, views)
@@ -949,6 +968,10 @@ def _masked_where_east() -> GovernanceContext:
         MaskType.by_source, source_column="region", by_source=(("east", hidden),)
     )
     gov.masking_rules[(1, "raw_address")] = (by_region, "varchar")
+    # What the definitions below read beside it: a supplier's name, and its offices' table.
+    gov.all_columns[1].append(("name", "varchar"))
+    gov.table_map.update({"fx.offices": 4, "offices": 4})
+    gov.all_columns[4] = [("supplier_id", "integer"), ("region", "varchar")]
     return gov
 
 
