@@ -39,7 +39,7 @@ import { oneDark } from "@codemirror/theme-one-dark";
 import { useMantineColorScheme } from "@mantine/core";
 import { EditorView } from "@codemirror/view";
 import { Tip } from "../components/Tip";
-import { GLYPH } from "../components/relationships/queryGlyphs";
+import { QueryItLinks } from "../components/QueryIt";
 import { firstPageSaid, servedLink, type ServedRequests } from "../pages/sql/convertLinks";
 
 /** REQ-062: each API a query opens on, and its name there. REST is opened in its OpenAPI docs. */
@@ -53,7 +53,6 @@ const SEE_IT_IN = [
  * of the query that API has no request for. */
 function SeeItIn({ apis }: { apis: ServedRequests }) {
   const { t, i18n } = useTranslation();
-  const navigate = useNavigate();
   return (
     <div className="provisa-tools-see-it-in" data-testid="provisa-tools-see-it-in">
       {SEE_IT_IN.map(([surface, nameKey]) => {
@@ -69,17 +68,15 @@ function SeeItIn({ apis }: { apis: ServedRequests }) {
             </div>
           );
         }
+        const seeItIn = () => t("queryPage.seeItIn", { surface: name });
         return (
           <div key={surface}>
-            <button
-              type="button"
-              className="provisa-tools-see-it-in-link"
-              data-testid={`see-it-in-${surface}`}
-              onClick={() => navigate(served.link.to, { state: served.link.state })}
-            >
-              {GLYPH[surface]}
-              {t("queryPage.seeItIn", { surface: name })}
-            </button>
+            <QueryItLinks
+              links={[{ surface, link: served.link }]}
+              labelOf={seeItIn}
+              textOf={seeItIn}
+              testIdPrefix="see-it-in"
+            />
             {served.firstPage && (
               <div className="provisa-tools-reason">
                 {firstPageSaid(served.firstPage, t, i18n.language)}

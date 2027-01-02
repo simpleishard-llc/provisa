@@ -20,8 +20,8 @@ declares how often it may be called, how long one call may take, and the role it
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
@@ -34,16 +34,24 @@ if TYPE_CHECKING:
 _TAKES_RELATIONS = frozenset({"http", "grpc"})
 
 
-#: Asked for each command a write stores with a contract its store did not hold: the command's name
-#: and the role it is called as. It raises where the writer may not act as that role.
-ContractRight = Callable[[str, str], None]
+#: What a model holds that runs as a role it names.
+RunsAsRole = Literal["command", "trigger"]
+
+
+class ContractRight(Protocol):
+    """Asked for each command a write stores with a contract its store did not hold, and each
+    trigger that runs as a role (REQ-1003): its name, the role it runs as and which of the two it
+    is. It raises where the writer may not act as that role."""
+
+    def __call__(self, name: str, role: str, what: RunsAsRole = "command", /) -> None: ...
+
 
 #: What of a stored command says nothing of what a call to it runs, or as whom.
 _NOT_THE_CALL = frozenset({"id", "created_at", "updated_at", "description", "hints", "domain_id"})
 
 
 class ContractNotAsked(PermissionError):
-    """A write with no one to ask brought a contract its store did not hold."""
+    """A write with no one to ask brought a contract, or a trigger, its store did not hold."""
 
 
 class FreshnessContract(BaseModel):

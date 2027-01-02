@@ -162,6 +162,7 @@ def state(monkeypatch):
     from provisa.api import catalog_commands
     from provisa.api.mcp import column_state as column_state_mod
     from provisa.bolt import fulltext
+    from provisa.compiler.stage2 import GovernanceContext
     from provisa.entities.text import scope
     from provisa.security.inheritance import expand_grants
     from provisa.vector import text_runtime
@@ -189,12 +190,12 @@ def state(monkeypatch):
     monkeypatch.setattr(text_runtime, "library_tables", no_library)
     masked = {"clerk": {(7, "body")}}
     monkeypatch.setattr(
-        catalog_commands, "_role_governance", lambda _state, role: SimpleNamespace(role=role)
+        catalog_commands, "_role_governance", lambda _state, role: GovernanceContext(role_id=role)
     )
     monkeypatch.setattr(
         column_state_mod,
         "column_state",
-        lambda gov, tid, col: "masked" if (tid, col) in masked.get(gov.role, set()) else "plain",
+        lambda gov, tid, col: "masked" if (tid, col) in masked.get(gov.role_id, set()) else "plain",
     )
     searches: list[dict] = []
 

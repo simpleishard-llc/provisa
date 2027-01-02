@@ -179,7 +179,8 @@ async def merge_model(
     """Merge ``source_env``'s model into ``target_env``. One transaction: whole or not at all.
     ``agent_right`` is asked for every agent the merge changes in the target (REQ-2465), and
     ``view_right`` for the views it materializes there (REQ-2516), and ``contract_right`` for every
-    freshness contract it stores that the target did not hold (REQ-858)."""
+    freshness contract, and every trigger that runs as a role, it stores that the target did not
+    hold (REQ-858, REQ-1003)."""
     async with db.acquire() as conn, conn.transaction():
         return await _merge(
             conn,

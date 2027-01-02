@@ -19,11 +19,13 @@ Anyone signed in may ask: a request changes nothing, and it names only what the 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
+from provisa.agents import paused
 from provisa.api.admin import improvement_requests as improvements
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import require_person
@@ -55,6 +57,14 @@ class CommandBody(_Body):
     arguments: dict[str, Any] = {}
 
 
+class KeptBody(_Body):
+    """Where the server keeps what was run for the answer, when its person is shown no statement:
+    the paused answer, and the call of it that drafted the request."""
+
+    answer: str
+    call: str
+
+
 class ImprovementBody(_Body):
     """What is wrong, in the person's words, what may need to change, and the answer it is about.
     What that answer used is read from its statements and commands here, never taken from the
@@ -68,6 +78,7 @@ class ImprovementBody(_Body):
     statements: list[StatementBody] = []
     commands: list[CommandBody] = []
     agent: str | None = None
+    kept: KeptBody | None = None
 
     def asked(self) -> improvements.Improvement:
         return improvements.Improvement(
@@ -108,6 +119,42 @@ def _person(request: Request) -> str:
     )
 
 
+async def _asked(
+    body: ImprovementBody, request: Request, requester: str
+) -> improvements.Improvement:
+    """The request ``body`` states, with what was run for its answer where the server keeps that."""
+    from provisa.api.admin.capabilities import acting_role_of_request
+    from provisa.api.app import state
+
+    if body.kept is None:
+        return body.asked()
+    if body.agent is None:
+        raise HTTPException(status_code=422, detail="a kept answer is an agent's: name the agent")
+    try:
+        ran = await paused.request_held(
+            state,
+            body.kept.answer,
+            body.kept.call,
+            person=requester,
+            role=acting_role_of_request(request),
+            agent=body.agent,
+        )
+    except paused.NotKept as gone:
+        raise HTTPException(status_code=409, detail=str(gone)) from gone
+    return replace(
+        body.model_copy(
+            update={
+                "statements": [
+                    *body.statements,
+                    *(StatementBody(**s) for s in ran["statements"]),
+                ],
+                "commands": [*body.commands, *(CommandBody(**c) for c in ran["commands"])],
+            }
+        ).asked(),
+        withheld=True,
+    )
+
+
 def _db() -> "Database":
     from provisa.api.app import state
 
@@ -124,21 +171,25 @@ def viewer_of(request: Request) -> Viewer:
 @router.post("")
 async def raise_improvement_request(body: ImprovementBody, request: Request) -> dict:
     """Send a request its person has confirmed."""
+    from provisa.api.admin import creation_requests_router as queue
     from provisa.api.app import state
 
     requester = _person(request)
 
     async def _raise() -> dict:
-        async with _db().acquire() as conn:
-            return await improvements.raise_improvement(
-                cast("Connection", conn),
+        asked = await _asked(body, request, requester)
+        async with _db().acquire() as _conn:
+            conn = cast("Connection", _conn)
+            row = await improvements.raise_improvement(
+                conn,
                 state,
                 require_active_org_id(request),
                 viewer_of(request),
                 requester,
-                body.asked(),
+                asked,
                 draft=False,
             )
+            return await queue.improvement_shown(conn, request, row)
 
     return await once(_db(), request, _raise)
 

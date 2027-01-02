@@ -684,7 +684,7 @@ SPARQL מחזיר את האונטולוגיה באוצרות המילים הסט
 - קשר סוג-של בין תכונות הוא `rdfs:subPropertyOf`;
 - לכל מונח השם שלו הוא `skos:prefLabel` וההגדרה שלו היא `skos:definition`.
 
-מונח נקרא לפי ה-IRI של אוצר המילים שלו, `<your Provisa address>/vocab/term/<name>`, ה-IRI שמטפס את השורות של הטבלאות שהוא מעגן. מונח שהוצא משימוש לא קובע דבר.
+מונח נקרא לפי ה-IRI של אוצר המילים שלו, `<your Provisa address>/vocab/term/<name>`, ה-IRI שמטפס את השורות של הטבלאות שהוא מעגן. מונח שהוצא משימוש כבר אינו שם מחלקה או תכונה. הוא שומר על התווית ועל ההגדרה שלו, מצהיר `owl:deprecated` עם הערך `true`, ומפנה ליורש שלו באמצעות `dcterms:isReplacedBy` כאשר אוצר ציין יורש.
 
 ```sparql
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>

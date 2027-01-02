@@ -32,7 +32,7 @@ Los conjuntos de datos de un producto son sus tablas y vistas miembro. Una tabla
 
 ### Pujas {: #bids }
 
-Un solicitante con sesión iniciada puja por una oferta e indica un motivo. Provisa no decide la puja: la puja dispara el hook de solicitud saliente, y quien lo recibe decide. Si la oferta cambia después de la puja, aceptarla se rechaza y el solicitante puja de nuevo. Rechazar indica un motivo. Un solicitante puede retirar una puja pendiente o cancelar una aceptada; ambas son una cancelación, enviada a través del mismo hook.
+Un solicitante con sesión iniciada puja por una oferta e indica un propósito. Provisa no decide la puja: la puja dispara el hook de solicitud saliente, y quien lo recibe decide. Si la oferta cambia después de la puja, aceptarla se rechaza y el solicitante puja de nuevo. Rechazar indica un motivo. Un solicitante puede retirar una puja pendiente o cancelar una aceptada; ambas son una cancelación, enviada a través del mismo hook.
 
 ### Hooks de solicitud {: #request-hooks }
 
@@ -45,7 +45,7 @@ El hook de solicitud de la organización es una URL y un secreto, que se estable
  "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-Una cancelación lleva los términos de la puja, `"kind": "cancel"` y el id de la solicitud que cancela en `cancels`.
+Una cancelación lleva los términos y el `purpose` de la puja, `"kind": "cancel"`, su propio `reason` y el id de la solicitud que cancela en `cancels`.
 
 Sin hook configurado y sin un proveedor de identidad que mantenga el acceso, una solicitud llega a la cola propia del producto: el rol propietario la acepta o la rechaza allí, y una cancelación se aplica de inmediato. Donde el proveedor de identidad mantiene el acceso (`auth.assignments_source: claims`), una solicitud sin hook configurado se rechaza.
 
@@ -83,7 +83,7 @@ Los contratos se derivan de las ofertas. Para cada oferta, cada conjunto de dato
 
 Lo que comparten todos los contratos de un producto se escribe una sola vez en el producto: su propietario, su descripción (`purpose`, `usage`, `limitations`), `freshness` (segundos que una lectura puede ir por detrás de su origen; sin él, se aplica la frescura de caché propia de cada conjunto de datos) y el soporte.
 
-Los contratos de una oferta se derivan de nuevo cada vez que se guarda la oferta. Un contrato cuyos términos cambiaron toma su siguiente versión: un cambio incompatible (una columna quitada o enmascarada, una regla de filas añadida, menos datos, resultados de calidad de datos o perfiles retirados, una duración más corta) toma la siguiente versión mayor, y cualquier otro cambio la siguiente menor. Cada versión se conserva con sus diferencias respecto a la anterior.
+Los contratos de una oferta se derivan de nuevo cada vez que se guarda la oferta. Un contrato cuyos términos cambiaron toma su siguiente versión: un cambio incompatible (una columna quitada o enmascarada, una regla de filas añadida, menos datos, resultados de calidad de datos o perfiles retirados, una duración más corta, una limitación modificada) toma la siguiente versión mayor, y cualquier otro cambio la siguiente menor. Cada versión se conserva con sus diferencias respecto a la anterior.
 
 Los contratos de oferta reemplazan a los contratos por tabla escritos a mano.
 

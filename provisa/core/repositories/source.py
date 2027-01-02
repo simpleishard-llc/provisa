@@ -206,6 +206,18 @@ async def create(conn: "Connection", source: Source) -> None:  # REQ-012, REQ-20
         raise SourceIdTaken(source.id) from exc
 
 
+def reconnects(stored: dict | None, source: Source) -> bool:  # REQ-205
+    """Whether saving ``source`` over the row ``stored`` reaches another database than the row
+    does: what is connected from the row does not answer for it. True for a new source."""
+    from provisa.core.env_classes import BINDING_COLUMNS
+
+    if stored is None:
+        return True
+    values = _source_values(source)
+    columns = (BINDING_COLUMNS["sources"] & values.keys()) | {"type", "base_url"}
+    return any(values[c] != stored[c] for c in columns)
+
+
 async def owned_if_reconnected(conn: "Connection", values: dict) -> dict:  # REQ-1942
     """``values`` -- a ``sources`` row about to be written -- marked the environment's OWN when
     they change the connection of a source whose connection was copied from the parent or is none:
