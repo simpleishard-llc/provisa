@@ -32,7 +32,7 @@ Les jeux de données d'un produit sont ses tables et vues membres. Une table de 
 
 ### Bids {: #bids }
 
-Un demandeur connecté soumet un bid pour une offre et indique une raison. Provisa ne décide pas du bid : le bid déclenche le hook de demande sortant, et ce qui le reçoit décide. Si l'offre change après le bid, l'acceptation est refusée et le demandeur soumet un nouveau bid. Un refus indique une raison. Un demandeur peut retirer un bid en attente ou annuler un bid accepté ; l'un et l'autre sont une annulation, envoyée par le même hook.
+Un demandeur connecté soumet un bid pour une offre et indique une finalité. Provisa ne décide pas du bid : le bid déclenche le hook de demande sortant, et ce qui le reçoit décide. Si l'offre change après le bid, l'acceptation est refusée et le demandeur soumet un nouveau bid. Un refus indique une raison. Un demandeur peut retirer un bid en attente ou annuler un bid accepté ; l'un et l'autre sont une annulation, envoyée par le même hook.
 
 ### Hooks de demande {: #request-hooks }
 
@@ -45,7 +45,7 @@ Le hook de demande de l'organisation est une URL et un secret, définis à `PUT 
  "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-Une annulation porte les termes du bid, `"kind": "cancel"` et l'id de la demande qu'elle annule dans `cancels`.
+Une annulation porte les termes et le `purpose` du bid, `"kind": "cancel"`, son propre `reason` et l'id de la demande qu'elle annule dans `cancels`.
 
 Sans hook configuré et sans fournisseur d'identité qui détienne l'accès, une demande arrive dans la file propre au produit : le rôle propriétaire l'accepte ou la refuse là, et une annulation est appliquée aussitôt. Là où le fournisseur d'identité détient l'accès (`auth.assignments_source: claims`), une demande sans hook configuré est refusée.
 
@@ -83,7 +83,7 @@ Les contrats sont dérivés des offres. Pour chaque offre, chaque jeu de donnée
 
 Ce que partagent tous les contrats d'un produit est écrit une seule fois sur le produit : son propriétaire, sa description (`purpose`, `usage`, `limitations`), `freshness` (les secondes de retard qu'une lecture peut avoir sur sa source ; sans elle, la fraîcheur de cache propre à chaque jeu de données s'applique) et le support.
 
-Les contrats d'une offre sont dérivés de nouveau chaque fois que l'offre est enregistrée. Un contrat dont les termes ont changé prend sa version suivante : un changement incompatible (une colonne retirée ou masquée, une règle de lignes ajoutée, moins de données, des résultats de qualité des données ou des profils retirés, une durée plus courte) prend la version majeure suivante, et tout autre changement la version mineure suivante. Chaque version est conservée avec ses différences par rapport à la précédente.
+Les contrats d'une offre sont dérivés de nouveau chaque fois que l'offre est enregistrée. Un contrat dont les termes ont changé prend sa version suivante : un changement incompatible (une colonne retirée ou masquée, une règle de lignes ajoutée, moins de données, des résultats de qualité des données ou des profils retirés, une durée plus courte, une limite modifiée) prend la version majeure suivante, et tout autre changement la version mineure suivante. Chaque version est conservée avec ses différences par rapport à la précédente.
 
 Les contrats d'offre remplacent les contrats par table écrits à la main.
 
