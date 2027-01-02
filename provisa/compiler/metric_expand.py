@@ -841,12 +841,7 @@ def uncompiled_metrics(  # REQ-2438
 ) -> dict[str, str]:
     """The metrics :func:`compile_metrics` refuses, by name, each with why. ``only``: the metrics
     compiled, each over all of ``metrics`` (one may be composed of another); None, every one."""
-    from provisa.compiler.metric_dimensions import table_names
-
-    named: dict[str, list[Mapping[str, Any]]] = {}
-    for table in tables:
-        for name in table_names(table):
-            named.setdefault(name, []).append(table)
+    named = _tables_named(tables)
     broken: dict[str, str] = {}
     for name, metric in metrics.items():
         if only is not None and name not in only:
@@ -856,6 +851,58 @@ def uncompiled_metrics(  # REQ-2438
         except ValueError as exc:
             broken[name] = str(exc)
     return broken
+
+
+def _tables_named(tables: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
+    """The tables each name a metric may give one is answered by."""
+    from provisa.compiler.metric_dimensions import table_names
+
+    named: dict[str, list[Mapping[str, Any]]] = {}
+    for table in tables:
+        for name in table_names(table):
+            named.setdefault(name, []).append(table)
+    return named
+
+
+def unresolved_metrics(  # REQ-2438
+    metrics: Mapping[str, "Metric"],
+    tables: Sequence[Mapping[str, Any]],
+    relationships: Sequence[Mapping[str, Any]],
+    only: Collection[str] | None = None,
+) -> set[str]:
+    """The metrics (``only``: of these alone) that read something ``tables`` and
+    ``relationships`` do not hold, and that a model of more tables and relationships may therefore
+    compile though this one does not. Any other compiles here exactly when it does there. Two
+    tables a metric reads that are not related to each other count as not held: a third may join
+    them. Compiles nothing."""
+    from provisa.compiler.metric_dimensions import columns_by_name
+
+    named = _tables_named(tables)
+    related = {frozenset((r["source_table_id"], r["target_table_id"])) for r in relationships}
+
+    def resolved(name: str, metric: "Metric") -> bool:
+        try:
+            expression = inlined_metric_expression(name, metric.expression, metrics)
+            read = _expression_tables(name, expression)
+        except ValueError:
+            return True  # its expression is refused over any model
+        columns: dict[str, set[str]] = {table: set() for table in read}
+        for column in expression.find_all(exp.Column):
+            columns[column.table].add(column.name.lower())
+        having = [
+            [t["id"] for t in named.get(table, ()) if columns[table] <= columns_by_name(t).keys()]
+            for table in read
+        ]
+        return any(
+            all(frozenset(pair) in related for pair in itertools.combinations(chosen, 2))
+            for chosen in itertools.product(*having)
+        )
+
+    return {
+        name
+        for name, metric in metrics.items()
+        if (only is None or name in only) and not resolved(name, metric)
+    }
 
 
 def _compile_metric(

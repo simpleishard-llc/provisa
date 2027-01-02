@@ -27,7 +27,11 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select
 
 from provisa.api.admin._metric_views import stored_metrics
-from provisa.compiler.metric_expand import MetricNotCompiled, uncompiled_metrics
+from provisa.compiler.metric_expand import (
+    MetricNotCompiled,
+    uncompiled_metrics,
+    unresolved_metrics,
+)
 
 if TYPE_CHECKING:
     from provisa.api.admin.read_rights import DependentsReader
@@ -56,25 +60,44 @@ _Model = tuple[list[dict], list[dict]]
 
 async def stored_uncompiled(conn: "Connection") -> dict[str, str]:
     """The metrics that do not compile against the model as ``conn``'s transaction holds it, each
-    with why (:func:`_uncompiled`)."""
+    with why (:class:`_ModelHeld`)."""
     metrics = await stored_metrics(conn)
-    return await _uncompiled(conn, metrics) if metrics else {}
+    return (await _ModelHeld.read(conn, metrics)).uncompiled() if metrics else {}
 
 
-async def _uncompiled(
-    conn: "Connection", metrics: "dict[str, Metric]", only: Collection[str] | None = None
-) -> dict[str, str]:
-    """Those of ``metrics`` (``only``: of these alone) that do not compile against the model as
-    ``conn``'s transaction holds it, each with why.
+@dataclass(frozen=True)
+class _ModelHeld:
+    """The metrics and the model as a transaction held them when this was read, to compile any of
+    those metrics over later.
 
-    Each is compiled over the tables as they are registered (:func:`_registered_model`). The rest
-    of what the build compiles it over, the entity views and Classes the build makes, only adds
-    tables and relationships, so one that compiles there compiles in the build. Those views are
-    made (:func:`_model_read`) only for a metric that does not."""
-    left = uncompiled_metrics(metrics, *await _registered_model(conn), only=only)
-    if not left:
-        return {}
-    return uncompiled_metrics(metrics, *await _model_read(conn), only=left)
+    A metric is compiled over the tables as they are registered (:func:`_registered_model`). The
+    rest of what the build compiles it over, the entity views and Classes the build makes, only
+    adds tables and relationships. That model (``built``, :func:`_model_read`) is made only when a
+    metric reads what the registered one does not hold (``unresolved``), for those metrics."""
+
+    metrics: "dict[str, Metric]"
+    registered: _Model
+    unresolved: frozenset[str]
+    built: _Model | None
+
+    @classmethod
+    async def read(
+        cls, conn: "Connection", metrics: "dict[str, Metric]", only: Collection[str] | None = None
+    ) -> "_ModelHeld":
+        """``only``: the metrics that may be compiled over it; None, every one."""
+        registered = await _registered_model(conn)
+        unresolved = frozenset(unresolved_metrics(metrics, *registered, only=only))
+        built = await _model_read(conn) if unresolved else None
+        return cls(metrics, registered, unresolved, built)
+
+    def uncompiled(self, only: Collection[str] | None = None) -> dict[str, str]:
+        """The metrics (``only``: of these alone) that do not compile, each with why. Compiles
+        each once."""
+        asked = set(self.metrics) if only is None else set(only)
+        broken = uncompiled_metrics(self.metrics, *self.registered, only=asked - self.unresolved)
+        if self.built is not None:
+            broken |= uncompiled_metrics(self.metrics, *self.built, only=asked & self.unresolved)
+        return {name: broken[name] for name in self.metrics if name in broken}
 
 
 async def _registered_model(conn: "Connection") -> _Model:
@@ -198,12 +221,13 @@ def _reading(
 @dataclass(frozen=True)
 class MetricCheck:
     """What a save's check needs of the model before it, taken at the start of its transaction:
-    the metrics it checks (``scope``, None for every one) and which of them did not compile before
-    the save (``broken``). One that did not does not refuse a save that is not of it, so a store
-    that holds several is corrected one save at a time."""
+    the metrics it checks (``scope``, None for every one) and, where it checks any, the metrics and
+    the model as they were (``before``), to tell which of them did not compile before the save. One
+    that did not does not refuse a save that is not of it, so a store that holds several is
+    corrected one save at a time."""
 
     scope: frozenset[str] | None
-    broken: frozenset[str]
+    before: _ModelHeld | None
 
     @classmethod
     async def begin(cls, conn: "Connection", reads: Collection[str] | None = None) -> "MetricCheck":
@@ -213,13 +237,15 @@ class MetricCheck:
         metrics = await stored_metrics(conn)
         scope = None if reads is None else _reading(metrics, reads, await _plain_table_names(conn))
         if not metrics or scope == frozenset():
-            return cls(scope, frozenset())
-        return cls(scope, frozenset(await _uncompiled(conn, metrics, scope)))
+            return cls(scope, None)
+        return cls(scope, await _ModelHeld.read(conn, metrics, scope))
 
     async def require(self, conn: "Connection", saved: Collection[str] = ()) -> None:
         """Refuse (``MetricNotCompiled``) the save ``conn``'s transaction holds when a metric it
-        saves (``saved``) does not compile, or one that compiled before it no longer does. Run
-        inside the transaction, after its writes: raising undoes them."""
+        saves (``saved``) does not compile, or one that compiled before it no longer does. Each
+        metric is compiled once, as the save leaves it; one that does not compile is compiled as it
+        was before only to tell whether it did then. Run inside the transaction, after its writes:
+        raising undoes them."""
         if self.scope == frozenset() and not saved:
             return
         metrics = await stored_metrics(conn)
@@ -228,11 +254,11 @@ class MetricCheck:
         )
         if not checked:
             return
-        refused = {
-            name: why
-            for name, why in (await _uncompiled(conn, metrics, checked)).items()
-            if name in saved or name not in self.broken
-        }
+        broken = (await _ModelHeld.read(conn, metrics, checked)).uncompiled(checked)
+        was: Collection[str] = ()
+        if self.before is not None:
+            was = self.before.uncompiled(broken.keys() - set(saved))
+        refused = {name: why for name, why in broken.items() if name not in was}
         if refused:
             raise MetricNotCompiled(refused)
 

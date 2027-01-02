@@ -24,7 +24,7 @@ import pytest
 from sqlalchemy import event, insert, select
 
 from provisa.api.admin._metric_compile import MetricCheck
-from provisa.compiler.metric_expand import MetricNotCompiled
+from provisa.compiler.metric_expand import MetricNotCompiled, unresolved_metrics
 from provisa.core.config_loader import (
     _operators_own,
     apply_config,
@@ -126,6 +126,30 @@ async def test_a_metric_over_an_entity_view_the_model_no_longer_declares_is_refu
         )
         with pytest.raises(MetricNotCompiled, match="metric 'ghosts'.*ghost"):
             await check.require(conn, saved={"ghosts"})
+
+
+@pytest.mark.parametrize(
+    "expression, left",
+    [
+        ("SUM(orders.qty)", False),
+        ("SUM(orders.missing)", True),
+        ("SUM(nowhere.qty)", True),
+        ("SUM(orders.qty) / SUM(refunds.amount)", False),
+        ("SUM(orders.qty) / SUM(fees.id)", True),
+        ("2 * metric('nobody')", False),
+    ],
+    ids=["held", "column", "table", "related", "unrelated", "refused-over-any-model"],
+)
+def test_a_metric_is_left_to_the_build_only_for_what_the_tables_do_not_hold(expression, left):
+    tables = [
+        {"id": n, "table_name": name, "columns": [{"column_name": c} for c in columns]}
+        for n, (name, columns) in enumerate(
+            {"orders": ("id", "qty"), "refunds": ("order_id", "amount"), "fees": ("id",)}.items()
+        )
+    ]
+    related = [{"source_table_id": 1, "target_table_id": 0}]
+    metrics = {"m": Metric(name="m", expression=expression, visible_to=["r"])}
+    assert unresolved_metrics(metrics, tables, related) == ({"m"} if left else set())
 
 
 # --- the tags a source supplies ------------------------------------------------------------------
