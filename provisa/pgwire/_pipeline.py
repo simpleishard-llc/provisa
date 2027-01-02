@@ -53,6 +53,7 @@ from provisa.api.governed_model import governed_on
 from provisa.api.org_runtime import sources_read as _sources_read
 from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
+from provisa.audit.context import note_plan_read
 from provisa.audit.start import commit_start
 from provisa.core import handed_failure, read_live, source_indexes
 from provisa.core.domain_policy import trusted_mark
@@ -503,6 +504,10 @@ class _Plan:
     # (_Governed.views_read): ``table_ids`` are the expanded statement's and name none of them.
     # None: the planner did not say.
     views_expanded: tuple[int, ...] | None = field(default=None)
+    # REQ-2469: the ontology Classes a GRAPH_TABLE of the statement reads a table's rows as
+    # (_Governed.classes_read). Their rules are the reader's; they are no table it is routed by.
+    # None: the planner did not say.
+    classes_read: tuple[int, ...] | None = field(default=None)
     # REQ-1914: the sources as the model this plan is governed by was read with them
     # (``org_runtime.SourcesRead``). None for a plan minted under no model.
     sources_read: "SourcesRead | None" = field(default_factory=_sources_read, repr=False)
@@ -669,6 +674,7 @@ def require_governed_plan(plan: "_Plan") -> None:
             "ungoverned plan rejected: missing/invalid pipeline stamp — every executed plan MUST be "
             "produced by the one governed pipeline (_govern_and_route / _govern_and_route_compiled)"
         )
+    note_plan_read(plan)  # REQ-2469
     commit_start(plan.audit)
 
 
@@ -3194,6 +3200,9 @@ class _Governed:
     table_ids: tuple[int, ...]
     # REQ-2099: the registered views it reads through their expansion (view_read.expanded_views).
     views_read: tuple[int, ...]
+    # REQ-2469: the ontology Classes, ruled or not, a GRAPH_TABLE of it reads a table's rows as
+    # (view_read.classes_read): no set above names one.
+    classes_read: tuple[int, ...]
     governed_semantic: str
     # REQ-913: the governed statement itself, of which ``governed_semantic`` is the text: read by
     # the stages after governance, each on a copy of its own (a kept statement serves many).
@@ -3955,6 +3964,11 @@ async def _govern_anew(
         _trees = semantic_trees(_parsed_input, _view_map, state, gov_ctx)
         if _trees is not None:
             _marked, _validated = _trees
+    _classes_read: tuple[int, ...] = ()
+    if _graphs_written_out is not None:
+        from provisa.mv.view_read import classes_read
+
+        _classes_read = tuple(classes_read(_parsed_input, gov_ctx).values())
     _expanded = _marked is not None
     if _expanded:
         from provisa.compiler.stage2 import unmarked_tree
@@ -4209,6 +4223,7 @@ async def _govern_anew(
         metric_semantic_sql=_metric_semantic_sql,
         table_ids=_table_ids,
         views_read=_views_read,
+        classes_read=_classes_read,
         governed_semantic=governed_semantic,
         tree=governed_statement,
         settings_read=_settings_read(governed_statement, governed_semantic),
@@ -4313,6 +4328,7 @@ async def _route_bounded(
     plan.session_read = governed.settings_read  # REQ-2404
     plan.shared = governed.shared  # REQ-2404
     plan.views_expanded = governed.views_read  # REQ-2066, REQ-2404
+    plan.classes_read = governed.classes_read  # REQ-2469
     plan.embedded = governed.memo.get("embed")  # REQ-2002
     plan.columns = governed.memo.get("columns")  # REQ-2131
     return plan

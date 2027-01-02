@@ -24,6 +24,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 
 import provisa.api.app as appmod
+from provisa.agents import paused
 from provisa.api.admin import creation_requests_router as queue
 from provisa.api.admin import improvement_requests_router as router
 from provisa.api.mcp import chat, improvement_tools
@@ -43,7 +44,7 @@ from tests.unit.test_agents_chat_page import (
     data,  # noqa: F401 - a fixture
     model,  # noqa: F401 - a fixture
 )
-from tests.unit.test_agents_paused_answer import _pause, _resumed
+from tests.unit.test_agents_paused_answer import _note_reads, _pause, _reading, _resumed
 from tests.unit.test_improvement_requests import ORDERS, _call, _listed, org  # noqa: F401
 from tests.unit.test_mcp_chat import _developer_state
 
@@ -56,7 +57,12 @@ RUN = ("run_sql", {"sql": STATEMENT})
 ASK = ("request_improvement", {"text": "a region is missing", "kind": "not_sure"})
 CHOICE = ("present_choice", {"question": "Which?", "options": ["a", "b"], "mode": "single"})
 QUESTION = {"role": "user", "content": "How are sales?"}
-_READS = json.dumps({"role": ROLE, "tables": {}})
+
+
+def _reads(**tables: str) -> str:
+    """How the role reads its tables: these, and the one the statement reads."""
+    whole = {"sales.orders": "whole", "sales.drivers": "whole"}
+    return json.dumps({"role": ROLE, "tables": {**whole, **tables}})
 
 
 @pytest.fixture
@@ -68,10 +74,18 @@ def explores(monkeypatch):
 
 
 @pytest.fixture
-def say(org, acme, control_plane, explores, monkeypatch):  # noqa: F811
+def reads(monkeypatch, data):  # noqa: F811
+    """How the role reads its tables now; a statement notes those it names."""
+    held = SimpleNamespace(value=_reads())
+    monkeypatch.setattr(chat.standing_approval, "reading_of", lambda *_a: _reading(held.value))
+    _note_reads(monkeypatch)
+    return held
+
+
+@pytest.fixture
+def say(org, acme, control_plane, explores, reads, monkeypatch):  # noqa: F811
     """``say(messages)``: one chat request of bea's to the agent, its events."""
     acme.setattr(appmod.state, "tenant_db", control_plane.org(holds="state"), raising=False)
-    monkeypatch.setattr(chat.standing_approval, "reads_as_every", lambda *_a: _READS)
 
     async def _key(_state: Any, _vendor: str) -> str:
         return "k"
@@ -149,6 +163,26 @@ async def test_the_request_is_shown_in_its_own_words_and_sent_whole(
     assert [o["uri"] for o in row["payload"]["context"]["objects"]] == [ORDERS]
     [own] = (await _listed(BEA)).values()
     assert "SELECT" not in json.dumps(own, default=str)
+
+
+@pytest.mark.parametrize("earlier", [False, True], ids=["this-turn", "an-earlier-answer"])
+async def test_it_goes_on_while_the_table_it_read_is_read_as_it_was(
+    model,  # noqa: F811
+    data,  # noqa: F811
+    say,
+    reads,
+    earlier,
+):
+    """An answer that waits on an improvement request is compared as any other that waits."""
+    talk = [QUESTION, *_resumed(await _drafted(model, say, earlier=earlier), "sent")]
+    reads.value = _reads(**{"sales.drivers": "a row rule"})
+    model.script("It is sent.")
+    assert [e["text"] for e in await say(talk) if e["type"] == "text"] == ["It is sent."]
+    reads.value = _reads(**{"sales.orders": "a row rule"})
+    begun = model.script("It is sent.")
+    with pytest.raises(paused.NotKept):
+        await say(talk)
+    assert begun == {}, "no model is asked"
 
 
 async def test_who_may_open_explore_is_shown_what_was_run(model, data, say, explores):  # noqa: F811
