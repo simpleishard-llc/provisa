@@ -4,13 +4,27 @@
 //
 // `build` makes one from the columns a governed read answers, `form` is the binary form the control
 // plane keeps it in, `view` what one call runs over, and `kept` the copies a worker keeps.
+//
+// The algorithms answer what Neo4j answers, by the position of each node in the view: `rank`
+// (PageRank and its kin), `near` (closeness), `components`, `triangles` and `walk` (searches and
+// shortest paths) over the view's relationships as `led` gives them, and `steps` over the part of
+// the model's own graph an APOC procedure read. Each runs under a `run::Run`: the cores it may
+// take, and the word to stop. An answer is the same to its last bit whatever the cores.
 
 pub mod build;
+pub mod components;
 pub mod form;
 pub mod kept;
+pub mod led;
+pub mod near;
 #[cfg(feature = "python")]
 pub mod python;
+pub mod rank;
+pub mod run;
+pub mod steps;
+pub mod triangles;
 pub mod view;
+pub mod walk;
 
 use std::sync::Arc;
 

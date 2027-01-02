@@ -143,6 +143,12 @@ async def _do_ws_upgrade(
     return _WsReader(reader, leftover), _WsWriter(writer)
 
 
+#: The most bytes taken at once (:meth:`_PrefixReader.take_unread`), those given back counted with
+#: the stream's own. asyncio stops reading the socket once its stream holds twice its limit of
+#: 64 KiB, and starts again as they are read from it: a stream that is emptied is filled again.
+_MOST_UNREAD = 64 * 1024
+
+
 class _PrefixReader:
     """StreamReader-like that prepends already-consumed bytes."""
 
@@ -170,6 +176,27 @@ class _PrefixReader:
             del self._buf[:take]
             return result
         return await self._reader.read(n)
+
+    def take_unread(self) -> bytes | None:
+        """What was read of the socket and by nobody here, taken, for whoever reads the socket next
+        (REQ-2404); None when the socket is not to be read by another: its client is gone, or
+        sent more than is taken at once. :meth:`give_back` gives it back."""
+        # asyncio has no call that gives what a stream holds without waiting for more of it.
+        held: bytearray = getattr(self._reader, "_buffer")
+        if (
+            len(self._buf) + len(held) > _MOST_UNREAD
+            or getattr(self._reader, "_eof")
+            or self._reader.exception() is not None
+        ):
+            return None
+        unread = bytes(self._buf) + bytes(held)
+        self._buf.clear()
+        held.clear()
+        return unread
+
+    def give_back(self, unread: bytes) -> None:
+        """``unread`` is read next."""
+        self._buf[:0] = unread
 
 
 class _WsReader:
