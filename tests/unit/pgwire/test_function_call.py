@@ -213,7 +213,10 @@ async def test_maybe_invoke_routes_registered_call():
     assert qr.rows == [(1, "ada")]
     # The executor built the source-native call with the parsed arg.
     _src, sql, params = st.source_pools.calls[0]
-    assert sql == 'SELECT * FROM "public"."create_order"(%(p1)s)'
+    assert sql == (
+        'SELECT * FROM "public"."create_order"'
+        "(CAST(CASE WHEN TRUE THEN %(p1)s ELSE CAST(NULL AS INT) END AS INT))"
+    )
     assert params == [5]
 
 

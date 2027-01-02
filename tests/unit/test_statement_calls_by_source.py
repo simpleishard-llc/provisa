@@ -21,6 +21,7 @@ of them the command. Each function here counts its calls where it is.
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
 from collections.abc import Iterator
 from typing import Any
@@ -85,7 +86,33 @@ CREATE CAST (integer AS public.pair) WITH FUNCTION public.to_pair(integer);
 CREATE TYPE public.mood AS ENUM ('east', 'west');
 CREATE FUNCTION public.to_mood(i integer) RETURNS public.mood LANGUAGE sql SECURITY DEFINER AS
     $$ SELECT CASE WHEN public.tally(i) > 0 THEN 'east'::public.mood END $$;
-CREATE CAST (integer AS public.mood) WITH FUNCTION public.to_mood(integer)
+CREATE CAST (integer AS public.mood) WITH FUNCTION public.to_mood(integer);
+CREATE FUNCTION public.from_pair(p public.pair) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
+    $$ SELECT public.tally(3) $$;
+CREATE CAST (public.pair AS integer) WITH FUNCTION public.from_pair(public.pair);
+CREATE TYPE public.metres AS (m integer);
+CREATE TYPE public.feet AS (f integer);
+CREATE FUNCTION public.in_feet(m public.metres) RETURNS public.feet LANGUAGE sql IMMUTABLE AS
+    $$ SELECT ROW(3)::public.feet $$;
+CREATE FUNCTION public.in_metres(f public.feet) RETURNS public.metres LANGUAGE sql
+    SECURITY DEFINER AS $$ SELECT ROW(public.tally(1))::public.metres $$;
+CREATE CAST (public.metres AS public.feet) WITH FUNCTION public.in_feet(public.metres) AS IMPLICIT;
+CREATE CAST (public.feet AS public.metres) WITH FUNCTION public.in_metres(public.feet);
+CREATE FUNCTION public.tall(m public.metres) RETURNS integer LANGUAGE sql IMMUTABLE AS
+    $$ SELECT (m).m $$;
+CREATE TABLE public.paired (
+    id integer PRIMARY KEY, p public.pair, m public.metres, f public.feet);
+INSERT INTO public.paired VALUES (1, ROW(1), ROW(1), ROW(1));
+CREATE TYPE public.hue AS ENUM ('east', 'west');
+CREATE DOMAIN public.varint AS integer CHECK (public.tally(VALUE) IS NOT NULL);
+CREATE FUNCTION public.adds(a integer, b integer DEFAULT 5) RETURNS integer LANGUAGE sql
+    IMMUTABLE AS $$ SELECT a + b $$;
+CREATE FUNCTION public.levenshtein(a text, b text) RETURNS integer LANGUAGE sql IMMUTABLE AS
+    $$ SELECT 3 $$;
+CREATE FUNCTION public.levenshtein(a text, b text, c integer, d integer, e integer)
+    RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 4 $$;
+CREATE FUNCTION public.longest(t text[]) RETURNS integer LANGUAGE sql IMMUTABLE AS
+    $$ SELECT cardinality(t) $$
 """
 )
 _FAR_SETUP = (
@@ -95,7 +122,10 @@ CREATE TABLE public.far (id integer PRIMARY KEY, region text);
 INSERT INTO public.far VALUES (1, 'east'), (2, 'west');
 CREATE FUNCTION public.twice(i integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
     $$ SELECT public.tally(i) $$;
-CREATE DOMAIN public.mood AS text CHECK (public.tally(1) IS NOT NULL)
+CREATE DOMAIN public.mood AS text CHECK (public.tally(1) IS NOT NULL);
+CREATE SCHEMA b;
+GRANT USAGE ON SCHEMA b TO PUBLIC;
+CREATE TYPE b.hue AS ENUM ('east', 'west')
 """
 )
 _ROLES = ["org_admin", "writer"]
@@ -125,6 +155,25 @@ _MOST = {
     "arguments": [{"name": "n", "type": "integer[]"}],
     "output_columns": [{"name": "most", "type": "integer"}],
 }
+
+
+def _command(name: str, **arguments: str) -> dict[str, Any]:
+    return {
+        **_TWICE,
+        "name": name,
+        "function_name": name,
+        "arguments": [{"name": n, "type": t} for n, t in arguments.items()],
+        "output_columns": [{"name": name, "type": "integer"}],
+    }
+
+
+_OTHERS = [
+    _command("adds", a="Int", b="Int"),
+    {**_command("lev", a="String", b="String"), "function_name": "levenshtein"},
+    _command("longest", t="text[]"),
+    _command("tall", m="public.metres"),
+    _command("late", i="Int"),
+]
 _WRITER = {
     "id": "writer",
     "description": "Test role.",
@@ -194,10 +243,11 @@ def server(postgres, request, tmp_path_factory) -> Iterator[WorkerBoot]:  # noqa
                     orders,
                     _table("far-pg", "far", kept, write_grants=grants),
                     _OVER_ORDERS,
+                    _table("sales-pg", "paired", {"id": "integer", **dict.fromkeys("pmf", "text")}),
                 ],
                 roles=[_WRITER],
                 rls_rules=[],
-                functions=[_TWICE, _PLUS, _MOST],
+                functions=[_TWICE, _PLUS, _MOST, *_OTHERS],
             ) as boot:
                 boot.far = far  # pyright: ignore[reportAttributeAccessIssue]
                 yield boot
@@ -298,6 +348,16 @@ def test_a_commands_name_runs_no_function_of_another_source(server, counted, sur
         "SELECT twice(n.id) AS c FROM sales.near n WHERE n.id = 2",
         "SELECT twice('2') AS c FROM sales.orders WHERE id = 2",
         "SELECT twice(twice(id) - id) AS c FROM sales.orders WHERE id = 2",
+        "SELECT twice(generate_series(1, 2)) AS c FROM sales.orders WHERE id = 2",
+        "SELECT twice(max(id)) AS c FROM sales.orders",
+        "SELECT adds(a := id, b := 2) AS c FROM sales.orders WHERE id = 2",
+        "SELECT adds(A => id, B => 2) AS c FROM sales.orders WHERE id = 2",
+        "SELECT adds(id, b := 2) AS c FROM sales.orders WHERE id = 2",
+        "SELECT adds(levenshtein(region, 'x'), 1) AS c FROM sales.orders WHERE id = 2",
+        "SELECT adds(longest(ARRAY[region, 'x']), 2) AS c FROM sales.orders WHERE id = 2",
+        "SELECT longest(regexp_matches('abcd', '(.)(.)(.)(.)', 'g')) AS c FROM sales.orders",
+        "SELECT adds(tall(ROW(2)), 2) AS c FROM sales.orders WHERE id = 2",
+        "SELECT adds(tall(m), 3) AS c FROM sales.paired",
     ],
 )
 def test_the_command_is_called_on_its_own_source(server, counted, surface, sql):
@@ -324,8 +384,52 @@ def test_no_other_function_of_the_commands_name_runs(server, counted, surface):
             "SELECT twice(ROW(1, 'x')) FROM sales.orders",
             "SELECT twice(id, 1) FROM sales.orders",
             "SELECT twice() FROM sales.orders",
+            "SELECT adds(a := id, c := 1) FROM sales.orders",
         ],
     )
+
+
+@_SURFACE
+def test_an_argument_is_cast_by_no_function_of_the_source(server, counted, surface):
+    """PostgreSQL gives none of these for the type the command takes: only a written cast would."""
+    _all_refused(
+        server,
+        counted,
+        surface,
+        "org_admin",
+        [
+            "SELECT twice(p) AS c FROM sales.paired",
+            "SELECT adds(p, 1) AS c FROM sales.paired",
+            "SELECT adds(a => p) AS c FROM sales.paired",
+            "SELECT twice(unnest(ARRAY[p])) AS c FROM sales.paired",
+            "SELECT tall(f) AS c FROM sales.paired",
+            "SELECT tall(p) AS c FROM sales.paired",
+        ],
+    )
+
+
+def test_a_function_made_after_its_command_was_called_is_found(server, postgres):  # noqa: F811
+    called = {
+        "http": lambda: _http(server, "org_admin", "SELECT late(id) AS c FROM sales.orders"),
+        "pgwire": lambda: _pgwire(server, "org_admin", "SELECT * FROM late(2)"),
+        "graphql": lambda: _graphql(server, "org_admin", "query", "s__late(i: 2)"),
+        "cypher": lambda: _cypher_http(server, "org_admin", "CALL late(2)"),
+    }
+    for surface, call in called.items():
+        accepted, said = call()
+        assert not accepted, (surface, said)
+    with psycopg.connect(postgres.dsn(server.database), autocommit=True) as conn:
+        conn.execute(
+            "CREATE FUNCTION public.late(i integer) RETURNS integer LANGUAGE sql IMMUTABLE AS "
+            "$$ SELECT i + 40 $$"
+        )
+    try:
+        for surface, call in called.items():
+            accepted, said = call()
+            assert accepted and "42" in said, (surface, said)
+    finally:
+        with psycopg.connect(postgres.dsn(server.database), autocommit=True) as conn:
+            conn.execute("DROP FUNCTION public.late(integer)")
 
 
 @_SURFACE
@@ -358,6 +462,7 @@ _CASTS = [
     "id::mood",
     "id::public.mood",
     "id::no_such_type",
+    "id::varint",
 ]
 
 
@@ -380,7 +485,14 @@ def test_a_cast_runs_no_function_of_the_source(server, counted, surface):
 @_SURFACE
 @pytest.mark.parametrize(
     "value",
-    ["'west'::mood", "'west'::public.mood", "region::mood", "CAST(region AS public.mood)"],
+    [
+        "'west'::mood",
+        "'west'::public.mood",
+        "region::mood",
+        "CAST(region AS public.mood)",
+        "region::hue",  # which the other source declares one of too, in another schema
+        "'west'::hue",
+    ],
 )
 def test_a_cast_to_an_enum_of_the_source_is_served(server, counted, surface, value):
     before = counted()
@@ -389,6 +501,35 @@ def test_a_cast_to_an_enum_of_the_source_is_served(server, counted, surface, val
     )
     assert accepted and "west" in said, said
     assert counted() == before
+
+
+@_SURFACE
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT region::hue AS c FROM sales.far WHERE id = 2",
+        "SELECT 'west'::hue AS c FROM sales.near WHERE id = 2",
+        "SELECT 'west'::mood AS c FROM sales.near WHERE id = 2",
+    ],
+)
+def test_an_enum_is_the_one_of_the_source_read(server, surface, sql):
+    accepted, said = _SURFACES[surface](server, "org_admin", sql)
+    assert accepted and "west" in said, said
+
+
+#: Types each engine ships that sqlglot has no type of.
+_ENGINES_TYPES = {
+    "duckdb": ["uint8", "uint16", "uint32", "uint64", "varint", "integral"],
+    "pg": [],
+    "clickhouse": ["signed"],
+}
+
+
+@_SURFACE
+def test_a_cast_to_the_engines_own_type_is_served(server, surface, request):
+    for name in _ENGINES_TYPES[request.node.callspec.params["server"]]:
+        accepted, said = _SURFACES[surface](server, "org_admin", f"SELECT 1::{name} AS c")
+        assert accepted and "1" in said, (name, said)
 
 
 def test_a_temporary_tables_row_is_given_to_no_function(server, counted):
@@ -527,8 +668,16 @@ def test_every_sql_surface_runs_the_command_alone(server, counted, surface):
 
 
 def _sparql(boot, role: str, text: str) -> tuple[bool, str]:
-    status, said = _post(boot, role, "/data/sparql", {"query": text})
-    return status == 200, said
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{boot.ports['http']}/data/sparql",
+        data=text.encode(),
+        headers={"Content-Type": "application/sparql-query", "x-provisa-role": role},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as answer:
+            return True, answer.read().decode()
+    except urllib.error.HTTPError as refusal:
+        return False, refusal.read().decode()
 
 
 def _called(value: str) -> dict[str, Any]:
@@ -568,7 +717,7 @@ def test_a_command_called_by_name_is_the_registered_function(server, counted, su
         ),
         pytest.param(
             lambda s: _sparql(
-                s, "org_admin", "SELECT (<http://calls.test/tally>(?o) AS ?c) WHERE { ?o ?p ?v }"
+                s, "org_admin", "SELECT (<http://calls.test/tally>(?v) AS ?c) WHERE { ?o ?p ?v }"
             ),
             id="sparql",
         ),
@@ -579,8 +728,14 @@ def test_a_command_called_by_name_is_the_registered_function(server, counted, su
 def test_no_other_language_names_a_function_that_is_no_command(server, counted, send):
     before = counted()
     accepted, said = send(server)
-    assert not accepted, said
+    assert not accepted and "tally" in said, said
     assert counted() == before
+
+
+def test_sparql_answers_a_query_that_calls_no_function(server):
+    """Sent as the refused one above is, so what is refused there is the function."""
+    accepted, said = _sparql(server, "org_admin", "SELECT ?v WHERE { ?o ?p ?v }")
+    assert accepted, said
 
 
 #: A call of each engine's own that reads it.

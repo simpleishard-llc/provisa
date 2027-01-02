@@ -23,6 +23,13 @@ def catalog_answer(statement: Any) -> QueryResult | None:
     if "pg_proc" not in statement.text:
         return None
     return QueryResult(
-        rows=[(["qty"], [], ["integer"], 0, False)],
-        column_names=["arg_names", "arg_modes", "arg_types", "defaults", "variadic"],
+        rows=[(["qty"], [], ["integer"], 0, False, [False])],
+        column_names=[
+            "arg_names",
+            "arg_modes",
+            "arg_types",
+            "defaults",
+            "variadic",
+            "cast_both_ways",
+        ],
     )

@@ -14,6 +14,10 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import sqlglot
+import sqlglot.expressions as exp
+
+from provisa.compiler.source_names import Function, write_as
 from provisa.executor.called_function import signature
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.pool import SourcePool
@@ -68,3 +72,10 @@ async def call_source_functions(pools: SourcePool, source_id: str) -> None:
     assert held is not None
     assert (held[0].names, held[0].types, held[0].defaults) == (("i",), ("bigint",), 0)
     assert not held[0].variadic and not held[1]
+    # As a statement calls it over a table of the source.
+    statement = sqlglot.parse_one("SELECT p_twice(w.id) AS c FROM widgets AS w WHERE w.id = 2")
+    (call,) = [f for f in statement.find_all(exp.Anonymous)]
+    write_as(call, Function(source_id, "public", "p_twice"), *held)
+    handles = pools.now("a test")
+    answer = await handles.execute(source_id, handles.bound(source_id, statement, ()))
+    assert [tuple(r) for r in answer.rows] == [(4,)]

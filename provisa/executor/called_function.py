@@ -39,7 +39,15 @@ _FUNCTIONS = (
     "FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY AS a(oid, at) "
     "JOIN pg_type ty ON ty.oid = a.oid JOIN pg_namespace tn ON tn.oid = ty.typnamespace "
     "ORDER BY a.at) AS arg_types, "
-    "p.pronargdefaults::integer AS defaults, p.provariadic <> 0 AS variadic "
+    "p.pronargdefaults::integer AS defaults, p.provariadic <> 0 AS variadic, "
+    # A type, or an array's of it, that a value of another is cast to by a function of the source's
+    # only where the cast is written (castcontext), and that is given for one of that other unasked.
+    "ARRAY(SELECT EXISTS (SELECT 1 FROM pg_cast asked JOIN pg_cast unasked "
+    "ON unasked.castsource = asked.casttarget AND unasked.casttarget = asked.castsource "
+    "WHERE asked.casttarget IN (ty.oid, ty.typelem) AND asked.castcontext <> 'i' "
+    "AND asked.castfunc >= 16384 AND unasked.castcontext = 'i') "
+    "FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY AS a(oid, at) "
+    "JOIN pg_type ty ON ty.oid = a.oid ORDER BY a.at) AS cast_both_ways "
     "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
     "WHERE n.nspname = $1 AND p.proname = $2 ORDER BY p.oid"
 )
@@ -47,12 +55,13 @@ _FUNCTIONS = (
 _GIVEN = frozenset("ibv")
 
 #: What each connected driver's catalog answered, by the command as stored: a source connected
-#: again, and a command saved again, is read again.
-_read: WeakKeyDictionary[Any, dict[str, tuple[Signature, bool] | None]] = WeakKeyDictionary()
+#: again, and a command saved again, is read again. One its catalog does not say is not kept: its
+#: function may be made since.
+_read: WeakKeyDictionary[Any, dict[str, tuple[Signature, bool]]] = WeakKeyDictionary()
 
 
 def _signature(row: Any) -> Signature:
-    names, modes, types, defaults, variadic = row
+    names, modes, types, defaults, variadic, both_ways = row
     if modes:
         names = [n for n, mode in zip(names, modes, strict=True) if mode in _GIVEN]
     return Signature(
@@ -60,6 +69,7 @@ def _signature(row: Any) -> Signature:
         tuple(types),
         defaults,
         variadic,
+        tuple(both_ways),
     )
 
 
@@ -100,5 +110,7 @@ async def signature(
         answer = await pool.execute(source, catalog_read(pool, source, _FUNCTIONS, [schema, name]))
         functions = [_signature(row) for row in answer.rows]
         found = registered(functions, arguments)
-        held[key] = None if found is None else (found, len(functions) == 1)
+        if found is None:
+            return None
+        held[key] = (found, len(functions) == 1)
     return held[key]

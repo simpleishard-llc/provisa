@@ -14,7 +14,8 @@ nothing added to it -- DuckDB's ``duckdb_functions()``, ClickHouse's ``system.fu
 Trino's published list for the version served -- less the names PostgreSQL has and those that read
 or act on the engine itself (``transpiler.server_functions``). DuckDB's and ClickHouse's are held
 to their engines by tests/unit/test_shipped_functions.py. An extension's functions are in none of
-them; those of the subtypes Provisa declares are a list of their own."""
+them; those of the subtypes Provisa declares are a list of their own. Their types are listed so
+too: a cast to one runs no function a source defines."""
 
 # Requirements: REQ-870, REQ-1156
 
@@ -618,5 +619,35 @@ GEOMETRY = frozenset(
     st_transscale st_triangulatepolygon st_unaryunion st_union st_voronoilines
     st_voronoipolygons st_within st_wkbtosql st_wkttosql st_wrapx st_x st_xmax st_xmin st_y
     st_ymax st_ymin st_z st_zmax st_zmflag st_zmin
+    """.split()
+)
+
+#: The types DuckDB ships, by each name of one word it reads (``duckdb_types()``).
+DUCKDB_TYPES = frozenset(
+    """
+    array bigint bignum binary bit bitstring blob bool boolean bpchar bytea char date datetime
+    dec decimal double enum float float4 float8 geometry guid hugeint int int1 int128 int16 int2
+    int32 int4 int64 int8 integer integral interval json list logical long map null numeric
+    nvarchar oid parquet_variant real row short signed smallint string struct text time time_ns
+    timestamp timestamp_ms timestamp_ns timestamp_s timestamp_us timestamptz timestamptz_ns
+    timetz tinyint tuple type ubigint uhugeint uint128 uint16 uint32 uint64 uint8 uinteger union
+    usmallint utinyint uuid varbinary varchar variant varint
+    """.split()
+)
+
+#: The types ClickHouse ships, by each name of one word it reads (``system.data_type_families``).
+CLICKHOUSE_TYPES = frozenset(
+    """
+    aggregatefunction array bfloat16 bigint binary bit blob bool boolean byte bytea char
+    character clob date date32 datetime datetime32 datetime64 dec decimal decimal128 decimal256
+    decimal32 decimal64 double dynamic enum enum16 enum8 fixed fixedstring float float32 float64
+    geometry inet4 inet6 int int1 int128 int16 int256 int32 int64 int8 integer intervalday
+    intervalhour intervalmicrosecond intervalmillisecond intervalminute intervalmonth
+    intervalnanosecond intervalquarter intervalsecond intervalweek intervalyear ipv4 ipv6 json
+    linestring longblob longtext lowcardinality map mediumblob mediumint mediumtext
+    multilinestring multipoint multipolygon nchar nested nothing nullable numeric nvarchar point
+    polygon qbit real ring set signed simpleaggregatefunction single smallint string text time
+    time64 timestamp tinyblob tinyint tinytext tuple uint128 uint16 uint256 uint32 uint64 uint8
+    unsigned uuid varbinary varchar varchar2 variant year
     """.split()
 )

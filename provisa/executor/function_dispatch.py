@@ -50,6 +50,7 @@ from provisa.otel_compat import (
 )
 
 if TYPE_CHECKING:
+    from provisa.compiler.source_names import Signature
     from provisa.executor.result import ResultStream
     from provisa.otel_compat import UdfTrace, UdfTraceSink
     from provisa.transpiler.procedure_call import ProcedureCall
@@ -617,18 +618,18 @@ def _reject_rowwise_external(fn: dict) -> None:
 
 
 def source_procedure_call(
-    fn: dict, arity: int, types: tuple[str | None, ...] = ()
+    fn: dict, arity: int, found: Signature | None = None
 ) -> exp.Select:  # REQ-913
     """``SELECT * FROM "<schema>"."<function>"($1, ..., $<arity>)`` as a PostgreSQL tree: the
-    statement a source procedure is called with, one parameter per value the call binds, each of
-    its type in ``types`` where they are told."""
-    from provisa.compiler.source_names import of_type
+    statement a source procedure is called with, one parameter per value the call binds, each
+    given as the type the function ``found`` declares, where it is told."""
+    from provisa.compiler.source_names import given_as
 
-    told = types or (None,) * arity
+    told = [(None, False)] * arity if found is None else [*zip(found.types, found.both_ways)]
     call = exp.Anonymous(
         this=exp.to_identifier(fn["function_name"], quoted=True),
         expressions=[
-            of_type(exp.Parameter(this=exp.Literal.number(i + 1)), told[i]) for i in range(arity)
+            given_as(exp.Parameter(this=exp.Literal.number(i + 1)), *told[i]) for i in range(arity)
         ],
     )
     table = exp.Table(this=call, db=exp.to_identifier(fn["schema_name"], quoted=True))
@@ -672,21 +673,22 @@ def _procedure_value(command: str, name: str, declared: str, value: Any) -> Any:
     return convert(value, declared, table=command, parameter=name)
 
 
-async def _registered_types(fn: dict, given: int, pool: Any) -> tuple[str | None, ...]:
-    """The type of each argument of the function ``fn`` registers, where its PostgreSQL source has
-    others of its name (REQ-870): a value sent with no type would be given to whichever of them
-    PostgreSQL prefers. None told where it is the only one."""
+async def _registered(fn: dict, given: int, pool: Any) -> Signature | None:
+    """The function ``fn`` registers, whose types the values it is given are sent as (REQ-870): one
+    sent as the driver types it is given to whichever function of the name PostgreSQL prefers, and
+    to none where a source converts no value unasked (CockroachDB). None where it is the only one
+    of its name and does not take one value for each of its arguments."""
     from provisa.executor.called_function import signature
 
     if pool.dialect_for(fn["source_id"]) != "postgres":
-        return ()
+        return None
     held = await signature(pool, fn)
+    if held is not None and not held[0].variadic and len(held[0].types) == given:
+        return held[0]
     if held is not None and held[1]:
-        return ()
-    if held is None or held[0].variadic or len(held[0].types) != given:
-        reason = "its source declares no one function that its registration and arguments are of"
-        raise ApiError(400, "functions.argument_refused", reason, reason=reason)
-    return held[0].types
+        return None
+    reason = "its source declares no one function that its registration and arguments are of"
+    raise ApiError(400, "functions.argument_refused", reason, reason=reason)
 
 
 async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session) -> Answer:
@@ -728,9 +730,9 @@ async def _exec_source_procedure(fn: dict, args: dict, state, _payload, _session
                 reason=str(exc),
             ) from exc
     params = list(args.values())
-    types = await _registered_types(fn, len(params), pool)
+    found = await _registered(fn, len(params), pool)
     # REQ-913: the call is a tree, written for the source's driver with its values.
-    statement = pool.bound(src_id, source_procedure_call(fn, len(params), types), params)
+    statement = pool.bound(src_id, source_procedure_call(fn, len(params), found), params)
     statement = replace(statement, of_a_role=True)  # REQ-2152: its body's names are the source's
     return await pool.execute(src_id, statement)
 

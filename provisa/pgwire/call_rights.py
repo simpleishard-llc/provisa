@@ -154,27 +154,38 @@ async def refuse_calls(
         lambda: NO_MODEL if governance is None else fields_modelled(governance(), state, commands)
     )
     refused += refused_fields(tree, model)
+    enum = _enums(state, functools.cache(lambda: _sources_read(tree, state, governance)))
     if ctx is not None:
-        refused += refused_types(
-            tree, casts, lambda: state.federation_engine.dialect, _enums(state)
-        )
+        refused += refused_types(tree, casts, lambda: state.federation_engine.dialect, enum)
     await _refuse(refused, text, role_id, state)
     if ctx is None:
         return OfSources()  # Provisa's own forms answer it, on no source
-    write_enums(tree, _enums(state))
+    write_enums(tree, enum)
     # What its caller names: a command's argument may be of any type of its source.
     types = frozenset(named for _, named in types_named(tree))
     return OfSources(await _write_calls(tree, commands, text, role_id, state, governance), types)
 
 
-def _enums(state: Any, source_id: str | None = None) -> Callable[[tuple[str | None, str]], Any]:
-    """The enum a type's name is of: one ``source_id`` declares, or, with none, any source."""
+def _enum_of(state: Any, source_id: str, said: tuple[str | None, str]) -> Any:
+    """The enum of ``source_id`` a type's name is of: with no schema, public's before another's, as
+    the source itself reads the name."""
     from provisa.core.pg_enum import named
 
+    _, enums = state.pg_enums_by_source.get(source_id, (None, {}))
+    schema, name = said
+    public = enums.get(("public", name)) if schema is None else None
+    return public or named(enums, schema, name)
+
+
+def _enums(
+    state: Any, read: Callable[[], Collection[str]]
+) -> Callable[[tuple[str | None, str]], Any]:
+    """The enum a type's name is of: one of a source the statement reads (``read``), before one of
+    any other, which is refused where the statement runs (:func:`refuse_elsewhere`)."""
+
     def enum(said: tuple[str | None, str]) -> Any:
-        held = state.pg_enums_by_source
-        declared = [enums for source, (_, enums) in held.items() if source_id in (None, source)]
-        return next((e for d in declared if (e := named(d, *said)) is not None), None)
+        sources = sorted(state.pg_enums_by_source, key=lambda source: source not in read())
+        return next((e for s in sources if (e := _enum_of(state, s, said)) is not None), None)
 
     return enum
 
@@ -192,7 +203,7 @@ async def _write_calls(
     gives it. What they are of."""
     from provisa.api.org_runtime import sources_of
     from provisa.compiler.called_functions import names_written_by
-    from provisa.compiler.source_names import Function, fits, source_calls, write_as
+    from provisa.compiler.source_names import Function, arguments, fits, source_calls, write_as
     from provisa.compiler.sql_validator import ValidationViolation
     from provisa.core.command_bindings import binding_name
     from provisa.executor.called_function import signature
@@ -208,7 +219,7 @@ async def _write_calls(
             of = [c for c in of if said.means(binding_name(c, "sql") or c["name"])] or of
         command, name = of[0], of[0]["function_name"]
         wrong = "names more than one command here" if len(of) > 1 else None
-        found = None
+        found, alone = None, False
         pool = state.source_pools
         source = command["source_id"]
         if wrong is None and pool.has(source) and pool.dialect_for(source) == "postgres":
@@ -218,14 +229,14 @@ async def _write_calls(
             else:
                 found, alone = held
                 # One given fewer than it takes may be another's whole call.
-                whole = alone or (len(call.expressions) == len(found.types) and not found.variadic)
+                whole = alone or (len(arguments(call)) == len(found.types) and not found.variadic)
                 if not fits(call, found) or not whole:
                     wrong = f"takes {len(found.types)} argument(s), each of its declared type"
         if wrong is not None:
             refusal = ValidationViolation("V009", f"Function {name!r} is not served: it {wrong}")
             await _refuse([refusal], text, role_id, state)
         function = Function(source, command["schema_name"], name)
-        write_as(call, function, found)
+        write_as(call, function, found, alone)
         functions.add(function)
     return frozenset(functions)
 
@@ -233,14 +244,25 @@ async def _write_calls(
 def _sources_read(
     tree: exp.Expr, state: Any, governance: Callable[[], Any] | None
 ) -> frozenset[str]:
-    """The sources of the registered tables ``tree`` names."""
+    """The sources of the registered tables ``tree`` reads, through the views it names too."""
     from provisa.compiler.naming import table_id_of
+    from provisa.compiler.view_expand import parsed_view
 
     if governance is None:
         return frozenset()
     table_map = governance().table_map
-    ids = {table_id_of(table, table_map) for table in tree.find_all(exp.Table)}
-    return frozenset(t["source_id"] for t in state.tables if t["id"] in ids)
+    registered = {t["id"]: t for t in state.tables}
+    ids: set[int] = set()
+    pending = [tree]
+    while pending:
+        for table in pending.pop().find_all(exp.Table):
+            table_id = table_id_of(table, table_map)
+            if table_id is None or table_id not in registered or table_id in ids:
+                continue
+            ids.add(table_id)
+            if view := registered[table_id].get("view_sql"):
+                pending.append(parsed_view(view))
+    return frozenset(registered[i]["source_id"] for i in ids)
 
 
 async def refuse_elsewhere(
@@ -254,11 +276,10 @@ async def refuse_elsewhere(
     from provisa.compiler.source_names import refused_where_it_runs
 
     if source is not None:
-        enum = _enums(state, source)
         postgres = state.source_pools.dialect_for(source) in _READS_AS_A_CALL
 
         def holds(named: tuple[str | None, str]) -> bool:
-            return not postgres or enum(named) is not None
+            return not postgres or _enum_of(state, source, named) is not None
 
     else:
         engines = state.federation_engine.dialect != "postgres"

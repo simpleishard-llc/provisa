@@ -44,6 +44,18 @@ def test_duckdbs_list_is_what_duckdb_ships():
     assert not shipped.DUCKDB & DUCKDB_SERVER
 
 
+def test_duckdbs_types_are_what_duckdb_ships():
+    rows = duckdb.connect().execute("SELECT DISTINCT lower(type_name) FROM duckdb_types()")
+    assert shipped.DUCKDB_TYPES == {name for (name,) in rows.fetchall() if _WORD.fullmatch(name)}
+
+
+def test_clickhouses_types_are_what_clickhouse_ships():
+    import chdb
+
+    said = str(chdb.query("SELECT lower(name) FROM system.data_type_families", "TSV"))
+    assert shipped.CLICKHOUSE_TYPES == {n for n in said.splitlines() if _WORD.fullmatch(n)}
+
+
 @pytest.mark.parametrize("name", sorted(shipped.DUCKDB_BOUND))
 def test_duckdb_answers_the_names_it_does_not_list(name):
     con = duckdb.connect()

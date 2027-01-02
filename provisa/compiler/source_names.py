@@ -32,6 +32,7 @@ import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
+from provisa.compiler import shipped_functions as shipped
 from provisa.compiler.called_functions import (
     Commands,
     Written,
@@ -41,6 +42,7 @@ from provisa.compiler.called_functions import (
     unknown_type,
     written,
 )
+from provisa.compiler.rls import returns_rows
 from provisa.compiler.sql_validator import ValidationViolation
 from provisa.core.ir_types import is_ir_type
 from provisa.transpiler.pg_forms_enum import SOURCE_CAST
@@ -48,6 +50,9 @@ from provisa.transpiler.server_functions import postgres_names_type
 
 #: A type as a statement names it: its schema, None where it says none, and its name.
 type Named = tuple[str | None, str]
+
+#: The types an engine ships, by its dialect.
+_SHIPPED_TYPES = {"duckdb": shipped.DUCKDB_TYPES, "clickhouse": shipped.CLICKHOUSE_TYPES}
 
 #: The types of the extensions PostgreSQL ships with, whose casts are the extension's own.
 _EXTENSION_TYPES = frozenset({"citext", "hstore", "ltree"})
@@ -78,12 +83,15 @@ class OfSources:
 class Signature:
     """A function as its source's catalog declares it: what it takes, in order, by name (None for
     an argument with none) and type (None for one PostgreSQL settles by the value it is given),
-    how many of the last have a default, and whether the last takes any number of values."""
+    how many of the last have a default, and whether the last takes any number of values.
+    ``both_ways``: whether a type is one that a written cast to it may run a function of the
+    source's for a value of a type it is itself given for (:func:`given_as`)."""
 
     names: tuple[str | None, ...]
     types: tuple[str | None, ...]
     defaults: int = 0
     variadic: bool = False
+    both_ways: tuple[bool, ...] = ()
 
     def takes(self, given: int) -> bool:
         if self.variadic:
@@ -111,7 +119,11 @@ def source_calls(tree: exp.Expr, commands: Commands) -> list[tuple[exp.Expr, lis
     return found
 
 
-def _arguments(call: exp.Expr) -> list[exp.Expr]:
+#: An argument given by its name: ``a => 1``, and PostgreSQL's older ``a := 1``.
+_BY_NAME = (exp.Kwarg, exp.PropertyEQ)
+
+
+def arguments(call: exp.Expr) -> list[exp.Expr]:
     """What ``call`` is given, in the order it is written to PostgreSQL."""
     if isinstance(call, exp.Anonymous):
         return list(call.expressions)
@@ -122,6 +134,12 @@ def _arguments(call: exp.Expr) -> list[exp.Expr]:
             a for a in (held if isinstance(held, list) else [held]) if isinstance(a, exp.Expr)
         ]
     return given
+
+
+def _named_argument(argument: exp.Expr) -> str:
+    """The name ``argument`` is given by, as PostgreSQL folds it."""
+    name = argument.this
+    return name.name if name.args.get("quoted") else name.name.lower()
 
 
 def _type(said: str) -> exp.DataType:
@@ -135,20 +153,68 @@ def of_type(value: exp.Expr, said: str | None) -> exp.Expr:
     return value if said is None else exp.Cast(this=value, to=_type(said))
 
 
-def write_as(call: exp.Expr, function: Function, signature: Signature | None) -> None:
+def _is_row(value: exp.Expr) -> bool:
+    """Whether ``value`` is a row written by its fields, ``ROW(1, 2)`` or ``(1, 2)``."""
+    return isinstance(value, exp.Tuple) or (
+        isinstance(value, exp.Anonymous) and value.name.lower() == "row"
+    )
+
+
+def _may_return_rows(node: exp.Expr) -> bool:
+    """Whether ``node`` calls a function that returns rows, or a command's, which may."""
+    return returns_rows(node) or (
+        isinstance(node, exp.Anonymous) and isinstance(node.parent, exp.Dot)
+    )
+
+
+def given_as(value: exp.Expr, said: str | None, both_ways: bool = False) -> exp.Expr:
+    """``value`` as one of the type the catalog spells ``said``, where PostgreSQL gives it for one
+    unasked, as it does a function's argument; refused by it where only a written cast would, which
+    may run a function of the source's. The branches of a CASE are brought to one type so, and it
+    is planned as ``value`` alone. Where they are brought to the other's, the cast around it is
+    PostgreSQL's own (bigint to integer), or, ``both_ways``, may not be: the comparison, never run,
+    is then of arrays of one type or refused."""
+    if said is None:
+        return value
+    untold = exp.Cast(this=exp.Null(), to=_type(said))
+    if any(_may_return_rows(node) for node in value.walk()):
+        # No CASE holds a function that returns rows; the elements of an array are brought to one
+        # type too, and two arrays joined are.
+        if said.endswith("[]"):
+            return of_type(exp.Paren(this=exp.DPipe(this=value, expression=untold)), said)
+        held = exp.Paren(this=exp.Array(expressions=[value, untold]))
+        first = exp.Literal.number(0)  # as sqlglot counts
+        return of_type(exp.Bracket(this=held, expressions=[first]), said)
+    one = exp.Case(ifs=[exp.If(this=exp.true(), true=value)], default=untold)
+    if not both_ways:
+        return of_type(one, said)
+    same = exp.EQ(
+        this=exp.Cast(this=exp.Null(), to=_type(f"{said}[]")),
+        expression=exp.Array(expressions=[one.copy()]),
+    )
+    return exp.Case(ifs=[exp.If(this=same, true=exp.Null())], default=one)
+
+
+def write_as(
+    call: exp.Expr, function: Function, signature: Signature | None, alone: bool = False
+) -> None:
     """``call``, in place, as the call of ``function`` alone: by its schema, each argument of the
     type ``signature`` declares, so that no other function of its name fits better. None: its
-    source holds one function of a name at most."""
+    source holds one function of a name at most. ``alone``: so it does here, and a row written by
+    its fields, which no CASE brings to a type, is given to it as it is."""
     given = []
-    for at, argument in enumerate(_arguments(call)):
-        named = isinstance(argument, exp.Kwarg)
+    for at, argument in enumerate(arguments(call)):
+        named = isinstance(argument, _BY_NAME)
         value = argument.expression if named else argument
-        said = None
+        said, both_ways = None, False
         if signature is not None and not (signature.variadic and at >= len(signature.types) - 1):
-            at = signature.names.index(argument.this.name) if named else at
-            said = signature.types[at]
-        cast = of_type(value.copy(), said)
-        given.append(exp.Kwarg(this=argument.this.copy(), expression=cast) if named else cast)
+            at = signature.names.index(_named_argument(argument)) if named else at
+            said = None if alone and _is_row(value) else signature.types[at]
+            both_ways = signature.both_ways[at]
+        cast = given_as(value.copy(), said, both_ways)
+        if named:
+            cast = type(argument)(this=argument.this.copy(), expression=cast)
+        given.append(cast)
     bound = exp.Anonymous(this=exp.to_identifier(function.name, quoted=True), expressions=given)
     held = call.parent
     if isinstance(held, exp.Dot) and held.expression is call:
@@ -158,8 +224,8 @@ def write_as(call: exp.Expr, function: Function, signature: Signature | None) ->
 
 def fits(call: exp.Expr, signature: Signature) -> bool:
     """Whether ``signature`` takes what ``call`` is given: as many, by names it has."""
-    given = _arguments(call)
-    by_name = [a.this.name for a in given if isinstance(a, exp.Kwarg)]
+    given = arguments(call)
+    by_name = [_named_argument(a) for a in given if isinstance(a, _BY_NAME)]
     return signature.takes(len(given)) and all(name in signature.names for name in by_name)
 
 
@@ -209,9 +275,12 @@ def types_named(tree: exp.Expr) -> Iterator[tuple[exp.Expr, Named]]:
 
 
 def _engine_reads(named: Named, dialect: str) -> bool:
-    """Whether the engine of ``dialect``, PostgreSQL aside, ships the type ``named``."""
+    """Whether the engine of ``dialect``, PostgreSQL aside, ships the type ``named``, or sqlglot
+    writes one of its own for it."""
     if named[0] is not None or dialect == "postgres":
         return False
+    if named[1].lower() in _SHIPPED_TYPES.get(dialect, ()):
+        return True
     try:
         built = exp.DataType.build(named[1], dialect=dialect)
     except (ValueError, SqlglotError):
@@ -305,6 +374,7 @@ __all__ = [
     "OfSources",
     "Signature",
     "Written",
+    "arguments",
     "fits",
     "refused_types",
     "refused_where_it_runs",

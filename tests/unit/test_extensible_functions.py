@@ -169,19 +169,21 @@ async def test_a_value_is_sent_as_the_type_of_the_registered_function(monkeypatc
     """REQ-870: where its source has others of its name, no value picks one of them."""
     from provisa.executor import called_function
 
-    both = [([n], [], [t], 0, False) for n, t in (("qty", "integer"), ("t", "text"))]
+    both = [([n], [], [t], 0, False, [False]) for n, t in (("qty", "integer"), ("t", "text"))]
     st = _state()
 
     async def _functions(src_id, statement):
         if catalog_answer(statement) is not None:
-            return QueryResult(rows=both, column_names=["a", "b", "c", "d", "e"])
+            return QueryResult(rows=both, column_names=["a", "b", "c", "d", "e", "f"])
         st.source_pools.calls.append(statement.text)
         return QueryResult(rows=[], column_names=["n"])
 
     monkeypatch.setattr(st.source_pools, "execute", _functions)
     monkeypatch.setattr(called_function, "_read", type(called_function._read)())
     await dispatch_function(_fn(arguments=[{"name": "qty", "type": "Int"}]), {"qty": 7}, st, "ops")
-    assert st.source_pools.calls == ['SELECT * FROM "public"."create_order"(CAST(%(p1)s AS INT))']
+    assert st.source_pools.calls == [
+        'SELECT * FROM "public"."create_order"(CAST(CASE WHEN TRUE THEN %(p1)s ELSE CAST(NULL AS INT) END AS INT))'
+    ]
     unclear = _fn(name="other", arguments=[{"name": "q", "type": "Boolean"}])
     with pytest.raises(ApiError, match="no one function"):
         await dispatch_function(unclear, {"q": True}, st, "ops")

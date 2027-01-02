@@ -158,7 +158,7 @@ def _set_returning_names() -> frozenset[str]:  # REQ-1366
 _ROWS_FORMS = (exp.Explode, exp.ExplodingGenerateSeries, exp.Unnest)
 
 
-def _returns_rows(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+def returns_rows(node: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
     """Whether ``node`` is a call of a function that returns rows, wherever it stands."""
     if isinstance(node, _ROWS_FORMS):
         return True
@@ -177,7 +177,7 @@ def rows_functions(rule: Rule) -> list[str]:  # REQ-1366
     called = [
         node.sql(dialect="postgres")
         for node in rule.find_all(exp.Func)
-        if _returns_rows(node) and not _within(node, items)
+        if returns_rows(node) and not _within(node, items)
     ]
     return [*items.values(), *called]
 
