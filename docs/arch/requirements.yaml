@@ -1656,7 +1656,13 @@
     its value of 1000, and any lower depth, for an engine or a form, is the maintainer''s decision. A query
     that clearly cannot finish may be refused before it runs, with an error that says why and what to change;
     one that may only be slow is run, and time, memory or temporary disk ends it if need be. There is still
-    no cap on the number of node types or relationship types.'
+    no cap on the number of node types or relationship types. (Amended 2027-01-02, maintainer, A VERY OPEN
+    PATTERN MAY HAVE A LIMIT: "also I''m ok with creating capability limits for very open ended queries.
+    like ()-[]-()") A pattern that nothing narrows, no label, no relationship type and no filter on either
+    end, may be limited in what it can do, of one hop as well as of many, and says so by name with what
+    to add. This is about how open the pattern is, not about the size of the model: a pattern with a label,
+    a type or a filter is still served for any number of node types and relationship types. Which limits,
+    and what still runs (a count, a LIMIT, the statements graph tools send on opening), are not decided.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
