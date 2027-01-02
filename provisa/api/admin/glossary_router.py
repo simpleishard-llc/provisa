@@ -1490,7 +1490,12 @@ async def ground_command_column(request: Request, name: str, column: str) -> dic
         term_id = int(body["term_id"])
         await _require_term_curatable(_conn, term_id, request)
         try:
-            await glossary_repo.ground_command_column(_conn, term_id, name, column)
+            async with _conn.transaction():
+                held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
+                await glossary_repo.ground_command_column(_conn, term_id, name, column)
+                # REQ-1593: the term this one replaces is asked as unground_command_column asks.
+                if held is not None and held["id"] != term_id:
+                    await _require_term_curatable(_conn, held["id"], request)
         except glossary_repo.TermIsClass as exc:
             from provisa.api.admin.read_rights import reader_for_request, told_glossary_refusal
 
@@ -1513,8 +1518,15 @@ async def unground_command_column(request: Request, name: str, column: str) -> d
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         await _readable_command(request, _conn, name)
-        if not await glossary_repo.unground_command_column(_conn, name, column):
-            raise ApiError(404, "glossary.ref_not_found", "no term for that column")
+        async with _conn.transaction():
+            held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
+            if held is None:
+                raise ApiError(404, "glossary.ref_not_found", "no term for that column")
+            await glossary_repo.unground_command_column(_conn, name, column)
+            # REQ-1593: asked once the column is off it, as putting it on is asked before it is on:
+            # while it holds the column, the command's domain stands in place of the term's own.
+            # Refused, the removal is undone.
+            await _require_term_curatable(_conn, held["id"], request)
         ruled = await term_ref_ruled(_conn)  # REQ-2278
     await rebuild_if(ruled)
     await _notify(org_id, "ontology command column ungrounded")
