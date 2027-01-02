@@ -26,8 +26,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from provisa.api import http_graphql, otel_setup
 from provisa.bolt import answer, kept, session
-from provisa.core import trace_scope
+from provisa.core import model_epochs, trace_scope
 from provisa.gql import assembler
 from provisa.pgwire import _pipeline
 from tests import kept_reads_main
@@ -64,6 +65,9 @@ def _counted_assemble(*args: Any, **kwargs: Any) -> Any:
 _adapter = kept.adapter
 _observe = kept.observe
 _run_kept = session.BoltSession._run_kept
+_may_lend = session.BoltSession.may_lend
+_lends = [True]
+_lent_before = [0]
 
 
 def _adapter_when_told() -> Any:
@@ -74,13 +78,17 @@ def _observed_when_told(message: bytes) -> Any:
     return _observe(message) if _keeps[0] else kept.Ran()
 
 
-def _counted_kept(self: Any, message: bytes) -> Any:
-    answered, failure = _run_kept(self, message)
+def _counted_kept(self: Any, message: bytes, *asked: Any) -> Any:
+    answered, failure = _run_kept(self, message, *asked)
     if answered:
         _counted["kept"] += 1
     elif _keeps[0]:
         _counted["pythons"] += 1
     return answered, failure
+
+
+def _lends_when_told(self: Any) -> bool:
+    return _lends[0] and _may_lend(self)
 
 
 class _Ahead(threading.local):
@@ -107,6 +115,7 @@ kept.Ran.keep = _kept_when_told  # type: ignore[method-assign]
 kept.adapter = _adapter_when_told
 kept.observe = _observed_when_told
 session.BoltSession._run_kept = _counted_kept  # type: ignore[method-assign]
+session.BoltSession.may_lend = _lends_when_told  # type: ignore[method-assign]
 
 # Why a read was not kept, or not answered from a kept one: in the server's log and its state.
 for _name in ("provisa.bolt.kept", "provisa.bolt.session"):
@@ -132,11 +141,21 @@ assembler.assemble_rows = _counted_assemble
 
 async def _bolt(request: Request) -> JSONResponse:
     """``{"rows": true}``: answer from rows; false: from batches. ``{"keep": true}``: keep reads,
-    and answer from them; without it, neither. ``{"late": true}``: the debug-trace windows a read
-    was served under have passed their time once it is to be kept. The counts since the last call."""
+    and answer from them; without it, neither. ``{"lend": false}``: lend no connection's socket.
+    ``{"late": true}``: the debug-trace windows a read was served under have passed their time once
+    it is to be kept. The counts since the last call; ``kept``: of ``lent`` RUNs, answered on a
+    lent socket, too."""
     told = await request.json()
     _from_rows[0], _keeps[0] = told["rows"], told.get("keep", False)
+    _lends[0] = told.get("lend", True)
     _late[0] = told.get("late", False)
+    serving = http_graphql.serving_now()
+    if serving is not None:
+        if lent := serving.adapter.lent - _lent_before[0]:
+            _lent_before[0] += lent
+            _counted.update(lent=lent, kept=lent)
+        # A socket lent before is given back at its next RUN.
+        serving.adapter.under(model_epochs.current() if _keeps[0] and _lends[0] else 0)
     counts = dict(_counted)
     _counted.clear()
     return JSONResponse(counts)
@@ -179,8 +198,16 @@ async def _where(_request: Request) -> JSONResponse:
     return JSONResponse(at.most_common(6))
 
 
+async def _runs(_request: Request) -> JSONResponse:
+    """The spans of the RUNs, newest first, and what was counted."""
+    assert otel_setup.spans_handed_on()
+    spans = [s for s in otel_setup.span_buffer.recent() if s["name"] == "bolt.run"]
+    return JSONResponse({"spans": spans, "counted": kept_reads_main._counted.given})
+
+
 # Beside the routes of the app it adds to: that app answers every path of a test's own.
 kept_reads_main._OWN.routes.append(Route("/test/bolt", _bolt, methods=["PUT"]))
 kept_reads_main._OWN.routes.append(Route("/test/index", _index_unbuilt, methods=["PUT"]))
 kept_reads_main._OWN.routes.append(Route("/test/where", _where))
+kept_reads_main._OWN.routes.append(Route("/test/runs", _runs))
 app = kept_reads_main.app
