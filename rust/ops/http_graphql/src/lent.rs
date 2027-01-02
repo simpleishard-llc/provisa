@@ -33,6 +33,8 @@ use crate::front::{Adapter, Live, RunSeen};
 const RECORDS: u64 = 1024;
 /// The most bytes read from the socket at a time.
 const READ: usize = 16 * 1024;
+/// The most held of a message that is not whole. Python reads the rest of a longer one.
+const MOST_PART: usize = 64 * 1024;
 
 const RUN: [u8; 2] = [0xB3, 0x10];
 const PULL: [u8; 2] = [0xB1, 0x3F];
@@ -293,7 +295,7 @@ impl<R: Registers + 'static, N: Fn() -> Arc<R>> Lent<'_, R, N> {
             let Some((message, size)) = message(&unread[at..]) else {
                 unread.drain(..at);
                 at = 0;
-                if self.sending.flush(None).is_err() {
+                if unread.len() > MOST_PART || self.sending.flush(None).is_err() {
                     break Left::Nothing;
                 }
                 match self.sending.socket.read(&mut chunk) {
@@ -351,15 +353,19 @@ impl<R: Registers + 'static, N: Fn() -> Arc<R>> Lent<'_, R, N> {
     fn run(&mut self, message: &[u8]) -> Step<R> {
         // What was answered before it does not wait for its rows. Its client may be long in taking
         // that: what the session rests on is looked at after.
-        if self.sending.flush(None).is_err() || !self.terms.hold(self.adapter) {
+        if self.sending.flush(None).is_err() {
+            return Step::Pythons;
+        }
+        // Known to a server that stops before it is looked at whether one has.
+        let stop = Stop::default();
+        let live = Adapter::live(self.adapter, &stop);
+        if !self.terms.hold(self.adapter) {
             return Step::Pythons;
         }
         if self.traced && !self.adapter.sees_runs() {
             return Step::Over(Left::Run(message.to_vec(), Short::Python(Why::Traces)));
         }
         let (begun, at) = (Instant::now(), SystemTime::now());
-        let stop = Stop::default();
-        let live = Adapter::live(self.adapter, &stop);
         let registers = (self.registers)();
         let asked = Asked {
             grants: self.grants,

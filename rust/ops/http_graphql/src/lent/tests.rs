@@ -150,6 +150,33 @@ fn a_message_is_read_however_it_is_cut() {
     assert_eq!(told(&back, &mut client, server), [NOTHING, &summary_of(&[BOOKMARK], 40)].concat());
 }
 
+/// Python reads each byte of a long message once; read here to its end, each would be looked at again
+/// at every read of the socket.
+#[test]
+fn a_long_message_is_given_back_before_its_end() {
+    let (client, server) = ends();
+    server.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let begin = framed(b"\xB1\x11\xA1\x82db\x84home");
+    let chunk = [&16_384u16.to_be_bytes()[..], &[0x41; 16_384]].concat();
+    let long = chunk.repeat(256);
+    let sent = [&begin[..], &long].concat();
+    let whole = sent.clone();
+    // Its end never comes, and the client waits.
+    let (gone, goes) = std::sync::mpsc::channel::<()>();
+    let sends = thread::spawn(move || {
+        let _ = (&client).write_all(&sent);
+        let _ = goes.recv();
+    });
+    let back = Session::new().serve(&server, b"");
+    assert!(matches!(back.left, Left::Nothing));
+    assert!(back.talk.in_tx, "the message before it was answered");
+    let held = back.unread.len();
+    assert!(held > 0 && held <= MOST_PART + READ, "{held} bytes");
+    assert_eq!(back.unread, whole[begin.len()..begin.len() + held]);
+    drop((gone, server));
+    sends.join().unwrap();
+}
+
 #[test]
 fn a_message_that_is_pythons_is_given_back_as_it_was_sent() {
     let run = framed(b"\xB3\x10\x88RETURN 1\xA0\xA0");

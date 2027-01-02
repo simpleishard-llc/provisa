@@ -264,7 +264,7 @@ A connection does not change owner for good. Between two messages its thread len
 - a RUN that has a kept read, with no other result open;
 - the PULLs of that RUN's result, and a DISCARD of all that is left of it.
 
-Any other message goes back to Python as the client sent it, with where the session stands: whether a transaction is open, its database, the next result's number, the open result. Python answers that one message and lends the socket again.
+Any other message, and one longer than 64 KB that has not come whole, goes back to Python as the client sent it, with where the session stands: whether a transaction is open, its database, the next result's number, the open result. Python answers that one message and lends the socket again.
 
 **What is looked at again.** A socket is lent under four things, and each RUN and PULL is answered only while all four are as they were:
 

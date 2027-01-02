@@ -86,7 +86,13 @@ def _lend(boot: WorkerBoot, lend: bool) -> int:
 
 def _framed(version: tuple[int, int], *messages: Message) -> bytes:
     packed = [pack_message(tag, *fields, version=version) for tag, *fields in messages]
-    return b"".join(struct.pack("!H", len(p)) + p + b"\0\0" for p in packed)
+    framed = bytearray()
+    for message in packed:
+        for at in range(0, len(message), 0xFFFF):
+            chunk = message[at : at + 0xFFFF]
+            framed += struct.pack("!H", len(chunk)) + chunk
+        framed += b"\0\0"
+    return bytes(framed)
 
 
 def _in_one_write(client: Client, *messages: Message) -> list[list[bytes]]:
@@ -336,7 +342,21 @@ def test_an_answer_too_large_to_hold_is_begun_here_and_goes_on_from_python(serve
     assert lent == 2
 
 
+def test_a_long_message_is_answered_as_a_short_one_is(server):
+    """Python reads it to its end, and the socket is lent again after it."""
+    rows = [{"id": i, "said": "x" * 1000} for i in range(4000)]
+    long: Message = (msg.RUN, "UNWIND $rows AS r RETURN count(r) AS n", {"rows": rows}, {})
+
+    def ask(client: Client) -> Any:
+        return _in_one_write(client, _run(3), _ALL, long, _ALL, _run(4), _ALL)
+
+    given, lent = _both(server, "lent-reader", ask)
+    assert [len(part) for part in given[-2:]] == [1, 2]
+    assert lent == 2
+
+
 def test_the_official_driver_reads_on_a_lent_socket(server):
+    _lend(server, True)  # reads are kept from here on
     with GraphDatabase.driver(
         f"bolt://127.0.0.1:{server.ports['bolt']}",
         auth=("lent-reader", _PASSWORD),

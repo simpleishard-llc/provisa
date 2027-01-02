@@ -39,6 +39,7 @@ class _Adapter:
     def __init__(self) -> None:
         self.log: list[tuple[str, int, str, str, int]] = []
         self.traces: list[tuple[Any, ...]] = []
+        self.runs: list[tuple[Any, ...]] = []
 
     def answered(self, n: int, start: int = 0) -> None:
         for i in range(start, start + n):
@@ -66,7 +67,8 @@ class _Adapter:
         return taken
 
     def take_runs(self) -> list[tuple[Any, ...]]:
-        return []
+        taken, self.runs = self.runs, []
+        return taken
 
 
 class _Lines(logging.Handler):
@@ -157,6 +159,32 @@ def test_log_lines_and_spans_wait_for_the_build(serving, written) -> None:
     # Every one, once, in the order answered.
     assert lines.ports == [40000 + i for i in range(700)]
     assert [span[1] for span in spans] == list(range(700))
+
+
+def test_runs_held_back_by_a_build_are_left_where_their_number_is_bounded(
+    serving, monkeypatch
+) -> None:
+    """The adapter holds so many Bolt RUNs and no more: those it still holds while others wait to be
+    written count against that."""
+    served, adapter = serving
+    written: list[Any] = []
+    monkeypatch.setattr(otel_setup, "record_runs", written.extend)
+    lock = _held_lock("rule-save-under-reads/prod")
+    try:
+        adapter.runs = [("run", 0)]
+        served._settle(None)
+        adapter.runs = [("run", 1), ("run", 2)]
+        served._settle(None)
+        assert written == [] and adapter.runs == [("run", 1), ("run", 2)]
+    finally:
+        lock.release()
+    served._settle(None)
+    served._settle(None)
+    assert written == [("run", i) for i in range(3)]
+    adapter.runs = [("run", 3)]
+    served._untraced_runs.append(("run", 2.5))
+    served._settle(None, last=True)
+    assert written[3:] == [("run", 2.5), ("run", 3)] and adapter.runs == []
 
 
 def test_a_build_beginning_stops_the_writing(serving, written, monkeypatch) -> None:

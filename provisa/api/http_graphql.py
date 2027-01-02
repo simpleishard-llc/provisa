@@ -618,7 +618,9 @@ class _Serving:
         for name, why in self.adapter.take_cut():
             log.warning("GraphQL root %r failed part way: %s", name, why)
         self._untraced.extend(self.adapter.take_traces())
-        self._untraced_runs.extend(self.adapter.take_runs())
+        if last or not self._untraced_runs:
+            # The adapter bounds how many it holds: while these wait, the next stay there.
+            self._untraced_runs.extend(self.adapter.take_runs())
         self._write_held(everything=last)
 
     def _write_held(self, *, everything: bool) -> None:
