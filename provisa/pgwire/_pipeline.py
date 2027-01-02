@@ -42,7 +42,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import sqlglot
 
@@ -166,6 +166,26 @@ class ExplainStages:  # REQ-2222
     governed: str
     optimized: str
     native: str
+
+
+class _Shown(NamedTuple):
+    """A statement's governed and routed trees as an EXPLAIN shows them (:func:`_as_shown`)."""
+
+    governed: sqlglot.exp.Expr
+    routed: sqlglot.exp.Expr
+
+
+def _as_shown(
+    explain: bool | None, governed: sqlglot.exp.Expr, routed: sqlglot.exp.Expr
+) -> _Shown | None:
+    """Copies of an EXPLAINed statement's trees with each role constant's reference as the role
+    holds it (REQ-2086), for its stages to be written from: what the reference resolved to is in
+    the statement that runs and in no text shown. None for a statement that holds none."""
+    from provisa.core.session_terms import as_written, holds_reference
+
+    if explain is None or not holds_reference(governed):
+        return None
+    return _Shown(as_written(governed), as_written(routed))
 
 
 @dataclass
@@ -6011,6 +6031,8 @@ async def route_governed(
             _kept_lowering_text(governed.memo) if _unchanged else _qualified.sql(dialect="postgres")
         )
         _routed = _qualified
+        # Taken before the engine's form is made of it, in place.
+        _shown = _as_shown(explain, governed.tree, _routed)
         physical_tree, physical_sql = await _kept_physical(
             governed.memo,
             _routed_sql,
@@ -6026,6 +6048,13 @@ async def route_governed(
             _stages = ExplainStages(  # REQ-2222
                 governed.memo["semantic_statement"], governed_semantic, _routed_sql, physical_sql
             )
+            if _shown is not None:
+                _stages = ExplainStages(
+                    _stages.semantic,
+                    _shown.governed.sql(dialect="postgres"),
+                    _shown.routed.sql(dialect="postgres"),
+                    state.federation_engine.render(await _engine_physical(_shown.routed)),
+                )
             physical_sql = wrap_explain(
                 physical_sql, state.federation_engine.dialect, analyze=explain
             )
@@ -6118,20 +6147,22 @@ async def route_governed(
             if _optimized and _qualified is _routed_out
             else None
         )
-        if _hot_direct is not None:
-            _kept_direct = _hot_direct.cached()
-        else:
-            _kept_direct = None if _optimized else governed.memo.get(_direct_key)
-        if _kept_direct is None:
+
+        from provisa.transpiler.transpile import lowered_statement
+
+        def _to_lower(governed_tree: Any, routed_tree: Any) -> tuple[Any, dict[str, Any]]:
+            """What ``lowered_statement`` lowers for the source, and how: the physical statement
+            of the governed tree or, where the optimization stage changed it, of the routed one;
+            neither is changed."""
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
 
                 # A copy: the routed tree is the engine landing's, below, as it is.
-                _physical = strip_catalog_tree(_qualified.copy())
+                _physical = strip_catalog_tree(routed_tree.copy())
             else:
                 from provisa.compiler.sql_rewrite import lowered_to_physical
 
-                _physical = lowered_to_physical(governed.tree.copy(), ctx)
+                _physical = lowered_to_physical(governed_tree.copy(), ctx)
             if _flat:
                 _physical = strip_schema_tree(_physical)
             if _cap is not None:
@@ -6140,14 +6171,11 @@ async def route_governed(
                 _physical = apply_row_cap(_physical, _cap)
             # REQ-913: the statement lowered once for the source's dialect, kept as its tree.
             from provisa.transpiler.null_order import mark_required
-            from provisa.transpiler.transpile import lowered_statement
 
             # REQ-2404: a key its source never holds a null in is ordered by alone.
             mark_required(_physical, source_indexes.required_of(state, _direct_sid))
             mark_file_columns(_physical, state, _direct_sid, decision.declared)  # REQ-1660
-            _lowered_direct = lowered_statement(
-                _physical,
-                dialect,
+            return _physical, dict(
                 pgvector=_similarity.mentions(governed_semantic)
                 and state.source_pools.vector_capability(_direct_sid) == "pgvector",
                 quote_identifiers=_quoted,
@@ -6159,6 +6187,14 @@ async def route_governed(
                 # As a source of PostgreSQL's dialect is sent it (direct_physical).
                 json_build_object=dialect == "postgres",
             )
+
+        if _hot_direct is not None:
+            _kept_direct = _hot_direct.cached()
+        else:
+            _kept_direct = None if _optimized else governed.memo.get(_direct_key)
+        if _kept_direct is None:
+            _physical, _how = _to_lower(governed.tree, _qualified)
+            _lowered_direct = lowered_statement(_physical, dialect, **_how)
             _kept_direct = (_lowered_direct, _lowered_direct.text())
             if not _optimized:
                 governed.memo[_direct_key] = _kept_direct
@@ -6191,6 +6227,15 @@ async def route_governed(
                 _qualified.sql(dialect="postgres"),
                 sql_to_run,
             )
+            _shown = _as_shown(explain, governed.tree, _qualified)
+            if _shown is not None:
+                _physical, _how = _to_lower(*_shown)
+                _stages = ExplainStages(
+                    _stages.semantic,
+                    _shown.governed.sql(dialect="postgres"),
+                    _shown.routed.sql(dialect="postgres"),
+                    lowered_statement(_physical, dialect, **_how).text(),
+                )
             sql_to_run = wrap_explain(sql_to_run, dialect, analyze=explain)
         return _Plan(
             route=decision.route,
@@ -10722,6 +10767,7 @@ async def _route_compiled(
         )
         # Before the engine's form is made of it, in place.
         _stored = _stored_views_read(memo, _exec_tree, state, kept=_exec_tree is _kept)
+        _shown = _as_shown(explain, governed_tree, _exec_tree)
         _exec_sql, physical_tree, physical_sql = await _engine_forms(_exec_tree)
         _hints = _engine_session_hints(
             state, sources, session_props, _exec_sql, writes=_is_write, tree=_compiled_tree
@@ -10731,6 +10777,11 @@ async def _route_compiled(
             from provisa.executor.explain import wrap_explain
 
             _stages = ExplainStages(sql, governed_sql, _exec_sql, physical_sql)  # REQ-2222
+            if _shown is not None:
+                _shown_sql, _, _shown_physical = await _engine_form(_shown.routed)
+                _stages = ExplainStages(
+                    sql, _shown.governed.sql(dialect="postgres"), _shown_sql, _shown_physical
+                )
             physical_sql = wrap_explain(
                 physical_sql, state.federation_engine.dialect, analyze=explain
             )
@@ -10811,18 +10862,20 @@ async def _route_compiled(
             if _optimized and _exec_tree is _routed_out
             else None
         )
-        if _hot_direct is not None:
-            _direct = _hot_direct.cached()
-        else:
-            _direct = None if _optimized else memo.get(_direct_key)
-        if _direct is None:
+
+        from provisa.transpiler.transpile import lowered_statement
+
+        def _to_lower(governed: Any, routed_tree: Any) -> tuple[Any, dict[str, Any]]:
+            """What ``lowered_statement`` lowers for the source, and how: the physical statement
+            of the governed tree or, where the optimization stage changed it, of the routed one
+            (its text is ``written``); neither is changed."""
             if _optimized:
                 from provisa.compiler.sql_rewrite import strip_catalog_tree
 
                 # A copy: the routed tree is the engine landing's, below, as it is.
-                physical = strip_catalog_tree(_exec_tree.copy())
+                physical = strip_catalog_tree(routed_tree.copy())
             else:
-                physical = lowered_to_physical(governed_tree.copy(), ctx)
+                physical = lowered_to_physical(governed.copy(), ctx)
             if _flat:
                 strip_schema_tree(physical)
             if _cap is not None:
@@ -10843,7 +10896,6 @@ async def _route_compiled(
             physical_sql = physical.sql(dialect="postgres")
             from provisa.transpiler.nested_reads import mark_indexes, mark_values
             from provisa.transpiler.null_order import mark_required
-            from provisa.transpiler.transpile import lowered_statement
 
             # REQ-2404: each nested read is stated by the indexes its table has at the source.
             mark_indexes(physical, source_indexes.of_source(state, _direct_sid))
@@ -10854,9 +10906,7 @@ async def _route_compiled(
 
             # REQ-913: lowered once for the source's dialect and kept as its tree; the values are
             # bound at the terminal (_Plan.bound_statement).
-            _lowered_direct = lowered_statement(
-                physical,
-                dialect,
+            return physical, dict(
                 pgvector=_similarity.mentions(physical_sql)
                 and state.source_pools.vector_capability(_direct_sid) == "pgvector",
                 quote_identifiers=_quoted,
@@ -10872,7 +10922,15 @@ async def _route_compiled(
                 # tables' meta, which no text holds.
                 written=physical_sql,
             )
-            _direct = (_lowered_direct, _lowered_direct.text(), physical_sql)
+
+        if _hot_direct is not None:
+            _direct = _hot_direct.cached()
+        else:
+            _direct = None if _optimized else memo.get(_direct_key)
+        if _direct is None:
+            _physical, _how = _to_lower(governed_tree, _exec_tree)
+            _lowered_direct = lowered_statement(_physical, dialect, **_how)
+            _direct = (_lowered_direct, _lowered_direct.text(), _how["written"])
             if not _optimized:
                 memo[_direct_key] = _direct
             elif _hot_direct is not None:
@@ -10889,6 +10947,15 @@ async def _route_compiled(
             _stages = ExplainStages(  # REQ-2222
                 sql, governed_sql, _exec_tree.sql(dialect="postgres"), sql_to_run
             )
+            _shown = _as_shown(explain, governed_tree, _exec_tree)
+            if _shown is not None:
+                _physical, _how = _to_lower(*_shown)
+                _stages = ExplainStages(
+                    sql,
+                    _shown.governed.sql(dialect="postgres"),
+                    _shown.routed.sql(dialect="postgres"),
+                    lowered_statement(_physical, dialect, **_how).text(),
+                )
             sql_to_run = wrap_explain(sql_to_run, dialect, analyze=explain)
         return _Plan(
             route=decision.route,

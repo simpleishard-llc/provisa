@@ -123,6 +123,7 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
     the row cap -- so the SQL shown is the SQL that runs, refused where the run would be."""
     from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
     from provisa.core.request_context import current_session_vars
+    from provisa.core.session_terms import as_written, holds_reference
     from provisa.mv.exactness import held_on, holds_special
     from provisa.mv.view_reinject import reinject
     from provisa.pgwire._pipeline import _compiled_for_session, _govern_compiled
@@ -142,10 +143,15 @@ async def _apply_pipeline_transforms(  # REQ-040, REQ-041, REQ-134, REQ-198, REQ
         ),
         session_vars,
     )
-    compiled.sql = governed.governed_sql
     # REQ-913: the governed statement's tree beside its text, so what reads it next (the semantic
-    # statement shown) starts from the tree, not a parse of the text.
-    compiled.built = (governed.governed_sql, governed.governed_tree)
+    # statement shown) starts from the tree, not a parse of the text. REQ-2086: shown, never run:
+    # a role constant's reference is shown as the role holds it.
+    shown_sql, shown_tree = governed.governed_sql, governed.governed_tree
+    if holds_reference(shown_tree):
+        shown_tree = as_written(shown_tree)
+        shown_sql = shown_tree.sql(dialect="postgres")
+    compiled.sql = shown_sql
+    compiled.built = (shown_sql, shown_tree)
     # REQ-1366: routed as the run routes it -- by every table the governed statement reads, a
     # table only a row rule reads included, and that table's source.
     from provisa.compiler.stage2 import extract_sources, read_table_ids

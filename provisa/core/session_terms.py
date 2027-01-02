@@ -31,7 +31,13 @@ from collections.abc import Mapping
 
 import sqlglot.expressions as exp
 
+from provisa.core.domain_policy import trusted_mark
 from provisa.core.request_context import ACTING_ROLES_VAR, OWNED_PRODUCTS_VAR
+from provisa.core.secrets import ResolvedReference
+
+#: REQ-2086: what the ``meta`` of a literal made from a role constant's resolved reference says: the
+#: constant as the role holds it. A copy of the node has it too.
+WRITTEN_AS = trusted_mark("provisa_written_as")
 
 #: The variables holding several values, joined by a comma. A role id holds no comma: a role header
 #: names a set of them, comma-separated (security.meta_role); nor does a data product id, which is
@@ -63,6 +69,32 @@ def setting_name(node: exp.Expr) -> str | None:  # pyright: ignore[reportPrivate
     return None if match is None else match.group(1)
 
 
+def string_literal(text: str, held: str) -> exp.Literal:
+    """``text``, all or part of the value ``held``, as a literal; marked with what the role holds
+    when ``held`` is what a constant's reference resolved to (:data:`WRITTEN_AS`)."""
+    literal = exp.Literal.string(text)
+    if isinstance(held, ResolvedReference):
+        literal.meta[WRITTEN_AS] = held.written
+    return literal
+
+
+def holds_reference(tree: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether a role constant's reference was resolved into ``tree`` (:data:`WRITTEN_AS`)."""
+    return any(node.meta_get(WRITTEN_AS) is not None for node in tree.find_all(exp.Literal))
+
+
+def as_written(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``tree`` as it is shown (REQ-2086): a copy with each role constant's reference in place of
+    what it resolved to, told by where the literal came from. A literal that only equals one is its
+    author's own, and stays."""
+
+    def written(node: exp.Expression) -> exp.Expression:
+        reference = node.meta_get(WRITTEN_AS) if isinstance(node, exp.Literal) else None
+        return node if reference is None else exp.Literal.string(reference)
+
+    return tree.transform(written)
+
+
 def settings_named(tree: exp.Expr) -> frozenset[str]:  # pyright: ignore[reportPrivateImportUsage]
     """Every session variable ``tree`` reads: all a caller's variables can change in it."""
     return frozenset(
@@ -70,8 +102,8 @@ def settings_named(tree: exp.Expr) -> frozenset[str]:  # pyright: ignore[reportP
     )
 
 
-def _value(term: exp.Expression, text: str) -> exp.Expression:
-    literal = exp.Literal.string(text)
+def _value(term: exp.Expression, text: str, held: str) -> exp.Expression:
+    literal = string_literal(text, held)
     return (
         exp.Cast(this=literal, to=term.args["to"].copy()) if isinstance(term, exp.Cast) else literal
     )
@@ -89,7 +121,7 @@ def expand_list_settings(tree: exp.Expr, session_vars: Mapping[str, str]) -> Non
                 expanded.append(term)
                 continue
             changed = True
-            expanded.extend(_value(term, v) for v in value.split(",") if v)
+            expanded.extend(_value(term, v, value) for v in value.split(",") if v)
         if changed:
             node.set("expressions", expanded)
 
