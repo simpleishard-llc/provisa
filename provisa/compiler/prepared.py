@@ -210,7 +210,41 @@ def shape_text(tree: Any) -> str:
     """What a shape digest hashes of ``tree``: its text in the semantic dialect, and its structure.
     A writer leaves out what its dialect has no form of; the structure holds every node, so two
     statements told apart only by such a form are two shapes. ``tree`` is not copied."""
-    return f"{tree.sql(dialect='postgres', copy=False)}\x00{tree!r}"
+    return f"{tree.sql(dialect='postgres', copy=False)}\x00{_structure(tree)}"
+
+
+def _structure(tree: Any) -> str:
+    """Every node of ``tree`` with its class, its arguments by name in their order, its type and
+    its comments; an argument that is None or an empty list is left out, as absent. Each value is
+    written by its ``repr`` and each node and list is closed, so no two trees are written alike.
+
+    Not ``repr(tree)``, which indents each line by its depth: a UNION's arms are nested one in the
+    next, so that text grows with the square of the arms, and is joined again at every level."""
+    out: list[str] = []
+    # What is left to write, the next one last: a value, or a piece of text already written.
+    left: list[tuple[bool, Any]] = [(False, tree)]
+    while left:
+        written, value = left.pop()
+        if written:
+            out.append(value)
+        elif isinstance(value, exp.Expr):
+            out.append(f"{type(value).__name__}(")
+            held = [(k, v) for k, v in value.args.items() if v is not None and v != []]
+            if value.type and not value.is_data_type:
+                held.append(("_type", value.type))
+            if value.comments:
+                held.append(("_comments", value.comments))
+            left.append((True, ")"))
+            for name, arg in reversed(held):
+                left += [(True, ","), (False, arg), (True, f"{name}=")]
+        elif isinstance(value, list):
+            out.append("[")
+            left.append((True, "]"))
+            for item in reversed(value):
+                left += [(True, ","), (False, item)]
+        else:
+            out.append(repr(value))
+    return "".join(out)
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:

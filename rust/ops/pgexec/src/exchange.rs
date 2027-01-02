@@ -8,7 +8,8 @@
 //
 // A result is taken by the caller (`Turn::Answer`), because who owns it differs: the native path
 // takes it as a `RawResult`, and the Python driver has psycopg take it, so a refusal is psycopg's
-// own exception and a row reader is psycopg's own loader.
+// own exception and a row reader is psycopg's own loader. The results of the last borrower's wipe are
+// no caller's: the run takes them itself, one for each of its statements, without Python.
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
@@ -151,6 +152,8 @@ pub struct Run {
     stuck: bool,
     /// The server refused to undo what the connection's last borrower left.
     unwiped: bool,
+    /// What it said of that (`refusal`).
+    refusal: Option<ServerError>,
     /// The connection's borrower is done with it when this run ends.
     wipes: bool,
     refused: bool,
@@ -203,6 +206,7 @@ impl Run {
             lost: None,
             stuck: false,
             unwiped: false,
+            refusal: None,
             wipes: false,
             refused,
             after: None,
@@ -278,12 +282,36 @@ impl Run {
                 continue;
             }
             // SAFETY: as above.
-            return if unsafe { (self.pq().is_busy)(self.conn()) } != 0 {
-                Turn::Wait(Wait::Read)
-            } else {
-                Turn::Answer
-            };
+            if unsafe { (self.pq().is_busy)(self.conn()) } != 0 {
+                return Turn::Wait(Wait::Read);
+            }
+            if !matches!(self.now, Some(InFlight::Running(Part::Wipe))) {
+                return Turn::Answer;
+            }
+            self.take_wiped();
         }
+    }
+
+    /// Takes the next result of the wipe, which has arrived.
+    fn take_wiped(&mut self) {
+        let pq = self.pq();
+        // SAFETY: the session's connection, whose libpq has the next result or the wipe's end; the
+        // result is this run's alone, and cleared by the libpq that made it.
+        unsafe {
+            let Some(result) = NonNull::new((pq.get_result)(self.conn())) else {
+                self.took(None);
+                return;
+            };
+            let raw = RawResult::new(result, pq.clear);
+            if !self.took(Some(raw.as_ptr())) && self.refusal.is_none() {
+                self.refusal = Some(server_error(pq, raw.as_ptr()));
+            }
+        }
+    }
+
+    /// Why the caller's statement was not sent, when the server refused the wipe before it.
+    pub fn refusal(&mut self) -> Option<ServerError> {
+        self.refusal.take()
     }
 
     /// What needs neither the socket nor the server: the next result when it has already arrived,
@@ -619,6 +647,9 @@ impl Exchange {
             Some((Cancelled::ClientGone, _)) => Failure::ClientGone,
             _ => Failure::Deadline,
         };
+        if self.failure.is_none() {
+            self.failure = self.run.refusal();
+        }
         match turn {
             Turn::Wait(wait) => Some(Step::Wait(wait)),
             Turn::Answer => {

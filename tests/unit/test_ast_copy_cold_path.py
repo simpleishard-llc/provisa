@@ -31,7 +31,7 @@ import sqlglot.expressions as exp
 from sqlglot.expressions import core
 
 from provisa.compiler.compiled_query_cache import sql_shape_digest
-from provisa.compiler.prepared import _shape_digest_from_tree
+from provisa.compiler.prepared import _shape_digest_from_tree, _structure
 from provisa.compiler.sql_gen import CompilationContext
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.observability.stage_trace import redact_sql
@@ -126,7 +126,7 @@ def test_the_shape_digest_is_the_text_digest():
     kinds = ["text" if n.is_string else "number" for n in tree.dfs() if isinstance(n, exp.Literal)]
     assert sorted(kinds) == ["number", "number", "text", "text"]
     blanked = tree.transform(lambda n: exp.Placeholder() if isinstance(n, exp.Literal) else n)
-    said = "\x00".join([f"{_blanked_as_written(_STATEMENT)}\x00{blanked!r}", *kinds])
+    said = "\x00".join([f"{_blanked_as_written(_STATEMENT)}\x00{_structure(blanked)}", *kinds])
     expected = hashlib.sha256(said.encode()).hexdigest()
     assert _shape_digest_from_tree(tree) == expected == sql_shape_digest(_STATEMENT, tree)
 
