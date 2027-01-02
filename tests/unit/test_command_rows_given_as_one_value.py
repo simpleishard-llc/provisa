@@ -244,6 +244,13 @@ class TestComposedRows:
         tree, bound = await _put(_ROWS, 0, monkeypatch, dialect="snowflake")
         assert bound.rows == {} and tree.find(exp.Values) is not None
 
+    async def test_each_json_cell_written_is_typed(self, monkeypatch):
+        """Trino refuses a VALUES row whose string stands beside another's JSON."""
+        tree, _ = await _put(_ROWS, 1000, monkeypatch, dialect="trino")
+        values = tree.find(exp.Values)
+        assert values is not None
+        assert all(isinstance(row.expressions[4], exp.Cast) for row in values.expressions)
+
     async def test_a_list_column_of_no_declared_type_is_written(self, monkeypatch):
         rows = [{**r, "held": None, "region": None} for r in _ROWS]
         monkeypatch.setitem(_COMMAND, "output_columns", [{"name": "id", "type": "bigint"}])

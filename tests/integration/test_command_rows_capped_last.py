@@ -55,6 +55,26 @@ def _table(name: str, *columns: tuple[str, str]) -> dict:
     }
 
 
+def _command(name: str, table: str) -> dict:
+    return {
+        "name": name,
+        "source_id": "sales-pg",
+        "schema": "public",
+        "function_name": name,
+        "returns": "",
+        "kind": "query",
+        "impl_kind": "source_query",
+        "binding": {"sql": f"SELECT id, name FROM public.{table}"},
+        "domain_id": "sales",
+        "visible_to": [_ROLE],
+        "arguments": [],
+        "output_columns": [
+            {"name": "id", "type": "integer"},
+            {"name": "name", "type": "text"},
+        ],
+    }
+
+
 @pytest.fixture(scope="module")
 def server():
     boot = WorkerBoot(
@@ -66,6 +86,7 @@ def server():
                 _table("people", ("id", "integer"), ("name", "varchar"), ("team_id", "integer")),
                 _table("teams", ("id", "integer"), ("name", "varchar")),
                 _table("events", ("id", "integer"), ("name", "varchar")),
+                _table("many", ("id", "integer"), ("name", "varchar")),
                 {
                     **_table("copies", ("id", "integer"), ("name", "varchar")),
                     "write_grants": config_write_grants([_ROLE], ["id", "name"]),
@@ -85,23 +106,8 @@ def server():
             # A command every surface reaches whose rows are more than the cap: native SQL run
             # on the source, so only its governance caps them (REQ-1988).
             "functions": [
-                {
-                    "name": "ranked",
-                    "source_id": "sales-pg",
-                    "schema": "public",
-                    "function_name": "ranked",
-                    "returns": "",
-                    "kind": "query",
-                    "impl_kind": "source_query",
-                    "binding": {"sql": "SELECT id, name FROM public.events"},
-                    "domain_id": "sales",
-                    "visible_to": [_ROLE],
-                    "arguments": [],
-                    "output_columns": [
-                        {"name": "id", "type": "integer"},
-                        {"name": "name", "type": "text"},
-                    ],
-                }
+                _command("ranked", "events"),
+                _command("ranked_many", "many"),
             ],
             "roles": [
                 {
@@ -134,6 +140,8 @@ def server():
                 "(4, 'p4', 4)",
                 "CREATE TABLE public.events (id integer PRIMARY KEY, name text)",
                 "INSERT INTO public.events SELECT i, 'e' || i FROM generate_series(1, 8) i",
+                "CREATE TABLE public.many (id integer PRIMARY KEY, name text)",
+                "INSERT INTO public.many SELECT i, 'm' || i FROM generate_series(1, 3000) i",
                 "CREATE TABLE public.copies (id integer PRIMARY KEY, name text)",
             ):
                 conn.execute(sa.text(statement))
@@ -178,12 +186,12 @@ def _sql(boot, statement: str) -> list[dict]:
     return answer["data"]["sql"]
 
 
-def _bolt(boot, statements: list[str]) -> list[list[dict]]:
+def _bolt(boot, statements: list[str], params: dict | None = None) -> list[list[dict]]:
     from neo4j import GraphDatabase
 
     with GraphDatabase.driver(f"bolt://127.0.0.1:{boot.ports['bolt']}", auth=(_ROLE, "")) as driver:
         with driver.session() as session:
-            return [[r.data() for r in session.run(s)] for s in statements]
+            return [[r.data() for r in session.run(s, params)] for s in statements]
 
 
 def _pgwire(boot, statements: list[str]) -> list[list[tuple]]:
@@ -302,6 +310,26 @@ def test_cypher_orders_a_commands_every_row_over_http_and_bolt(server):
     top, counted = _bolt(server, [_CYPHER_RANKED_TOP, _CYPHER_RANKED_COUNT])
     assert top == [{"id": 8}, {"id": 7}]
     assert counted == [{"n": _CAP}]
+
+
+_MANY_TOP = (
+    "CALL ranked_many() YIELD id, name WHERE id < $below RETURN name, id ORDER BY id DESC LIMIT 2"
+)
+
+
+def test_many_rows_bound_to_the_statement_are_answered_beside_its_own_values(server):
+    """More rows than are written in a statement (compiler.given_rows), over HTTP and over Bolt,
+    the statement binding a value of the client's too; and the rows governed on their own."""
+    top = [{"name": "m2989", "id": 2989}, {"name": "m2988", "id": 2988}]
+    for _ in range(2):  # the second is translated anew: one call's rows are never kept
+        status, answer = _call(
+            server, "/data/cypher", {"query": _MANY_TOP, "variables": {"below": 2990}}
+        )
+        assert status == 200, answer
+        assert _rows(answer) == top
+    assert _bolt(server, [_MANY_TOP], {"below": 2990}) == [top]
+    alone = _sql(server, "SELECT * FROM ranked_many()")
+    assert len(alone) == _CAP and all(r["name"] == f"m{r['id']}" for r in alone)
 
 
 def test_a_projection_past_the_cap_is_refused_by_name(server):

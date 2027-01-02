@@ -203,10 +203,14 @@ def _relation(command: dict, rows: list[dict], yields: list[str], alias: exp.Tab
             return exp.Literal.string(json.dumps(value, default=str))  # one JSON value, no array
         return _cell(value)
 
+    def typed(at: int, to: exp.DataType) -> bool:
+        # The first row's types are the relation's; Trino reads no string as JSON beside them.
+        return at == 0 or to.is_type("json", "jsonb")
+
     tuples = [
         exp.Tuple(
             expressions=[
-                exp.Cast(this=cell(row.get(c), t), to=t) if i == 0 else cell(row.get(c), t)
+                exp.Cast(this=cell(row.get(c), t), to=t) if typed(i, t) else cell(row.get(c), t)
                 for c, t in zip(yields, types, strict=True)
             ]
         )
