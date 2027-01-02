@@ -248,10 +248,35 @@ async def _column_types(monkeypatch, _org: str) -> None:
     column_drift.start(SimpleNamespace())
 
 
+async def _view_builds(monkeypatch, org: str) -> None:
+    """The phase of a build's after-answer pass that starts the stored views' builds: each reload
+    of a model the config watcher finds changed runs it."""
+    from provisa.api import app, rebuild_trace
+
+    monkeypatch.setattr("provisa.mv.view_rebuild.rebuild_redefined", _reached)
+    steps = app._after_answer_steps(
+        runtime=SimpleNamespace(org_id=org, role_build_inputs=None),
+        env="prod",
+        announce=False,
+        checked={},
+        names=None,
+        build=rebuild_trace.BuildRecord(org_id=org, env="prod", cause="test"),
+    )
+    await steps[rebuild_trace.VIEW_REBUILDS]()
+
+
 @pytest.mark.parametrize("org", [_DEPLOYMENT, _SANDBOX])
 @pytest.mark.parametrize(
     "start",
-    [_triggers, _type_checks, _live_queries, _push_listeners, _row_refreshes, _column_types],
+    [
+        _triggers,
+        _type_checks,
+        _live_queries,
+        _push_listeners,
+        _row_refreshes,
+        _column_types,
+        _view_builds,
+    ],
 )
 async def test_an_org_s_work_starts_only_where_its_jobs_run(monkeypatch, expected, start, org):
     token = current_org.set(org)
