@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from provisa.security.masking import MaskingRule, MaskType
-from tests.unit.test_stored_view_readers import PEOPLE, model  # noqa: F401
+from tests.unit.test_stored_view_readers import PEOPLE, VIEW, model  # noqa: F401
 
 pytestmark = pytest.mark.unit
 
@@ -113,4 +113,26 @@ async def test_a_view_read_under_its_own_rules_keeps_its_ids(get, model, monkeyp
     monkeypatch.setattr(model.state, "view_sql_map", bodies)
     for name in ("stored_view_reads", "own_rules_views"):
         monkeypatch.setattr(model.state, name, {*getattr(model.state, name), "sales.customer"})
-    assert sorted(i for i, _ in _rows(await get("analyst", "sales/customer"))) == ["7", "8"]
+    for view in ("customer", "top"):  # and a plain view over it reads what it gives
+        assert sorted(i for i, _ in _rows(await get("analyst", f"sales/{view}"))) == ["7", "8"]
+
+
+async def test_a_mask_set_on_the_view_below_reaches_the_view_over_it(get, model, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(model.state, "masking_rules", {(VIEW, "analyst"): {"id": _NULL}})
+    for view in ("customer", "top"):
+        assert [i for i, _ in _rows(await get("analyst", f"sales/{view}"))] == ["0", "1"]
+        assert (await get("analyst", f"sales/{view}/0")).status_code == 404
+
+
+async def test_a_view_that_cannot_be_read_leaves_the_others_described(get, model, monkeypatch):  # noqa: F811
+    from provisa.compiler.view_expand import NameNotBound, RefusedView
+
+    sql = "SELECT id, gone AS customer_name FROM sales.nowhere"
+    refused = RefusedView.of("sales.customer", sql, NameNotBound("no such table"))
+    bodies = {**model.state.view_sql_map, "sales.customer": refused}
+    monkeypatch.setattr(model.state, "view_sql_map", bodies)
+    described = await get("analyst", "openapi.json")
+    assert described.status_code == 200, described.text
+    assert {"/sales/customer", "/sales/top", "/sales/people"} <= set(described.json()["paths"])
+    answer = await get("analyst", "sales/customer")
+    assert "cannot be read as it is defined" in answer.json()["errors"][0]["detail"], answer.text
