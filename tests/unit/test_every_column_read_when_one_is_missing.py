@@ -189,6 +189,18 @@ async def test_a_view_that_does_not_read_it_is_answered(gone, monkeypatch, kind)
     assert await gone.sql("analyst", "SELECT id FROM sales.top") == IDS
 
 
+@pytest.mark.parametrize("kind", ["stored", "bitemporal", "materialized"])
+async def test_a_kept_view_ordered_by_an_output_of_the_tables_name_is_answered(
+    gone, monkeypatch, kind
+) -> None:
+    body = (
+        "SELECT id, 'x' AS customer_name, COUNT(*) AS people FROM sales.people"
+        " GROUP BY id ORDER BY people DESC"
+    )
+    _define(gone, monkeypatch, body, kind)
+    assert await gone.sql("analyst", "SELECT id FROM sales.top") == IDS
+
+
 async def test_a_build_of_a_view_defined_by_a_star_is_refused(gone, monkeypatch) -> None:
     """Nulls are never stored: its SQL is not lowered, and the statement of its build is refused."""
     from provisa.mv.governed_build import view_build_sql
@@ -202,7 +214,8 @@ async def test_a_build_of_a_view_defined_by_a_star_is_refused(gone, monkeypatch)
 
 # --- one statement in physical names ---------------------------------------------------------------
 
-_GONE = {("public", "tag"): {n: ("tag", "label", "text", None) for n in ("label", "the_label")}}
+_LABEL = ("tag", "label", "text", None)
+_GONE = {("public", "tag"): {"label": _LABEL, "the_label": _LABEL}}
 _HELD = {("public", "tag"): frozenset({"id", "label"})}
 
 
@@ -219,6 +232,8 @@ def _judge(sql: str, held=_HELD) -> None:
         "(SELECT 1 FROM public.other AS x WHERE to_jsonb(t) IS NULL)",
         "SELECT * FROM public.other AS o JOIN public.tag AS t ON t.id = o.id",
         "SELECT tag FROM public.tag",
+        'SELECT to_jsonb("Tag") FROM public."Tag"',
+        "SELECT id, COUNT(*) AS tag FROM public.tag GROUP BY id ORDER BY to_jsonb(tag)",
         "SELECT (t).* FROM public.tag AS t",
         "SELECT (t).label FROM public.tag AS t",
         "SELECT * EXCEPT (id) FROM public.tag",
@@ -239,6 +254,9 @@ def test_a_star_or_a_row_reads_the_missing_column(sql) -> None:
         "SELECT * FROM (SELECT id FROM public.tag) AS s",
         "WITH tag AS (SELECT id FROM public.tag) SELECT * FROM tag",
         "SELECT (t).id FROM public.tag AS t",
+        "SELECT id, COUNT(*) AS tag FROM public.tag GROUP BY id ORDER BY tag DESC",
+        "SELECT id + 1 AS tag FROM public.tag GROUP BY tag",
+        "SELECT DISTINCT ON (tag) id + 1 AS tag FROM public.tag",
         "SELECT * EXCEPT (label) FROM public.tag",
         "SELECT * EXCEPT (the_label) FROM public.tag",
         "SELECT * REPLACE ('x' AS label) FROM public.tag",

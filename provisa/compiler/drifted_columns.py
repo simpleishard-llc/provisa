@@ -26,6 +26,7 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import (
     cte_in_scope,
+    folded_identifier,
     relation_gives,
     relation_name,
     relation_named,
@@ -113,6 +114,23 @@ def _read_by_star(star: exp.Star, drifted_columns: Mapping[str, Drifted]) -> Dri
     return next((found for found in drifted_columns.values() if found not in unread), None)
 
 
+def _names_an_output(col: exp.Column) -> bool:
+    """Whether the unqualified ``col`` is a whole key of an ORDER BY, GROUP BY or DISTINCT ON that
+    names an output of its SELECT, as PostgreSQL reads such a key: ``count(*) AS t .. ORDER BY t``."""
+    key: exp.Expr = col
+    while isinstance(key.parent, (exp.Paren, exp.Ordered, exp.Tuple)):
+        key = key.parent
+    clause = key.parent
+    if not isinstance(clause, (exp.Order, exp.Group, exp.Distinct)):
+        return False
+    select = clause.parent
+    name = folded_identifier(col.this)
+    return isinstance(select, exp.Select) and any(
+        isinstance(item, exp.Alias) and folded_identifier(item.args["alias"]) == name
+        for item in select.expressions
+    )
+
+
 def _read_in_row(
     col: exp.Column, columns: DriftedColumns, registered: RegisteredColumns
 ) -> Drifted | None:
@@ -120,9 +138,9 @@ def _read_in_row(
     as the field it takes of that row (``(t).c``). PostgreSQL reads a column of that name first;
     where nothing says whether there is one, it is taken for the row: refused, never nulls."""
     around = list(relations_around(col))
-    row = next((r for r in around if relation_name(r) == col.name.lower()), None)
+    row = next((r for r in around if relation_name(r) == folded_identifier(col.this)), None)
     of = {} if row is None else _drifted_of(row, columns)
-    if not of:
+    if not of or _names_an_output(col):
         return None
 
     def columns_of(table: exp.Table) -> frozenset[str] | None:
