@@ -9249,7 +9249,17 @@
     whole node returned from a pattern with no label, as in `MATCH (n) RETURN n`, answers with the nodes
     of the tables whose key the role may see. A table whose key is hidden from the role is left out, as
     SPARQL leaves it out, and no longer refuses the whole statement. A pattern that names the label of such
-    a table is still refused.'
+    a table is still refused. (Amended 2027-01-02, maintainer, A GRAPH QUERY NEEDS THE KEY: "keys can''t
+    be hidden or masked"; "I would just refuse it with an error - this is one of those capability limits
+    that we can mention"; asked where, he chose when a graph query needs it, not when it is set up.) A key
+    column may still be hidden or masked for a role. A graph query (Cypher, GRAPH_TABLE) with a pattern
+    on a node whose key, or any part of it, the role reads masked or not at all is refused before it runs,
+    and so is a hop whose join column the role reads so. The error names the node''s label and what to do,
+    and never a hidden column''s name or value. A node with no label still leaves those tables out. This
+    replaces, for graph queries, joining or counting by the real key behind a mask, and the V005 refusal
+    of walks alone (REQ-603). SQL and its approved joins on a hidden key (REQ-039) are unchanged, and SPARQL
+    keeps its own refusal (REQ-2135). It is listed among the known limits of graph queries; a model that
+    needs such a role to use the graph gives the table a key that holds nothing sensitive.'
   use_case: Graph-native users write Cypher against Provisa without learning GraphQL or SQL.
   code:
   - provisa/cypher/
