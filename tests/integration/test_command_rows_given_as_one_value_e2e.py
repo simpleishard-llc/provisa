@@ -140,9 +140,15 @@ async def test_ten_thousand_rows_are_answered(engine):
     answered, _ = await govern_action_rows(rows, fn, "filtered", state)
     assert [len(v) for v in engine.values] == [1]
     served = [{k: v for k, v in row.items() if k != "nothing"} for row in rows[10:]]
+    for row in answered:  # as text from Trino, written or bound
+        row["held"] = _document(row["held"])
     assert sorted(answered, key=lambda row: row["id"]) == served
+
+
+def _document(held):
+    return json.loads(held) if isinstance(held, str) else held
 
 
 def _decoded(row) -> SimpleNamespace:
     *plain, held = row
-    return SimpleNamespace(plain=plain, held=json.loads(held) if isinstance(held, str) else held)
+    return SimpleNamespace(plain=plain, held=_document(held))
