@@ -473,6 +473,7 @@ async def land(
         _moved_ids(await _existing_ids(conn, schema), moves),
         await _roles_after(conn, schema, incoming),
     )
+    await _check_procedures(org_id, env, rows, delta)
     if "roles" not in scope:
         # REQ-2208: a load that leaves the environment's roles as they are (REQ-1539) leaves the
         # tags on them too; the tree's role files, and so their tags, are out of its scope.
@@ -554,6 +555,50 @@ async def land(
     return DeployReport(
         env or "prod", ref, seed, delta, base_sha, conflicts, regenerated, kept_generated
     )
+
+
+#: What the store holds of a command whose file leaves these out: ``tracked_functions``' defaults.
+_COMMAND_DEFAULTS = {
+    "source_id": "",
+    "schema_name": "public",
+    "function_name": "",
+    "kind": "mutation",
+}
+
+
+async def _check_procedures(
+    org_id: str, env: str | None, rows: dict[str, list[dict[str, Any]]], delta: DeployDelta
+) -> None:  # REQ-205
+    """Hold each command this load brings or changes that calls a stored procedure to its source's
+    catalog, as its registration is (``executor.procedure_catalog.checked``), ``rows`` taking the
+    catalog's binding. :class:`DeployError` naming each that is refused. An environment with no
+    runtime here, or a source it cannot read, keeps its commands, held to the catalog when called."""
+    from provisa.core.procedure import BINDING_KEY
+
+    touched = [*delta.added, *delta.changed]
+    names = {_name_of(p)[0] for p in touched if table_of(p) == COMMANDS_DIR}
+    calling = {
+        row["name"]: row
+        for row in rows["tracked_functions"]
+        if row["name"] in names and BINDING_KEY in (row.get("binding") or {})
+    }
+    if not calling:
+        return
+    from provisa.api.app import state
+    from provisa.api.org_runtime import runtime_key
+    from provisa.executor.procedure_catalog import checked
+
+    runtime = state.org_registry.get(runtime_key(org_id, env))
+    found, problems = await checked(
+        [{**_COMMAND_DEFAULTS, **row} for row in calling.values()],
+        {row["id"]: row["type"] for row in rows["sources"]},
+        None if runtime is None else runtime.source_pools.now("a load checks its procedures"),
+        {_name_of(p)[0] for p in touched if table_of(p) == "sources"},
+    )
+    if problems:
+        raise DeployError(problems)
+    for name, held in found.items():
+        calling[name].update(binding=held.binding, arguments=held.arguments)
 
 
 async def _leave_classes(conn: "Connection") -> None:

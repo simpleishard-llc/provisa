@@ -684,7 +684,7 @@ SPARQL answers the ontology in the standard vocabularies, so an RDF tool reads i
 - a kind-of relationship between Properties is `rdfs:subPropertyOf`;
 - every term has its name as `skos:prefLabel` and its definition as `skos:definition`.
 
-A term is named by its vocabulary IRI, `<your Provisa address>/vocab/term/<name>`, the IRI that types the rows of the tables it grounds. A retired term states nothing.
+A term is named by its vocabulary IRI, `<your Provisa address>/vocab/term/<name>`, the IRI that types the rows of the tables it grounds. A retired term is no longer a class or a property there. It keeps its label and definition. It also states `owl:deprecated` as `true` and points to its successor with `dcterms:isReplacedBy` when a curator named one.
 
 ```sparql
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
