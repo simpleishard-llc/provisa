@@ -146,9 +146,10 @@ def mark(form: exp.Expr, held: exp.Expr, every: bool) -> exp.Expr:
 def rewritten(
     tree: exp.Expr, dialect: str, form_of: Callable[[exp.Expr, str], exp.Expr | None]
 ) -> exp.Expr:
-    """``tree`` with each comparison with ANY or ALL in ``dialect``'s form, in place."""
+    """``tree`` with each comparison with ANY or ALL, and each IN, in ``dialect``'s form, in
+    place."""
     # The innermost first: a list that holds a comparison of its own is copied as rewritten.
-    for comparison in reversed(list(tree.find_all(*COMPARISONS))):
+    for comparison in reversed(list(tree.find_all(*COMPARISONS, exp.In))):
         form = form_of(comparison, dialect)
         if form is None or form is comparison:
             continue

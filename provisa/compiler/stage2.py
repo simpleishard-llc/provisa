@@ -3335,8 +3335,8 @@ def _has_as_spelled(item: exp.Expr, col: exp.Column) -> bool | None:  # pyright:
         return True
     name = _folded(col.this)
     called = given.several.union(*given.named)
-    if not called and _is_function(item):
-        called = frozenset({_alias_of(item)})  # its one column's name, or its row's
+    if _named_by_alias(item) or (not called and _is_function(item)):
+        called |= {_alias_of(item)}  # its one column's name, or its row's
     elif given.has(col) is None:
         return None
     alike = {n for n in called if n.lower() == name.lower()}
@@ -3427,9 +3427,15 @@ def _row_named(
 def _only(items: list[exp.Expr], scope: _Scope, col: exp.Column) -> exp.Expr | bool:  # pyright: ignore[reportPrivateImportUsage]
     """The one of ``items`` of ``scope`` that may have the column ``col``; of several a join merges
     it of, one that holds its value: the first, or the last where each join keeps the rows of its
-    right side. True where several there may and one surely has it as ``col`` is written: any engine
-    then reads it there, or says it is ambiguous. Refused (V006) where nothing says which."""
-    near = [i for i in scope.seen if _relation(i) is None and _may_have(i, col.name)]
+    right side. True where several there may have it as ``col`` is written and one surely does: any
+    engine then reads it there, or says it is ambiguous. Where one alone may, it is that one, which
+    an engine that compares no letter case does not tell from the rest. Refused (V006) where nothing
+    says which."""
+    near = [
+        i
+        for i in scope.seen
+        if _relation(i) is None and _may_have(i, col.name) and _has_as_spelled(i, col) is not False
+    ]
     if len(near) > 1 and any(_has_as_spelled(i, col) for i in near):
         return True
     items = [i for i in items if _has_as_spelled(i, col) is not False] or items
@@ -4130,17 +4136,15 @@ def _keep_output_name(node: exp.Expr, name: exp.Expr) -> None:  # pyright: ignor
 
 
 def _hidden_argument(col: exp.Column, found: _Found) -> bool:
-    """Whether the unqualified ``col`` is, in a FROM item's own argument, a column hidden from the
-    reader that ``found`` reads past an item with one of its name: what the item gives may reach a
-    select list, and is then no row of the hidden values (:func:`_judge_view_selects`)."""
+    """Whether ``col`` is, in a FROM item's own argument, a column hidden from the reader: what the
+    item gives may reach a select list, and is then no row of the hidden values
+    (:func:`_judge_view_selects`)."""
     relation = found.relation
-    if col.args.get("table") or relation.physical[found.out] not in relation.hidden:
-        return False
-    if not any(_may_have(i, col.name) for i in found.nearer) or in_a_condition(col):
+    if relation.physical[found.out] not in relation.hidden or in_a_condition(col):
         return False
     below, parent = col, col.parent
     while parent is not None and not isinstance(parent, exp.Select):
-        if isinstance(parent, (exp.From, exp.Join)):
+        if isinstance(parent, (exp.From, exp.Join, exp.Lateral)):
             return below.arg_key == "this"
         below, parent = parent, parent.parent
     return False

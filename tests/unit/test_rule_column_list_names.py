@@ -67,6 +67,18 @@ _BESIDE = (
 )
 _SWAPPED = "s.trips AS t(fare, id)"
 _ROWS: list[tuple[str, list[int]]] = [
+    # A * over a short list that names one of two columns its query gives one name.
+    (
+        "id IN (SELECT o.b FROM (SELECT * FROM (SELECT fare, id, fare::int FROM s.trips)"
+        " AS t(a, b)) AS o WHERE o.a = 20)",
+        [2],
+    ),
+    # A * over a RIGHT join by name: the merged column is the right side's.
+    (
+        "id IN (SELECT x.a FROM (SELECT * FROM s.zones z RIGHT JOIN s.trips t USING (id)) AS"
+        " x(a, n, f) WHERE x.f > 5)",
+        [1, 2],
+    ),
     # A derived table with no name: the rule gives it one of its own.
     (
         "id IN (SELECT id FROM (SELECT id, name FROM s.zones) WHERE EXISTS"
@@ -596,10 +608,7 @@ _REFUSED = [
     " ON y.id = z.id AND EXISTS (SELECT 1 FROM s.zones WHERE fare > 15))",
     "id IN (SELECT t.i FROM s.trips AS t(i, f), (SELECT 1 AS one) AS o JOIN s.zones AS z(i, n)"
     " USING (i))",
-    # A * over a USING join that is RIGHT, or whose other columns are not all named.
-    "id IN (SELECT x.a FROM (SELECT * FROM s.zones z RIGHT JOIN s.trips t USING (id)) AS"
-    " x(a, n, f)"
-    " WHERE x.f > 5)",
+    # A * over a USING join whose other columns are not all named.
     "id IN (SELECT x.id FROM (SELECT * FROM s.trips AS t(id, f) JOIN (SELECT id, upper(name)"
     " FROM s.zones) AS z USING (id)) AS x)",
     # A name two outputs have, of two columns or one of them a *'s.

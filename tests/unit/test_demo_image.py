@@ -256,6 +256,36 @@ def test_a_release_build_stages_a_bundle_built_at_or_after_its_demos_last_change
     assert capsys.readouterr().err == ""
 
 
+def test_a_bundle_of_the_demo_as_it_is_is_staged_over_a_later_one_of_an_older_release(
+    changed_demo, tmp_path
+):
+    """Release 524 published its own provisioning, without main's change to it, minutes after main
+    published the changed one, and was then merged into 525: the later bundle was taken and the
+    release build refused it, with the right one published (run 53218546338)."""
+    built, change, _head = changed_demo
+    repo = stager._REPO
+    _git(repo, "checkout", "-q", "-b", "older-release", built)
+    (repo / "h").write_text("a fix on the older release")
+    _git(repo, "add", "h")
+    _git(repo, "commit", "-q", "-m", "older release")
+    older = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--no-edit", "older-release")
+    head = _git(repo, "rev-parse", "HEAD")
+    registry = _Registry({"weblogs": [_v("10000", change), _v("20000", older)]})
+
+    staged = stager.stage(["weblogs"], head, tmp_path / "out", registry, release=True)
+    assert staged.demos == {"weblogs": _v("10000", change)}
+    named = repo / "demo" / "named"
+    assert stager.stale_demos(head, registry, named) == []
+
+    # With only the older release's bundle the demo is stale, and a release still refuses it.
+    registry = _Registry({"weblogs": [_v("20000", older)]})
+    assert stager.stale_demos(head, registry, named) == ["weblogs"]
+    with pytest.raises(stager.StageError, match="weblogs"):
+        stager.stage(["weblogs"], head, tmp_path / "refused", registry, release=True)
+
+
 def test_the_demos_to_build_are_the_published_ones_older_than_their_last_change(
     changed_demo, monkeypatch, capsys
 ):
