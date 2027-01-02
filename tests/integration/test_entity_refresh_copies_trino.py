@@ -29,6 +29,7 @@ import pytest
 import pytest_asyncio
 
 from tests.conftest import as_deployment_org
+from tests.entity_removal_checks import retirement, successor_term, views_reading
 from tests.helpers import registered_id
 from tests.integration.connector_source_harness import (
     _gql,
@@ -284,8 +285,9 @@ def _entity_tables(copied) -> set[str]:
 
 
 @pytest.mark.parametrize("copied", ["removed"], indirect=True)
-async def test_a_removed_entitys_tables_go_and_its_sources_copy_stays(copied, monkeypatch):
+async def test_a_removed_entitys_tables_go_and_its_sources_copy_stays(copied, monkeypatch, caplog):
     import provisa.api.app as app_mod
+    from provisa.entities import removal
     from provisa.entities.removal import RemovedTables
     from provisa.federation import replica_converge
 
@@ -302,16 +304,19 @@ async def test_a_removed_entitys_tables_go_and_its_sources_copy_stays(copied, mo
         copied.client,
         "POST",
         "/admin/glossary/terms",
-        {"name": f"{copied.entity} successor", "definition": "What replaces it"},
+        successor_term(copied.entity, copied.domain),
     )
     await _sent(
         copied.client,
         "POST",
         f"/admin/glossary/terms/{copied.term_id}/retire",
-        {"reason": "replaced", "successor": successor["id"], "confirm_tag_loss": True},
+        retirement(successor["id"]),
     )
     await rebuild_schemas(copied.client)
     await RemovedTables(app_mod.state).sweep()
+    # A sweep that fails logs why and leaves the tables for the next one.
+    failed = [r for r in caplog.records if r.name == removal.__name__ and r.levelname == "ERROR"]
+    assert not failed, [(r.getMessage(), r.exc_info) for r in failed]
     left = copied.standing(copied.address.schema)
     assert own & left == set()
     assert copied.address.table in left
@@ -322,7 +327,8 @@ async def test_a_removed_entitys_tables_go_and_its_sources_copy_stays(copied, mo
 async def test_a_server_starts_after_an_entitys_only_source_is_removed(copied):
     import provisa.api.app as app_mod
     from provisa.core import model_change
-    from provisa.entities import views
+    from provisa.entities import served, views
+    from provisa.mv.view_inputs import table_refs
 
     assert await copied.refresh() == ("built", None)
     for mutation, argument in (
@@ -339,4 +345,8 @@ async def test_a_server_starts_after_an_entitys_only_source_is_removed(copied):
             await app_mod._load_and_build(apply=False)
         async with app_mod.state.model_db.acquire() as conn:
             held = await views.registered(conn)
-    assert not [n for n, row in held.items() if copied.key[2] in (row["view_sql"] or "")]
+    assert views_reading(held, copied.key[2]) == []
+    # The entity is in service still, with no source: its hub stands, and reads nothing.
+    hub = served.hub_table(copied.entity).table_name
+    assert {hub, served.values_table(copied.entity).table_name} <= set(held)
+    assert table_refs(held[hub]["view_sql"]) == []

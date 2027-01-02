@@ -23,14 +23,16 @@ import pytest
 from sqlalchemy import insert, select
 
 from provisa.compiler.naming import source_to_catalog
+from provisa.api.admin import glossary_router
+from provisa.core import domain_policy
 from provisa.core.environments import PROD
-from provisa.core.models import DERIVED_SOURCE_ID
+from provisa.core.models import DERIVED_SOURCE_ID, Column, Table
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import source as source_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.request_context import current_env, current_org
 from provisa.core.schema_org import entities, mv_build_state, registered_tables
-from provisa.entities import removal, runner, served, store, views
+from provisa.entities import groundings, removal, runner, served, store, views
 from provisa.entities.build import LINK_COLUMNS, OBS_COLUMNS
 from provisa.entities.graph import EDGE_COLUMNS
 from provisa.entities.sql_tree import create_table, insert_values, lit, null_of
@@ -39,8 +41,10 @@ from provisa.federation.materialize_broker import get_broker
 from provisa.federation.replica_address import replica_address
 from provisa.mv.models import MVDefinition
 from provisa.mv.registry import MVRegistry
+from tests.entity_removal_checks import retirement, successor_term, views_reading
 from tests.unit.test_entities_store import _conn, _entity_term
 from tests.unit.test_entities_views import _party
+from tests.unit.test_glossary_class_grounding import _request, _with_json
 
 ORG = "test"
 COPY = runner.StoreTable("public", "party_customers")
@@ -479,3 +483,87 @@ async def test_a_retired_table_feeds_no_entity_view(control_plane):
     assert CRM.view.table_name not in after_table
     assert CRM.view.table_name not in held
     assert not [name for name, row in held.items() if "party_customers" in row["view_sql"]]
+
+
+# -- the entity of a table's own Class, as the tests on Trino make it (run 53245516193) ----------
+
+
+async def _animals(conn) -> tuple[str, int]:
+    """Entity "pet animals kept", of the Class that crm's table pet_animals_kept derives, fed by its name:
+    the entity's name and its term. The entity's stored names hold the table's name."""
+    await _party(conn)  # the sources, and the domain crm
+    columns = [
+        Column(name="id", data_type="integer", visible_to=[], is_primary_key=True),
+        Column(name="name", data_type="varchar", visible_to=[]),
+    ]
+    animals = Table(
+        source_id="pg",
+        domain_id="crm",
+        schema_name="public",
+        table_name="pet_animals_kept",
+        columns=columns,
+    )
+    await table_repo.upsert(conn, animals)
+    table_id = await _table_id(conn, "pet_animals_kept")
+    of_table = select(registered_tables.c.class_term_id).where(registered_tables.c.id == table_id)
+    term_id = (await conn.execute_core(of_table)).scalar_one()
+    assert await glossary_repo.term_role(conn, term_id) == "class"
+    await groundings.choose_role(conn, table_id, "name", role="name", key_space=None, by="steward")
+    name = await store.create_entity(conn, term_id, by="steward")
+    await views.sync(conn)
+    return name, term_id
+
+
+async def test_a_class_retired_over_the_api_takes_its_entitys_tables_with_it(
+    stores, control_plane, monkeypatch
+):
+    plane = control_plane.org()
+
+    async def pool():
+        return plane
+
+    async def told(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(glossary_router, "_pool", pool)
+    monkeypatch.setattr(glossary_router, "_notify", told)
+    monkeypatch.setattr(glossary_router, "embed_terms", told)
+    monkeypatch.setattr(glossary_router, "_require_glossary_rw", lambda _request: None)
+    monkeypatch.setattr(glossary_router, "_is_org_curator", lambda _request: True)
+    monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
+    async with _conn(control_plane) as conn:
+        name, term_id = await _animals(conn)
+    hub = removal.Stored(served.HUB, name)
+    await stores.build(PROD, hub, PARTY, CRM)
+
+    made = await glossary_router.create_abstract_term(
+        _with_json(_request(), successor_term(name, "crm"))
+    )
+    done = await glossary_router.retire_term(
+        _with_json(_request(), retirement(made["id"])), term_id
+    )
+    assert done["status"] == "retired"
+    async with _conn(control_plane) as conn:
+        await views.sync(conn)
+    await stores.sweep_past_the_wait()
+
+    assert await stores.standing(PROD) == await stores.names(PROD, PARTY, CRM) | {"pg__copy"}
+
+
+async def test_an_entity_named_for_its_removed_table_reads_it_no_more(control_plane):
+    """Its values view reads its hub, whose stored name holds the table's: that is no read of the
+    table. It stays in service with no source (REQ-2281), so both views stay registered."""
+    async with _conn(control_plane) as conn:
+        name, _term_id = await _animals(conn)
+        own = {served.hub_table(name).table_name, served.values_table(name).table_name}
+        assert all("pet_animals_kept" in stored for stored in own)
+        assert views_reading(await views.registered(conn), "pet_animals_kept") == [
+            CRM.view.table_name
+        ]
+        for table in ("pet_animals_kept", "party_customers"):
+            assert await table_repo.delete(conn, await _table_id(conn, table))
+        assert await source_repo.delete(conn, "pg")
+        await views.sync(conn)
+        held = await views.registered(conn)
+    assert own <= set(held)
+    assert views_reading(held, "pet_animals_kept") == []
