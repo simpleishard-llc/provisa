@@ -774,9 +774,9 @@ def _admit_row(
     if outcome is None:
         raise WriteNotAdmitted(
             f"{kind} {name!r}: role {gov.role_id!r}'s {label} on this table cannot be decided "
-            "before writing -- it reads a column the statement does not supply, or uses a "
-            "function or comparison that cannot be evaluated before the row is written. Supply "
-            "every column the check reads as a literal value."
+            "before writing -- it reads a column the statement does not supply, holds a query, or "
+            "uses a function or comparison that cannot be evaluated before the row is written. "
+            "Supply every column the check reads as a literal value."
         )
     if not outcome:
         raise WriteNotAdmitted(
@@ -998,14 +998,16 @@ def _admit_new_values(
 def _holds(predicate: Rule) -> bool | None:
     """Whether a predicate that reads no column is true (False also for NULL: a filter that is
     not true does not admit a row). None when it cannot be decided here — it still reads a
-    column or another table, or evaluating it failed for any reason — which every caller treats
-    as a refusal, never as true.
+    column or another table, holds an EXISTS, or evaluating it failed for any reason — which every
+    caller treats as a refusal, never as true. An EXISTS is never decided here: the executor does
+    not run its query and takes it for true, whatever the query gives (``EXISTS (VALUES (1) LIMIT
+    0)``), and the parser keeps no query at all of one a FETCH stands outside the parentheses of.
 
     The filter arrives as the governed read predicate (the stored filter text parsed as
     PostgreSQL, the dialect filters are written and governed in); it is evaluated as that tree by
     the SQL library's own executor, in this process. It is not rendered to any engine's dialect
     and nothing is sent anywhere."""
-    if predicate.find(exp.Column) is not None or predicate.find(exp.Select) is not None:
+    if predicate.find(exp.Column, exp.Select, exp.Exists) is not None:
         return None
     from sqlglot.executor import execute  # noqa: PLC0415
 
