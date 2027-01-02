@@ -140,6 +140,10 @@ _QUERIES = [
     # By a column of its own relation, as the row's table is called too.
     "(SELECT id FROM s.trips LIMIT 2) ORDER BY trips.fare",
     "SELECT id FROM s.trips WHERE id IN ((SELECT id FROM s.trips LIMIT 2) ORDER BY trips.fare)",
+    "(SELECT id FROM s.trips LIMIT 2) ORDER BY s.trips.fare",
+    # A UNION is ordered by its output, whatever the SELECT around it calls its own.
+    "SELECT t.id AS id FROM s.trips t WHERE t.id IN"
+    " (SELECT z.id FROM s.zones z UNION SELECT 99 ORDER BY id LIMIT 2)",
 ]
 #: What ALL, SOME, ANY and an ARRAY read, each ordered or cut in and outside its parentheses.
 _QUANTIFIED = [
@@ -198,6 +202,13 @@ _REFUSED_ALIKE = [
     "id IN ((SELECT DISTINCT ON (fare) id FROM s.trips LIMIT 2) ORDER BY id)",
     "id IN ((SELECT id FROM s.trips FETCH FIRST 2 ROWS WITH TIES) ORDER BY id)",
 ]
+#: A FETCH outside the parentheses of these is parsed without the query it cuts.
+_FETCHED = [
+    "EXISTS ((SELECT id FROM s.trips) FETCH FIRST 0 ROWS ONLY)",
+    "id = ANY (ARRAY((SELECT id FROM s.trips) FETCH FIRST 2 ROWS ONLY))",
+    "id <> ALL ((SELECT id FROM s.trips) FETCH FIRST 2 ROWS ONLY)",
+    "id = SOME ((SELECT id FROM s.trips) FETCH FIRST 2 ROWS ONLY)",
+]
 #: Each name an output's alias may take, of a relation that is not certain.
 _UNCERTAIN = [
     "id IN (SELECT coalesce(t.id, z.id) AS id FROM s.trips t FULL JOIN s.zones z USING (id)"
@@ -243,6 +254,23 @@ async def test_it_is_ordered_and_then_cut(monkeypatch, reference, postgres, rule
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("listed", ["IN", "NOT IN"])
+async def test_a_name_with_a_schema_is_the_tables(monkeypatch, reference, postgres, listed):
+    """Not that of a relation whose alias is the table's name. ClickHouse takes no IN of a query
+    that reads the row, and refuses it."""
+    rule = (
+        f"id {listed} ((SELECT trips.id FROM s.zones AS trips LIMIT 1)"
+        " ORDER BY abs(trips.id - s.trips.id), trips.id)"
+    )
+    written = f"SELECT id FROM s.trips WHERE {rule} ORDER BY id"
+    expected = names._ids(reference.execute(written).fetchall())
+    text = await names._written(monkeypatch, rule, "postgres")
+    assert names._ids(postgres.execute(text).fetchall()) == expected
+    physical = await lists._physical(monkeypatch, rule, lists._TRIPS)
+    assert lists._duckdb(physical, _PHYSICAL) == expected
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("rule", _REFUSED)
 async def test_a_union_ordered_by_no_output_is_refused(monkeypatch, reference, rule):
     with pytest.raises(psycopg.errors.FeatureNotSupported):
@@ -263,8 +291,8 @@ async def test_what_postgresql_refuses_is_refused(monkeypatch, reference, rule):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("rule", _UNCERTAIN)
-async def test_a_name_an_alias_may_take_is_of_a_certain_relation(monkeypatch, rule):
+@pytest.mark.parametrize("rule", [*_UNCERTAIN, *_FETCHED])
+async def test_what_is_not_certain_is_refused(monkeypatch, rule):
     assert lists._saved(monkeypatch, rule, lists._TRIPS) is not None
     with pytest.raises(RuleNameUnanswered):
         await lists._physical(monkeypatch, rule, lists._TRIPS)

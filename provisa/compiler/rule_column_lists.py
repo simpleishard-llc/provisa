@@ -53,9 +53,11 @@ from provisa.core.domain_policy import trusted_mark
 from provisa.compiler.rls import (
     RELATION_SAID,
     SAID,
+    WRITTEN_UNALIASED,
     InOrder,
     Rule,
     RuleNameUnanswered,
+    _resolves_under,
     _said,
     relation_of,
     relation_said,
@@ -285,8 +287,13 @@ def _refuse_said_twice(levels: list[exp.Expr]) -> None:
 def _clauses_on_parentheses(holder: exp.Expr) -> None:
     """``EXISTS ((SELECT ..) ORDER BY x LIMIT 1)``, or an ARRAY, an ALL or a SOME of it, is parsed
     with the clauses around the query in parentheses: put each on the parentheses, IN PLACE, as in
-    any other place."""
+    any other place. Refused: a FETCH there, which is parsed without the query it cuts."""
     item = holder.expressions[0] if holder.expressions else holder.this
+    if isinstance(item, exp.Fetch):
+        _refuse(
+            "a FETCH stands outside the parentheses of the query it cuts. Write it inside them, or "
+            "as a LIMIT"
+        )
     clauses: list[exp.Expr] = []
     query = item
     while isinstance(query, (exp.Order, exp.Limit, exp.Offset)):
@@ -353,9 +360,8 @@ def _name_own_relations(clause: exp.Expr, query: exp.Select) -> None:
         read = relation_of(column)
         if read is not None and _is_within(read, clause):
             continue
-        written = exp.to_column(_said(column), dialect="postgres").args["table"]
-        said = folded_identifier(written)
-        named = [r for r in relations_starred(query) if _folded_as_said(r) == said]
+        *qualifier, _ = exp.to_column(_said(column), dialect="postgres").parts
+        named = [r for r in relations_starred(query) if _goes_by(r, qualifier)]
         name = _name(named[0]) if named else None
         if name is not None:
             column.meta.setdefault(SAID, _said(column))
@@ -371,9 +377,21 @@ def _is_within(node: exp.Expr, around: exp.Expr) -> bool:
     return at is around
 
 
-def _folded_as_said(relation: exp.Expr) -> str | None:
-    said = relation_said(relation)
-    return folded_identifier(exp.parse_identifier(said, dialect="postgres")) if said else None
+def _goes_by(relation: exp.Expr, qualifier: list[exp.Expr]) -> bool:
+    """Whether ``qualifier``, as a column's author wrote it, names ``relation`` as its author did:
+    by the name it was read by; or, with a schema, a table with no alias by its own
+    (:func:`rls.relation_of`)."""
+    said = [folded_identifier(part) for part in qualifier]
+    if len(said) == 1:
+        name = relation_said(relation)
+        parsed = exp.parse_identifier(name, dialect="postgres") if name else None
+        return parsed is not None and folded_identifier(parsed) == said[0]
+    if not isinstance(relation, exp.Table) or WRITTEN_UNALIASED not in relation.meta:
+        return False
+    written = relation.meta[WRITTEN_UNALIASED]
+    return all(a == b for a, b in zip(reversed(written), reversed(said))) and (
+        len(said) <= len(written) or _resolves_under(relation, qualifier)
+    )
 
 
 def _refuse_order_of_distinct(select: exp.Select) -> None:
@@ -852,6 +870,8 @@ class _Reading:
             return
         if column.args.get("table") is not None:
             return
+        if term is not None and not isinstance(term[1], exp.Select):
+            return  # a set operation's: an output, whatever a SELECT around it gives
         clause, select = term or (None, None)
         if isinstance(select, exp.Select):
             own = [a for a in _aliases(select, name) if folded_identifier(a.args["alias"]) == name]
