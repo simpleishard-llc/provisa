@@ -48,6 +48,13 @@ export interface SceneCallbacks<H> {
   onUserMove: () => void;
 }
 
+/** Where a 3D camera stands, what it looks at, and which way is up on screen. */
+export interface CameraView {
+  position: [number, number, number];
+  target: [number, number, number];
+  up: [number, number, number];
+}
+
 interface PinnedLabel {
   el: HTMLDivElement;
   at: () => THREE.Vector3;
@@ -133,6 +140,9 @@ export abstract class BaseScene<H> {
   private ray = new THREE.Raycaster();
   private down: { x: number; y: number } | null = null;
   private dragging = false;
+  /** Whether the reader put the camera where it is, rather than the scene (flyTo). */
+  private readers = false;
+  private onView: (() => void) | null = null;
   private resizeObserver: ResizeObserver;
   private disposers: (() => void)[] = [];
   /** The floor grid under the content, as last laid, and whether it is drawn (setGrid). */
@@ -192,7 +202,9 @@ export abstract class BaseScene<H> {
     // The view moved by hand (a drag, the wheel): draw it. The loop's own update() (the turn, the
     // orbit settling) is a move it already draws, not a change to draw again.
     this.controls.addEventListener("change", () => {
-      if (!this.updating) this.frames.invalidate();
+      if (this.updating) return;
+      this.frames.invalidate();
+      this.movedByReader();
     });
     this.scene.add(this.hemi);
     this.sun.position.set(-9, 15, 11);
@@ -280,6 +292,7 @@ export abstract class BaseScene<H> {
   /** Moves the camera to look at ``tgt`` from ``pos``, ``up`` up on screen: at once when
    * ``instant`` or motion is reduced, else eased there. */
   protected flyTo(pos: THREE.Vector3, tgt: THREE.Vector3, instant: boolean, up = UP_AXIS) {
+    this.readers = false;
     if (instant || this.reduced) {
       this.camera.position.copy(pos);
       this.controls.target.copy(tgt);
@@ -404,6 +417,39 @@ export abstract class BaseScene<H> {
       this.camera.position.copy(this.controls.target).add(offset.setLength(distance));
     }
     this.invalidate();
+    this.movedByReader();
+  }
+
+  private movedByReader() {
+    this.readers = true;
+    this.onView?.();
+  }
+
+  /** Calls ``onView`` as the reader moves the camera: readerView() has changed. */
+  watchView(onView: (() => void) | null) {
+    this.onView = onView;
+  }
+
+  /** REQ-2239: the 3D view the reader made; null while the camera stands where the scene put it,
+   * or turns by itself, and in 2D. */
+  readerView(): CameraView | null {
+    if (!this.readers || this.turning || this.flat) return null;
+    return {
+      position: this.camera.position.toArray(),
+      target: this.controls.target.toArray(),
+      up: this.camera.up.toArray(),
+    };
+  }
+
+  /** REQ-2239: the camera back where the reader left it. */
+  showView(view: CameraView) {
+    this.flyTo(
+      new THREE.Vector3(...view.position),
+      new THREE.Vector3(...view.target),
+      true,
+      new THREE.Vector3(...view.up),
+    );
+    this.readers = true;
   }
 
   setRotate(on: boolean) {
@@ -767,7 +813,11 @@ export abstract class BaseScene<H> {
       moving = true;
     } else this.turnedAt = 0;
     this.updating = true;
-    if (this.controls.update()) moving = true;
+    if (this.controls.update()) {
+      moving = true;
+      // A drag's end, still settling.
+      if (this.readers && !this.turning) this.onView?.();
+    }
     this.updating = false;
     const animating = this.animating();
     if (animating) moving = true;

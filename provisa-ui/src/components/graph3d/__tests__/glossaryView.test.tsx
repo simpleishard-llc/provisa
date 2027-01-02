@@ -35,6 +35,9 @@ vi.mock("../graphScene", () => ({
         "focus",
         "setFlat",
         "setArcs",
+        "watchView",
+        "readerView",
+        "showView",
       ])
         calls[m] = vi.fn();
       Object.assign(this, calls);

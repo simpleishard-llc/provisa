@@ -9,12 +9,13 @@
 # permission from the copyright holder.
 
 """The algorithms over a projection (REQ-2448), each answering what Neo4j answers. Louvain, Leiden
-and label propagation are in :mod:`.communities`.
+and label propagation are in :mod:`.communities`, the searches and paths in :mod:`.paths`.
 
 A relationship counts each time it is projected: two between the same nodes are two votes, two
 shortest paths, two of a node's degree. A projected relationship carries its type alone, no weight.
-Where scipy answers as Neo4j does (the distances, the components), it does the work; the rest is
-computed here, over the arrays the projection is held as (:class:`.arrays.View`).
+All but betweenness and k-core run in Rust (rust/ops/graph), over the arrays the projection is held
+as, without the interpreter and on at most four cores a call; each answers an array, a value for
+each node of the :class:`.arrays.View` in its order.
 """
 
 # Requirements: REQ-2448
@@ -23,12 +24,10 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from itertools import permutations
 
 import numpy as np
-from scipy.sparse import csgraph
 
 from provisa.api.errors import ApiError
 from provisa.graph_analytics.arrays import View
@@ -40,7 +39,7 @@ class Ranked:
     """Each node's score, and the run that reached them: one that does not converge within its
     ``maxIterations`` answers the scores it has."""
 
-    scores: dict[int, float]
+    scores: np.ndarray
     ran_iterations: int
     did_converge: bool
 
@@ -81,40 +80,28 @@ def subgraph(
 # --- centrality ----------------------------------------------------------------------------------
 
 
-def _scores(nodes: list[int], values: np.ndarray) -> dict[int, float]:
-    return dict(zip(nodes, values.tolist()))
+#: The largest number the algorithms in Rust take: a bound above it bounds nothing.
+LARGEST = 2**63 - 1
 
 
-def _rank(
-    graph: View, damping: float, max_iterations: int, tolerance: float, article: bool
-) -> Ranked:
-    """Every node starts with ``1 - d`` and sends it. A node adds ``d`` times what it is sent to
-    its score, and sends that change on when it is above ``tolerance``. A change is shared over
-    the node's relationships or, for ArticleRank, over their number and the average number."""
-    nodes = list(graph)
-    if not nodes:
-        return Ranked({}, 0, True)
-    a = graph.matrix
-    shared = a.sum(axis=1)
-    if article:
-        shared = shared + shared.mean()
-    share = np.divide(1.0, shared, out=np.zeros_like(shared), where=shared != 0)
-    scores = np.full(len(nodes), 1 - damping)
-    sent = scores
-    # The first iteration is the one every node's first score is sent in.
-    for iteration in range(1, max_iterations):
-        change = damping * ((sent * share) @ a)
-        scores = scores + change
-        sent = np.where(change > tolerance, change, 0.0)
-        if not sent.any():
-            return Ranked(_scores(nodes, scores), iteration, True)
-    return Ranked(_scores(nodes, scores), max_iterations, False)
+def _floats(values: bytearray) -> np.ndarray:
+    return np.frombuffer(values, dtype=np.float64)
+
+
+def _wholes(values: bytearray) -> np.ndarray:
+    return np.frombuffer(values, dtype=np.int64)
+
+
+def _ranked(found: tuple[bytearray, int, bool]) -> Ranked:
+    scores, ran_iterations, did_converge = found
+    return Ranked(_floats(scores), ran_iterations, did_converge)
 
 
 def page_rank(graph: View, damping_factor: float, max_iterations: int, tolerance: float) -> Ranked:
     """Neo4j's PageRank: ``(1 - d) + d * sum(score / out-degree)`` over the nodes with a
     relationship to the node. A node with no outgoing relationship passes its score to none."""
-    return _rank(graph, damping_factor, max_iterations, tolerance, article=False)
+    most = min(max_iterations, LARGEST)
+    return _ranked(graph.compiled.page_rank(damping_factor, most, tolerance, False))
 
 
 def article_rank(
@@ -122,82 +109,25 @@ def article_rank(
 ) -> Ranked:
     """PageRank with each score shared over the node's out-degree and the average out-degree, so
     a node with few relationships passes less of its score to each."""
-    return _rank(graph, damping_factor, max_iterations, tolerance, article=True)
+    most = min(max_iterations, LARGEST)
+    return _ranked(graph.compiled.page_rank(damping_factor, most, tolerance, True))
 
 
 def eigenvector(graph: View, max_iterations: int, tolerance: float) -> Ranked:
-    """The power iteration, scores of length 1 after each step. As in Neo4j a step adds what a
-    node is sent to the score it has, and what is sent is the score before it was brought to
-    length 1: ``held`` is the score's share beside it, which falls as the scores grow."""
-    nodes = list(graph)
-    if not nodes:
-        return Ranked({}, 0, True)
-    a = graph.matrix
-    scores = np.full(len(nodes), len(nodes) ** -0.5)
-    held = len(nodes) ** 0.5
-    for iteration in range(1, max_iterations):
-        last = scores
-        scores = held * last + last @ a
-        length = float(np.linalg.norm(scores))
-        scores = scores / length
-        held /= length
-        if np.absolute(scores - last).max() <= tolerance:
-            return Ranked(_scores(nodes, scores), iteration, True)
-    return Ranked(_scores(nodes, scores), max_iterations, False)
+    """The power iteration, as Neo4j runs it."""
+    return _ranked(graph.compiled.eigenvector(min(max_iterations, LARGEST), tolerance))
 
 
-def degree(graph: View, orientation: str) -> dict[int, float]:
-    """Each node's relationships: the outgoing (``NATURAL``), the incoming (``REVERSE``) or both."""
-    out, into = graph.matrix.sum(axis=1), graph.matrix.sum(axis=0)
-    counted = {"NATURAL": out, "REVERSE": into, "UNDIRECTED": out + into}[orientation]
-    return _scores(graph.nodes, counted)
-
-
-#: The most nodes and relationships one call of scipy's search visits, over all of its rows. It holds
-#: the interpreter until it returns, so that no other thread of the worker runs: a quarter of a
-#: second at this many. 128 rows of 3,000,000 relationships held it for 10 s, and uvicorn's
-#: supervisor kills a worker that does not answer (docker-compose.app.yml).
-_VISITED_AT_ONCE = 10_000_000
-
-
-def _distances(graph: View, nodes: list[int]) -> Iterator[np.ndarray]:
-    """The relationships on the shortest path from each node (a row) to each (a column), infinite
-    where there is none; some rows at a time, all of them being too many to hold."""
-    if not nodes:
-        return
-    a = graph.matrix
-    at_once = min(128, max(1, _VISITED_AT_ONCE // (len(nodes) + a.nnz)))
-    for first in range(0, len(nodes), at_once):
-        rows = np.arange(first, min(first + at_once, len(nodes)))
-        yield csgraph.dijkstra(a, unweighted=True, indices=rows)
-
-
-def closeness(graph: View, wasserman_faust: bool) -> dict[int, float]:
+def closeness(graph: View, wasserman_faust: bool) -> np.ndarray:
     """The nodes that reach a node over the sum of their distances to it; with
     ``wasserman_faust``, times the share of the graph's other nodes that they are."""
-    nodes = list(graph)
-    others = np.zeros(len(nodes))
-    farness = np.zeros(len(nodes))
-    for distance in _distances(graph, nodes):
-        reached = np.isfinite(distance) & (distance > 0)
-        others += reached.sum(axis=0)
-        farness += np.where(reached, distance, 0.0).sum(axis=0)
-    scores = np.divide(others, farness, out=np.zeros(len(nodes)), where=farness > 0)
-    if wasserman_faust and len(nodes) > 1:
-        scores = scores * others / (len(nodes) - 1)
-    return _scores(nodes, scores)
+    return _floats(graph.compiled.closeness(wasserman_faust))
 
 
-def harmonic(graph: View) -> dict[int, float]:
+def harmonic(graph: View) -> np.ndarray:
     """The sum of ``1 / distance`` from each node that reaches a node, over the number of the
     graph's other nodes."""
-    nodes = list(graph)
-    near = np.zeros(len(nodes))
-    for distance in _distances(graph, nodes):
-        near += np.divide(1.0, distance, out=np.zeros_like(distance), where=distance > 0).sum(
-            axis=0
-        )
-    return _scores(nodes, near / max(len(nodes) - 1, 1))
+    return _floats(graph.compiled.harmonic())
 
 
 def _sampled(graph: View, size: int, seed: int | None) -> list[int]:
@@ -206,7 +136,7 @@ def _sampled(graph: View, size: int, seed: int | None) -> list[int]:
     nodes = range(len(graph))
     if size >= len(nodes):
         return list(nodes)
-    degrees = graph.matrix.sum(axis=1)
+    degrees = graph.degrees()
     # Exponential waiting times of these rates: the first ``size`` to arrive are such a draw.
     waits = np.random.default_rng(seed).exponential(size=len(nodes))
     arrives = np.divide(waits, degrees, out=np.full(len(nodes), np.inf), where=degrees > 0)
@@ -267,66 +197,32 @@ def numbered(
     return {node: held[node] for node in graph}
 
 
-def weakly_connected_components(graph: View, consecutive_ids: bool) -> dict[int, int]:
-    """Each node's component, its relationships read in either direction."""
-    return _components(graph, "weak", consecutive_ids)
+def weakly_connected_components(graph: View, consecutive_ids: bool) -> np.ndarray:
+    """Each node's component, its relationships read in either direction, known as
+    :func:`numbered` knows a group."""
+    return _wholes(graph.compiled.components(False, consecutive_ids))
 
 
-def strongly_connected_components(graph: View, consecutive_ids: bool) -> dict[int, int]:
-    """Each node's component: the nodes it reaches that reach it."""
-    return _components(graph, "strong", consecutive_ids)
-
-
-def _components(graph: View, connection: str, consecutive_ids: bool) -> dict[int, int]:
-    """Each node's component, known as :func:`numbered` knows a group."""
-    if not len(graph):
-        return {}
-    _count, component = csgraph.connected_components(graph.matrix, connection=connection)
-    _each, first, of = np.unique(component, return_index=True, return_inverse=True)
-    if consecutive_ids:
-        first = np.argsort(np.argsort(first))
-    return dict(zip(graph, first[of].tolist()))
-
-
-def _shows(graph: View, triangle: tuple[int, ...], label_filter: Sequence[str]) -> bool:
-    """Whether each label of ``label_filter`` is carried by a node of ``triangle`` of its own."""
-    return any(
-        all(label in graph.labels[n] for label, n in zip(label_filter, some))
-        for some in permutations(triangle, len(label_filter))
-    )
+def strongly_connected_components(graph: View, consecutive_ids: bool) -> np.ndarray:
+    """Each node's component: the nodes it reaches that reach it, known as :func:`numbered` knows
+    a group."""
+    return _wholes(graph.compiled.components(True, consecutive_ids))
 
 
 def triangle_count(
     graph: View, max_degree: int | None = None, label_filter: Sequence[str] = ()
-) -> dict[int, int]:
-    """The triangles each node is in. A node of a degree above ``max_degree`` is left out, as are
-    its triangles, and answers -1."""
-    degrees = graph.degrees()
-    counts = [-1 if max_degree is not None and d > max_degree else 0 for d in degrees]
-    # Each node's neighbours further on in the projection: a triangle is met once, at its first.
-    later: list[set[int]] = [set() for _ in counts]
-    for node, led_to in enumerate(graph.counted()):
-        for other in led_to:
-            if node != other and counts[node] != -1 and counts[other] != -1:
-                later[min(node, other)].add(max(node, other))
-    for first, after in enumerate(later):
-        for second in after:
-            for third in after & later[second]:
-                if _shows(graph, (first, second, third), label_filter):
-                    for node in (first, second, third):
-                        counts[node] += 1
-    return dict(zip(graph, counts))
+) -> np.ndarray:
+    """The triangles each node of an undirected graph is in; with ``label_filter`` (up to three),
+    those in which each label is carried by a node of its own. A node of a degree above
+    ``max_degree`` is left out, as are its triangles, and answers -1."""
+    most = LARGEST if max_degree is None else min(max_degree, LARGEST)
+    return _wholes(graph.compiled.triangles(most, [*label_filter]))
 
 
-def local_clustering_coefficient(graph: View, triangles: dict[int, int]) -> dict[int, float]:
-    """The share of the pairs of a node's neighbours that are neighbours: each neighbour is one,
-    however many relationships lead to it."""
-    out: dict[int, float] = {}
-    led_to = graph.led_to()
-    for node, count in triangles.items():
-        neighbours = len(set(led_to[node]) - {node})
-        out[node] = 2 * count / (neighbours * (neighbours - 1)) if neighbours > 1 else 0.0
-    return out
+def local_clustering_coefficient(graph: View, triangles: np.ndarray) -> np.ndarray:
+    """The share of the pairs of a node's neighbours that are neighbours, of the ``triangles`` it
+    is in: each neighbour is one, however many relationships lead to it."""
+    return _floats(graph.compiled.clustering(triangles))
 
 
 def k_core(graph: View) -> dict[int, int]:
@@ -356,28 +252,25 @@ def k_core(graph: View) -> dict[int, int]:
 # --- distributions ---------------------------------------------------------------------------------
 
 
-def _percentile(ordered: list[float], percent: float) -> float:
-    """The smallest value at or above ``percent`` of ``ordered`` (nearest rank)."""
-    rank = max(1, math.ceil(percent / 100 * len(ordered)))
-    return ordered[rank - 1]
-
-
-def distribution(values: list[float], percents: tuple[float, ...]) -> dict[str, float]:
-    """min, max, mean and each percentile of ``values``, keyed as Neo4j keys them (``p50``,
-    ``p999`` for 99.9); empty when there are none."""
-    if not values:
+def distribution(
+    values: np.ndarray | Sequence[float], percents: tuple[float, ...]
+) -> dict[str, float]:
+    """min, max, mean and each percentile of ``values`` (the smallest value at or above it, by
+    nearest rank), keyed as Neo4j keys them (``p50``, ``p999`` for 99.9); empty when there are
+    none."""
+    ordered = np.sort(np.asarray(values, dtype=np.float64))
+    if not len(ordered):
         return {}
-    ordered = sorted(values)
-    out: dict[str, float] = {
-        "min": ordered[0],
-        "max": ordered[-1],
-        "mean": sum(ordered) / len(ordered),
+    out = {
+        "min": float(ordered[0]),
+        "max": float(ordered[-1]),
+        "mean": float(ordered.mean()),
     }
     for percent in percents:
         key = "p" + (
             str(int(percent)) if percent == int(percent) else str(percent).replace(".", "")
         )
-        out[key] = _percentile(ordered, percent)
+        out[key] = float(ordered[max(1, math.ceil(percent / 100 * len(ordered))) - 1])
     return out
 
 

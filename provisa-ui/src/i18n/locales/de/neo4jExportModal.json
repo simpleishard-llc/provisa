@@ -26,7 +26,6 @@
     "queryLabel": "Abfrage",
     "queryHint": "Der Server führt die Abfrage erneut aus und exportiert ihre ganze Antwort, auch was nicht gezeichnet ist.",
     "sessionHint": "Die Knoten und Beziehungen Ihrer Sitzung und die Modellknoten, die sie markiert, ändert oder verbindet.",
-    "cancel": "Abbrechen",
     "cancelled": "Export abgebrochen.",
     "exportCancelled": "Export abgebrochen. Falls Neo4j ihn bereits speicherte, wurden die Daten dort möglicherweise gespeichert."
   }

@@ -264,6 +264,7 @@ export function OntologyView({
           within={within}
           link={arrived}
           testId="ontology"
+          remember="ontology"
         />
       )}
       <OntologyModal

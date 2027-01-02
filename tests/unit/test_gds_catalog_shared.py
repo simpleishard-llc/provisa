@@ -32,7 +32,7 @@ from provisa.api import graph_session
 from provisa.api.errors import ApiError
 from provisa.core.schema_org import graph_projections
 from provisa.graph_analytics import catalog
-from tests.unit.gds_graphs import compiled_graph, nodes_of, relationships_of
+from tests.unit.gds_graphs import compiled_graph, nodes_of, relationships_of, scored
 from tests.unit.test_cypher_page_session import _state, ended  # noqa: F401
 from tests.unit.test_graph_session_cache import worker, workers  # noqa: F401
 
@@ -96,11 +96,13 @@ async def test_a_property_set_on_one_worker_is_read_on_another(workers):  # noqa
     await _project(one)
     async with _bound(two):
         held = await catalog.get(two, "g")
-        assert await catalog.mutate(two, "gds.x.mutate", held, "pr", {1: 0.5, -2: 1.5}) == 2
+        assert (
+            await catalog.mutate(two, "gds.x.mutate", held, "pr", *scored({1: 0.5, -2: 1.5})) == 2
+        )
     async with _bound(one):
         read = await catalog.get(one, "g")
         with pytest.raises(ApiError) as caught:
-            await catalog.mutate(one, "gds.x.mutate", held, "pr", {1: 0.1})
+            await catalog.mutate(one, "gds.x.mutate", held, "pr", *scored({1: 0.1}))
     properties = {node: of["properties"] for node, of in nodes_of(read.graph).items()}
     assert properties == {1: {"age": 3, "pr": 0.5}, -2: {"pr": 1.5}}
     assert read.modified > read.created

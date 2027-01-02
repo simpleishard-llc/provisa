@@ -6,6 +6,8 @@
 //   handed to it on that thread, so the caller only queues it.
 // - `serve`: a thread of its own for a loop that lives as long as the server (the listener's event
 //   loop), so that it never holds a thread of the pool.
+// - `across`: one call's work on several cores while its caller waits, on threads that end with it.
+//   It may take minutes, which a thread of the pool must not.
 //
 // Nothing starts at import: a pool starts on its first job. Provisa's workers fork after importing
 // it, and a fork keeps only the thread that forked, so a pool started in another process is
@@ -14,6 +16,7 @@
 
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -170,6 +173,38 @@ pub fn serve(name: &'static str, job: impl FnOnce() + Send + 'static) -> io::Res
     SERVING.serve(name, job)
 }
 
+/// What `work` answers for each of `pieces` pieces (by its number), in their order, worked out on at
+/// most `cores` threads, the caller's among them. A thread takes the next piece when it has done
+/// one, so which thread does which is not the same twice; the answers and their order are.
+pub fn across<T: Send>(cores: usize, pieces: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let take = || {
+        let mut done = Vec::new();
+        loop {
+            let piece = next.fetch_add(1, Ordering::Relaxed);
+            if piece >= pieces {
+                return done;
+            }
+            done.push((piece, work(piece)));
+        }
+    };
+    let mut done = thread::scope(|scope| {
+        // A thread the system does not start leaves its pieces to the others.
+        let others: Vec<_> = (1..cores.min(pieces))
+            .filter_map(|_| {
+                thread::Builder::new().name("provisa-across".to_owned()).spawn_scoped(scope, take).ok()
+            })
+            .collect();
+        let mut done = take();
+        for other in others {
+            done.extend(other.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        }
+        done
+    });
+    done.sort_unstable_by_key(|(piece, _)| *piece);
+    done.into_iter().map(|(_, answer)| answer).collect()
+}
+
 /// Recorded work: what a recorder does with each record it is sent, on the background thread.
 pub trait Recorder: Send + Sync + 'static {
     /// Its name, as `recorders` lists it.
@@ -229,6 +264,27 @@ mod tests {
     /// Each test uses its own pools: the statics are shared by every test of the process.
     static TEST_POOL: Workers = Workers::new("test-pool", || Ok(3));
     static TEST_RECORDING: Workers = Workers::new("test-recorder", || Ok(1));
+
+    #[test]
+    fn work_across_cores_answers_in_the_order_of_its_pieces() {
+        for cores in [1, 3, 50] {
+            let met = Mutex::new(HashSet::new());
+            let answers = across(cores, 40, |piece| {
+                met.lock().unwrap().insert(thread::current().id());
+                thread::sleep(Duration::from_millis((piece % 3) as u64));
+                piece * 2
+            });
+            assert_eq!(answers, (0..40).map(|piece| piece * 2).collect::<Vec<_>>());
+            assert!(met.lock().unwrap().len() <= cores);
+        }
+        assert_eq!(across(4, 0, |piece| piece), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_panic_in_a_piece_is_the_callers() {
+        let ran = catch_unwind(|| across(3, 9, |piece| assert_ne!(piece, 5)));
+        assert!(ran.is_err());
+    }
 
     #[test]
     fn a_pool_starts_no_thread_before_its_first_job() {

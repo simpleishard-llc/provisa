@@ -40,11 +40,12 @@ defined (``app._after_answer_steps``).
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 
 from provisa.api import rebuild_trace
@@ -88,6 +89,9 @@ class Pass:
 _guard = threading.Lock()
 _latest: dict[str, Pass] = {}  # the newest build's pass, per runtime, until it ends
 _draining: dict[str, concurrent.futures.Future[None]] = {}  # the worker running a runtime's passes
+#: The runtimes whose passes wait for :func:`after_an_open`, each with the org and environment its
+#: build ran bound to, which its pass runs bound to.
+_waiting: dict[str, contextvars.Context] | None = None
 
 
 def publish(new: Pass, *, claimed: bool = False) -> None:
@@ -169,8 +173,12 @@ async def run(held: Pass, *, before: str | None = None) -> None:
 
 
 def start(key: str) -> None:
-    """Have the runtime's passes run on a background worker, unless one already is."""
+    """Have the runtime's passes run on a background worker, unless one already is, or once the
+    open under way in this process is over (:func:`after_an_open`)."""
     with _guard:
+        if _waiting is not None:
+            _waiting[key] = contextvars.copy_context()
+            return
         if key in _draining:
             return
         held = _latest.get(key)
@@ -205,6 +213,25 @@ async def _drain(key: str) -> None:
         with _guard:
             _draining.pop(key, None)
         raise
+
+
+@contextmanager
+def after_an_open() -> Iterator[None]:  # REQ-2006
+    """Held while a demo sandbox's own process finishes its open: the passes of its builds start
+    when it is over, failed or not. None of them governs what its visitor reads, and run beside
+    the open each took its time from it, on the one interpreter."""
+    global _waiting
+    with _guard:
+        if _waiting is not None:
+            raise RuntimeError("a sandbox's own process finishes one open")
+        _waiting = {}
+    try:
+        yield
+    finally:
+        with _guard:
+            waited, _waiting = _waiting, None
+        for key, context in waited.items():
+            context.run(start, key)
 
 
 def pending() -> int:

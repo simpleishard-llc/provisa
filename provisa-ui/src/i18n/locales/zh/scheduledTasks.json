@@ -97,6 +97,12 @@
     "agentHint": "它在您于其页面上批准的范围内代您行事。没有批准，它什么也不做。",
     "personLabel": "代谁行事",
     "validationAgentRequired": "请选择它启动的代理。",
-    "agentsLoadFailed": "无法读取代理：{{error}}"
+    "agentsLoadFailed": "无法读取代理：{{error}}",
+    "kindTextScan": "文本扫描",
+    "textScanName": "实体文本扫描",
+    "everyMinutes": "每 {{minutes}} 分钟",
+    "intervalLabel": "间隔",
+    "setInLabel": "设置位置",
+    "setInEntities": "实体的“设置”标签页"
   }
 }

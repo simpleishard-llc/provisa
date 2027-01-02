@@ -239,33 +239,51 @@ def test_a_record_of_a_store_whose_writer_runs_starts_no_thread(a, make, monkeyp
 
 
 @pytest.mark.parametrize(
-    ("build", "final", "asks", "serves"),
+    ("build", "asks", "paths"),
     [
         (
             "_load_and_build",
-            "await _bind_region_stores(state.org_id, PROD, initialise=apply)",
             "audit_writer().store(state.record_db)",
-            None,  # its runtime is registered before the boot, and serves once the boot is done
+            [
+                # a sandbox child's boot, which returns without the deployment org's model (REQ-2006)
+                (
+                    "await _bind_region_stores(state.org_id, PROD, initialise=False)",
+                    "        return\n",
+                ),
+                # its runtime is registered before the boot, and serves once the boot is done
+                ("await _bind_region_stores(state.org_id, PROD, initialise=apply)", None),
+            ],
         ),
         (
             "_build_org_runtime",
-            "await _bind_region_stores(org_id, env, initialise=True)",
             "audit_writer().store(rt.record_db)",
-            "state.org_registry.end_build(build, built=True)",
+            [
+                (
+                    "await _bind_region_stores(org_id, env, initialise=True)",
+                    "state.org_registry.end_build(build, built=True)",
+                ),
+            ],
         ),
     ],
 )
-def test_the_build_of_a_runtime_starts_the_writer_of_its_audit_log(build, final, asks, serves):
+def test_the_build_of_a_runtime_starts_the_writer_of_its_audit_log(build, asks, paths):
     """REQ-1882: started by the build, on the store the runtime ends up with, and not by the first
-    request with a record. tests/integration/test_request_thread_exclusivity_e2e.py proves it on a
-    running server."""
+    request with a record, on every path through the build.
+    tests/integration/test_request_thread_exclusivity_e2e.py proves it on a running server."""
     import inspect
 
     from provisa.api import app as app_module
 
     source = inspect.getsource(getattr(app_module, build))
-    assert source.index(final) < source.index(asks)
-    assert serves is None or source.index(asks) < source.index(serves)
+    # Each place the build binds the stores is a path named here, and each path asks once.
+    assert source.count("await _bind_region_stores(") == len(paths)
+    assert source.count(asks) == len(paths)
+    for final, serves in paths:
+        bound = source.index(final)
+        asked = source.index(asks, bound)
+        next_bind = source.find("await _bind_region_stores(", bound + 1)
+        assert next_bind == -1 or asked < next_bind
+        assert serves is None or asked < source.index(serves, bound)
 
 
 def test_records_handed_over_while_writers_are_let_go_are_all_written(a, make):

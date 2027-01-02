@@ -561,7 +561,8 @@ PAGES: dict[str, PollyPage] = {
         "text-scan-type-<type> with "
         "its handling text-scan-handling-<type> (add, review or ignore; organization, person, "
         "place and product add by default) and the table-based entities it also resolves "
-        "against, in order, text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, and "
+        "against, in order, text-scan-resolve-<type>; then text-scan-placement, text-scan-budget, "
+        "text-scan-interval (the minutes between scans; the Triggers page lists the scan), and "
         "text-scan-save for the org's administrators",
         "query parameters: tab=<entities, aliases, names or settings>, entity=<name> (its panel), "
         "section=<records, overview, sources, matching or references> (the panel's tab), "

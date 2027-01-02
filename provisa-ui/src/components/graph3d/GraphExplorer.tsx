@@ -120,6 +120,7 @@ export function GraphExplorer({
   layers: openingLayers,
   snippet = false,
   opensFlat = false,
+  remember,
   onExpand,
   search,
   settingsKey,
@@ -153,6 +154,9 @@ export function GraphExplorer({
   snippet?: boolean;
   /** Drawn in 2D until the reader has chosen otherwise (a term's graph). */
   opensFlat?: boolean;
+  /** REQ-2239: what the graph's view is remembered as, in 2D and in 3D: a page's own graph. Not
+   * given, a graph opens afresh. */
+  remember?: string;
   /** Drawn in place: its expand button opens it at 95% of the viewport. */
   onExpand?: () => void;
   /** The page's search, focusing the graph in place of its own focus field: the terms and
@@ -240,7 +244,7 @@ export function GraphExplorer({
   const hasTerms = useMemo(() => every.nodes.some((n) => n.type === "term"), [every]);
   // Everything the reader sets here is remembered for this graph (graphSettings.ts): the preset,
   // layers, toggles and filters. The focus is the page's (its search, or the product it opened on)
-  // and the camera is where the reader left it, so neither is kept.
+  // and is not kept. Where the reader left the camera is, for a page's graph (``remember``).
   const [saved, save, resetSettings] = useGraphSettings(settingsKey, {
     preset: initialPreset as string,
     layers: (openingLayers ?? presetOf(initialPreset).layers) as string[],
@@ -856,6 +860,7 @@ export function GraphExplorer({
         onMore={toggleExpanded}
         command={command}
         opensOn={focusNode?.id ?? null}
+        remember={remember && `${remember}.2d`}
         exportName={viewName}
         testId={`${testId}-lanes`}
         bare={snippet}
@@ -874,6 +879,7 @@ export function GraphExplorer({
         }}
         bare={snippet}
         refit={refit}
+        remember={remember && `${remember}.3d`}
       />
     );
 
