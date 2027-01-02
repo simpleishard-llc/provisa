@@ -16,7 +16,9 @@ a draft that the person sends from the Requests page.
 
 IN THE CHAT, WHAT THE ANSWER CAME FROM IS READ FROM THE CONVERSATION, never retold by the model:
 the question, the answer's text, and the statements and commands run for it. A tool's result is
-never read, so no row is carried.
+never read, so no row is carried. What was run is not sent to the browser of a person who is shown
+no statement (REQ-2469): it is kept with the paused answer, which the request names, and the server
+puts it back when the request is sent.
 
 HEARING BACK. What became of a person's requests is told to the model at their next conversation:
 in the chat with the turn, over MCP by ``list_improvement_requests``. What was written is quoted,
@@ -223,6 +225,33 @@ def as_admin_request(asked: improvements.Improvement, domains: list[str]) -> dic
         "body": body,
         "summary": f"Ask the data stewards of {', '.join(domains)}: {asked.text}",
     }
+
+
+#: The parts of a request's body that say what was run for the answer.
+_RAN = ("statements", "commands")
+
+
+def _asks(call: Mapping[str, Any]) -> bool:
+    """Whether a call as the browser is handed it sends an improvement request. Told by its input:
+    the step shown for it can carry the name the model called."""
+    given = call["input"]
+    return given.get("path") == PATH and isinstance(given.get("body"), dict)
+
+
+def what_ran(pending: list[dict]) -> dict[str, dict]:
+    """What was run for the answer each improvement request of ``pending`` is about, by call id."""
+    return {c["id"]: {k: c["input"]["body"].get(k, []) for k in _RAN} for c in pending if _asks(c)}
+
+
+def without_what_ran(call: dict, kept: str | None = None) -> dict:
+    """``call`` with no statement or command of the answer an improvement request is about; any
+    other call is as it was. ``kept``: the paused answer that keeps them, which the body names."""
+    if not _asks(call):
+        return call
+    body = {k: v for k, v in call["input"]["body"].items() if k not in _RAN}
+    if kept is not None:
+        body["kept"] = {"answer": kept, "call": call["id"]}
+    return {**call, "input": {**call["input"], "body": body}}
 
 
 async def proposed(

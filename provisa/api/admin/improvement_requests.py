@@ -89,6 +89,8 @@ class Improvement:
     statements: tuple[Statement, ...] = ()
     commands: tuple[Mapping[str, Any], ...] = field(default=())
     agent: str | None = None
+    #: What was run was kept from the person, who may not open the Explore pages (REQ-2469).
+    withheld: bool = False
 
 
 def is_improvement(row: Mapping[str, Any]) -> bool:
@@ -97,6 +99,18 @@ def is_improvement(row: Mapping[str, Any]) -> bool:
 
 def is_draft(row: Mapping[str, Any]) -> bool:
     return is_improvement(row) and row["status"] == "held"
+
+
+def shown(row: dict, *, decides: bool, explores: bool) -> dict:
+    """``row`` as its caller is sent it: what was run, where it was kept from the requester, is
+    shown to who decides the request and to who may open the Explore pages (REQ-2469)."""
+    context = row["payload"]["context"]
+    if decides or explores or "withheld" not in context:
+        return row
+    return {
+        **row,
+        "payload": {**row["payload"], "context": {**context, "statements": [], "commands": []}},
+    }
 
 
 def without_rows(answer: str) -> str:
@@ -191,6 +205,8 @@ async def prepare(
             "commands": [dict(c) for c in asked.commands],
             "objects": used,
             "agent": None if agent is None else agent["name"],
+            # Said only where it is so: a request made before says nothing of it.
+            **({"withheld": True} if asked.withheld else {}),
         },
     }
 
