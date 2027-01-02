@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "视图 '{{view}}' 的 SQL 由其指标生成：请更改这些指标，或更改组成它的指标和维度，或创建您自己的视图来读取它",
       "golden_record_materialized": "视图 '{{view}}' 保存实体 '{{entity}}' 的黄金记录，因此保持物化；要停止采用这些记录，请删除该视图",
       "tag_bad_copy_rule": "“复制到派生列”不能为 {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "表名 '{{table}}' 为保留名称：它是已注册模型自身的图，由 GRAPH_TABLE 读取。请使用其他名称或别名注册该表。"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -791,7 +792,20 @@
       "_modelPartKept": "此语句在失败前写入的模型数据已保留；它在图会话中写入的内容已撤销。",
       "nested_too_deep": "查询嵌套过深，此引擎无法为其生成计划。路径的每一跳都会增加一层：请为路径设置跳数上限，或降低该上限。",
       "too_many_stages": "该查询的阶段数超过了此引擎在一个查询中可运行的数量。路径的每一跳都会增加阶段：请降低路径的跳数上限，或指定更少的关系类型。",
-      "relationship_kept_in_session": "关系 {{type}} 仅保留在会话中：{{reason}}"
+      "relationship_kept_in_session": "关系 {{type}} 仅保留在会话中：{{reason}}",
+      "export_over_limit": "一次导出最多包含 {{limit}} 个节点和关系，而此次超出了该数量。未导出任何内容。请缩小导出范围。",
+      "export_cut": "导出要么完整，要么不进行，而此结果不完整：{{reason}} 未导出任何内容。",
+      "export_empty": "没有可导出的内容：未找到任何节点或关系。",
+      "export_no_graph": "此查询未返回节点、关系或路径，因此没有可导出的内容。请在单独的列中返回其中之一。",
+      "export_writes": "此语句会更改数据，而导出只读取数据。请导出一个读取其写入内容的查询。",
+      "export_runs_command": "此查询调用了一个不是查询的命令，而导出只读取数据。未运行任何内容。请导出一个不调用此类命令的查询。",
+      "export_call_blocks": "独立的 CALL 块各运行一条语句：请分别导出每一条。",
+      "neo4j_unreachable": "无法连接到 Neo4j：{{error}}",
+      "neo4j_timed_out": "Neo4j 请求超时",
+      "neo4j_commit_unanswered": "导出在 Neo4j 存储数据时结束，因此数据可能已被存储。再次导出之前，请先在 Neo4j 中查看。",
+      "neo4j_auth_failed": "Neo4j 身份验证失败",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j 拒绝了此次导出，未写入任何内容：{{error}}"
     },
     "requests": {
       "approver_outside_domains": "你批准关系的权限未覆盖此请求涉及的任何域（{{domains}}）",

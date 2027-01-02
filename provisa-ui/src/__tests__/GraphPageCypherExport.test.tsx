@@ -40,7 +40,9 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
 }));
 vi.mock("../components/graph/GraphCanvas", () => ({ GraphCanvas: () => null }));
 vi.mock("../components/graph/Neo4jExportModal", () => ({
-  Neo4jExportModal: () => <div data-testid="neo4j-export-modal" />,
+  Neo4jExportModal: ({ queries }: { queries: { query: string }[] }) => (
+    <div data-testid="neo4j-export-modal">{queries.map((q) => q.query).join(" | ")}</div>
+  ),
 }));
 
 import { GraphPage } from "../pages/GraphPage";
@@ -76,5 +78,33 @@ describe("the Cypher tab's export", () => {
     fireEvent.click(tab);
     expect(await screen.findByTestId("neo4j-export-modal")).toBeInTheDocument();
     expect(screen.queryByTestId("sparql-export-modal")).toBeNull();
+  });
+
+  it("offers each query a frame answered, each of its statements apart", async () => {
+    const answered = { nodes: new Map(), edges: new Map(), rows: [], columns: [] };
+    const done = { ...answered, status: "done" as const };
+    graphStateOf("cypher").frames = [
+      {
+        ...done,
+        id: "2",
+        query: "Q1; Q2",
+        statementIndex: 0,
+        statements: [
+          { ...done, query: "Q1" },
+          { ...answered, status: "error", query: "Q2" },
+        ],
+      },
+      { ...answered, id: "3", query: "Q3", status: "error" },
+      { ...done, id: "4", query: "Q4" },
+    ];
+    render(
+      <MantineProvider>
+        <MemoryRouter initialEntries={["/graph"]}>
+          <GraphPage />
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    fireEvent.click(screen.getByTestId("graph-sidebar-tab-export"));
+    expect(await screen.findByTestId("neo4j-export-modal")).toHaveTextContent("Q1 | Q4");
   });
 });

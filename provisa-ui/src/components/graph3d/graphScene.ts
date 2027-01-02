@@ -19,6 +19,7 @@ import {
   type SceneTheme,
   type VectorScene,
 } from "../../pages/tables/profile3d/baseScene";
+import type { GroundingEdge } from "../../api/glossary";
 import { labelFit, loosen, type ViewNode } from "../../pages/tables/profile3d/bestView";
 import { edgeClass } from "./layeredLayout";
 import { hiddenLabels, labelPx, LABEL_FONT_PX } from "./labelSize";
@@ -109,6 +110,10 @@ const LABEL_RANK: Record<NodeType, number> = {
 const EDGE_LABEL_RANK_FOCUSED = 10;
 const EDGE_LABEL_RANK = 11;
 
+/** REQ-2141: how far from its term a grounding's name stands on its line. At the middle a column's
+ * own name, drawn beside a short line, is over it. */
+const GROUNDING_NAME_AT = 0.28;
+
 /** A character's width in a label at its resting size: the label font is monospace, a character
  * 0.6 of the size. */
 const LABEL_CHAR_PX = LABEL_FONT_PX * 0.6;
@@ -177,15 +182,26 @@ export class GraphScene extends BaseScene<GraphHover> {
   /** How far the 3D camera stood from its target at the resting view (resetView): labels are at
    * their resting size there. */
   private restDistance = 0;
+  /** REQ-2141: a grounding edge's name, in the reader's language. */
+  private readonly groundingName: (grounding: GroundingEdge) => string;
 
   constructor(
     canvas: HTMLCanvasElement,
     labelsEl: HTMLElement,
     callbacks: SceneCallbacks<GraphHover>,
     theme: SceneTheme,
+    groundingName: (grounding: GroundingEdge) => string,
   ) {
     super(canvas, labelsEl, callbacks, theme);
+    this.groundingName = groundingName;
     this.buildMaterials();
+  }
+
+  /** The name drawn on the line ``e``: a term link's type, a relationship's name, or what a
+   * grounding is to its term; none for any other line. */
+  private nameOf(e: GraphEdge): string | undefined {
+    if (e.grounding) return this.groundingName(e.grounding);
+    return NAMED.has(e.kind) ? e.label : undefined;
   }
 
   // ---------- public ----------
@@ -590,7 +606,7 @@ export class GraphScene extends BaseScene<GraphHover> {
     const pairKey = (e: GraphEdge) => [e.a, e.b].sort().join("\u0000");
     const named = new Map<string, string[]>();
     for (const e of this.graph.edges) {
-      if (!NAMED.has(e.kind) || !e.label || !pos.has(e.a) || !pos.has(e.b)) continue;
+      if (!this.nameOf(e) || !pos.has(e.a) || !pos.has(e.b)) continue;
       const k = pairKey(e);
       named.set(k, [...(named.get(k) ?? []), e.id]);
     }
@@ -668,12 +684,14 @@ export class GraphScene extends BaseScene<GraphHover> {
         meshes.push(cone);
       }
       let label: EdgeMesh["label"] = null;
-      if (NAMED.has(e.kind) && e.label) {
+      const name = this.nameOf(e);
+      if (name) {
         // On the line as its ends stand when the label is placed: the arc, or the straight run.
         const share = named.get(pairKey(e)) ?? [e.id];
         // Measured from the pair's first end, whichever way each line runs, so no two coincide.
         const k = (share.indexOf(e.id) + 1) / (share.length + 1);
-        const t = e.a <= e.b ? k : 1 - k;
+        const along = e.a <= e.b ? k : 1 - k;
+        const t = e.grounding && share.length === 1 ? GROUNDING_NAME_AT : along;
         const from = nodeOf.get(e.a)?.mesh;
         if (!from) throw new Error(`edge ${e.id} starts at ${e.a}, which is not drawn`);
         const to = target.mesh;
@@ -684,7 +702,7 @@ export class GraphScene extends BaseScene<GraphHover> {
             ? new THREE.QuadraticBezierCurve3(p.clone(), arcControl(p, q), q.clone()).getPoint(t)
             : p.clone().lerp(q, t);
         };
-        const el = this.pin(e.label, `p3d-label g3d-edge-label g3d-edge-label-${e.kind}`, at);
+        const el = this.pin(name, `p3d-label g3d-edge-label g3d-edge-label-${e.kind}`, at);
         label = { el, at };
       }
       this.edgeMeshes.push({ edge: e, meshes, label });

@@ -203,12 +203,15 @@ repo_env_value() {
 
 # The commerce keys push_commerce_env will write: those the running container lacks and $REPO_ENV
 # names. Read-only, so that preflight_commerce can judge them before anything is written.
+# COMMERCE_HOLD, when a release's configure step sets it, names keys left out (deploy-cloud.sh
+# release_configure).
 COMMERCE_FILL=""
 plan_commerce_env() {
   local env_dump k want
   COMMERCE_FILL=""
   env_dump="$(ssh_node "sudo docker exec $API_CONTAINER printenv | grep -E '^STRIPE_' || true" | tr -d '\r')"
   for k in $COMMERCE_KEYS $COMMERCE_CREDENTIAL_KEYS; do
+    [[ " ${COMMERCE_HOLD:-} " != *" $k "* ]] || continue
     grep -Eq "^$k=.*[^[:space:]]" <<<"$env_dump" && continue
     want="$(repo_env_value "$k")"
     [ -z "$want" ] || COMMERCE_FILL="$COMMERCE_FILL $k"
@@ -807,6 +810,65 @@ tf_apply() {
     || { echo "terraform: apply failed:" >&2; grep -A12 '^Error' "$STAGE/tf-apply.log" >&2; exit 1; }
 }
 
+# ── A slot's engines (REQ-2421) ─────────────────────────────────────────────────────────────────
+# Each slot's engines run in a namespace of their own (terraform/gcp-saas gke.tf). The cost guard
+# watches the live slot's alone.
+
+# The HTTP status of $1 (GET, PATCH) on path $2 of the engine cluster's Kubernetes API, with the merge
+# patch $3 when one is given; the answer is in $STAGE/engine-api.json. As the operator's own gcloud
+# account, its token on curl's standard input, never in an argument.
+engine_api() {
+  local cluster endpoint ca token args=()
+  cluster="$(remote_retry "find the engine cluster" gcloud container clusters list --project "$PROJECT" \
+    --filter="name=provisa-saas-engine" --format='value(endpoint,masterAuth.clusterCaCertificate)')" || return 1
+  IFS=$'\t' read -r endpoint ca <<<"$cluster"
+  [ -n "$endpoint" ] && [ -n "$ca" ] || { echo "engines: no cluster provisa-saas-engine in $PROJECT" >&2; return 1; }
+  openssl base64 -d -A <<<"$ca" > "$STAGE/engine-ca.pem" || return 1
+  token="$(gcloud auth print-access-token)" || return 1
+  [ -z "${3:-}" ] || args=(-H "Content-Type: application/merge-patch+json" --data "$3")
+  curl -sS --max-time 60 -K - -X "$1" --cacert "$STAGE/engine-ca.pem" -o "$STAGE/engine-api.json" \
+    -w '%{http_code}' ${args[@]+"${args[@]}"} "https://$endpoint$2" <<<"header = \"Authorization: Bearer $token\""
+}
+
+# Every engine in namespace $1 still wanting a pod scaled to zero: a slot's, once its coordinator,
+# which does it otherwise, no longer serves. A namespace that is not there has none.
+stop_slot_engines() {
+  local code names name
+  code="$(engine_api GET "/apis/apps/v1/namespaces/$1/deployments")" || code="no answer"
+  [ "$code" = 200 ] || { echo "engines: cannot list those of $1 ($code)" >&2; exit 1; }
+  names="$(jq -r '.items[] | select(.spec.replicas != 0) | .metadata.name' "$STAGE/engine-api.json")" || exit 1
+  for name in $names; do
+    echo "== engines: $name of $1 scaled to zero"
+    code="$(engine_api PATCH "/apis/apps/v1/namespaces/$1/deployments/$name/scale" '{"spec":{"replicas":0}}')" || code="no answer"
+    [ "$code" = 200 ] || { echo "engines: cannot scale $name of $1 to zero ($code)" >&2; exit 1; }
+  done
+}
+
+# Fails unless the engine namespace $1 is gone (404), waited for while it is still going; any other
+# answer is none, and fails too.
+require_namespace_gone() {
+  local i code
+  for i in $(seq 1 30); do
+    code="$(engine_api GET "/api/v1/namespaces/$1")" || code="no answer"
+    case "$code" in
+      404) return 0 ;;
+      200) [ "$i" = 30 ] || sleep 10 ;;
+      *) echo "cannot tell whether the engine namespace $1 is gone ($code)" >&2; exit 1 ;;
+    esac
+  done
+  echo "engine namespace $1 is still there after its delete" >&2
+  exit 1
+}
+
+# The namespace the API container of coordinator $1 makes its engines in; none named fails.
+engine_namespace_on() {
+  local answer
+  answer="$(NODE="$1" ssh_node "sudo docker inspect $API_CONTAINER --format '{{range .Config.Env}}{{println .}}{{end}}' | grep '^PROVISA_ENGINE_NAMESPACE='" \
+    | tr -d '\r' | sed -n 's/^PROVISA_ENGINE_NAMESPACE=//p')" && [ -n "$answer" ] \
+    || { echo "engines: $API_CONTAINER on $1 names no engine namespace" >&2; return 1; }
+  printf '%s\n' "$answer"
+}
+
 # The instance disk $1 is attached to, empty when none.
 disk_user() {
   local users
@@ -868,9 +930,10 @@ coordinator_disks_back() {
 # ── The front door's backend (REQ-2421) ─────────────────────────────────────────────────────────
 # The front door owns the shared address and splices every protocol port to one coordinator
 # (front-door/proxy.py, config.json: instance, backend_host, sandbox_instance); its cost guard
-# reads the same pair by name (cost-guard.json: coordinator, daily_max_hours). A release's cutover
+# reads the same pair by name, and its engines' namespace (cost-guard.json: coordinator,
+# daily_max_hours, engine_namespace). A release's cutover
 # closes the front door while the disks move, so no request wakes the old coordinator under them,
-# and the cost guard, which scales every engine to zero once its coordinator is down, waits too.
+# and the cost guard, which scales its slot's engines to zero once its coordinator is down, waits too.
 # The switch then writes both files and opens the front door on the new coordinator in one step.
 FRONT_DOOR="${FRONT_DOOR:-provisa-saas-front-door}"
 FRONT_DOOR_CONFIG="/etc/provisa-front-door/config.json"
@@ -882,12 +945,12 @@ front_door_close() {
 }
 
 # What front_door_switch runs on the front door: python3 - <config.json> <cost-guard.json>
-# <coordinator> <address> <sandbox VM, "" with none>. Each file is written beside and moved over.
+# <coordinator> <address> <sandbox VM, "" with none> <engine namespace>. Each file is written beside and moved over.
 front_door_switch_script() {
   cat <<'PY'
 import json, os, sys
 
-door_path, guard_path, coordinator, address, sandbox = sys.argv[1:6]
+door_path, guard_path, coordinator, address, sandbox, namespace = sys.argv[1:7]
 
 
 def load(path):
@@ -907,6 +970,7 @@ if bool(door["sandbox_instance"]) != bool(sandbox):
 renames = {door["instance"]: coordinator, door["sandbox_instance"]: sandbox}
 print(f"   {door['instance']} ({door['backend_host']}) -> {coordinator} ({address})")
 guard["coordinator"] = coordinator
+guard["engine_namespace"] = namespace
 guard["daily_max_hours"] = {renames.get(k, k): v for k, v in guard["daily_max_hours"].items()}
 door.update(instance=coordinator, backend_host=address, sandbox_instance=sandbox)
 save(guard_path, guard)
@@ -915,7 +979,8 @@ PY
 }
 
 # The one switch: the front door's backend and its cost guard's pair moved to the coordinator $1 at
-# its VPC address $2 with the sandbox VM $3 ("" with none), and the front door opened on them. The
+# its VPC address $2 with the sandbox VM $3 ("" with none) and the engines in namespace $4, and the
+# front door opened on them. The
 # deploy's terraform apply after it makes the front door's metadata say the same for its next boot.
 front_door_switch() {
   local script status=0
@@ -923,7 +988,7 @@ front_door_switch() {
   front_door_switch_script > "$script"
   echo "== front door: switch to $1"
   REMOTE_STDIN="$script" NODE="$FRONT_DOOR" ssh_node \
-    "sudo python3 - $FRONT_DOOR_CONFIG $COST_GUARD_CONFIG '$1' '$2' '$3' && sudo systemctl start provisa-front-door provisa-cost-guard.timer" \
+    "sudo python3 - $FRONT_DOOR_CONFIG $COST_GUARD_CONFIG '$1' '$2' '$3' '$4' && sudo systemctl start provisa-front-door provisa-cost-guard.timer" \
     || status=$?
   rm -f "$script"
   return "$status"

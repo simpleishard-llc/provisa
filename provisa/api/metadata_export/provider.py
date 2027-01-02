@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from provisa.api.metadata_export.model import AssetRef, MetadataSnapshot
+    from provisa.api.metadata_export.model import AssetKind, AssetRef, MetadataSnapshot
     from provisa.core.models import MetadataExportTarget
 
 
@@ -135,6 +135,15 @@ class MetadataExport(ABC):  # REQ-1068
     #: (``False``) has published, so a retired product is withdrawn only where it was published
     #: (REQ-1634 STATUS). A provider that reads its bindings back as vendor ids records its own.
     binds_products = True
+
+    #: The kinds of asset the catalog has a deprecation of its own for, which this provider marks a
+    #: retired one with (``ending``). A retired asset of any other kind is sent with a note opening
+    #: its description (REQ-1387, ENDINGS ARE PUBLISHED). A term's is always the catalog's own.
+    deprecates: frozenset[AssetKind] = frozenset()
+
+    #: Whether what this provider publishes serves the data itself (a share, a view) rather than
+    #: describing it. A retired table or column is not served, so it is sent none (REQ-2248).
+    serves_data = False
 
     @property
     def export_views(self) -> dict[tuple[str, str, str], tuple[str, str]]:

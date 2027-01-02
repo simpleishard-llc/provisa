@@ -98,6 +98,7 @@ describe("the floor grid in a 3D network graph's scene", () => {
       labels,
       { onHover: () => {}, onSelect: () => {}, onUserMove: () => {} },
       THEME,
+      (g) => g,
     );
     scene.setData(G, AT, true);
     const root = (scene as unknown as { scene: THREE.Scene }).scene;

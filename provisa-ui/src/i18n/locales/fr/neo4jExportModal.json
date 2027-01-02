@@ -22,6 +22,16 @@
     "errorsSuffix_one": " ({{count}} erreur : {{first}})",
     "errorsSuffix_many": " ({{count}} d'erreurs : {{first}})",
     "errorsSuffix_other": " ({{count}} erreurs : {{first}})",
-    "keptAsText": "Conservées sous forme de texte, car Neo4j n'a pas de type pour elles : {{names}}"
+    "keptAsText": "Conservées sous forme de texte, car Neo4j n'a pas de type pour elles : {{names}}",
+    "what": "Ce qui est exporté",
+    "drawn": "Ce qui est dessiné",
+    "query": "Cette requête",
+    "session": "Ma session",
+    "queryLabel": "Requête",
+    "queryHint": "Le serveur exécute à nouveau la requête et exporte toute sa réponse, dessinée ou non.",
+    "sessionHint": "Les nœuds et relations de votre session, et les nœuds du modèle qu'elle étiquette, modifie ou relie.",
+    "cancel": "Annuler",
+    "cancelled": "Export annulé.",
+    "exportCancelled": "Export annulé. Si Neo4j l'enregistrait déjà, les données y ont peut-être été enregistrées."
   }
 }

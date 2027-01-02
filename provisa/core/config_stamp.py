@@ -102,6 +102,7 @@ TENANT_TABLES: dict[str, str] = {
     "table_columns": MODEL,
     "relationships": MODEL,
     "metrics": MODEL,
+    "property_graphs": MODEL,  # REQ-2515
     "agents": MODEL,  # REQ-2465
     "roles": MODEL,
     # REQ-1382: read into the runtime build (state.user_attributes), so every worker reloads.

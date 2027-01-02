@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "檢視 '{{view}}' 的 SQL 由其指標產生：請更改這些指標，或更改組成它的指標和維度，或建立您自己的檢視來讀取它",
       "golden_record_materialized": "檢視 '{{view}}' 保存實體 '{{entity}}' 的黃金記錄，因此保持具體化；要停止採用這些記錄，請移除該檢視",
       "tag_bad_copy_rule": "「複製到衍生欄」不能為 {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "表名 '{{table}}' 為保留名稱：它是已註冊模型自身的圖，由 GRAPH_TABLE 讀取。請使用其他名稱或別名註冊該表。"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
@@ -791,7 +792,20 @@
       "_modelPartKept": "此陳述式在失敗前寫入的模型資料會保留；它在圖形工作階段中寫入的內容已復原。",
       "nested_too_deep": "查詢巢狀過深，此引擎無法為其產生計劃。路徑的每一跳都會增加一層：請為路徑設定跳數上限，或降低該上限。",
       "too_many_stages": "此查詢的階段數超過了此引擎在一個查詢中可執行的數量。路徑的每一跳都會增加階段：請降低路徑的跳數上限，或指定較少的關係類型。",
-      "relationship_kept_in_session": "關係 {{type}} 僅保留在工作階段中：{{reason}}"
+      "relationship_kept_in_session": "關係 {{type}} 僅保留在工作階段中：{{reason}}",
+      "export_over_limit": "一次匯出最多包含 {{limit}} 個節點和關係，而此次超出了該數量。未匯出任何內容。請縮小匯出範圍。",
+      "export_cut": "匯出要麼完整，要麼不進行，而此結果不完整：{{reason}} 未匯出任何內容。",
+      "export_empty": "沒有可匯出的內容：找不到任何節點或關係。",
+      "export_no_graph": "此查詢未傳回節點、關係或路徑，因此沒有可匯出的內容。請在單獨的欄中傳回其中之一。",
+      "export_writes": "此陳述式會變更資料，而匯出只讀取資料。請匯出一個讀取其寫入內容的查詢。",
+      "export_runs_command": "此查詢呼叫了一個不是查詢的命令，而匯出只讀取資料。未執行任何內容。請匯出一個不呼叫此類命令的查詢。",
+      "export_call_blocks": "獨立的 CALL 區塊各執行一個陳述式：請分別匯出每一個。",
+      "neo4j_unreachable": "無法連線至 Neo4j：{{error}}",
+      "neo4j_timed_out": "Neo4j 請求逾時",
+      "neo4j_commit_unanswered": "匯出在 Neo4j 儲存資料時結束，因此資料可能已被儲存。再次匯出之前，請先在 Neo4j 中查看。",
+      "neo4j_auth_failed": "Neo4j 驗證失敗",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j 拒絕了此次匯出，未寫入任何內容：{{error}}"
     },
     "requests": {
       "approver_outside_domains": "你核准關係的權限未涵蓋此請求涉及的任何網域（{{domains}}）",
