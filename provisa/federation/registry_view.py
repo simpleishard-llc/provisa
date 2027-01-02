@@ -343,6 +343,8 @@ def _build_registered_tables(registered: list[dict]) -> list[Any]:
                         subtype=c["subtype"],
                         # REQ-308: how a remote GraphQL column is read, when not by its name.
                         gql_selection=c["gql_selection"],
+                        # REQ-1387: found missing at its remote source, so not selected of it.
+                        missing_at_source=c["missing_at_source"],
                     )
                     for c in rt["columns"]
                 ],

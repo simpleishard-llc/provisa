@@ -422,6 +422,9 @@ async def registered_query_tables(
             .where(
                 registered_tables.c.source_id == source_id,
                 registered_tables.c.schema_name == "grpc_remote",
+                # REQ-2248: a refresh puts back nothing taken out of the model.
+                registered_tables.c.retired.is_(False),
+                table_columns.c.retired.is_(False),
             )
         )
     ).fetchall()
@@ -450,12 +453,22 @@ async def _register_schema(  # REQ-322, REQ-325, REQ-599
     registered with -- a query method that is not registered is on offer and stays unregistered
     (REQ-322). None writes a table for every query method, which is what a caller that states
     the whole set (a test of the stored shape) asks for.
+
+    REQ-1387 (amended 2026-11-14, A SOURCE LOSS IS A FINDING): a registered table whose method the
+    proto no longer has, and a registered column its message no longer has, are kept with their
+    links and recorded as missing at their source, until the proto has them again.
     """
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.models import Table
+    from provisa.core.repositories import source_loss
     from provisa.core.repositories import table as table_repo
 
     written = 0
+    # Every registered table is missing until its method is found below.
+    losses = {
+        (source_id, "grpc_remote", name): frozenset({source_loss.WHOLE_TABLE})
+        for name in registered or {}
+    }
     for q in queries:
         table_name = query_table_name(namespace, q)
         table_domain, kept, steward, grants = domain_id, None, set(), {}
@@ -465,7 +478,12 @@ async def _register_schema(  # REQ-322, REQ-325, REQ-599
             table_domain, kept, steward, grants = registered[table_name]
         await record_query_registration(conn, source_id, q, namespace, table_domain)
         output_cols, nf_cols = query_columns(q)
+        lost: frozenset[str] = frozenset()
         if kept is not None:
+            lost = frozenset(
+                name for name in kept - {c.name for c in output_cols} if not name.startswith("_nf_")
+            )
+            losses[(source_id, "grpc_remote", table_name)] = lost
             output_cols = [c for c in output_cols if c.name in kept]
         # REQ-1986: the proto is not the authority on which parameters a steward made required.
         nf_cols = [c.model_copy(update={"required_by_steward": c.name in steward}) for c in nf_cols]
@@ -492,9 +510,11 @@ async def _register_schema(  # REQ-322, REQ-325, REQ-599
             alias=None if sql_name == table_name else sql_name,
             columns=output_cols + nf_cols,
         )
-        await table_repo.upsert(conn, await table_repo.keep_unstated(conn, tbl))
+        kept_tbl = await table_repo.keep_unstated(conn, tbl)
+        await table_repo.upsert(conn, await table_repo.with_stored_columns(conn, kept_tbl, lost))
         written += 1
 
+    await source_loss.settle(conn, losses)
     return written
 
 

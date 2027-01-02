@@ -100,6 +100,9 @@ TENANT_TABLES: dict[str, str] = {
     "naming_rules": MODEL,
     "registered_tables": MODEL,
     "table_columns": MODEL,
+    # REQ-1387: a remote read leaves out a column missing at its source, and the build refuses
+    # its reads, so every worker reloads; written only when what is missing changes.
+    "source_losses": MODEL,
     "relationships": MODEL,
     "metrics": MODEL,
     "property_graphs": MODEL,  # REQ-2515

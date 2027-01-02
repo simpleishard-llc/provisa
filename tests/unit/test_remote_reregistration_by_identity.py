@@ -15,11 +15,12 @@ That used to delete every one of them and insert them again under new ids, so ev
 relationship, row filter, tag and glossary reference to them was lost on each refresh (cascaded
 away on PostgreSQL, left dangling on SQLite). Each table is now upserted by its identity --
 source, schema, name -- so what is still in the remote schema keeps its id and what refers to
-it. A table the remote no longer has is deleted through the model store; when something depends
-on it, it is kept and reported.
+it. A table or column the remote no longer has is kept with its links and recorded as missing at
+its source until the remote has it again (REQ-1387, amended 2026-11-14); a missing table that
+something depends on is reported too.
 """
 
-# Requirements: REQ-1918, REQ-1919, REQ-308, REQ-311, REQ-2248
+# Requirements: REQ-1387, REQ-1918, REQ-1919, REQ-308, REQ-311, REQ-2248
 
 from __future__ import annotations
 
@@ -39,8 +40,31 @@ from provisa.core.schema_org import (
 )
 
 
+def _mapped(name: str, *columns: dict, beside: tuple[str, ...] = ()) -> dict:
+    """A table as the mapper maps it: its columns, and the names of all its type's fields, those
+    that are no column (``beside``) included."""
+    return {
+        "name": name,
+        "columns": list(columns),
+        "type_fields": [*(c["name"] for c in columns), *beside],
+    }
+
+
 def _gql_table(name: str) -> dict:
-    return {"name": name, "columns": [{"name": "id", "type": "integer"}]}
+    return _mapped(name, {"name": "id", "type": "integer"})
+
+
+async def _missing(db: Database) -> set[tuple[str, str]]:
+    """What is recorded missing at its source, as (table, column), '' being the table itself."""
+    from provisa.core.schema_org import source_losses
+
+    async with db.acquire() as conn:
+        rows = await conn.execute_core(
+            select(registered_tables.c.table_name, source_losses.c.column_name).join(
+                registered_tables, registered_tables.c.id == source_losses.c.table_id
+            )
+        )
+        return {(r[0], r[1]) for r in rows.fetchall()}
 
 
 @pytest.fixture
@@ -62,7 +86,7 @@ async def _register(db: Database, *tables: str) -> list[dict]:
 async def _ids(db: Database) -> dict[str, int]:
     async with db.acquire() as conn:
         rows = await conn.execute_core(
-            # The tables in service: one the remote no longer has is retired (REQ-2248).
+            # The tables in service (REQ-2248).
             select(registered_tables.c.table_name, registered_tables.c.id).where(
                 registered_tables.c.source_id == "crm", registered_tables.c.retired.is_(False)
             )
@@ -147,23 +171,39 @@ async def test_a_table_the_remote_no_longer_has_is_kept_and_reported_while_somet
     assert await _relationship_ends(plane) == [(first[pets], first[owners])]
 
 
-async def test_a_table_the_remote_no_longer_has_goes_once_nothing_refers_to_it(plane):
+async def test_a_table_the_remote_no_longer_has_stays_in_service_and_is_recorded_missing(plane):
+    """REQ-1387 (amended 2026-11-14): with nothing referring to it, it used to be retired."""
     await _register(plane, "pets", "owners")
     first = await _ids(plane)
-    pets, owners = sorted(first)[1], sorted(first)[0]
-    await _relate(plane, first, pets, owners)
+    await _relate(plane, first, "pets", "owners")
     async with plane.acquire() as conn:
         await conn.execute_core(relationships.delete())
 
-    assert await _register(plane, "pets") == []
+    assert await _register(plane, "pets") == []  # nothing refers to it: no dependents to report
 
-    assert await _ids(plane) == {pets: first[pets]}
+    assert await _ids(plane) == first
+    assert await _missing(plane) == {("owners", "")}
     async with plane.acquire() as conn:
-        # REQ-2248: retired, not removed: its tag assignment is kept with it.
         assert len((await conn.execute_core(select(tag_assignments.c.id))).fetchall()) == 1
 
+    await _register(plane, "pets", "owners")
+    assert await _ids(plane) == first
+    assert await _missing(plane) == set()
 
-async def test_retiring_touches_only_that_sources_generated_schema(plane):
+
+async def test_a_table_a_person_took_out_is_not_missing_at_its_source(plane):
+    await _register(plane, "pets", "owners")
+    first = await _ids(plane)
+    async with plane.acquire() as conn:
+        await table_repo.delete(conn, first["owners"])
+
+    await _register(plane, "pets")
+
+    assert await _ids(plane) == {"pets": first["pets"]}
+    assert await _missing(plane) == set()
+
+
+async def test_only_that_sources_generated_schema_is_looked_at_for_missing_tables(plane):
     await _register(plane, "pets")
     async with plane.acquire() as conn:
         await conn.execute_core(
@@ -183,13 +223,13 @@ async def test_retiring_touches_only_that_sources_generated_schema(plane):
                 table_name="invoices",
             )
         )
-        assert await table_repo.retire_generated(conn, "crm", "graphql", set()) == []
+        assert set(await table_repo.missing_generated(conn, "crm", "graphql", set())) == {"pets"}
         left = (
             await conn.execute_core(
                 select(registered_tables.c.table_name).where(registered_tables.c.retired.is_(False))
             )
         ).fetchall()
-    assert sorted(r[0] for r in left) == ["invoices", "notes"]
+    assert sorted(r[0] for r in left) == ["invoices", "notes", "pets"]
 
 
 # --- a second source ------------------------------------------------------------------------------
@@ -258,13 +298,11 @@ async def test_a_column_registered_with_its_selection_outlives_a_refresh_from_th
                 ],
             ),
         )
-    endpoint = {
-        "name": "schedules",
-        "columns": [
-            {"name": "id", "type": "integer"},
-            {"name": "employee", "type": "jsonb", "gql_object_type": "Employee"},
-        ],
-    }
+    endpoint = _mapped(
+        "schedules",
+        {"name": "id", "type": "integer"},
+        {"name": "employee", "type": "jsonb", "gql_object_type": "Employee"},
+    )
     await _upsert_tables_to_semantic_layer("crm", "sales", [endpoint], plane, SERVICE_READER)
     async with plane.acquire() as conn:
         held = await table_repo.get_by_name(conn, "crm", "graphql", "schedules")
@@ -305,13 +343,11 @@ async def test_a_field_the_model_reads_through_a_selection_stays_a_column_where_
                 ],
             ),
         )
-    endpoint = {
-        "name": "schedules",
-        "columns": [
-            {"name": "id", "type": "integer"},
-            {"name": "employee", "type": "jsonb", "gql_object_type": "Employee"},
-        ],
-    }
+    endpoint = _mapped(
+        "schedules",
+        {"name": "id", "type": "integer"},
+        {"name": "employee", "type": "jsonb", "gql_object_type": "Employee"},
+    )
     await _upsert_tables_to_semantic_layer("crm", "sales", [endpoint], plane, SERVICE_READER)
     async with plane.acquire() as conn:
         held = await table_repo.get_by_name(conn, "crm", "graphql", "schedules")
@@ -372,13 +408,11 @@ async def test_a_listed_column_keeps_its_mask_alias_scope_and_description_across
     assert [(to, mask["type"], mask["value"]) for to, mask in masked] == [
         (None, "constant", "hidden")
     ]
-    endpoint = {
-        "name": "contacts",
-        "columns": [
-            {"name": "id", "type": "integer"},
-            {"name": "email", "type": "text", "description": "The endpoint's own wording"},
-        ],
-    }
+    endpoint = _mapped(
+        "contacts",
+        {"name": "id", "type": "integer"},
+        {"name": "email", "type": "text", "description": "The endpoint's own wording"},
+    )
     await _upsert_tables_to_semantic_layer("crm", "sales", [endpoint], plane, SERVICE_READER)
 
     email = (await _contacts_columns(plane))["email"]
@@ -404,10 +438,9 @@ async def test_a_listed_column_takes_the_endpoints_type_and_keeps_the_rest(plane
             description="How the contact is rated",
         ),
     )
-    endpoint = {
-        "name": "contacts",
-        "columns": [{"name": "id", "type": "integer"}, {"name": "score", "type": "integer"}],
-    }
+    endpoint = _mapped(
+        "contacts", {"name": "id", "type": "integer"}, {"name": "score", "type": "integer"}
+    )
     await _upsert_tables_to_semantic_layer("crm", "sales", [endpoint], plane, SERVICE_READER)
 
     score = (await _contacts_columns(plane))["score"]
@@ -416,7 +449,20 @@ async def test_a_listed_column_takes_the_endpoints_type_and_keeps_the_rest(plane
     assert list(score["visible_to"]) == ["analyst"]
 
 
-async def test_a_column_the_endpoint_drops_leaves_unless_the_model_selects_it(plane):
+async def _links_of(db: Database, column: str) -> list[tuple]:
+    from provisa.core.schema_org import glossary_term_refs
+
+    async with db.acquire() as conn:
+        rows = await conn.execute_core(
+            select(glossary_term_refs.c.term_id, glossary_term_refs.c.table_id).where(
+                glossary_term_refs.c.column_name == column
+            )
+        )
+        return [tuple(r) for r in rows.fetchall()]
+
+
+async def test_a_column_the_endpoint_drops_stays_with_its_links_and_is_recorded_missing(plane):
+    """REQ-1387 (amended 2026-11-14): it used to be retired, and its glossary refs deleted."""
     from provisa.core.models import Column
 
     await _register_contacts(
@@ -424,23 +470,79 @@ async def test_a_column_the_endpoint_drops_leaves_unless_the_model_selects_it(pl
         Column(name="id", data_type="integer", visible_to=[]),
         Column(name="fax", data_type="varchar", visible_to=["analyst"], alias="fax_number"),
     )
-    endpoint = {"name": "contacts", "columns": [{"name": "id", "type": "integer"}]}
-    await _upsert_tables_to_semantic_layer("crm", "sales", [endpoint], plane, SERVICE_READER)
+    before = (await _contacts_columns(plane))["fax"]
+    links = await _links_of(plane, "fax")
+    assert links
+    fewer = _mapped("contacts", {"name": "id", "type": "integer"})
+    await _upsert_tables_to_semantic_layer("crm", "sales", [fewer], plane, SERVICE_READER)
 
+    assert (await _contacts_columns(plane))["fax"] == before
+    assert await _links_of(plane, "fax") == links
+    assert await _missing(plane) == {("contacts", "fax")}
+
+    again = _mapped("contacts", {"name": "id", "type": "integer"}, {"name": "fax", "type": "text"})
+    await _upsert_tables_to_semantic_layer("crm", "sales", [again], plane, SERVICE_READER)
+    assert await _missing(plane) == set()
+    assert await _links_of(plane, "fax") == links
+
+
+async def test_a_field_the_endpoint_still_has_as_no_column_is_not_missing(plane):
+    """The mapper offers a field pointing at another table as a relationship, not a column."""
+    from provisa.core.models import Column
+
+    await _register_contacts(plane, Column(name="id", data_type="integer", visible_to=[]))
+    offered = _mapped("contacts", {"name": "id", "type": "integer"}, beside=("owner",))
+    await _register_contacts(
+        plane,
+        Column(name="id", data_type="integer", visible_to=[]),
+        Column(
+            name="owner_id",
+            data_type="integer",
+            visible_to=[],
+            gql_selection="owner_id: owner { id }",
+        ),
+    )
+    await _upsert_tables_to_semantic_layer("crm", "sales", [offered], plane, SERVICE_READER)
+    assert await _missing(plane) == set()
+
+    gone = _mapped("contacts", {"name": "id", "type": "integer"})
+    await _upsert_tables_to_semantic_layer("crm", "sales", [gone], plane, SERVICE_READER)
+    assert await _missing(plane) == {("contacts", "owner_id")}
+    assert "owner_id" in await _contacts_columns(plane)
+
+
+async def test_a_column_a_person_took_out_is_not_missing_at_its_source(plane):
+    from provisa.core.models import Column
+
+    await _register_contacts(
+        plane,
+        Column(name="id", data_type="integer", visible_to=[]),
+        Column(name="fax", data_type="varchar", visible_to=[]),
+    )
+    fewer = _mapped("contacts", {"name": "id", "type": "integer"})
+    await _upsert_tables_to_semantic_layer("crm", "sales", [fewer], plane, SERVICE_READER)
+    assert await _missing(plane) == {("contacts", "fax")}
+
+    # The person saves the table without it: it is retired, and no longer a finding.
+    await _register_contacts(plane, Column(name="id", data_type="integer", visible_to=[]))
+    from provisa.core.repositories import source_loss
+
+    async with plane.acquire() as conn:
+        assert await source_loss.listed(conn) == []
+    await _upsert_tables_to_semantic_layer("crm", "sales", [fewer], plane, SERVICE_READER)
     assert set(await _contacts_columns(plane)) == {"id"}
+    assert await _missing(plane) == set()
 
 
 async def test_a_column_the_endpoint_newly_lists_takes_the_endpoints_description(plane):
     from provisa.core.models import Column
 
     await _register_contacts(plane, Column(name="id", data_type="integer", visible_to=[]))
-    endpoint = {
-        "name": "contacts",
-        "columns": [
-            {"name": "id", "type": "integer"},
-            {"name": "phone", "type": "text", "description": "Where the contact is called"},
-        ],
-    }
+    endpoint = _mapped(
+        "contacts",
+        {"name": "id", "type": "integer"},
+        {"name": "phone", "type": "text", "description": "Where the contact is called"},
+    )
     await _upsert_tables_to_semantic_layer("crm", "sales", [endpoint], plane, SERVICE_READER)
 
     phone = (await _contacts_columns(plane))["phone"]

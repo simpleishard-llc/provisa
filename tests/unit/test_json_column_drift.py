@@ -169,6 +169,7 @@ def test_a_column_registered_again_is_not_marked():
 async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch):
     from provisa.api import app
     from provisa.api.admin import schema_query
+    from provisa.core.repositories import source_loss
     from provisa.core.repositories import table as table_repo
     from provisa.synthetic import datasets
 
@@ -192,6 +193,12 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
     monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _lister(listings))
     monkeypatch.setattr(table_repo, "listed_types", held)
     monkeypatch.setattr(datasets, "synthetic_sources", bound)
+    lost = []
+
+    async def settle(_conn, found):
+        lost.append(found)
+
+    monkeypatch.setattr(source_loss, "settle", settle)
     state = SimpleNamespace(
         _active_runtime=lambda: runtime,
         source_types={"shop": "postgresql"},
@@ -203,6 +210,7 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
     assert runtime.tables[0]["columns"][0]["drifted_to"] == "integer[]"
     await column_drift.settle_column_drift(state)  # the check that build starts finds the same
     assert builds == [{"announce": False}]
+    assert lost == [{("shop", "public", "orders"): frozenset()}] * 2  # REQ-1387
 
     stored[0]["columns"][0] = _column("tags", "integer[]")  # registered again
     await build()

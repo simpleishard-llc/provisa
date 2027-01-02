@@ -19,6 +19,7 @@ import {
   DriftCard,
   EntitiesCard,
   OversizedBlocksCard,
+  SourceLossesCard,
   SuspiciousRelationshipsCard,
   SyncCard,
   TagsLostCard,
@@ -59,6 +60,7 @@ export function ContextHealthPage() {
             onDrafted={() => setTermChanges((n) => n + 1)}
           />
           <DriftCard />
+          <SourceLossesCard />
           <TagsLostCard />
           <ClassificationCard />
           <DocumentsCard />

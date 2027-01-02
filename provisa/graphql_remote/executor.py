@@ -18,7 +18,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Collection, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
@@ -94,17 +94,23 @@ def column_selection(column: dict) -> str:
 
 
 def with_registered_columns(
-    columns: list[dict], registered: list[tuple[str, str | None, str | None]]
+    columns: list[dict],
+    registered: list[tuple[str, str | None, str | None]],
+    missing: Collection[str],
 ) -> list[dict]:
     """A remote GraphQL table's ``columns`` as the process holds them (the endpoint's schema, when
     the source was read from its endpoint), with every column the model registers for the table,
     each ``(name, data_type, gql_selection)`` and none a parameter: every reader of the table
     selects each registered column. A registered column's ``gql_selection`` is how it is read
     (``employee_id: employee { id }`` reads the id of the one ``employee`` the remote type holds);
-    a registered column the endpoint's schema does not list is selected as registered."""
+    a registered column the endpoint's schema does not list is selected as registered. One of
+    ``missing``, the registered columns found missing at the source (REQ-1387), is not selected:
+    the endpoint would refuse the whole read, and the build refuses the reads of that column."""
     from provisa.compiler.naming import apply_sql_name
 
-    out = list(columns)
+    gone = {apply_sql_name(name) for name in missing}
+    out = [c for c in columns if apply_sql_name(c["name"]) not in gone]
+    registered = [r for r in registered if apply_sql_name(r[0]) not in gone]
     held = {apply_sql_name(c["name"]): i for i, c in enumerate(out)}
     for name, data_type, selection in registered:
         at = held.get(apply_sql_name(name))
