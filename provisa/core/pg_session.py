@@ -29,9 +29,9 @@ _RESEED = (
 )
 #: What undoes all a statement can leave on its session, sent together in one round trip. DISCARD ALL
 #: without its DEALLOCATE ALL and DISCARD PLANS: the statements kept prepared on the connection and
-#: their plans are why it is kept. RESET ROLE after SET SESSION AUTHORIZATION DEFAULT: before 16.5 that
-#: one leaves a login with no role, and RESET ALL does not bring back the one it opens with (ALTER ROLE
-#: ... SET role, or a startup option).
+#: their plans are why it is kept. RESET ROLE after SET SESSION AUTHORIZATION DEFAULT: in
+#: PostgreSQL 16.4 and 16.2 that one leaves a login with no role, and RESET ALL does not bring back the
+#: one it opens with (ALTER ROLE ... SET role, or a startup option).
 UNDO = (
     "CLOSE ALL",
     "SET SESSION AUTHORIZATION DEFAULT",
