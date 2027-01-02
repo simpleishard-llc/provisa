@@ -49,16 +49,21 @@ ROLES = {
     "sales": _role("sales", ["sales"]),
     "both": _role("both", ["sales", "finance"]),
     "owner": _role("owner", ["sales"], "org_glossary_rw"),
+    "finance": _role("finance", ["finance"]),
+    # Reads finance and calls its commands, and curates nothing there.
+    "finance_reader": _role("finance_reader", ["finance"])
+    | {"capabilities": ["command_execution", "glossary_read"]},
 }
 COMMANDS = pytest.mark.parametrize("command", [REFRESH, NOTIFY], ids=["function", "webhook"])
 
 
 class _Request:
-    """A request of ``user`` acting in ``role``, its JSON body ``body``."""
+    """A request of ``user`` acting in ``role`` (``+`` joins several), its JSON body ``body``."""
 
     def __init__(self, role: str, user: str = "u1", body: dict | None = None) -> None:
-        identity = types.SimpleNamespace(user_id=user, roles=[role], acting_roles=[role])
-        self.state = types.SimpleNamespace(identity=identity, active_org_id="acme", role=role)
+        held = role.split("+")
+        identity = types.SimpleNamespace(user_id=user, roles=held, acting_roles=held)
+        self.state = types.SimpleNamespace(identity=identity, active_org_id="acme", role=held[0])
         self._body = body
 
     async def json(self) -> dict | None:
@@ -188,3 +193,36 @@ async def test_a_steward_puts_on_replaces_and_takes_off_its_own_terms(db, comman
     with pytest.raises(ApiError) as gone:
         await _take_off("sales", command)
     assert (gone.value.status_code, gone.value.code) == (404, "glossary.ref_not_found")
+
+
+@pytest.fixture
+async def finance_command(db, monkeypatch):
+    """The sales function moved to finance, its column meaning a term of no declared domain, as
+    accepting a classification leaves one: the command's domain is the only one the term has."""
+    moved = appmod.state.tracked_functions[REFRESH] | {"domain_id": "finance"}
+    monkeypatch.setattr(appmod.state, "tracked_functions", {REFRESH: moved})
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            tracked_functions.update()
+            .where(tracked_functions.c.name == REFRESH)
+            .values(domain_id="finance")
+        )
+        term_id = await glossary_repo._find_or_create_term(conn, "tax id", "finance")
+        await glossary_repo.ground_command_column(conn, term_id, REFRESH, COLUMN)
+    return term_id
+
+
+async def test_a_term_with_only_the_commands_domain_is_judged_by_it(db, finance_command):
+    """Curating sales and reading finance is not curating finance."""
+    async with db.acquire() as conn:
+        own = await _term(conn, "sales region")
+    for act in (
+        _take_off("finance_reader+sales", REFRESH),
+        _put("finance_reader+sales", REFRESH, own),
+    ):
+        with pytest.raises(ApiError) as refused:
+            await act
+        assert (refused.value.status_code, refused.value.code) == (403, "auth.domain_denied")
+        assert await _held(db, REFRESH) == finance_command
+    assert await _take_off("finance", REFRESH) == {"ok": True}
+    assert await _held(db, REFRESH) is None

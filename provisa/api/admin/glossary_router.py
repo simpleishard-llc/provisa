@@ -20,7 +20,8 @@ queues a metadata publish after every mutation because the term graph exports.
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from provisa.core.repositories.identity import TableInIdentity
@@ -48,6 +49,7 @@ from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from collections.abc import Set as AbstractSet
 
     from provisa.api.admin.definition_context import BoundColumn
     from provisa.api.admin.read_rights import DependentsReader
@@ -229,7 +231,13 @@ async def _require_term_curatable(conn: "Connection", term_id: int, request: Req
         raise refusal
 
 
-async def _curation_refusal(conn: "Connection", term_id: int, request: Request) -> ApiError | None:
+async def _curation_refusal(
+    conn: "Connection",
+    term_id: int,
+    request: Request,
+    *,
+    unscoped_as: "AbstractSet[str]" = frozenset(),
+) -> ApiError | None:
     """May this caller CHANGE this term? (REQ-1592) The refusal when not, else ``None``.
 
     Three ways in, in this order:
@@ -249,6 +257,9 @@ async def _curation_refusal(conn: "Connection", term_id: int, request: Request) 
 
     A term whose authors have all left the org is frozen to everyone but ``org_glossary_rw``. That
     is the intended cost of rule 2 and the reason the override exists.
+
+    ``unscoped_as`` is the scope a term of no domain is judged by: the one it had before the act
+    being asked about took its last.
     """
     from provisa.core.glossary import ENTERPRISE_DOMAIN, within_domains
 
@@ -264,7 +275,7 @@ async def _curation_refusal(conn: "Connection", term_id: int, request: Request) 
             "glossary.term_claimed",
             f"term {term_id} is authored by {', '.join(sorted(authors))}",
         )
-    scope = (await glossary_repo.term_domains(conn)).get(term_id, set())
+    scope = (await glossary_repo.term_domains(conn)).get(term_id, set()) or unscoped_as
     if ENTERPRISE_DOMAIN in scope:
         return ApiError(
             403,
@@ -1475,6 +1486,24 @@ async def unlink_term_command(request: Request, term_id: int, name: str) -> dict
     return {"ok": True}
 
 
+@asynccontextmanager
+async def _leaves_command_column(
+    conn: "Connection", term_id: int, request: Request
+) -> AsyncGenerator[None]:
+    """Around the write that takes ``term_id`` off a command's output column: the caller must be
+    one who may change the term (REQ-1593), or the write is undone.
+
+    Asked once the column has let the term go, as putting it on is asked before it holds it: the
+    command's domain stands in place of the term's own while it does. A term left with no domain
+    had none but the command's, and is judged by what it had."""
+    held = (await glossary_repo.term_domains(conn)).get(term_id, set())
+    async with conn.transaction():
+        yield
+        refusal = await _curation_refusal(conn, term_id, request, unscoped_as=held)
+        if refusal is not None:
+            raise refusal
+
+
 @router.put("/commands/{name}/columns/{column}/term")
 async def ground_command_column(request: Request, name: str, column: str) -> dict:
     """Make a term the meaning of one of the command's output columns."""
@@ -1490,12 +1519,12 @@ async def ground_command_column(request: Request, name: str, column: str) -> dic
         term_id = int(body["term_id"])
         await _require_term_curatable(_conn, term_id, request)
         try:
-            async with _conn.transaction():
-                held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
+            held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
+            if held is None or held["id"] == term_id:
                 await glossary_repo.ground_command_column(_conn, term_id, name, column)
-                # REQ-1593: the term this one replaces is asked as unground_command_column asks.
-                if held is not None and held["id"] != term_id:
-                    await _require_term_curatable(_conn, held["id"], request)
+            else:
+                async with _leaves_command_column(_conn, held["id"], request):
+                    await glossary_repo.ground_command_column(_conn, term_id, name, column)
         except glossary_repo.TermIsClass as exc:
             from provisa.api.admin.read_rights import reader_for_request, told_glossary_refusal
 
@@ -1518,15 +1547,11 @@ async def unground_command_column(request: Request, name: str, column: str) -> d
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
         await _readable_command(request, _conn, name)
-        async with _conn.transaction():
-            held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
-            if held is None:
-                raise ApiError(404, "glossary.ref_not_found", "no term for that column")
+        held = (await glossary_repo.command_column_terms(_conn, name)).get(column)
+        if held is None:
+            raise ApiError(404, "glossary.ref_not_found", "no term for that column")
+        async with _leaves_command_column(_conn, held["id"], request):
             await glossary_repo.unground_command_column(_conn, name, column)
-            # REQ-1593: asked once the column is off it, as putting it on is asked before it is on:
-            # while it holds the column, the command's domain stands in place of the term's own.
-            # Refused, the removal is undone.
-            await _require_term_curatable(_conn, held["id"], request)
         ruled = await term_ref_ruled(_conn)  # REQ-2278
     await rebuild_if(ruled)
     await _notify(org_id, "ontology command column ungrounded")
