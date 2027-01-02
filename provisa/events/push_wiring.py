@@ -42,6 +42,7 @@ from typing import Any
 
 from provisa.core.change_signal import PUSH_SOURCE_TYPES
 from provisa.core.connection_loop import LongLived, spawn_long_lived
+from provisa.core.org_ids import runs_jobs_of
 from provisa.core.runtime_gone import RuntimeNotBuilt, left_to_the_next_runtime
 
 log = logging.getLogger(__name__)
@@ -308,10 +309,16 @@ async def wire_push_listeners(*, state: Any, log: Any) -> list[LongLived]:
     whose source's connection is at a newer version than that (``source_version``) was started
     from rows that may be of the place before: it is stopped and started again from the rows just
     read. It listens at the new place, on every worker whose rebuild runs this, without a
-    restart."""
+    restart.
+
+    REQ-2006: the sandbox tier starts none for the deployment's org. A source's feed (its
+    replication slot, its consumer group) has one reader, and its rows land in the store the
+    deployment's API reads."""
+    from provisa.core.request_context import require_current_org
+
     db = getattr(state, "model_db", None)
     engine = getattr(state, "federation_engine", None)
-    if db is None or engine is None:
+    if db is None or engine is None or not runs_jobs_of(require_current_org()):
         return []
     from provisa.federation.engine import MaterializeStoreUnconfigured
 

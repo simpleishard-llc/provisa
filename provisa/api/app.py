@@ -5017,6 +5017,13 @@ def _after_answer_steps(
             await type_check_after_build(runtime.org_id)
 
     async def view_rebuilds() -> None:
+        # REQ-2006: every reload of the deployment's model ends here on the sandbox tier too. Built
+        # by its engine, a view would be stored where the deployment's API does not read it and
+        # recorded as built in the state that API goes by.
+        from provisa.core.org_ids import runs_jobs_of
+
+        if not runs_jobs_of(runtime.org_id):
+            return
         # A view read from its stored rows alone, now defined otherwise than they were built, is
         # refused by name until it is built again: that build starts here (mv/view_rebuild.py).
         from provisa.mv.view_rebuild import rebuild_redefined
