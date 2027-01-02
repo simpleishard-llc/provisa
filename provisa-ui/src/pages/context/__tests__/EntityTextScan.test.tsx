@@ -58,6 +58,7 @@ const settings = (canEdit: boolean): TextScanSettings => ({
   ],
   placement: "server",
   budget: 200,
+  interval_minutes: 5,
   entities: ["company", "customer"],
   can_edit: canEdit,
 });
@@ -156,7 +157,21 @@ describe("TextScanSettingsForm", () => {
       types: saved(settings(true).types),
       placement: "server",
       budget: 200,
+      interval_minutes: 5,
     });
+  });
+
+  it("saves how many minutes pass between scans", async () => {
+    api.fetchTextScanSettings.mockResolvedValue(settings(true));
+    api.saveTextScanSettings.mockResolvedValue(settings(true));
+    render(<TextScanSettingsForm />);
+    const field = await screen.findByTestId("text-scan-interval");
+    await userEvent.clear(field);
+    await userEvent.type(field, "60");
+    await userEvent.click(screen.getByTestId("text-scan-save"));
+    expect(api.saveTextScanSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ interval_minutes: 60 }),
+    );
   });
 
   it("changes a type's handling and takes an entity off the list it resolves against", async () => {

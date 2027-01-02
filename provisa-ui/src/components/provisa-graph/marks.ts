@@ -20,8 +20,9 @@ const FOCUS_PADDING = 40;
 /** A focus on one small thing is not blown up to the whole canvas. */
 const MOST_ZOOM = 1.5;
 
-/** Mark the elements ``ids`` names that the graph holds, and fit them into view; the ids held. */
-export function markFocused(cy: CyInstance, ids: string[]): string[] {
+/** Mark the elements ``ids`` names that the graph holds, and -- unless ``fit`` is off -- fit them
+ * into view; the ids held. */
+export function markFocused(cy: CyInstance, ids: string[], fit = true): string[] {
   cy.$(`.${MARK.focused}`).removeClass(MARK.focused);
   const held = ids.filter((id) => {
     const el = cy.getElementById(id);
@@ -30,7 +31,7 @@ export function markFocused(cy: CyInstance, ids: string[]): string[] {
     return true;
   });
   const focused = cy.$(`.${MARK.focused}`);
-  if (focused.empty()) return held;
+  if (!fit || focused.empty()) return held;
   cy.fit(focused, FOCUS_PADDING);
   if (cy.zoom() > MOST_ZOOM) {
     cy.zoom(MOST_ZOOM);

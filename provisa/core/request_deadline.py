@@ -571,7 +571,8 @@ _shield_imports()
 
 
 class Deadline:
-    """One request's budget: expires ``timeout`` seconds after construction.
+    """One request's budget: expires ``timeout`` seconds after construction, less the ``spent`` ones
+    it had taken by then.
 
     ``transport`` and ``setting`` are what its expiry names (REQ-1905): the transport the request
     arrived on and the operator setting the timeout comes from. A deadline that names neither is
@@ -587,9 +588,10 @@ class Deadline:
         transport: str | None = None,
         setting: str | None = None,
         ends_at_stop: bool = True,
+        spent: float = 0.0,
     ) -> None:
         self.timeout = timeout
-        self.expires = time.monotonic() + timeout
+        self.expires = time.monotonic() + timeout - spent
         self.transport = transport
         self.setting = setting
         # The deadline this one sits inside: a stopped clock stops both (``clock_stopped``).
@@ -1294,12 +1296,13 @@ def check() -> None:
         dl.check()
 
 
-def open_request(transport: str) -> Deadline:
+def open_request(transport: str, *, spent: float = 0.0) -> Deadline:
     """THE deadline of a request arriving on ``transport`` (REQ-1905): that transport's own
     request timeout, its expiry naming the transport and the setting. Not bound: for a request
     that is several protocol messages long, whose handler binds it around each message
     (:func:`bound`) and stops it when the request ends. A request that is one block uses
-    :func:`request`."""
+    :func:`request`. ``spent``: how long ago it arrived, when it was begun without Python
+    (REQ-2404)."""
     from provisa.core import process_mode
     from provisa.core.limits import request_timeout_for, request_timeout_setting
 
@@ -1309,6 +1312,7 @@ def open_request(transport: str) -> Deadline:
         request_timeout_for(transport),
         transport=transport,
         setting=request_timeout_setting(transport),
+        spent=spent,
     )
 
 

@@ -35,6 +35,8 @@
     },
     "budgetLabel": "Presupuesto",
     "budgetHelp": "Textos analizados de nuevo por ciclo.",
+    "intervalLabel": "Minutos entre análisis",
+    "intervalHelp": "Cada cuánto empieza un análisis. La página Disparadores muestra cuándo se ejecutó el último y cuándo toca el siguiente.",
     "saved": "Configuración del análisis de texto guardada",
     "scanNow": "Analizar ahora"
   }

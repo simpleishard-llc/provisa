@@ -1,9 +1,13 @@
 //! What Python gives and is given of a kept Bolt RUN (../bolt.rs): what each session may read, the
 //! reads kept for it, and an answer whose rows are taken a few at a time with the GIL let go.
 
+use std::any::Any;
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
+use std::net::TcpStream;
+use std::os::fd::{FromRawFd, RawFd};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use encoder_cells::rows::Kind;
 use encoder_cells::shapes::Holds;
@@ -12,7 +16,8 @@ use ops_bind::python::PyTemplate;
 use ops_pgexec::Cancelled;
 use ops_plans::python::PyEpochs;
 use ops_plans::{Destination, Kept};
-use ops_token::SessionValue;
+use ops_token::python::{PyPlanes, PyWatch};
+use ops_token::{Grants as Stamps, SessionValue};
 use packstream_encoder::python::{python_of, text_of};
 use packstream_encoder::records::Unnumbered;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -23,9 +28,10 @@ use super::here::{
     parts_of, recorder, replicas, seconds, sessions, FailureParts, PyAdapter, PyNumbers, PyOrg, PyRun, ReplicaParts, SessionParts,
     PLAN_BYTES,
 };
-use crate::bolt::{Asked, Columns, Grant, Grants, Read, Registers, Run};
-use crate::core::{Answering, RowLimit, Short, Stop, Taken, Unwritten};
-use crate::{Fault, Reads, Served};
+use crate::bolt::{Asked, Columns, Grant, Grants, Read, Registers, Run, Words};
+use crate::core::{Answering, RowLimit, Short, Stop, Stopped, Taken, Unwritten};
+use crate::lent::{Access, Back, Left, Lent, Open, Sending, Talk, Terms};
+use crate::{Fault, Live, Reads, Served};
 
 fn locked<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
@@ -47,12 +53,14 @@ pub fn bolt_holds(org: &PyOrg, message: &[u8], ops: bool, role: &str) -> bool {
 
 /// Keeps in `org` the read the RUN `message` was answered by. `columns`: each one's name and what it holds,
 /// `read` how each is read from libpq, `offsets` whether an instant is told by its offset; `facts`:
-/// what Python says of each answer, given back with it (`BoltAnswer.facts`); `bound`: the parameters the template binds; `limit`: the rows a
+/// what Python says of each answer, given back with it (`BoltAnswer.facts`); `words`: what is said of
+/// one where Python does not (`PyGrants.serve`): its columns' names and what it says when its row
+/// limit cut it, packed, and whether it is read whole; `bound`: the parameters the template binds; `limit`: the rows a
 /// client may have where the statement asks for one more, and the record of an answer cut there.
 /// False when it is not kept: a column's values are written by Python alone, or it is no such
 /// message.
 #[pyfunction]
-#[pyo3(signature = (org, adapter, message, *, ops, role, bound, template, run, columns, read, offsets, numbers, facts, limit, constants, replicas, record, queue, session, epochs, tables, source_id, pool, role_limit_ms))]
+#[pyo3(signature = (org, adapter, message, *, ops, role, bound, template, run, columns, read, offsets, numbers, facts, words, limit, constants, replicas, record, queue, session, epochs, tables, source_id, pool, role_limit_ms))]
 #[allow(clippy::too_many_arguments)]
 pub fn bolt_keep(
     py: Python<'_>,
@@ -69,6 +77,7 @@ pub fn bolt_keep(
     offsets: bool,
     numbers: &PyNumbers,
     facts: Py<PyAny>,
+    words: (Vec<u8>, Option<Vec<u8>>, bool),
     limit: Option<(u64, Option<Py<PyAny>>)>,
     constants: Vec<(String, String)>,
     replicas: Vec<ReplicaParts>,
@@ -94,6 +103,7 @@ pub fn bolt_keep(
         statements: run.statements(py, adapter)?,
         columns: Arc::new(columns),
         facts: Arc::new(facts),
+        words: Arc::new(Words { fields: words.0.into(), cut: words.1.map(Into::into), whole: words.2 }),
         limit,
         replicas: self::replicas(replicas),
         recorder: recorder(py, queue, record)?,
@@ -190,7 +200,7 @@ impl PyGrants {
     ) -> PyResult<Said<'py>> {
         let begun = Instant::now();
         let until = begun + seconds("left_s", left_s.max(0.0))?;
-        let registers = Arc::new(Registering::new(py, register));
+        let registers = Arc::new(Registering::new(Arc::new(register)));
         let (adapter, stop) = (adapter.0.clone(), stop.0.clone());
         let answered = py.allow_threads(|| {
             let grants = locked(&self.0).clone();
@@ -198,37 +208,186 @@ impl PyGrants {
             adapter.run(message, asked)
         });
         Ok(match answered {
-            Ok(answered) => {
-                let facts: &Py<PyAny> = answered.facts.downcast_ref().expect("bolt_keep() gives an object of Python's");
-                let answer = PyAnswer {
-                    facts: facts.clone_ref(py),
-                    warnings: answered.answer.warnings().iter().map(|said| said.to_string()).collect(),
-                    rows: answered.answer.rows(),
-                    held: Mutex::new(Some(answered.answer)),
-                    registers,
-                };
-                (Some(answer), None, None)
-            }
+            Ok(answered) => (Some(PyAnswer::of(py, &*answered.facts, answered.answer, registers)), None, None),
             // Registering failed: Python, which registers them itself, says how.
             Err(Short::Python(why)) => (None, Some(why.said()), None),
             Err(Short::Failed(at, fault)) => (None, None, Some(parts_of(py, at, fault)?)),
         })
     }
+
+    /// Answers what comes on the socket `fd`, which is this thread's alone, until a message is
+    /// Python's (../lent.rs). `unread`: what was read of it already. `org`: whose bytes are metered;
+    /// `under`: the number of the model these databases were resolved under; `access`: the access
+    /// stamps the session rests on and where they are read; `ends`: when the first of what it rests
+    /// on does, in seconds since 1970; `asked_s`: how long an outside directory's last answer still
+    /// holds; `timeout_s`: how long a request may take; `traced`: whether each RUN is told of
+    /// (`PyAdapter.take_runs`); `in_tx`, `begins`, `next_qid`, `last_qid`: where the session stands.
+    /// The rest as `run`.
+    #[pyo3(signature = (adapter, fd, unread, *, org, under, access, ends, asked_s, major, timeout_s, traced, register, in_tx, begins, next_qid, last_qid))]
+    #[allow(clippy::too_many_arguments)]
+    fn serve(
+        &self,
+        py: Python<'_>,
+        adapter: &PyAdapter,
+        fd: RawFd,
+        unread: Vec<u8>,
+        org: &str,
+        under: u64,
+        access: Option<(Py<PyWatch>, Py<PyPlanes>, u64, u64, u64)>,
+        ends: Option<i64>,
+        asked_s: Option<f64>,
+        major: u8,
+        timeout_s: f64,
+        traced: bool,
+        register: Py<PyAny>,
+        in_tx: bool,
+        begins: Option<&str>,
+        next_qid: i64,
+        last_qid: Option<i64>,
+    ) -> PyResult<PyBack> {
+        let asked_until = asked_s.map(|s| seconds("asked_s", s.max(0.0))).transpose()?.map(|left| Instant::now() + left);
+        let access = access.map(|(watch, planes, platform, home, org)| Access {
+            watch: watch.get().0.clone(),
+            planes: planes.get().0.clone(),
+            grants: Stamps { platform, home, org },
+        });
+        let timeout = seconds("timeout_s", timeout_s)?;
+        let (org, register) = (org.into(), Arc::new(register));
+        let grants = locked(&self.0).clone();
+        let talk = Talk { in_tx, begins: begins.map(Into::into), next_qid, last_qid };
+        // SAFETY: the caller holds it open until this returns, and it is not closed here.
+        let socket = ManuallyDrop::new(unsafe { TcpStream::from_raw_fd(fd) });
+        let back = py.allow_threads(|| {
+            socket.set_nonblocking(false)?;
+            let lent = Lent {
+                adapter: &adapter.0,
+                grants: &grants,
+                terms: Terms { under, access, ends, asked_until },
+                major,
+                org,
+                timeout,
+                traced,
+                registers: || Arc::new(Registering::new(register.clone())),
+                talk,
+                open: None,
+                sending: Sending::to(&socket),
+            };
+            let back = lent.serve(unread);
+            // Python's loop waits for it, and is never held up by it.
+            socket.set_nonblocking(true).map(|()| back)
+        })?;
+        PyBack::of(py, back)
+    }
 }
+
+/// A socket given back: what is still to be read and sent, where the session stands, and the
+/// message, or the answer, Python goes on with.
+#[pyclass(name = "BoltBack", module = "provisa._encoders.http_graphql", frozen)]
+pub struct PyBack {
+    /// What was read and not answered: the next message, from its start.
+    #[pyo3(get)]
+    unread: Py<PyBytes>,
+    /// What was answered and not sent. It was metered.
+    #[pyo3(get)]
+    unsent: Py<PyBytes>,
+    #[pyo3(get)]
+    in_tx: bool,
+    #[pyo3(get)]
+    begins: Option<String>,
+    #[pyo3(get)]
+    next_qid: i64,
+    #[pyo3(get)]
+    last_qid: Option<i64>,
+    /// A RUN no kept read answered, whole; then why it is Python's, or how its read failed.
+    #[pyo3(get)]
+    run: Option<Py<PyBytes>>,
+    #[pyo3(get)]
+    why: Option<&'static str>,
+    /// Without a RUN: how the open answer ended in the middle of a PULL.
+    #[pyo3(get)]
+    failure: Option<Py<PyAny>>,
+    /// The open answer, what ends it, and whether its client was told that it began.
+    #[pyo3(get)]
+    answer: Option<Py<PyAnswer>>,
+    #[pyo3(get)]
+    stop: Option<Py<PyStop>>,
+    #[pyo3(get)]
+    told: bool,
+    /// Of the answer, or of the one that failed: how long ago its RUN came, and its qid.
+    #[pyo3(get)]
+    spent_s: f64,
+    #[pyo3(get)]
+    qid: Option<i64>,
+    _live: Option<Live>,
+}
+
+impl PyBack {
+    fn of(py: Python<'_>, back: Back<Registering>) -> PyResult<Self> {
+        let bytes = |of: &[u8]| PyBytes::new(py, of).unbind();
+        let parts = |parts: FailureParts<'_>| parts.into_pyobject(py).map(|parts| parts.into_any().unbind());
+        let mut given = Self {
+            unread: bytes(&back.unread),
+            unsent: bytes(&back.unsent),
+            in_tx: back.talk.in_tx,
+            begins: back.talk.begins.map(Into::into),
+            next_qid: back.talk.next_qid,
+            last_qid: back.talk.last_qid,
+            run: None,
+            why: None,
+            failure: None,
+            answer: None,
+            stop: None,
+            told: false,
+            spent_s: 0.0,
+            qid: None,
+            _live: None,
+        };
+        let mut spent = Duration::ZERO;
+        match back.left {
+            Left::Nothing => {}
+            Left::Run(message, short) => {
+                given.run = Some(bytes(&message));
+                match short {
+                    Short::Python(why) => given.why = Some(why.said()),
+                    Short::Failed(at, fault) => given.failure = Some(parts(parts_of(py, at, fault)?)?),
+                }
+            }
+            Left::Failed { why, registers, begun, qid } => {
+                given.failure = Some(parts(ended_by(py, why, &registers)?)?);
+                (spent, given.qid) = (begun.elapsed(), qid);
+            }
+        }
+        if let Some(Open { answer, stop, facts, registers, begun, qid, told, live, .. }) = back.open {
+            given.answer = Some(Py::new(py, PyAnswer::of(py, &*facts, answer, registers))?);
+            given.stop = Some(Py::new(py, PyStop(stop))?);
+            given._live = Some(live);
+            (spent, given.qid, given.told) = (begun.elapsed(), qid, told);
+        }
+        given.spent_s = spent.as_secs_f64();
+        Ok(given)
+    }
+}
+
+/// What registering one answer's nodes and relationships is asked with: each by its identity.
+type Unregistered = (Py<PyDict>, Py<PyDict>);
 
 /// The nodes and relationships of one answer that Python registers.
 struct Registering {
-    register: Py<PyAny>,
-    /// Those asked for since they were last registered.
-    asked: Mutex<(Py<PyDict>, Py<PyDict>)>,
+    register: Arc<Py<PyAny>>,
+    /// Those asked for since they were last registered. Most answers ask for none, and take no GIL
+    /// to say so.
+    asked: Mutex<Option<Unregistered>>,
     /// What registering them raised.
     failed: Mutex<Option<PyErr>>,
 }
 
 impl Registering {
-    fn new(py: Python<'_>, register: Py<PyAny>) -> Self {
-        let none = || PyDict::new(py).unbind();
-        Self { register, asked: Mutex::new((none(), none())), failed: Mutex::default() }
+    fn new(register: Arc<Py<PyAny>>) -> Self {
+        Self { register, asked: Mutex::default(), failed: Mutex::default() }
+    }
+
+    fn none(py: Python<'_>) -> Unregistered {
+        (PyDict::new(py).unbind(), PyDict::new(py).unbind())
     }
 
     fn failing<T>(&self, done: PyResult<T>) -> Result<T, Unwritten> {
@@ -246,17 +405,17 @@ impl Registers for Registering {
             for (name, value) in of.properties.held() {
                 properties.set_item(text_of(py, name)?, python_of(py, value)?)?;
             }
-            let asked = locked(&self.asked);
-            let into = if edge { &asked.1 } else { &asked.0 };
+            let mut asked = locked(&self.asked);
+            let (nodes, edges) = asked.get_or_insert_with(|| Self::none(py));
+            let into = if edge { edges } else { nodes };
             into.bind(py).set_item(of.identity, (text_of(py, of.kind)?, properties))
         }))
     }
 
     fn numbers(&self) -> Result<(HashMap<String, i64>, HashMap<String, i64>), Unwritten> {
         self.failing(Python::with_gil(|py| {
-            let none = || PyDict::new(py).unbind();
-            let (nodes, edges) = std::mem::replace(&mut *locked(&self.asked), (none(), none()));
-            self.register.bind(py).call1((nodes, edges))?.extract()
+            let asked = locked(&self.asked).take().unwrap_or_else(|| Self::none(py));
+            self.register.bind(py).call1(asked)?.extract()
         }))
     }
 }
@@ -318,7 +477,27 @@ impl PyAnswer {
     }
 }
 
+/// How an answer whose client was told that it began ended, as Python is told.
+fn ended_by<'py>(py: Python<'py>, why: Stopped, registers: &Registering) -> PyResult<FailureParts<'py>> {
+    Ok(match (locked(&registers.failed).take(), why.short(0)) {
+        (Some(error), _) => parts_of(py, 0, Fault::Raised(Box::new(error.into_value(py).into_any())))?,
+        (None, Short::Failed(at, fault)) => parts_of(py, at, fault)?,
+        (None, Short::Python(why)) => (0, "unwritten", String::new(), why.said().into(), Vec::new(), None),
+    })
+}
+
 impl PyAnswer {
+    fn of(py: Python<'_>, facts: &(dyn Any + Send + Sync), answer: Answering, registers: Arc<Registering>) -> Self {
+        let facts: &Py<PyAny> = facts.downcast_ref().expect("bolt_keep() gives an object of Python's");
+        Self {
+            facts: facts.clone_ref(py),
+            warnings: answer.warnings().iter().map(|said| said.to_string()).collect(),
+            rows: answer.rows(),
+            held: Mutex::new(Some(answer)),
+            registers,
+        }
+    }
+
     fn next<'py>(
         &self,
         py: Python<'py>,
@@ -334,11 +513,7 @@ impl PyAnswer {
         });
         let failure = match taken.ok_or_else(|| PyRuntimeError::new_err("the answer has ended"))? {
             Ok((bytes, rows, more, cut)) => return Ok((PyBytes::new(py, &bytes), rows, more, cut, None)),
-            Err(stopped) => match (locked(&self.registers.failed).take(), stopped.short(0)) {
-                (Some(error), _) => parts_of(py, 0, Fault::Raised(Box::new(error.into_value(py).into_any())))?,
-                (None, Short::Failed(at, fault)) => parts_of(py, at, fault)?,
-                (None, Short::Python(why)) => (0, "unwritten", String::new(), why.said().into(), Vec::new(), None),
-            },
+            Err(stopped) => ended_by(py, stopped, &self.registers)?,
         };
         Ok((PyBytes::new(py, b""), 0, false, false, Some(failure)))
     }

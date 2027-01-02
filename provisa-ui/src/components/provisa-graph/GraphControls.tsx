@@ -51,6 +51,7 @@ export function GraphControls({
   copy,
   commands = [],
   fitPadding,
+  onFit,
   children,
   testId,
 }: {
@@ -63,6 +64,8 @@ export function GraphControls({
   commands?: GraphCommandButton[];
   /** The fit's padding where the view keeps its own (fitWhole's default otherwise). */
   fitPadding?: number;
+  /** The fit control was used. */
+  onFit?: () => void;
   /** Controls of the view's own that are not plain buttons (a held button, a slider), last. */
   children?: ReactNode;
   testId: string;
@@ -110,7 +113,11 @@ export function GraphControls({
       <CanvasButton
         label={t("erdModal.fitAll")}
         icon={<FitScreenIcon size={CONTROL_ICON} />}
-        onClick={() => cyRef.current && fitWhole(cyRef.current, fitPadding)}
+        onClick={() => {
+          if (!cyRef.current) return;
+          fitWhole(cyRef.current, fitPadding);
+          onFit?.();
+        }}
         testId={`${testId}-fit-all`}
       />
       <FullscreenButton stageRef={stageRef} testId={testId} />

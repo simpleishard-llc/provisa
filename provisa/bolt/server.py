@@ -35,7 +35,7 @@ from provisa.bolt.messages import (
     encode_version,
 )
 from provisa.bolt.session import BoltSession
-from provisa.bolt.websocket import BoltReader, BoltWriter
+from provisa.bolt.websocket import BoltReader, BoltWriter, _PrefixReader
 from provisa.core.connection_loop import connection_loop
 
 log = logging.getLogger(__name__)
@@ -136,8 +136,14 @@ async def _bolt_handshake_and_serve(
 
 
 async def _serve(session: BoltSession, reader: BoltReader, writer: BoltWriter) -> None:
-    """The message loop of one negotiated connection."""
+    """The message loop of one negotiated connection. Between two messages its socket is lent to the
+    adapter (REQ-2404), which gives it back with a message it does not answer: that one is read
+    here, whatever it is, before the socket is lent again."""
     while True:
+        if session.may_lend():
+            await _lend(session, reader, writer)
+            if session.state.name == "DEFUNCT":
+                break
         data = await read_message(reader)
         if not data:
             break
@@ -166,6 +172,27 @@ async def _serve(session: BoltSession, reader: BoltReader, writer: BoltWriter) -
 
         if session.state.name == "DEFUNCT":
             break
+
+
+async def _lend(session: BoltSession, reader: BoltReader, writer: BoltWriter) -> None:
+    """Lend the connection's socket (:meth:`BoltSession.lend`) where the adapter can read it as it
+    is: plain TCP, with nothing left to send. Not while each message is logged."""
+    if (
+        not isinstance(reader, _PrefixReader)
+        or not isinstance(writer, asyncio.StreamWriter)
+        or writer.get_extra_info("ssl_object") is not None
+        or log.isEnabledFor(logging.DEBUG)
+    ):
+        return
+    if writer.transport.get_write_buffer_size():
+        await asyncio.sleep(0)  # a loop may send only as it turns
+        if writer.transport.get_write_buffer_size():
+            return
+    unread = reader.take_unread()
+    if unread is None:
+        return
+    reader.give_back(await session.lend(writer.get_extra_info("socket").fileno(), unread))
+    await writer.drain()
 
 
 def _log_received(message: BoltMessage) -> None:
