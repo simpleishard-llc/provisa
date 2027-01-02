@@ -8,7 +8,8 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A data product's offers, their contracts, and the bids for them, over HTTP (REQ-2180).
+"""A data product's offers, their contracts, the bids for them, and its owner's questions, over
+HTTP (REQ-2180).
 
 * Offers are the product's: listing them asks what reading the product asks
   (``data_product_read``); adding, changing or removing one asks read-write on the product in its
@@ -26,6 +27,9 @@
 * An offer may be open only when its data is already public (provisa.core.offer_public): an open
   offer is no request at all, and the API reports ``query_now`` for it. When its data stops being
   public, it is listed for review.
+* The product's questions (THE ASK ROW IS THE OWNER'S LIST) are listed and written by the same
+  rights as its offers. A question's query is not run here: its reader runs it as any SQL of
+  theirs, under their own role.
 """
 
 # Requirements: REQ-2180, REQ-2219, REQ-2188, REQ-2340
@@ -53,7 +57,7 @@ from provisa.api.admin.capabilities import (
 from provisa.api.errors import ApiError
 from provisa.api.offer_derivation import derive, preview, published, seen_columns
 from provisa.core import offer_grant, offer_hooks, offer_public
-from provisa.core.models import ConsumerKind, DataProductOffer
+from provisa.core.models import ConsumerKind, DataProductOffer, ProductQuestion
 from provisa.core.repositories import creation_request as cr_repo
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import data_product_offer as offers
@@ -86,6 +90,12 @@ class BidBody(BaseModel):
     purpose: str
     consumer_kind: ConsumerKind
     agreed: bool
+
+
+class QuestionsBody(BaseModel):
+    """A product's questions, the whole list in its order."""
+
+    questions: list[ProductQuestion]
 
 
 class DeclineBody(BaseModel):
@@ -383,6 +393,29 @@ async def remove_offer(product_id: str, offer_id: int, request: Request) -> dict
         except OfferRefused as refused:
             raise _refused(refused) from refused
     return {"deleted": offer_id}
+
+
+# -- questions -------------------------------------------------------------------------------------
+
+
+@router.get("/{product_id}/questions")
+async def list_questions(product_id: str, request: Request) -> QuestionsBody:
+    """The questions the product's owner wrote on it, in order."""
+    require_capability_request(request, "data_product_read")
+    require_active_org_id(request)
+    async with _state().model_db.acquire() as conn:
+        product = await _product(conn, product_id)
+    return QuestionsBody(questions=product["questions"])
+
+
+@router.put("/{product_id}/questions")
+async def save_questions(product_id: str, body: QuestionsBody, request: Request) -> QuestionsBody:
+    """Replace the product's questions."""
+    async with _state().model_db.acquire() as conn:
+        product = await _product(conn, product_id)
+        require_right_in_domains_request(request, "data_product_rw", {product["domain_id"]})
+        await data_product_repo.set_questions(conn, product_id, body.questions)
+    return body
 
 
 # -- bids ------------------------------------------------------------------------------------------

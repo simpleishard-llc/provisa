@@ -356,9 +356,11 @@ mod tests {
 
     #[test]
     fn an_unreachable_server_is_pymysqls_2003() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        // Bound for the whole test and never listening: a connect is refused, and no server of a
+        // test running beside this one is given the port. SO_REUSEADDR stays off, or one could be.
+        let held = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        held.bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into()).unwrap();
+        let port = held.local_addr().unwrap().as_socket().unwrap().port();
         let opts = Opts {
             host: "127.0.0.1".into(),
             port,
@@ -369,8 +371,11 @@ mod tests {
             session: vec![],
             connect_timeout: std::time::Duration::from_secs(2),
         };
+        let taken = std::net::TcpListener::bind(("127.0.0.1", port)).map_err(|e| e.kind());
+        assert!(matches!(taken, Err(std::io::ErrorKind::AddrInUse)), "another test's server was given the port: {taken:?}");
         let Err(Error::Client { code, message }) = Conn::connect(&opts) else { panic!("connected") };
         assert_eq!(code, cr::CONN_HOST_ERROR);
         assert!(message.starts_with("Can't connect to MySQL server on '127.0.0.1' ("), "{message}");
+        drop(held);
     }
 }

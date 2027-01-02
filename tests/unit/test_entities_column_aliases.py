@@ -112,6 +112,9 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
     async def hub_rows(state, name):
         return (), ()
 
+    async def identifiers(state, name):
+        return (("k1", "lei", "HWUPKR0MPOU8FGXBT394"),)
+
     asked: list[tuple] = []
 
     async def read_column_aliases(store_, name, domains):
@@ -147,6 +150,7 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
     monkeypatch.setattr(store, "entity_for_build", entity_for_build)
     monkeypatch.setattr(groundings, "entity_sources", entity_sources)
     monkeypatch.setattr(_entity_text, "_hub_rows", hub_rows)
+    monkeypatch.setattr(_entity_text, "_identifiers", identifiers)
     monkeypatch.setattr(runner, "read_column_aliases", read_column_aliases)
     monkeypatch.setattr(_entity_tables, "entity_store", lambda state, reason: object())
     monkeypatch.setattr(builtin, "TYPES", ())
@@ -159,6 +163,7 @@ def test_the_scanners_vocabulary_holds_an_entitys_column_aliases(monkeypatch):
         "ibm": "international business machines",
         "big co": "bigco holdings",
     }
+    assert party.identifiers == (("k1", "lei", "HWUPKR0MPOU8FGXBT394"),)
     # REQ-2394: no hub row holds either name, so each is keyed by the key held for it.
     assert party.unheld == {
         name: f"key of party {name}"

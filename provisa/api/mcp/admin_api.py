@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Iterator
-from typing import Any, get_args, get_origin
+from types import NoneType
+from typing import Annotated, Any, get_args, get_origin
 
 from provisa.api.mcp import admin_rights
 
@@ -212,15 +213,26 @@ def _query_answer(result: Any) -> dict:
 
 
 def _shape(annotation: Any) -> Any:
-    """What a body field takes: a model by its fields, at any depth, and any other type's name."""
+    """What a body field takes: a model by its fields, at any depth, a choice of several by each of
+    them, and any other type by its name. A model whose fields are held as they are sent and checked
+    as another's names that one (``checked_as``), whose fields then say what each takes."""
     fields = getattr(annotation, "model_fields", None)
     if fields is not None:
-        return {name: _shape(f.annotation) for name, f in fields.items()}
-    # A model inside a list or an optional: the one shape that says what to send.
-    held = [_shape(a) for a in get_args(annotation)]
-    models = [h for h in held if isinstance(h, (dict, list))]
-    if models:
-        return [models[0]] if get_origin(annotation) is list else models[0]
+        checked_as = getattr(annotation, "checked_as", None)
+        told = fields if checked_as is None else checked_as().model_fields
+        return {name: _shape(told[name].annotation) for name in fields}
+    if get_origin(annotation) is Annotated:
+        return _shape(get_args(annotation)[0])
+    held = [_shape(a) for a in get_args(annotation) if a is not NoneType]
+    if any(isinstance(h, (dict, list)) for h in held):
+        # A model inside a list, a dict or a choice: the one shape that says what to send.
+        if get_origin(annotation) is list:
+            return held
+        if get_origin(annotation) is dict:
+            return {f"<{held[0]}>": held[1]}
+        return held[0] if len(held) == 1 else {"one_of": held}
+    if held:
+        return str(annotation).replace("typing.", "")
     return str(getattr(annotation, "__name__", annotation))
 
 

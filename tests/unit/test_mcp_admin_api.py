@@ -318,3 +318,76 @@ def test_a_new_entity_with_a_field_missing_is_refused_by_its_name():
     refused = TestClient(app).post("/admin/entities", json=sent)
     assert refused.status_code == 422
     assert [e["loc"][-1] for e in refused.json()["detail"]] == ["column_name"]
+
+
+def _agent_routes(*rights: str) -> dict[tuple[str, str], dict]:
+    from provisa.api.admin.agents_admin import router
+
+    app = FastAPI()
+    app.include_router(router)
+    listed = admin_api.rest_routes(app, rights=frozenset(rights))
+    return {(r["method"], r["path"]): r for r in listed}
+
+
+_DEFINITION = "/admin/agent-definitions/{name}"
+
+
+def test_every_agent_route_says_what_it_does():
+    """Polly was listed the save and delete routes of an agent with nothing said of them."""
+    from provisa.security.rights import Capability
+
+    routes = _agent_routes(*(c.value for c in Capability))
+    assert ("DELETE", _DEFINITION) in routes
+    assert [key for key, route in routes.items() if not route["summary"]] == []
+    save = routes["PUT", _DEFINITION]["summary"]
+    for told in ("replace", "domain_id and roles are required", "GET /admin/agent-widgets"):
+        assert told in save, told
+
+
+@pytest.mark.parametrize("route", [("PUT", _DEFINITION), ("POST", f"{_DEFINITION}/page")])
+def test_the_lists_of_an_agent_are_shown_as_its_models_hold_them(route):
+    """The save body showed plan, layout, views, contract, settings and skills as bare lists."""
+    from provisa.agents import contract, plan, skills
+
+    body = _agent_routes("agent_rw")[route]["body"]["json"]
+    steps = body["plan"][0]["one_of"]
+    assert [set(step) for step in steps] == [
+        set(kind.model_fields)
+        for kind in (plan.ModelStep, plan.QueryStep, plan.CommandStep, plan.TextStep)
+    ]
+    assert [step["does"] for step in steps] == [
+        f"Literal['{kind}']" for kind in ("model", "query", "command", "text")
+    ]
+    given = steps[1]["params"][0]["one_of"]
+    assert given[:3] == [
+        {"ask": "str"},
+        {"setting": "str"},
+        {"step": "str", "column": "str", "row": "int"},
+    ]
+    assert steps[2]["arguments"] == {"<str>": {"one_of": given}}
+    for name, model in (
+        ("layout", contract.LayoutBlock),
+        ("settings", contract.AgentSetting),
+        ("skills", skills.Skill),
+    ):
+        assert set(body[name][0]) == set(model.model_fields), name
+    assert body["layout"][0]["width"] == "Literal['whole', 'half', 'third']"
+    assert set(body["contract"]["ask"][0]) == set(contract.AskValue.model_fields)
+    assert set(body["contract"]["results"][0]) == set(contract.AgentResult.model_fields)
+    assert body["views"] == "list[Literal['results', 'chat']]"
+
+
+def test_every_field_of_an_agents_body_is_one_the_agent_has():
+    """The shape shown of each field is that of the agent's own field of the same name."""
+    from provisa.api.admin.agents_admin import AgentBody
+    from provisa.core.models import Agent
+
+    assert AgentBody.checked_as() is Agent
+    assert set(AgentBody.model_fields) == set(Agent.model_fields) - {"name"}
+
+
+def test_the_definition_routes_are_listed_only_to_who_may_define_agents():
+    defining = {key for key in _agent_routes("agent_rw") if key[1].startswith(_DEFINITION)}
+    assert {("PUT", _DEFINITION), ("DELETE", _DEFINITION)} <= defining
+    others = _agent_routes("table_registration", "chat")
+    assert [key for key in others if key[1].startswith("/admin/agent-definitions")] == []

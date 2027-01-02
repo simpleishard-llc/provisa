@@ -373,9 +373,9 @@ def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relatio
     # entity's served golden record and back.
     golden = stored_name(GOLDEN, "party")
     assert {r["id"] for r in listed if r["generated"]} == {
-        "entity:party:customers",
+        "entity:party:crm:customers",
         "entity-source:party:crm:customers",
-        "entity:party:accounts",
+        "entity:party:billing:accounts",
         "entity-source:party:billing:accounts",
         f"entity-golden:party:{golden}:crm:customers",
         f"entity-golden-source:party:{golden}:crm:customers",

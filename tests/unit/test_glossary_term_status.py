@@ -373,12 +373,14 @@ def test_the_export_carries_the_status():
         "edges": [],
         "experts": [],
     }
-    [asset], _edges = _glossary_assets(glossary, [orders], set(), "acme")
+    [asset], _edges, retired, replaces = _glossary_assets(glossary, [orders], set(), "acme")
     assert (asset.status, asset.status_reason, asset.retire_on) == (
         "deprecated",
         "Use sale.",
         "2027-01-01",
     )
+    # Deprecated is not retired: no ending is carried for it.
+    assert (retired, replaces) == ([], [])
 
 
 @pytest.mark.asyncio

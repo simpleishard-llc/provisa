@@ -36,6 +36,11 @@
     "paramPolicyDesc": "האם ההקצאה נושאת ערך, כמו entity:customer",
     "paramPolicy_none": "ללא",
     "paramPolicy_required": "נדרש",
+    "copyToDerivedLabel": "העתקה לעמודות נגזרות",
+    "copyToDerivedDesc": "האם עמודת תצוגה או עמודה מחושבת שנוצרה מעמודה עם תגית זו מקבלת אותה גם כן. אותם ערכים: רק כשהיא מכילה את ערכי המקור ללא שינוי. כל שימוש: בכל פעם שהיא מחושבת מהמקור. מי שיוצר אותה יכול להסיר את התגית.",
+    "copyToDerived_never": "אף פעם",
+    "copyToDerived_same_values": "אותם ערכים",
+    "copyToDerived_any_use": "כל שימוש",
     "editValues": "עריכת הערכים ש-{{id}} מקבל",
     "deleteValue": "מחיקת {{value}}",
     "noValues": "אין עדיין ערכים. יש להוסיף ערך לפני ביצוע הקצאה.",
@@ -45,8 +50,6 @@
     "policy_hidden": "מוסתר",
     "policy_optional": "אופציונלי",
     "policy_required": "חובה",
-    "sensitiveLabel": "נתונים רגישים",
-    "sensitiveDesc": "עמודה עם תגית זו היא עמודה רגישה. שינוי אופן ההסתרה שלה דורש את ההרשאה sensitive_data. הפעלה או כיבוי של אפשרות זו דורשים הרשאה זו בכל תחום.",
     "requiredLabel": "חובה",
     "requiredDesc": "כל אובייקט מהסוגים המופיעים ב״חלה על״ חייב לשאת תגית זו. אובייקט בלעדיה מופיע כחסר בדוח התגיות.",
     "createButton": "יצירת תגית",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, ב-{{domains}}",
     "templateSection": "תבנית",
     "noMatch": "אין תגיות התואמות לסינון",
-    "scope_domain": "תחום"
+    "scope_domain": "תחום",
+    "sensitiveLabel": "נתונים רגישים",
+    "sensitiveDesc": "עמודה עם תגית זו היא עמודה רגישה. שינוי אופן ההסתרה שלה דורש את ההרשאה sensitive_data. הפעלה או כיבוי של אפשרות זו דורשים הרשאה זו בכל תחום."
   }
 }

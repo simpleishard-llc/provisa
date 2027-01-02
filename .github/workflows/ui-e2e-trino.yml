@@ -26,7 +26,8 @@ name: UI e2e (Trino lane)
 # run on embedded fakeredis.
 #
 # REQ-1759: like ui-e2e-core.yml, this lane is expensive (a 7g Trino coordinator cold boot) and no
-# longer runs on every push/PR — unit-tests.yml is the fast per-commit gate. Runs on dispatch
+# longer runs on every push/PR — unit-tests.yml is the fast gate, on every pull request and on main
+# every three hours. Runs on dispatch
 # (for a release branch, or on demand) only.
 
 on:

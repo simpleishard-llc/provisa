@@ -300,6 +300,77 @@ class GraphLabelOr(exp.Expression):
     arg_types: ClassVar[dict[str, bool]] = {"expressions": True}
 
 
+class GraphLabelAnd(exp.Expression):
+    """``a&b``: every one of its label expressions."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"expressions": True}
+
+
+class GraphLabelNot(exp.Expression):
+    """``!a``: an element the label expression ``this`` does not hold of."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True}
+
+
+# provisa.transpiler.property_graph
+
+
+class CreatePropertyGraph(exp.Expression):
+    """``CREATE PROPERTY GRAPH name VERTEX TABLES (...) EDGE TABLES (...)``: ``this`` its name
+    (:class:`GraphName`), ``vertices`` and ``edges`` its tables (:class:`GraphElementTable`)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "vertices": True, "edges": False}
+
+
+class DropPropertyGraph(exp.Expression):
+    """``DROP PROPERTY GRAPH [IF EXISTS] name``."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "exists": False}
+
+
+class GraphElementTable(exp.Expression):
+    """One table of a property graph's declaration: ``this`` the table (an ``exp.Table`` with no
+    alias), ``alias`` the identifier it is known by in the graph where AS gives one, ``key`` the
+    identifiers of its KEY, ``labels`` its :class:`GraphLabelClause`; an edge table's ``source`` and
+    ``destination`` (:class:`GraphEdgeEnd`)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": True,
+        "alias": False,
+        "key": False,
+        "source": False,
+        "destination": False,
+        "labels": False,
+    }
+
+
+class GraphEdgeEnd(exp.Expression):
+    """An end of an edge table: ``this`` the identifier of the vertex table it is at; ``key`` the
+    edge table's columns that hold ``references``, that vertex table's. Neither where the
+    declaration leaves them to the one relationship between the two."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "key": False, "references": False}
+
+
+class GraphLabelClause(exp.Expression):
+    """``LABEL name`` and what it holds: ``this`` the label's identifier, none for the label a table
+    has by default, its own name; ``properties`` a :class:`GraphProperties`, none where the clause
+    writes none."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": False, "properties": False}
+
+
+class GraphProperties(exp.Expression):
+    """``PROPERTIES (...)``: ``expressions`` each a column or an ``exp.Alias`` of an expression;
+    empty for NO PROPERTIES. ``columns`` true for ALL COLUMNS, less the identifiers ``exclude``."""
+
+    arg_types: ClassVar[dict[str, bool]] = {
+        "expressions": False,
+        "columns": False,
+        "exclude": False,
+    }
+
+
 # provisa.transpiler.json_standard
 
 

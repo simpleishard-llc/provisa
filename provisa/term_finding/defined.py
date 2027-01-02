@@ -76,7 +76,7 @@ async def tag_defined(
     if not places:
         return []
     held = assignment(term_id)
-    await tag_repo.propose_from_document(conn, held)
+    await tag_repo.assign_unless_held(conn, held)
     key = held.object_key()
     cited = {
         citations.citation_key(c)

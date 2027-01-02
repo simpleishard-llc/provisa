@@ -196,12 +196,17 @@ def registered(state: Any, name: str) -> dict:
     return state.tracked_webhooks[name]
 
 
+def is_no_query(command: dict) -> bool:
+    """Whether ``command`` is of any kind but a query. One that declares no kind is a mutation, as
+    list_visible_commands lists it."""
+    return command.get("kind", "mutation") != "query"
+
+
 def is_change(command: dict) -> bool:
     """Whether running ``command`` is a change the person confirms first in Polly's chat
-    (REQ-2114): every kind but a query, except one that acts on the caller's own graph session
-    alone (``caller_scoped``). One that declares no kind is a mutation, as list_visible_commands
-    lists it."""
-    return not command.get("caller_scoped") and command.get("kind", "mutation") != "query"
+    (REQ-2114): every kind but a query (:func:`is_no_query`), except one that acts on the caller's
+    own graph session alone (``caller_scoped``)."""
+    return not command.get("caller_scoped") and is_no_query(command)
 
 
 def name_offered(state: Any, role: str, command: dict) -> str | None:

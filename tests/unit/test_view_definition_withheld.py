@@ -260,6 +260,7 @@ def _view_type():
     table.view_sql = _VIEW_SQL
     table.view_sql_withheld = None
     table.write_grants = None
+    table.copied_tags = []
     return table
 
 

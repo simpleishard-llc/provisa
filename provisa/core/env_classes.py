@@ -51,6 +51,7 @@ CARRIED: frozenset[str] = frozenset(
         "erd_layout_domains",
         "erd_layout_tables",
         "metrics",
+        "property_graphs",  # REQ-2515: a declared graph travels with the tables it names
         "agents",  # REQ-2465: an agent travels with the domains, roles and commands it names
         # ``roles`` and ``user_role_assignments`` are additionally SEEDED_AT_CREATION: CARRIED,
         # but only by a creation. See that class for why no later copy touches them.

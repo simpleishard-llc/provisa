@@ -41,6 +41,7 @@ from provisa.core import limits, settings_registry
 from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, engine_rows, written_as_its_rows
 from provisa.executor.json_encoders import _encoders, arrow_batches, plan_tuples
 from provisa.executor.result import ArrowStreamResult
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
@@ -725,10 +726,12 @@ def test_duckdb_reads_an_instant_alike_with_a_t_or_a_space(sent, zone):
 
 
 class _Runtime:
+    set_aside_read = DuckDBFederationRuntime.set_aside_read
+
     def __init__(self) -> None:
         self._dbx_relations: dict[tuple[str, str, str], Any] = {}
         self._unreachable: dict[str, str] = {}
-        self._attach_source: dict[str, str] = {}
+        self._remote_tables: dict[tuple[str, str, str], tuple[str, str, str]] = {}
         self.ran = 0
 
     def drive_kept_reads(self, _connections: int) -> None:
@@ -764,7 +767,7 @@ def _statement(sql: str = "SELECT a FROM cat.s.t") -> Any:
 
 def _aside(backend: Any) -> None:
     backend._runtime._unreachable["raw_cat"] = "ATTACH"
-    backend._runtime._attach_source.update(raw_cat="s1", cat="s1")
+    backend._runtime._remote_tables["cat", "s", "t"] = ("raw_cat", "s", "t")
 
 
 def _live(backend: Any) -> None:

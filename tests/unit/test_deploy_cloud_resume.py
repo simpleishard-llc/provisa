@@ -946,6 +946,7 @@ _RELEASE_STAND_INS = (
     "close_private_site",
     "verify",
     "verify_api",
+    "verify_engine_namespace",
     "verify_engine",
     "verify_org_base",
     "verify_commerce",
@@ -977,7 +978,7 @@ def test_a_release_resumed_at_configured_mounts_the_plugin_before_it_verifies_co
             _assignment("RELEASE_KEYS"),
             _assignment("RELEASE_PHASES"),
             f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
-            "TAG=v0.1.0-alpha.519 SLOT=v0-1-0-alpha-519 OLD_SLOT=base CTL_COPY='' OBJ_COPY='' "
+            "TAG=v0.1.0-alpha.519 SLOT=v0-1-0-alpha-519 OLD_SLOT=base OLD_NAMESPACE=provisa-engines CTL_COPY='' OBJ_COPY='' "
             "HAS_SANDBOX=1 PHASE=configured CUTOVER_AT='' TIER_RESET=''",
             "NODE=coord SANDBOX_NODE=sandbox SITE_CONNECT=''",
             _function("phase_index"),
