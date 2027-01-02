@@ -76,6 +76,7 @@ def test_an_operation_left_with_no_field_selects_nothing():
         selected(parse("{ ...F } fragment F on Q { a @include(if: false) }"), {})
     )
     assert not selects_nothing(selected(parse("{ a { b @skip(if: true) } }"), {}))
+    assert not selects_nothing(parse("fragment F on Q { a }"))  # it has no operation
 
 
 @pytest.mark.parametrize("variables", [{}, {"w": None}, {"w": "false"}, {"w": 0}])

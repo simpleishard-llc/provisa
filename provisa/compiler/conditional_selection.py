@@ -92,12 +92,10 @@ def selected(document: DocumentNode, variables: Mapping[str, Any]) -> DocumentNo
 
 
 def selects_nothing(document: DocumentNode) -> bool:
-    """Whether every field of ``document``'s operations was left out."""
-    return not any(
-        d.selection_set.selections
-        for d in document.definitions
-        if isinstance(d, OperationDefinitionNode)
-    )
+    """Whether every field of ``document``'s operations was left out. A document with no operation
+    is not one: it never asked for anything."""
+    operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
+    return bool(operations) and not any(d.selection_set.selections for d in operations)
 
 
 def is_emptied(node: FieldNode) -> bool:
