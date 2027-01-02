@@ -271,6 +271,21 @@ nav:
       - v0.1.0-alpha.479: releases/v0.1.0-alpha.479.md
   - Roadmap: roadmap.md
 
+# The docs the package carries (provisa-ui/scripts/build-docs-site.mjs sets PROVISA_PACKAGED_DOCS)
+# leave out the pages below, in every language; the public site keeps them. PyPI takes no file over
+# 100 MB, and the requirements page alone was 20 MB of the wheel, packed. Nothing in the app or in
+# a packaged page opens any of them (tests/unit/test_packaged_docs.py). scripts/mkdocs_hooks.py
+# applies it; the lines are exclude_docs' own syntax.
+extra:
+  packaged_docs: !ENV [PROVISA_PACKAGED_DOCS, false]
+  packaged_docs_leave_out: |
+    /arch/requirements.md
+    /arch/fetch-paths.md
+    /arch/fetch-sources.md
+    /arch/governance-by-construction.md
+    /arch/release-plan.json
+    /arch/upstream/
+
 # Internal docs — never published to the public site. GTM/pricing, competitor
 # comparisons, and the private multi-tenant/SaaS work must not appear in the
 # end-user docs. The requirements traceability *is* published (each REQ-NNN is

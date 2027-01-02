@@ -15,7 +15,11 @@ tests install those exact files from a pip index on the runner (PIP_INDEX_URL), 
       named), each by its path under ``<dir>``. A hidden file (a dotfile or one under a dot
       directory) is never recorded or staged: the artifact upload drops it. The job that builds a package runs it before the
       upload and keeps the list as the ``<artifact>-sha256`` artifact beside it: a separate
-      artifact, so the package's own directory holds only what is published.
+      artifact, so the package's own directory holds only what is published. Prints each file's size
+      and fails on one over ``PYPI_FILE_LIMIT``, as ``sizes`` does.
+  sizes --root <dir>
+      Print the size of every file under ``<dir>`` and fail, naming it, on one over
+      ``PYPI_FILE_LIMIT``: a dry run uploads nothing to PyPI, so it is refused here.
   verify --root <dir> [--sums <file>]
       Check ``<dir>`` against its list (``<dir>/SHA256SUMS`` by default). A listed file that is
       missing (a hidden name aside: it is never staged), a digest that differs, a file the list
@@ -49,6 +53,8 @@ import sys
 from pathlib import Path
 
 SUMS = "SHA256SUMS"
+#: PyPI refuses a file over 100 MB (release 525's provisa wheel); this leaves room to see it coming.
+PYPI_FILE_LIMIT = 95_000_000
 #: Every distribution named so is first-party: it may only be one of the run's own files.
 FIRST_PARTY_PREFIX = "provisa"
 
@@ -75,6 +81,19 @@ def _files(root: Path, sums: Path) -> list[Path]:
         for p in root.rglob("*")
         if p.is_file() and p.resolve() != sums.resolve() and not _hidden(root, p)
     )
+
+
+def sizes(files: list[Path]) -> dict[str, int]:
+    """Each file's size in bytes; one over PYPI_FILE_LIMIT is refused."""
+    found = {path.name: path.stat().st_size for path in files}
+    too_big = [
+        f"{name} is {size} bytes; a file for PyPI may be {PYPI_FILE_LIMIT} bytes at most"
+        for name, size in found.items()
+        if size > PYPI_FILE_LIMIT
+    ]
+    if too_big:
+        raise StageError("\n".join(too_big))
+    return found
 
 
 def record(root: Path, sums: Path, files: list[Path] | None = None) -> Path:
@@ -260,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
     rec.add_argument("--root", type=Path, required=True)
     rec.add_argument("--sums", type=Path, required=True)
     rec.add_argument("files", type=Path, nargs="*")
+    sized = sub.add_parser("sizes")
+    sized.add_argument("--root", type=Path, required=True)
     ver = sub.add_parser("verify")
     ver.add_argument("--root", type=Path, required=True)
     ver.add_argument("--sums", type=Path)
@@ -277,6 +298,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "record":
             print(f"recorded {record(args.root, args.sums, args.files or None)}")
+            for name, size in sizes(args.files or _files(args.root, args.sums)).items():
+                print(f"{size} bytes  {name}")
+        elif args.command == "sizes":
+            files = _files(args.root, args.root / SUMS)
+            if not files:
+                raise StageError(f"{args.root} holds no file")
+            for name, size in sizes(files).items():
+                print(f"{size} bytes  {name}")
         elif args.command == "verify":
             checked = verify(args.root, args.sums)
             print(f"verified {len(checked)} file(s) in {args.root} against their recorded SHA-256")

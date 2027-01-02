@@ -28,8 +28,12 @@ const OUT_DIR = join(HERE, "..", "public", "docs-site");
 const PYTHON = process.env.PYTHON_BIN || "python3";
 const MKDOCS = process.env.MKDOCS_BIN || "mkdocs";
 
-function run(cmd, cmdArgs) {
-  const r = spawnSync(cmd, cmdArgs, { cwd: REPO_ROOT, stdio: "inherit" });
+function run(cmd, cmdArgs, env = {}) {
+  const r = spawnSync(cmd, cmdArgs, {
+    cwd: REPO_ROOT,
+    stdio: "inherit",
+    env: { ...process.env, ...env },
+  });
   if (r.error) {
     console.error(`[build-docs-site] failed to run ${cmd}: ${r.error.message}`);
     console.error("[build-docs-site] install docs deps: pip install mkdocs-material pymdown-extensions");
@@ -40,7 +44,10 @@ function run(cmd, cmdArgs) {
 
 // 1. Regenerate the homepage from README (single source of truth).
 run(PYTHON, ["scripts/gen_docs_index.py"]);
-// 2. Build the static site into public/docs-site (--strict catches broken links).
-run(MKDOCS, ["build", "--strict", "-f", "mkdocs.yml", "-d", OUT_DIR]);
+// 2. Build the static site into public/docs-site (--strict catches broken links), less the internal
+//    pages mkdocs.yml's packaged_docs_leave_out names.
+run(MKDOCS, ["build", "--strict", "-f", "mkdocs.yml", "-d", OUT_DIR], {
+  PROVISA_PACKAGED_DOCS: "true",
+});
 
 console.log(`[build-docs-site] built MkDocs site to ${OUT_DIR}`);

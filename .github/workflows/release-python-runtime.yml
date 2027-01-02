@@ -45,6 +45,10 @@ jobs:
       - name: Build the wheels
         run: python3 packaging/python-runtime/build_wheels.py build dist-python-runtime
 
+      # PyPI refuses a file over 100 MB, and a dry run uploads nothing there.
+      - name: Check the wheels' sizes against PyPI's limit
+        run: python3 scripts/ci/stage_local_registries.py sizes --root dist-python-runtime
+
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:

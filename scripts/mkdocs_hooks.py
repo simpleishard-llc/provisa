@@ -12,12 +12,17 @@ requirement). Only ids that actually exist as anchors are linked, so there are
 no dangling links; the Requirements page itself is skipped (the generator
 already cross-links it) and matches inside code spans / fenced blocks are left
 untouched so command samples like `provisa start` stay literal.
+
+The docs the package carries leave out the pages mkdocs.yml's
+``extra.packaged_docs_leave_out`` names, the Requirements page among them.
 """
 
 from __future__ import annotations
 
 import posixpath
 import re
+
+from pathspec.gitignore import GitIgnoreSpec
 
 # The Requirements page, relative to the docs dir. Its anchors are the link
 # targets; a page at any depth links to it via a computed relative path.
@@ -33,9 +38,35 @@ _CODE_RE = re.compile(r"```.*?```|``.*?``|`[^`]*`", re.DOTALL)
 _KNOWN: set[str] = set()
 
 
+def _nav_without(nav: list, left_out: GitIgnoreSpec) -> list:
+    """``nav`` less the pages ``left_out`` matches and the sections that leaves empty."""
+    kept = []
+    for entry in nav:
+        [(title, value)] = entry.items()
+        if isinstance(value, list):
+            value = _nav_without(value, left_out)
+            if value:
+                kept.append({title: value})
+        elif not left_out.match_file(value):
+            kept.append(entry)
+    return kept
+
+
+def _leave_out_internal_pages(config) -> None:
+    """The packaged docs: the internal pages leave the build and the nav, in every locale."""
+    left_out = GitIgnoreSpec.from_lines(config["extra"]["packaged_docs_leave_out"].splitlines())
+    excluded = config["exclude_docs"]
+    patterns = [*(excluded.patterns if excluded else []), *left_out.patterns]
+    config["exclude_docs"] = GitIgnoreSpec(patterns)
+    config["nav"] = _nav_without(config["nav"], left_out)
+
+
 def on_config(config, **_kwargs):
     """Load the set of real requirement ids from the generated page."""
     _KNOWN.clear()
+    if config["extra"]["packaged_docs"]:
+        _leave_out_internal_pages(config)
+        return config  # no Requirements page to link an id to
     req_path = posixpath.join(config["docs_dir"], REQUIREMENTS_SRC)
     with open(req_path, encoding="utf-8") as fh:
         _KNOWN.update(_ANCHOR_RE.findall(fh.read()))

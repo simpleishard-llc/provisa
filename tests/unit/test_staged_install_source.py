@@ -100,6 +100,36 @@ def test_record_refuses_an_empty_directory(tmp_path):
         stage.record(tmp_path / "dist", tmp_path / "SHA256SUMS")
 
 
+@pytest.mark.parametrize("command", ["record", "sizes"])
+def test_a_file_over_the_pypi_limit_fails_and_is_named_with_its_size(tmp_path, capsys, command):
+    """Release 525: PyPI refused the provisa wheel (107,143,325 bytes) at the upload, after a green
+    dry run. Every job that builds a file for PyPI names it to one of these commands. The limit
+    itself passes, one byte more fails (sparse files: no disk is written)."""
+    files = tmp_path / "dist"
+    at = _wheel(files, "at-1.0-py3-none-any.whl")
+    with at.open("wb") as f:
+        f.truncate(95_000_000)
+    options = ["--sums", str(tmp_path / "sha256" / "SHA256SUMS")] if command == "record" else []
+    argv = [command, "--root", str(files), *options]
+    assert stage.main(argv) == 0
+    assert "95000000 bytes  at-1.0-py3-none-any.whl" in capsys.readouterr().out
+    over = _wheel(files, "over-1.0-py3-none-any.whl")
+    with over.open("wb") as f:
+        f.truncate(95_000_001)
+    assert stage.main(argv) == 1
+    refused = capsys.readouterr().err
+    assert "::error::" in refused and "over-1.0-py3-none-any.whl is 95000001 bytes" in refused
+    assert "at-1.0" not in refused
+
+
+def test_the_python_runtime_wheels_are_size_checked_before_they_are_kept():
+    """The one PyPI upload whose files carry their digests from a pin, not from ``record``."""
+    steps = _jobs(WORKFLOWS / "release-python-runtime.yml")["package-python-runtime"]["steps"]
+    check = _runs(steps).index(f"python3 {SCRIPT} sizes --root dist-python-runtime")
+    keep = [s.get("name") for s in steps].index("Upload wheels")
+    assert check < keep
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
