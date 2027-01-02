@@ -42,6 +42,7 @@ from graphql import (
     VariableNode,
 )
 
+from provisa.compiler.in_clear import InClear, in_clear
 from provisa.compiler.naming import (
     compiled_logical,
     compiled_operator,
@@ -992,6 +993,10 @@ def _where_parts(
 
     combines_by_name = table_id in postgraphile_tables
     for key, value in where_obj.items():
+        if isinstance(key, InClear):  # REQ-259
+            assert table_id is not None  # a root field's where, of a registered table
+            parts.append(in_clear(col(_e2p.get((table_id, key.field), key.field), alias)))
+            continue
         if combines_by_name:
             key = compiled_logical(key)  # REQ-2398: PostGraphile's and is _and
         if key in ("_and", "_or"):

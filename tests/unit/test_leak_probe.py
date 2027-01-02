@@ -295,6 +295,30 @@ class _Passes:
         return self.collector.get_referrers(*objects)
 
 
+def test_a_walk_never_asks_the_collector_what_the_asyncio_module_refers_to(monkeypatch):
+    """Before Python 3.12.6 that answer frees the module's kept future iterators again, and the
+    next walk or collection never ends: the test above took its process to 65 GB on 3.12.3. Asked
+    of a stand-in collector, so a failure is an assertion and not a runner out of memory."""
+    import _asyncio
+
+    class Runtime:
+        pass
+
+    asked: list[str] = []
+
+    class Collector(_Passes):
+        def get_referents(self, *objects):
+            if any(o is _asyncio for o in objects):
+                asked.append("_asyncio")
+                return []
+            return super().get_referents(*objects)
+
+    monkeypatch.setattr(leak_probe, "gc", Collector())
+    unheld = Runtime()  # no module holds it: the walk goes over all they do, then up from it
+    assert leak_probe.holders(unheld)
+    assert asked == []
+
+
 def test_a_widely_held_object_is_traced_in_the_time_one_pass_takes(monkeypatch):
     """Each level of the walk asked the collector about every object found at the last one, and it
     compares each reference of the heap with each of them, so a level of thousands took

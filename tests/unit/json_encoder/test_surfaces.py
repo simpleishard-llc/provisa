@@ -406,6 +406,24 @@ def test_jsonapi_include_errors():
     jsonapi(t, [C("id"), C("customer", json=True)], includes=("customer",))
 
 
+@pytest.mark.parametrize("held", ['{"id": 7, "maker": null}', '{"id": 7}'], ids=["null", "absent"])
+def test_jsonapi_a_to_one_with_no_row_below_an_include_is_a_null_link(held):
+    """REQ-1929: a to-one past the first include whose row relates to none is a null linkage and no
+    included resource, as one at the first include is."""
+    plan = [C("id"), C("customer", json=True)]
+    t = pa.table({"id": [1, 2], "customer": [held, '{"id": 8, "maker": {"id": 9}}']})
+    assert (
+        jsonapi(
+            t,
+            plan,
+            includes=("customer", "customer.maker"),
+            include_keys={"customer": ["id"], "customer.maker": ["id"]},
+            include_names={"customer.maker": ("maker", {"id": "id"})},
+        )
+        == "ok"
+    )
+
+
 NO_PK_PLAN = [
     C("status"),
     C("item_id", "items", "one-to-many"),

@@ -17,7 +17,8 @@ role's RLS context is built, rather than consulted at every request:
 - the table's own rule, or failing that the rule on the table's domain (REQ-402), is the base
   predicate — role inheritance has already been folded into these by ``materialize_rls``;
 - the rule on every domain above the table's domain is AND-ed onto it (REQ-1363): a child
-  domain only narrows what its ancestors allow;
+  domain only narrows what its ancestors allow. A parent role's rules on those domains reach the
+  roles that inherit from it through ``materialize_rls``;
 - every rule on a tag the table carries is AND-ed onto it. There are no precedence tiers: a
   tag only ever adds restriction. The acting role's tag rules and those of every ancestor all
   contribute, nearest role first, so a child role cannot shed an ancestor's tag rule.
@@ -153,8 +154,9 @@ def resolve_rules_by_right(
     tag_assignments: list[dict],
     domain_parents: dict[str, str | None],
 ) -> list[dict]:  # REQ-2188
-    """Each right's rules resolved on their own, as a read's are: child precedence
-    (``materialize_rls``), then one predicate per (role, table) over the table, its domain and its
+    """Each right's rules resolved on their own, as a read's are: a role's rules narrowed by its
+    parents', their rules on the domains above a table's among them (``materialize_rls``), then one
+    predicate per (role, table) over the table, its domain, the domains above it and its
     tags (:func:`resolve_table_rules`). A U rule never stands in for an R rule, or the reverse:
     a role with no rule for a right is not narrowed by a rule for another. One rule carrying
     several rights is read once for each, so every right is one plain predicate: a read stays a
@@ -167,7 +169,7 @@ def resolve_rules_by_right(
         own = [r for r in rls_rules if right in r.get("rights", "R")]
         if right != "R" and not own:
             continue
-        materialized = materialize_rls(own, tables, parents, actions)
+        materialized = materialize_rls(own, tables, parents, actions, domain_parents=domain_parents)
         resolved = resolve_table_rules(
             materialized, tables, chains, tag_assignments, domain_parents
         )

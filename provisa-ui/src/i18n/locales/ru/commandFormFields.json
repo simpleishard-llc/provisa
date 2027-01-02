@@ -60,6 +60,7 @@
     "routinesOffered_many": "В этой схеме доступно процедур: {{count}}",
     "routinesOffered_other": "В этой схеме доступно процедур: {{count}}",
     "outputColumnsTitle": "Столбцы выходного набора данных",
+    "answersNothing": "{{name}} возвращает значения, но у этой команды нет выходных столбцов. Если сохранить её так, она ничего не вернёт.",
     "addOutputColumn": "+ Добавить выходной столбец",
     "removeOutputColumn": "удалить выходной столбец {{name}}",
     "inputColumnsTitle": "Столбцы входного набора данных",

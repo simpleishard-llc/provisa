@@ -11,7 +11,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # holding the app is where files placed beside the installer are.
 BUNDLE_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 RESOURCES="${BUNDLE_DIR}/Contents/Resources"
-IMAGES_DIR="${RESOURCES}/images"
 PROVISA_HOME="${PROVISA_INSTALL_DIR:-${HOME}/.provisa}"
 SENTINEL="${PROVISA_HOME}/.first-launch-complete"
 
@@ -35,62 +34,28 @@ err()  { printf "${RED}[provisa]${NC} %s\n" "$*" >&2; }
 # macOS ships /bin/bash 3.2 (ScriptRunner invokes /bin/bash), which lacks the
 # ${var,,} lowercase expansion — use this helper instead.
 _lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-# ── Copy images into provisa home for VM access ───────────────────────────────
+# ── Stage this release's images ──────────────────────────────────────────────
+# A directory of image tarballs (images, obs-images, demo-images) records two things: .version, the
+# release its files are from, written once they are all there, and .loaded, written once Docker has
+# them all. One of another release, or with no .version, is emptied and staged again: an upgrade
+# must not run the old release's images.
+images_staged() { [ -f "$1/.version" ] && [ "$(cat "$1/.version")" = "$PROVISA_VERSION" ]; }
+images_loaded() { images_staged "$1" && [ -f "$1/.loaded" ]; }
+
+# The Trino engine image is its own release asset, the Hive metastore, MinIO and its client are
+# another, and the core images are one asset each. Called plainly, never in a condition, where bash
+# would go on past a failed copy.
 stage_images() {
-  local staged="${PROVISA_HOME}/images"
-  if [ -d "$staged" ] && [ "$(ls -A "$staged" 2>/dev/null)" ]; then
-    return 0
-  fi
-  mkdir -p "$staged"
-
-  # 1. Sibling .images next to the .app (running directly from mounted DMG)
-  local bundle_parent
-  bundle_parent="$(dirname "$BUNDLE_DIR")"
-  local src=""
-  for candidate in "${bundle_parent}/images" "${bundle_parent}/.images"; do
-    if [ -d "$candidate" ] && ls "$candidate"/*.tar.gz &>/dev/null 2>&1; then
-      src="$candidate"
-      break
-    fi
-  done
-
-  # 2. Scan mounted DMG volumes (user dragged .app to Applications but DMG still open)
-  if [ -z "$src" ]; then
-    for vol_images in /Volumes/*/images /Volumes/*/.images; do
-      if [ -d "$vol_images" ] && ls "$vol_images"/*.tar.gz &>/dev/null 2>&1; then
-        src="$vol_images"
-        break
-      fi
-    done
-  fi
-
-  # 3. Fallback: images embedded inside the bundle (not typical in Option C)
-  if [ -z "$src" ] && [ -d "$IMAGES_DIR" ] && ls "$IMAGES_DIR"/*.tar.gz &>/dev/null 2>&1; then
-    src="$IMAGES_DIR"
-  fi
-
-  if [ -z "$src" ]; then
-    # Slim base: core images aren't bundled in the DMG. Acquire the core image assets
-    # (local-first beside the installer for airgap, else download). This is the Trino/
-    # Docker tier's image source; the native tier never reaches here.
-    local version="${PROVISA_VERSION:-}"
-    if [ -z "$version" ] && command -v provisa &>/dev/null; then
-      version="$(provisa version 2>/dev/null | head -1 | awk '{print $NF}')" || version=""
-    fi
-    # The Trino engine ships as its own release asset. Same staging dir; the loader takes
-    # every tarball it finds there. First: acquire_addon skips a non-empty destination.
-    acquire_addon "Trino engine image" "provisa-trino-image-${version}.tar.gz" "$staged" "y"
-    acquire_core_images "$version" "$staged" || exit 1
-    if [ ! "$(ls -A "$staged" 2>/dev/null)" ]; then
-      err "Core images unavailable. Place provisa-core-images-arm64-*.sha256, the assets it lists and provisa-trino-image-*.tar.gz beside the installer and re-run."
-      exit 1
-    fi
-    return 0
-  fi
-
-  info "Staging images to ${staged}..."
-  cp "$src"/*.tar.gz "$staged/"
+  local staged="${PROVISA_HOME}/images" tier="${PROVISA_HOME}/trino-tier-images-download"
+  if images_staged "$staged"; then return 0; fi
+  unpack_release_asset "Trino engine image" "provisa-trino-image-${PROVISA_VERSION}.tar.gz" "$staged"
+  unpack_release_asset "Hive metastore and MinIO images" "provisa-trino-tier-images-${PROVISA_VERSION}.tar.gz" "$tier"
+  mv "$tier"/*.tar.gz "$staged/"
+  rm -rf "$tier"
+  acquire_core_images "$PROVISA_VERSION" "$staged"
+  printf '%s' "$PROVISA_VERSION" > "${staged}/.version"
 }
+
 # ── Put a release asset's files in a directory (local-first, else download) ───
 # Empties <dir> and extracts this release's asset <filename> into it: the copy beside the installer
 # (_core_asset_local), which needs no network, else one downloaded from the release. Exits, naming
@@ -452,10 +417,11 @@ download_release_asset() {
 acquire_addon() {
   local label="$1" filename="$2" dest_dir="$3" selected="$4"
 
-  if [ -d "$dest_dir" ] && [ "$(ls -A "$dest_dir" 2>/dev/null)" ]; then
+  if images_staged "$dest_dir"; then
     info "${label} already present — skipping."
     return 0
   fi
+  rm -rf "$dest_dir"
   mkdir -p "$dest_dir"
 
   local src="" cand
@@ -474,6 +440,7 @@ acquire_addon() {
   if [ -n "$src" ]; then
     info "Extracting ${label} from ${src} (offline)..."
     tar -xzf "$src" -C "$dest_dir"
+    printf '%s' "$PROVISA_VERSION" > "${dest_dir}/.version"
     ok "${label} extracted."
     return 0
   fi
@@ -501,6 +468,7 @@ acquire_addon() {
     local tmp="${PROVISA_HOME}/${filename}"
     if download_release_asset simpleishard-llc/provisa "$version" "$filename" "$tmp"; then
       tar -xzf "$tmp" -C "$dest_dir"; rm -f "$tmp"
+      printf '%s' "$PROVISA_VERSION" > "${dest_dir}/.version"
       ok "${label} downloaded and extracted."
     else
       err "Download failed. Place ${filename} beside the installer and re-run."
@@ -600,7 +568,7 @@ install_addons() {
   if [ -z "$version" ] && command -v provisa &>/dev/null; then
     version="$(provisa version 2>/dev/null | head -1 | awk '{print $NF}')" || version=""
   fi
-  # Note: the core-images add-on (postgres/trino/zaychik/redis/pgbouncer + python base) is
+  # Note: every image of the stack itself (postgres/trino/hive/minio/zaychik/redis/pgbouncer) is
   # acquired by stage_images for ANY Docker tier (slim base ships no images in the DMG).
   # Observability integration demo (collector+prometheus+grafana) — only in docker mode.
   if [ "$OBS_MODE" = "docker" ]; then
@@ -644,6 +612,47 @@ _find_payload() {
   return 1
 }
 
+# ── Stop the native tier's servers before an upgrade replaces their runtime ───
+# The API and UI servers, then the control plane's PostgreSQL, which `provisa stop` leaves running.
+# `provisa start` uses servers that are running, so the old release's would go on.
+# Usage: stop_native_servers <venv>
+stop_native_servers() {
+  local venv="$1"
+  # INT ends PostgreSQL without waiting for its clients to leave; it still shuts down cleanly.
+  stop_servers_of "$venv" TERM "${PROVISA_HOME}/.native.pid"
+  rm -f "${PROVISA_HOME}/.native.pid"
+  stop_servers_of "$venv" INT "${PROVISA_HOME}/native/control-pg/postmaster.pid"
+}
+
+# A pid file's first line holds the pids. The file outlives a restart of the Mac, and its numbers are
+# then other programs': only a process whose command is in <venv> is signalled.
+# Usage: stop_servers_of <venv> <signal> <pid_file>
+stop_servers_of() {
+  local venv="$1" signal="$2" file="$3" pids pid tries
+  [ -f "$file" ] || return 0
+  pids="$(head -n 1 "$file")"
+  for pid in $pids; do
+    # One that has just ended by itself is what is wanted.
+    if runs_from "$venv" "$pid"; then kill -s "$signal" "$pid" 2>/dev/null || true; fi
+  done
+  for pid in $pids; do
+    tries=0
+    while runs_from "$venv" "$pid"; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 150 ]; then
+        err "Provisa is still running (process ${pid}) and did not stop. Stop it, then re-open Provisa.app."
+        exit 1
+      fi
+      sleep 0.2
+    done
+  done
+}
+
+runs_from() {
+  case "$(ps -ww -o command= -p "$2" || true)" in "$1"/*) return 0 ;; esac
+  return 1
+}
+
 # ── Native tier: stage the prebuilt runtime (REQ-979) ────────────────────────
 # The DMG ships `runtime/` — a python-build-standalone interpreter with provisa[embedded],
 # uvicorn, mcp-proxy, and the built UI ALREADY installed (build-dmg.sh does the pip work).
@@ -673,11 +682,12 @@ stage_native_runtime() {
   }
 
   info "Staging Python runtime..."
+  stop_native_servers "$venv"
   rm -rf "$venv"
   mkdir -p "$venv"
   cp -R "$src"/. "${venv}/"
   # The copied stamp would mark a runtime whose assets are not staged yet as up to date: it is
-  # written only once the stage command below has succeeded.
+  # written only once the stage command and the checker's install below have succeeded.
   rm -f "${venv}/.runtime-version"
   # Gatekeeper: everything copied off a downloaded DMG carries com.apple.quarantine, and a
   # quarantined .dylib/.so inside the runtime is refused at load time, not just at launch.
@@ -692,9 +702,8 @@ stage_native_runtime() {
     err "The connector bundles and DuckDB extensions did not stage (see above)."
     exit 1
   }
-  printf '%s' "$bundle_ver" > "${venv}/.runtime-version"
-
   install_dq_checker
+  printf '%s' "$bundle_ver" > "${venv}/.runtime-version"
   ok "Native runtime ready."
 }
 
@@ -761,12 +770,47 @@ load_images() {
     info "  docker load $(basename "$f")"
     docker load -i "$f" >/dev/null
   done
+  touch "${dir}/.loaded"
+}
+
+# ── Upgrade the Docker tier of a completed install ───────────────────────────
+# Once per release: the images, compose files and plugins the install runs are replaced by this
+# release's. The images are fetched before the compose files change, so a launch that stops for a
+# missing one leaves a stack that still starts. Containers and volumes are not touched.
+upgrade_docker_tier() {
+  local dirs="images" exts="" ext dir
+  if [ -f "${PROVISA_HOME}/extensions/observability/docker-compose.observability.yml" ]; then
+    exts="observability"; dirs="$dirs obs-images"
+  fi
+  if [ -f "${PROVISA_HOME}/extensions/demo/docker-compose.demo.yml" ]; then
+    exts="$exts demo"; dirs="$dirs demo-images"
+  fi
+  for dir in $dirs; do
+    if images_loaded "${PROVISA_HOME}/${dir}"; then continue; fi
+    require_docker
+    if [ "$dir" = images ]; then
+      stage_images
+    elif ! images_staged "${PROVISA_HOME}/${dir}"; then
+      unpack_release_asset "The ${dir}" "provisa-${dir}-${PROVISA_VERSION}.tar.gz" "${PROVISA_HOME}/${dir}"
+      printf '%s' "$PROVISA_VERSION" > "${PROVISA_HOME}/${dir}/.version"
+    fi
+  done
+  stage_compose
+  stage_trino_plugins
+  for ext in $exts; do
+    cp "${PROVISA_HOME}/compose/docker-compose.${ext}.yml" "${PROVISA_HOME}/extensions/${ext}/"
+  done
+  for dir in $dirs; do
+    if ! images_loaded "${PROVISA_HOME}/${dir}"; then load_images "${PROVISA_HOME}/${dir}"; fi
+  done
 }
 
 # ── Install CLI symlink ───────────────────────────────────────────────────────
 install_cli() {
   local cli_src="${RESOURCES}/provisa-cli"
   local cli_dst="/usr/local/bin/provisa"
+  # The copy may ask for an administrator's password: only when there is something to install.
+  if [ -x "$cli_dst" ] && cmp -s "$cli_src" "$cli_dst"; then return 0; fi
   info "Installing provisa CLI to /usr/local/bin/..."
   if [ -w /usr/local/bin ]; then
     cp "$cli_src" "$cli_dst"
@@ -787,19 +831,15 @@ main() {
     # An upgrade re-opens a NEWER DMG over an existing install, and each tier the install has
     # stays on the old release until this restages it (no-op when the versions already match).
     # The Docker tier's files may have to be downloaded: before the app is replaced.
-    if grep -q '^runtime: docker' "${PROVISA_HOME}/config.yaml"; then
-      stage_compose
-      stage_trino_plugins
-      local ext
-      for ext in observability demo; do
-        if [ -f "${PROVISA_HOME}/extensions/${ext}/docker-compose.${ext}.yml" ]; then
-          cp "${PROVISA_HOME}/compose/docker-compose.${ext}.yml" "${PROVISA_HOME}/extensions/${ext}/"
-        fi
-      done
+    # A config that names no runtime is an earlier release's: scripts/provisa runs it on Docker.
+    if ! grep -q '^runtime: native' "${PROVISA_HOME}/config.yaml"; then
+      upgrade_docker_tier
     fi
     install_to_applications
     if [ -d "${PROVISA_HOME}/venv" ]; then
-      DQ_CHECKER=none stage_native_runtime
+      # The checker lives in the runtime being replaced. scripts/provisa reads no key as none.
+      DQ_CHECKER="$(sed -n 's/^dq_checker: *//p' "${PROVISA_HOME}/config.yaml")"
+      stage_native_runtime
     fi
     echo "PROGRESS:finalize"
     install_cli
@@ -841,8 +881,8 @@ main() {
   # The Provisa app images (provisa/provisa:local, provisa-ui, zaychik) are built from
   # source at DMG-build time and shipped in the core-images tarball; we docker load them
   # (image_source=tarball → the CLI adds docker-compose.airgap.yml so build: services
-  # resolve to the loaded tags). Registry images (postgres/trino/redis/minio) are loaded
-  # from the same tarball offline, or pulled by `docker compose up` online.
+  # resolve to the loaded tags). The registry images (postgres/trino/hive/redis/minio) are
+  # loaded from the release's assets too, so `docker compose up` pulls nothing.
   require_docker
   IMAGE_SOURCE=tarball
   write_config

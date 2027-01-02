@@ -295,7 +295,7 @@ class TestRLSAccumulationThroughInheritance:
             },
         ]
         resolved = resolve_table_rules(
-            materialize_rls(rules, tables, {"parent": [], "child": ["parent"]}),
+            materialize_rls(rules, tables, {"parent": [], "child": ["parent"]}, domain_parents={}),
             tables,
             chains,
             [],
@@ -341,7 +341,7 @@ class TestRLSAccumulationThroughInheritance:
             },
         ]
         resolved = resolve_table_rules(
-            materialize_rls(rules, tables, {"parent": [], "child": ["parent"]}),
+            materialize_rls(rules, tables, {"parent": [], "child": ["parent"]}, domain_parents={}),
             tables,
             chains,
             [],

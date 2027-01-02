@@ -58,6 +58,12 @@ _REJECTION_REASONS: dict[str, list[str]] = {
         "out_of_scope",
         "insufficient_detail",
     ],
+    "property_graph": [  # REQ-2515
+        "duplicate",
+        "governance_violation",
+        "out_of_scope",
+        "insufficient_detail",
+    ],
     # REQ-2516: a view created materialized, made materialized, or its query changed.
     "materialized_view": [
         "duplicate",
@@ -146,6 +152,18 @@ async def _decides(conn: "Connection", request: Request, row: dict) -> bool:
     if materialize_right.is_materialize(row):  # REQ-2516
         return await _materialize_refusal(conn, request, row) is None
     return _holds(request, deciding_right(row["request_type"]))
+
+
+def _explores(request: Request) -> bool:
+    """Whether the caller may open the Explore pages (REQ-2469)."""
+    return _holds(request, "query_development")
+
+
+async def improvement_shown(conn: "Connection", request: Request, row: dict) -> dict:
+    """An improvement request as the caller is sent it (REQ-2467)."""
+    return improvement_requests.shown(
+        row, decides=await _decides(conn, request, row), explores=_explores(request)
+    )
 
 
 async def _materialize_refusal(conn: "Connection", request: Request, row: dict) -> str | None:
@@ -459,6 +477,8 @@ async def list_requests(  # REQ-063, REQ-434, REQ-1948
                 row["waiting_on"] = []
             if not (decides or mine):
                 continue
+            if improvement_requests.is_improvement(row):
+                row = improvement_requests.shown(row, decides=decides, explores=_explores(request))
             row["can_decide"] = decides
             # Its author may take back a pending request of any type but a relationship's.
             row["can_withdraw"] = row["status"] in (

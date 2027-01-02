@@ -69,6 +69,13 @@ variable "project" {
   type    = string
   default = "p"
 }
+
+variable "coordinator_slots" {
+  type = map(object({
+    engine_namespace = optional(string)
+  }))
+  default = {}
+}
 """
 
 
@@ -92,6 +99,7 @@ terraform() {{ [ "$1" = validate ]; }}
 {_function("tf_unset_variables")}
 {_function("tf_variable_value")}
 {_function("release_variables_set")}
+{_function("release_module_has_slot_engines")}
 {_function("release_terraform_ready")}
 release_terraform_ready
 echo READY

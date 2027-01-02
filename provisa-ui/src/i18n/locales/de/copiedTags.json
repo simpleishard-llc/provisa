@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "In die Spalten kopierte Tags",
+    "help": "Beim Speichern erhält jede dieser Spalten die Tags der Spalten, aus denen sie entsteht. Deaktivieren Sie einen Tag, um ihn wegzulassen. Er bleibt dann weg.",
+    "from": "{{tag}} auf {{column}}, von {{sources}}",
+    "ofEntity": "{{tag}} auf {{column}}, wie von der Entität festgelegt",
+    "hidden": "Spalten, die Sie nicht lesen können",
+    "summary": "Tags, die beim Speichern in die Spalten kopiert werden: {{n}}",
+    "review": "Prüfen",
+    "failed": "Die zu kopierenden Tags können noch nicht aufgelistet werden: {{error}}",
+    "was": "{{tag}} wurde kopiert von {{sources}}"
+  }
+}

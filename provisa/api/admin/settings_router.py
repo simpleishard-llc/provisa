@@ -129,23 +129,21 @@ async def config_patch(request: Request):  # REQ-164
     )
 
 
-def _require_trigger_roles(request: Request, body: bytes) -> None:  # REQ-1003
-    """Each SQL trigger the uploaded config adds, changes or enables runs as its role, so saving
-    it is acting as that role (``capabilities.require_trigger_role``). A trigger carried over
-    unchanged, or one left disabled, is not checked: it starts nothing new."""
-    import yaml
-
+def _require_trigger_roles(request: Request, uploaded: dict) -> None:  # REQ-1003
+    """Each trigger the uploaded config adds, changes or enables that runs a statement or a command
+    runs as its role, so saving it is acting as that role (``capabilities.require_trigger_role``).
+    A trigger carried over unchanged, or one left disabled, is not checked: it starts nothing new.
+    Asked before the file is written: start-up reads the file as the operator's own."""
     from provisa.api.admin.capabilities import require_trigger_role
 
     current = {t.get("id"): t for t in (read_config().get("scheduled_triggers") or [])}
-    uploaded = (yaml.safe_load(body.decode("utf-8")) or {}).get("scheduled_triggers") or []
-    for trigger in uploaded:
+    for trigger in uploaded.get("scheduled_triggers") or []:
         if (
-            trigger.get("sql") is None
+            (trigger.get("sql") is None and trigger.get("command") is None)
             or not trigger.get("enabled", True)
             or not trigger.get("role")
         ):
-            # A SQL trigger with no role is refused by the config's own validation on load.
+            # Such a trigger with no role is refused by the config's own validation on load.
             continue
         if trigger == current.get(trigger.get("id")):
             continue
@@ -257,6 +255,41 @@ def _refuse_freshness_contracts(request: Request, uploaded: dict) -> None:
             ask(command.name, contract.role)
 
 
+async def _refuse_commands_of_triggers(request: Request, uploaded: dict) -> None:
+    """REQ-1003: each command the uploaded config brings or changes that an enabled trigger calls,
+    the config's own or one the store alone holds, runs as the trigger's role, so the caller is
+    asked for it, before the file is written, as for the trigger (:func:`_require_trigger_roles`).
+    One the file held as it is asks nothing here."""
+    from provisa.api.admin.capabilities import require_trigger_role
+    from provisa.api.app import state
+    from provisa.core.config_loader import parse_config_dict
+    from provisa.core.repositories import scheduled_trigger as trigger_repo
+
+    def _runs(config: dict) -> dict[tuple[str, str | None], dict]:
+        return {
+            (section, entry.get("name")): trigger_repo.run_of_command(entry)
+            for section in ("functions", "webhooks")
+            for entry in config.get(section) or []
+        }
+
+    standing, stated = _runs(read_config()), _runs(uploaded)
+    parsed = parse_config_dict(copy.deepcopy(uploaded))
+    changed = [
+        command.model_dump()
+        for section, commands in (("functions", parsed.functions), ("webhooks", parsed.webhooks))
+        for command in commands
+        if standing.get((section, command.name)) != stated.get((section, command.name))
+    ]
+    if not changed:
+        return
+    assert state.model_db is not None, "a configuration is applied to the acting org's store"
+    async with state.model_db.acquire() as conn:
+        triggers = await trigger_repo.running_once_stored(conn, parsed.scheduled_triggers)
+    for trigger in triggers:
+        if trigger_repo.commands_run(trigger, changed):
+            require_trigger_role(request, trigger["role"])
+
+
 @router.put("/admin/config")
 async def upload_config(request: Request):  # REQ-164, REQ-1919
     """Upload a revised config YAML, reload the deployment's settings from it, and apply it to the
@@ -273,7 +306,6 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     from provisa.api.app import _load_and_build, state  # lazy to avoid circular import
 
     body = await request.body()
-    _require_trigger_roles(request, body)
     if getattr(state, "config_live_export", False):
         import yaml
 
@@ -291,6 +323,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
         uploaded = _uploaded(path, body)
     except (OSError, ValueError) as e:  # an include that cannot be read: nothing is written
         return {"success": False, "message": client_text(str(e))}
+    _require_trigger_roles(request, uploaded)
     identity = getattr(request.state, "identity", None)
     applied_by = getattr(identity, "user_id", "anonymous")
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
@@ -298,6 +331,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
         await _refuse_agent_changes(request, copy.deepcopy(uploaded))  # REQ-2465
         await _refuse_materialized_views(request, copy.deepcopy(uploaded))  # REQ-2516
         _refuse_freshness_contracts(request, uploaded)  # REQ-858
+        await _refuse_commands_of_triggers(request, uploaded)  # REQ-1003
     except (ValueError, KeyError) as e:  # it does not parse, or names an unset reference
         return {"success": False, "message": client_text(str(e))}
     await accept_config(state, uploaded, updated_by=applied_by)  # REQ-2410
@@ -575,12 +609,12 @@ def _org_federation(state, f: dict) -> dict:
         block = FederationConfig.model_validate({**current, **f})
     except ValueError as exc:
         raise ApiError(400, "settings.federation_invalid", str(exc), error=str(exc))
-    if block.enabled and block.role not in (state.roles or {}):
+    if block.enabled and block.sdl_role not in (state.roles or {}):
         raise ApiError(
             400,
             "settings.federation_role_unknown",
-            f"federation role {block.role!r} is not a role of this organization",
-            role=str(block.role),
+            f"federation sdl_role {block.sdl_role!r} is not a role of this organization",
+            role=str(block.sdl_role),
         )
     return block.model_dump()
 

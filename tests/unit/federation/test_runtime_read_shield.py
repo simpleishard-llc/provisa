@@ -76,7 +76,8 @@ def test_a_databricks_stream_cut_by_the_deadline_closes_its_cursor():
     from provisa.federation.databricks_runtime import DatabricksFederationRuntime
 
     rt = object.__new__(DatabricksFederationRuntime)
-    rt._conn = conn = _Conn()
+    conn = _Conn()
+    rt._pool = pool_over(conn)
     with pytest.raises(DeadlinePassed):
         rt.run_arrow_stream("SELECT 1")
     assert [c.closed for c in conn.cursors] == [True]

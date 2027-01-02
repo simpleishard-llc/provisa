@@ -22,7 +22,8 @@ export interface OrderKey {
 export interface ODataQuery {
   /** The properties read; empty reads every property. */
   select: string[];
-  /** The navigation properties expanded. */
+  /** The navigation properties expanded, each as $expand writes it: its name, or its name with the
+   * options of its own expansion in parentheses, `orders($select=id;$top=5)`. */
   expand: string[];
   /** A $filter expression as written; blank filters nothing. */
   filter: string;
@@ -102,6 +103,51 @@ function list(value: string): string[] {
     .filter(Boolean);
 }
 
+/** `value` cut at each `separator` outside quotes and parentheses, or null where they do not
+ * balance (provisa/api/odata/query.py _split reads an $expand so). */
+function outside(value: string, separator: string): string[] | null {
+  const parts: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let start = 0;
+  for (let at = 0; at < value.length; at++) {
+    const c = value[at];
+    if (c === "'") quoted = !quoted; // a doubled quote closes and opens again
+    if (quoted) continue;
+    if (c === "(") depth++;
+    if (c === ")" && --depth < 0) return null;
+    if (c === separator && depth === 0) {
+      parts.push(value.slice(start, at));
+      start = at + 1;
+    }
+  }
+  return depth !== 0 || quoted ? null : [...parts, value.slice(start)];
+}
+
+/** One item of an $expand: the navigation property it names and its options as written. */
+const EXPANSION = /^([A-Za-z_]\w*)\s*(?:\(([^]*)\))?$/;
+
+/** The navigation property an item of an $expand names. */
+export function expandedName(item: string): string {
+  const name = EXPANSION.exec(item)?.[1];
+  if (name === undefined) throw new Error(`not an item of an $expand: ${item}`);
+  return name;
+}
+
+/** The items of an $expand as written, each naming one navigation property; null where the value
+ * is none. */
+function expansions(value: string): string[] | null {
+  const items = outside(value, ",")?.map((item) => item.trim());
+  return items?.every((item) => EXPANSION.test(item)) ? items : null;
+}
+
+/** The items expanded within `item`, as its own $expand writes them; none where it has none. */
+export function expandedWithin(item: string): string[] {
+  const options = outside(EXPANSION.exec(item)?.[2] ?? "", ";") ?? [];
+  const nested = options.map((o) => o.trim()).find((o) => o.startsWith("$expand="));
+  return nested === undefined ? [] : (expansions(nested.slice("$expand=".length)) ?? []);
+}
+
 function wholeNumber(option: string, value: string): number {
   if (!/^\d+$/.test(value.trim())) {
     throw new HandoffRefused("odataPage.handoffNumber", { option, value });
@@ -119,7 +165,7 @@ function orderKey(term: string): OrderKey {
 
 /** The entity set and options of a read of the service under `root` (a path, `/data/odata`), as
  * the builder holds them. A URL the builder cannot hold (an entity's key or a navigation in the
- * path, a nested $expand, an option it has no field for) is refused, never read in part. */
+ * path, an option it has no field for) is refused, never read in part. */
 export function parseQueryUrl(url: string, root: string): HandedRead {
   const parsed = new URL(url, window.location.origin);
   if (!parsed.pathname.startsWith(`${root}/`)) {
@@ -138,12 +184,14 @@ export function parseQueryUrl(url: string, root: string): HandedRead {
       case "$select":
         query.select = list(value);
         break;
-      case "$expand":
-        if (value.includes("(")) {
+      case "$expand": {
+        const items = expansions(value);
+        if (items === null) {
           throw new HandoffRefused("odataPage.handoffOption", { option: name, value });
         }
-        query.expand = list(value);
+        query.expand = items;
         break;
+      }
       case "$orderby":
         query.orderBy = list(value).map(orderKey);
         break;
@@ -173,7 +221,7 @@ export function checkHandedRead(read: HandedRead, entity: ODataEntitySet): void 
   const navigations = new Set(entity.navigations.map((n) => n.name));
   const members: [string, string[], Set<string>][] = [
     ["$select", read.query.select, properties],
-    ["$expand", read.query.expand, navigations],
+    ["$expand", read.query.expand.map(expandedName), navigations],
     ["$orderby", read.query.orderBy.map((k) => k.property), properties],
   ];
   for (const [option, names, known] of members) {

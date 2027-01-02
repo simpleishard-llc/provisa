@@ -554,6 +554,56 @@ async def test_a_view_read_from_its_stored_rows_alone_is_read_in_the_plain_form(
         assert await model.sql("masked", read) == answer
 
 
+@pytest.mark.parametrize(
+    ("role", "column", "order", "answer"),
+    [
+        ("analyst", "customer_name", "", STORED),
+        ("masked", "id", "", [(7, "XXX"), (8, "XXX")]),
+        ("masked", "customer_name", "", []),
+        ("masked", "id", " ORDER BY 1 LIMIT 1", None),
+    ],
+    ids=["nothing narrows", "a key in clear", "a masked key", "not plain"],
+)
+async def test_an_entity_key_of_stored_rows_is_one_only_where_it_is_read_in_clear(
+    model, monkeypatch, role, column, order, answer
+) -> None:
+    """REQ-259: of a view read from its stored rows alone, an entity read keeps the rows whose key
+    its caller reads in clear, by the rules on what the view reads; one whose definition is not
+    plain is refused as its read is."""
+    import sqlglot
+
+    from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.compiler.in_clear import in_clear
+    from provisa.compiler.params import entry_statement
+    from provisa.compiler.sql_nodes import col
+    from provisa.pgwire._pipeline import _govern_and_route_compiled
+
+    state = model.state
+    mask = MaskingRule(mask_type=MaskType.constant, value="XXX")
+    monkeypatch.setattr(
+        state, "masking_rules", {(PEOPLE, "masked"): {"name": (mask, "varchar")}}, raising=False
+    )
+    definition = f"SELECT id, upper(name) AS customer_name FROM sales.people{order}"
+    model.store("sales.top", definition=definition)
+    kept = {**state.view_sql_map, "sales.top": 'SELECT * FROM "pg"."mv"."mv_top"'}
+    monkeypatch.setattr(state, "view_sql_map", kept)
+    monkeypatch.setattr(state, "stored_view_reads", {"sales.top"}, raising=False)
+    asked = sqlglot.parse_one("SELECT id, customer_name FROM sales.top AS t0", read="postgres")
+    asked.where(in_clear(col(column, "t0")), copy=False)
+
+    async def read() -> list[tuple]:
+        plan = await _govern_and_route_compiled(
+            entry_statement(asked, []), role, cache_hint=NO_CACHE_HINT, sdl_joins=False
+        )
+        return sorted((await model.engine.read(plan)).rows)
+
+    if answer is None:
+        with pytest.raises(Exception, match=r"\[V003\].*cannot filter view 'top'"):
+            await read()
+    else:
+        assert await read() == answer
+
+
 _ITEMS_OF_A_ROW = {
     "unnest": "SELECT p.id, u AS customer_name FROM sales.people p, unnest(ARRAY[p.name]) u",
     "unnest as an item": "SELECT p.id, unnest(ARRAY[p.name]) AS customer_name FROM sales.people p",

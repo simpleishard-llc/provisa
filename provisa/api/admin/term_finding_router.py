@@ -385,7 +385,10 @@ async def find_terms_in(
 
 
 async def _watch_once(state: Any) -> None:
-    """One pass over every org environment this worker holds a runtime of."""
+    """One pass over every org environment this worker holds a runtime of and runs the jobs of.
+    REQ-2006: the sandbox tier is a launch of its own, so every scan the deployment's API is
+    running would be failed here as one a restart left behind."""
+    from provisa.core.org_ids import runs_jobs_of
     from provisa.core.request_context import (
         reset_current_env,
         reset_current_org,
@@ -394,6 +397,8 @@ async def _watch_once(state: Any) -> None:
     )
 
     for runtime in state.org_registry.runtimes():
+        if not runs_jobs_of(runtime.org_id):
+            continue
         org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
         try:
             await give_up_on_left_behind(state.model_db, this_launch())

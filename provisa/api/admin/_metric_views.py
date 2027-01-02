@@ -109,7 +109,7 @@ async def regenerate_metric_views(
         return []
 
     from provisa.compiler.metric_expand import generate_view_metrics_sql
-    from provisa.mv import source_rules
+    from provisa.mv import source_rules, source_tags
 
     metrics, tables, relationships = await _load_registries(conn)
     rewritten = {
@@ -121,11 +121,13 @@ async def regenerate_metric_views(
 
     await refuse_rewrites(conn, identity, state, rewritten)
     rules_before = await source_rules.stored_rules(conn)
+    tags_before = await source_tags.derived_columns(conn)
     for table_id, new_sql in rewritten.items():
         await table_repo.update_values(conn, table_id, {"view_sql": new_sql})
         # REQ-1922: a materialized view's column the metric now feeds from another source column
         # too is given that one's masks and role restrictions.
         await source_rules.copy_source_rules(conn, rules_before, only=table_id)
+    await source_tags.copy_source_tags(conn, tags_before, only=set(rewritten))  # REQ-1375
     return [row["table_name"] for row, _spec in dependents]
 
 
@@ -182,15 +184,17 @@ async def write_metric_views(conn: "Connection", compiled: CompiledViews) -> lis
     """Store each definition of ``compiled`` that differs; the names of the views written. For a
     load of the whole model, which asks for the right to materialize of all it wrote together. Run
     after the load's rows are written, so what a definition changes from is the one loaded."""
-    from provisa.mv import source_rules
+    from provisa.mv import source_rules, source_tags
 
     if not compiled.differing:
         return []
     rules_before = await source_rules.stored_rules(conn)
+    tags_before = await source_tags.derived_columns(conn)
     for table_id, (_name, sql) in compiled.differing.items():
         await table_repo.update_values(conn, table_id, {"view_sql": sql})
         # REQ-1922: as in regenerate_metric_views.
         await source_rules.copy_source_rules(conn, rules_before, only=table_id)
+    await source_tags.copy_source_tags(conn, tags_before, only=set(compiled.differing))  # REQ-1375
     return [name for name, _sql in compiled.differing.values()]
 
 

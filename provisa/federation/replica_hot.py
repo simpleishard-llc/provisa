@@ -41,6 +41,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from provisa.core.org_ids import runs_jobs_of
 from provisa.federation.execution_auth import run_as_system
 
 if TYPE_CHECKING:
@@ -641,7 +642,11 @@ async def evaluation_loop(state: Any, *, should_run: Callable[[], bool], workers
     """Evaluate each org environment this process serves on that org's own
     ``replication.hot_interval`` (REQ-1327), while ``should_run()`` — the server passes its
     scheduler holder's ``holds``, so of the processes of a deployment one decides. Each interval
-    is read at every pass: a change to the setting applies to the next one."""
+    is read at every pass: a change to the setting applies to the next one.
+
+    REQ-2006: the sandbox tier evaluates its own orgs only. Judged by this tier's engine and its
+    counts, which see none of the deployment's traffic, the deployment's busy tables would be
+    demoted in the state its API reads."""
     from provisa.core import settings_registry
     from provisa.core.environments import PROD
     from provisa.core.request_context import (
@@ -663,7 +668,11 @@ async def evaluation_loop(state: Any, *, should_run: Callable[[], bool], workers
     def built() -> dict[str, Any]:
         found = {key: state.org_registry.get(key) for key in state.org_registry.all_org_ids()}
         # None: dropped since listed; no tenant_db: registered and still being built
-        return {key: rt for key, rt in found.items() if rt is not None and rt.tenant_db is not None}
+        return {
+            key: rt
+            for key, rt in found.items()
+            if rt is not None and rt.tenant_db is not None and runs_jobs_of(rt.org_id)
+        }
 
     last_run: dict[str, float] = {}
 

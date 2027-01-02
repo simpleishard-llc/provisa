@@ -253,6 +253,65 @@ async def test_a_steward_adopts_an_entitys_records_in_a_domain(adopting):
     assert made.made_at is not None
 
 
+async def test_an_adoption_hands_on_the_tags_taken_off(adopting):
+    """REQ-1375 (amended 2026-12-30): the person may leave any copied tag off before it is saved."""
+    await _adopt({**_BODY, "declined_tags": [{"column": "email_address", "tag_id": "pii"}]})
+    [(given, _kw)] = adopting
+    assert [(d.column, d.tag_id) for d in given.declined_tags] == [("email_address", "pii")]
+
+
+async def test_the_tags_of_an_adoption_are_told_before_it_is_made(adopting):
+    """REQ-1375 (amended 2026-12-30): ``identifier`` is the entity's to say, and its key has none."""
+    told = await router.golden_record_tags(_adopter(), "party", "crm")
+    assert {(t["column"], t["tagId"]) for t in told["tags"]} == {("email_address", "identifier")}
+    assert adopting == []
+
+
+async def test_whoever_may_only_ask_for_the_view_is_told_its_entitys_identifiers(
+    adopting, monkeypatch
+):
+    """REQ-1375: the caller reads the entity, which says them; no source column is told of."""
+    asker = {**_ADOPTER, "id": "asker", "capabilities": ["query_development"]}
+    monkeypatch.setattr(appmod.state, "roles", {**appmod.state.roles, "asker": asker})
+    told = await router.golden_record_tags(_request("asker"), "party", "crm")
+    assert [(t["column"], t["tagId"], t["sources"], t["hidden"]) for t in told["tags"]] == [
+        ("email_address", "identifier", [], 0)
+    ]
+
+
+async def test_a_tag_taken_off_stays_off_an_adoption_that_is_approved(adopting, monkeypatch):
+    """REQ-1375, REQ-2516: the request keeps what its author took off, for whoever approves it."""
+    import json
+
+    from provisa.api.admin.schema_mutation import materialize_view_request
+
+    raised: list[dict] = []
+
+    async def _raise(_conn, _kind, payload, _requester, **_kw):
+        raised.append(payload)
+        return 12
+
+    monkeypatch.setattr("provisa.api.admin.request_queue.raise_request", _raise)
+    declined = [{"column": "email_address", "tag_id": "identifier"}]
+    await _adopt({**_BODY, "declined_tags": declined}, "author")
+    assert adopting == []
+    async with appmod.state.model_db.acquire() as conn:
+        stored = json.loads(json.dumps(await materialize_right.noted(conn, raised[0])))
+    info: Any = types.SimpleNamespace(context={"request": _adopter()})
+    await materialize_view_request(info, stored)
+    [(given, _kw)] = adopting
+    assert [(d.column, d.tag_id) for d in given.declined_tags] == [("email_address", "identifier")]
+
+
+async def test_the_tags_of_an_adoption_need_the_right_to_make_it(adopting):
+    with pytest.raises(ApiError) as elsewhere:
+        await router.golden_record_tags(_adopter(), "party", "billing")
+    assert elsewhere.value.status_code == 403
+    with pytest.raises(ApiError) as outside:
+        await router.golden_record_tags(_request("outsider"), "party", "crm")
+    assert outside.value.status_code == 403
+
+
 async def test_without_the_right_to_materialize_an_adoption_is_a_request(adopting, monkeypatch):
     """REQ-2516: nothing is made; the request keeps the view and the record of who chose it."""
     raised: list[tuple] = []
@@ -318,6 +377,8 @@ async def test_adopting_needs_the_entities_domain(adopting):
         ({"table_name": "golden party"}, "entity.bad_golden_name"),
         ({"refresh_interval": 0}, "entity.bad_golden_refresh"),
         ({"refresh_interval": None}, "entity.bad_golden_refresh"),
+        ({"declined_tags": ["pii"]}, "entity.bad_golden_tags"),
+        ({"declined_tags": [{"column": "email_address"}]}, "entity.bad_golden_tags"),
     ],
 )
 async def test_an_adoption_is_refused_by_name(adopting, change, code):

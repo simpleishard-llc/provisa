@@ -220,6 +220,7 @@ async def test_kept_values_the_hook_refuses_name_their_table(governed, recorded,
 async def test_a_graphql_mutation_refused_while_it_runs_answers_403(monkeypatch, failure, status):
     """The request's own row records the status it answers (``endpoint.answered_status``)."""
     from fastapi import HTTPException
+    from graphql import parse
 
     from provisa.api.data import mutations
 
@@ -235,8 +236,10 @@ async def test_a_graphql_mutation_refused_while_it_runs_answers_403(monkeypatch,
     )
     monkeypatch.setattr(mutations, "_planned_write", _planned)
     monkeypatch.setattr("provisa.pgwire._pipeline._execute_plan", _run)
+    document = parse("mutation { deleteOrders(where: {id: {eq: 1}}) { affected_rows } }")
+    state = SimpleNamespace(source_types={})
     with pytest.raises(HTTPException) as answered:
-        await mutations._handle_mutation(None, None, SimpleNamespace(source_types={}), None, "r")
+        await mutations._handle_mutation(document, None, state, None, "r")
     assert answered.value.status_code == status
 
 

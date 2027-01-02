@@ -14,6 +14,9 @@ the report that fits each series' slope after the warm-up and flags a series tha
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,6 +68,98 @@ def test_a_sample_is_the_process_trees_memory_fds_sockets_threads_and_spill_size
 def test_a_host_without_proc_reports_why_never_a_figure(tmp_path):
     got = process_sample.tree(10, [], tmp_path / "no-proc")
     assert set(got) == {"error"} and "FileNotFoundError" in got["error"]
+
+
+def _answer(monkeypatch, method: str, path: Path, error: type[OSError], ends: Path | None) -> None:
+    """Make ``path`` answer ``error``, as /proc does. ``ends`` is the process whose end causes it:
+    a zombie (its status has no memory) when the read is refused, otherwise removed."""
+    real = getattr(Path, method)
+
+    def read(self: Path, *args, **kwargs):
+        if self != path:
+            return real(self, *args, **kwargs)
+        if ends is not None and error is PermissionError:
+            (ends / "status").write_text("Name:\tx\nState:\tZ (zombie)\nThreads:\t1\n")
+        elif ends is not None:
+            shutil.rmtree(ends)
+        raise error(str(path))
+
+    monkeypatch.setattr(Path, method, read)
+
+
+@pytest.mark.parametrize(
+    ("method", "entry", "error"),
+    [
+        ("iterdir", "task", ProcessLookupError),
+        ("read_text", "task/11/children", ProcessLookupError),
+        ("iterdir", "fd", ProcessLookupError),
+        ("iterdir", "fd", PermissionError),
+        ("read_text", "status", ProcessLookupError),
+        ("read_text", "status", FileNotFoundError),
+    ],
+)
+def test_a_child_that_ends_while_the_tree_is_read_is_left_out(
+    tmp_path, monkeypatch, method, entry, error
+):
+    proc = _proc(tmp_path)
+    _answer(monkeypatch, method, proc / "11" / entry, error, ends=proc / "11")
+    assert process_sample.tree(10, [], proc) == {
+        "processes": 1,
+        "rss_kb": 1000,
+        "threads": 4,
+        "fds": 3,
+        "sockets": 1,
+        "spill_bytes": {},
+    }
+
+
+def test_a_live_child_that_may_not_be_read_is_still_an_error(tmp_path, monkeypatch):
+    proc = _proc(tmp_path)
+    _answer(monkeypatch, "iterdir", proc / "11" / "fd", PermissionError, ends=None)
+    got = process_sample.tree(10, [], proc)
+    assert set(got) == {"error"} and "PermissionError" in got["error"]
+
+
+def test_a_server_that_ends_while_it_is_read_is_an_error_never_zeros(tmp_path, monkeypatch):
+    proc = _proc(tmp_path)
+    _answer(monkeypatch, "iterdir", proc / "10" / "fd", PermissionError, ends=proc / "10")
+    assert set(process_sample.tree(10, [], proc)) == {"error"}
+
+
+def test_a_descriptor_closed_while_it_is_read_leaves_its_process_in_the_sample(
+    tmp_path, monkeypatch
+):
+    proc = _proc(tmp_path)
+    real = os.readlink
+
+    def readlink(path):
+        if Path(path) == proc / "10" / "fd" / "0":
+            raise FileNotFoundError(str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "readlink", readlink)
+    got = process_sample.tree(10, [], proc)
+    assert got == {
+        "processes": 2,
+        "rss_kb": 4000,
+        "threads": 13,
+        "fds": 4,
+        "sockets": 3,
+        "spill_bytes": {},
+    }
+
+
+def test_an_ended_child_not_yet_reaped_leaves_this_process_sampled():
+    child = subprocess.Popen([sys.executable, "-c", ""])
+    try:
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)  # ended, and still a zombie
+        got = process_sample.tree(os.getpid(), [])
+    finally:
+        child.wait()
+    if process_sample.PROC.exists():
+        assert got["processes"] >= 1 and got["rss_kb"] > 0
+    else:  # /proc is Linux's: elsewhere the tree says why it has no figures
+        assert set(got) == {"error"}
 
 
 def test_redis_info_is_read_into_its_memory_and_keys():
@@ -126,7 +221,6 @@ def test_a_report_without_samples_after_the_warm_up_is_refused():
 
 def test_the_agent_answers_the_tree_the_servers_probe_and_redis_in_one_sample():
     import json
-    import os
     import socket
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete as _delete, func, insert, select, update
 
 from provisa.core import model_change, model_uri
-from provisa.core.models import ContractCheck, DataProduct
-from provisa.core.repositories.consequences import admit_delete
+from provisa.core.models import ContractCheck, DataProduct, ProductQuestion
+from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import (
     data_product_commands,
@@ -50,13 +50,16 @@ async def upsert(  # REQ-1634, REQ-1919
     conn: "Connection", product: DataProduct
 ) -> None:
     """Create the data product, or replace its definition. A product created starts with its one
-    default offer (REQ-2180)."""
+    default offer (REQ-2180). Its questions are replaced only where ``product`` states them."""
     from provisa.core.repositories import data_product_offer
 
     model_change.name(  # REQ-1524
         "upsert", model_change.uri(model_uri.data_product_uri, product.domain_id, product.id)
     )
     is_new = await get(conn, product.id) is None
+    questions = (
+        {} if product.questions is None else {"questions": _question_rows(product.questions)}
+    )
     await conn.upsert(
         data_products,
         {
@@ -77,6 +80,7 @@ async def upsert(  # REQ-1634, REQ-1919
             "custom_properties": product.custom_properties,
             "freshness": product.freshness,  # REQ-2180
             "created_by": product.created_by,  # REQ-2219: on insert; update_columns leaves it
+            **questions,
         },
         index_elements=["id"],
         update_columns=[
@@ -95,10 +99,36 @@ async def upsert(  # REQ-1634, REQ-1919
             "support_contact",
             "custom_properties",
             "freshness",
+            *questions,
         ],
     )
     if is_new:
         await data_product_offer.add_default(conn, product.id, by=product.created_by)
+
+
+def _question_rows(questions: list[ProductQuestion]) -> list[dict]:
+    return [q.model_dump() for q in questions]
+
+
+async def set_questions(  # REQ-2180
+    conn: "Connection", product_id: str, questions: list[ProductQuestion]
+) -> None:
+    """Replace the questions of a product that exists with ``questions``, in their order. The save
+    passes the consequences gate (REQ-1969); it takes nothing out of the product that another
+    object refers to."""
+    assessment = await assess(conn, Change(ObjectRef("data_product", product_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"data product {product_id}: the consequences gate did not pass setting its questions "
+            f"({assessment.verdict.value})"
+        )
+    async with conn.transaction():
+        await conn.execute_core(
+            update(data_products)
+            .where(data_products.c.id == product_id)
+            .values(questions=_question_rows(questions))
+        )
+        await name_change(conn, "upsert questions of", product_id)  # REQ-1524
 
 
 async def name_change(conn: "Connection", action: str, product_id: str) -> None:  # REQ-1524

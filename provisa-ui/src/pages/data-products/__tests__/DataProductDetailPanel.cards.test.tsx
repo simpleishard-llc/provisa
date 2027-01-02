@@ -11,7 +11,7 @@
 // REQ-2180 (amended 2026-11-11, THE PRODUCT PAGE IS SUMMARY ROWS, replacing the panel's tabs): a
 // data product's page is a short header -- owner, domain, at most three facts (consumers,
 // quality, freshness), its support contact, its tags -- above one row per section in a fixed
-// order: Offers, Quality, Profile, Lineage, Related, Requests (owners only), Access. Each row is
+// order: Offers, Quality, Profile, Lineage, Related, Requests (owners only), Access, Ask. Each row is
 // the application's collapsible, a one-line summary computed from its content, expanded in place
 // and open again as the viewer left it; Offers is open at first; no section has a subtitle; a
 // graph is drawn only inside an expanded row. QUALITY IS STATUS AND COUNTS, NOT A SCORE: per
@@ -138,6 +138,9 @@ vi.mock("../../../api/dataProductOffers", async (importOriginal) => ({
   fetchOffers: vi.fn(async () => OFFERS),
   fetchBids: vi.fn(async () => BIDS),
   fetchProductProfiles: vi.fn(async () => PROFILES),
+}));
+vi.mock("../../../api/dataProductQuestions", () => ({
+  fetchQuestions: vi.fn(async () => [{ question: "What sold?", query: null }]),
 }));
 vi.mock("../../tables/TableAccessPanel", () => ({ TableAccessPanel: () => null }));
 
@@ -276,7 +279,7 @@ const ID = "pet_health";
 const row = (section: string) => screen.queryByTestId(`data-product-row-${section}-${ID}`);
 const summaryOf = (section: string) =>
   screen.getByTestId(`data-product-row-${section}-${ID}-summary`);
-const ROWS = ["offers", "quality", "profile", "lineage", "related", "requests", "access"];
+const ROWS = ["offers", "quality", "profile", "lineage", "related", "requests", "access", "ask"];
 
 describe("a data product's page is summary rows", () => {
   beforeEach(() => {
@@ -311,6 +314,7 @@ describe("a data product's page is summary rows", () => {
       "Related",
       "Requests",
       "Access",
+      "Ask",
     ]);
   });
 
@@ -329,6 +333,7 @@ describe("a data product's page is summary rows", () => {
     );
     await waitFor(() => expect(summaryOf("requests")).toHaveTextContent("2 requests · 1 pending"));
     expect(summaryOf("access")).toHaveTextContent("2 datasets to query");
+    await waitFor(() => expect(summaryOf("ask")).toHaveTextContent("1 question"));
   });
 
   // REQ-1953: a profile is a measurement and a check is a verdict; a product with a profile and
@@ -352,12 +357,12 @@ describe("a data product's page is summary rows", () => {
     const first = panel();
     const expanded = () =>
       ROWS.map((s) => sectionToggle(s as never, ID).getAttribute("aria-expanded"));
-    expect(expanded()).toEqual(["true", "false", "false", "false", "false", "false", "false"]);
+    expect(expanded()).toEqual(["true", ...Array(7).fill("false")]);
     fireEvent.click(sectionToggle("offers", ID));
     fireEvent.click(sectionToggle("quality", ID));
     first.unmount();
     panel();
-    expect(expanded()).toEqual(["false", "true", "false", "false", "false", "false", "false"]);
+    expect(expanded()).toEqual(["false", "true", ...Array(6).fill("false")]);
   });
 
   it("has no subtitle in any row: a row's title is its name and its computed summary", () => {

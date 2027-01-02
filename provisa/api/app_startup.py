@@ -484,6 +484,19 @@ def _scheduler_holders(state: Any) -> "Holders":  # REQ-1900, REQ-1922
     return _Holders(deployment=state._scheduler_holder, region=state._region_holder)
 
 
+def _swept_registries(state: Any, shared_engine: Any) -> list[tuple[Any, Any]]:
+    """What the reclamation loop sweeps. REQ-1266: each org environment's own views, swept through
+    its own engine when it runs a dedicated one, else through ``shared_engine``. REQ-2006: on the
+    sandbox tier, its own orgs' only: an orphan of the deployment's org is judged by its API."""
+    from provisa.core.org_ids import runs_jobs_of
+
+    return [
+        (rt.federation_engine or shared_engine, rt.mv_registry)
+        for rt in state.org_registry.runtimes()
+        if runs_jobs_of(rt.org_id)
+    ]
+
+
 async def _start_background_tasks(_log: logging.Logger) -> None:
     """Start MV storage reclamation, warm-table, hot-table refresh, and SQLite staleness tasks."""
 
@@ -524,14 +537,6 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
             # threads (spawn_long_lived), never on the process loop that relays request I/O.
             shared_engine = state.federation_engine
 
-            def _registries() -> list:
-                # REQ-1266: each org environment's own views, swept through its own engine when it
-                # runs a dedicated one, else through the shared engine.
-                return [
-                    (rt.federation_engine or shared_engine, rt.mv_registry)
-                    for rt in state.org_registry.runtimes()
-                ]
-
             from provisa.federation.engine_wake import attach_if_serving
 
             async def _engine_serving() -> bool:
@@ -541,7 +546,7 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
             state._mv_refresh_task = spawn_long_lived(
                 reclamation_loop(
-                    _registries,
+                    functools.partial(_swept_registries, state, shared_engine),
                     should_run=_holder.holds,
                     engine_serving=_engine_serving,
                     removed_entities=RemovedTables(state).sweep,
@@ -1078,7 +1083,7 @@ def _start_scheduler(_log: logging.Logger) -> None:
         # new_scheduler: a wakeup chain that never inherits a request's trace context -- see there.
         scheduler = new_scheduler(_scheduler_holders(state))
         source_indexes.schedule(scheduler)  # REQ-2404: in every worker, the sandbox tier's too
-        column_drift.schedule(scheduler)  # REQ-2320: likewise
+        column_drift.schedule(scheduler)  # REQ-2320: likewise, for the orgs whose jobs it runs
         from provisa.api.sandbox_tier import serves_sandboxes
 
         if serves_sandboxes():
