@@ -998,7 +998,8 @@ def to_entities(snapshot: MetadataSnapshot) -> list[Entity]:
         }
         # REQ-609: an unstewarded domain publishes with no owner and a description that says
         # so. Assigning a placeholder owner would report accountability nobody holds.
-        if domain.steward is None:
+        # A retired one is out of service, so its governance is not pending (REQ-1387).
+        if domain.steward is None and not domain.retired:
             body["description"] = (
                 f"{domain.description}\n\n(No designated steward — governance pending.)"
             )

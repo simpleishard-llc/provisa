@@ -567,6 +567,20 @@ def term_status(term: "Mapping") -> str:
     return "approved" if term.get("approved") else "draft"
 
 
+def retired_successors(
+    terms: "Iterable[Mapping]", edges: "Iterable[tuple[int, int, str]]"
+) -> dict[int, list[int]]:
+    """Every retired term of ``terms`` (each with its ``status``, :func:`term_status`) with the
+    terms that succeed it: the one rule every export of an ending reads (REQ-1387, ENDINGS ARE
+    PUBLISHED). A successor is one a person named, the ``REPLACES`` edge a retirement writes from
+    it to the retired term; a term none was named for has none."""
+    successors: dict[int, list[int]] = {t["id"]: [] for t in terms if t["status"] == "retired"}
+    for source, target, rel_type in edges:
+        if rel_type == "REPLACES" and target in successors:
+            successors[target].append(source)
+    return successors
+
+
 def _conducting(terms: "Iterable[Mapping]") -> dict[int, "Mapping"]:
     """The terms a chain passes through: every term in service. A deprecated or retired term
     breaks the chain."""

@@ -43,6 +43,7 @@ from sqlalchemy import select
 
 from provisa.api.errors import ApiError
 from provisa.api.metadata_export import sync_values as sv
+from provisa.api.metadata_export.model import unnoted
 from provisa.core.repositories import catalog_exchange
 from provisa.core.repositories import glossary
 from provisa.ontology_import import catalog_terms
@@ -185,10 +186,14 @@ def differences(
     last: dict[sv.Key, catalog_exchange.Exchange],
 ) -> list[Difference]:
     """Every value the catalog holds that differs from Provisa's. A value the catalog does not
-    hold (an asset it has not been published) is not a difference: publishing is what sends it."""
+    hold (an asset it has not been published) is not a difference: publishing is what sends it.
+    Nor is the note Provisa wrote on an object while it was retired, which the catalog still shows
+    when the object is back in service and not published since (REQ-1387)."""
     out = []
     for key, value in theirs.items():
         mine = ours[key]  # the catalog is read for the snapshot's own assets
+        if isinstance(value.value, str):
+            value = replace(value, value=unnoted(value.value))
         if mine.value != value.value:
             out.append(Difference(mine, value, last.get(key)))
     order = {kind: i for i, kind in enumerate(sv.KINDS)}
