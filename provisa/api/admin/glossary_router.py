@@ -109,6 +109,38 @@ def _refuse_abstract(body: dict) -> None:
         )
 
 
+def _text(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise TypeError(f"{raw!r} is not text")
+    return raw
+
+
+def _id(raw: Any) -> int:
+    """An id as a number or its digits; ``int`` alone would take ``true`` as 1 and 1.5 as 1."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        raise TypeError(f"{raw!r} is not an id")
+    return int(raw)
+
+
+def _list_field[T](raw: Any, field: str, of: str, read: Callable[[Any], T]) -> list[T]:
+    """The entries of a request field that takes a list, each read by ``read``. An absent or null
+    field names nothing; anything else that is not a list of ``of`` is refused by name."""
+    if raw is None:
+        return []
+    refused = ApiError(400, "glossary.invalid", f"{field} must be a list of {of}")
+    if not isinstance(raw, list):
+        raise refused
+    try:
+        return [read(entry) for entry in raw]
+    except (TypeError, ValueError, KeyError) as exc:
+        raise refused from exc
+
+
+def _confirmed_tag_loss(body: dict) -> list[str]:
+    """REQ-2145: the tags a request confirms its move takes off columns."""
+    return _list_field(body.get("confirm_tag_loss"), "confirm_tag_loss", "tag ids", _text)
+
+
 def _require_glossary_read(request: Request) -> None:
     """REQ-1590: may this caller SEE the glossary?
 
@@ -315,12 +347,7 @@ def _declared_domains(request: Request, raw: "Any", *, current: "set[str]") -> s
     from provisa.core import domain_policy
     from provisa.core.glossary import ENTERPRISE_DOMAIN
 
-    if raw is None:
-        declared: set[str] = set()
-    elif isinstance(raw, list):
-        declared = {str(d) for d in raw}
-    else:
-        raise ApiError(400, "glossary.invalid", "domains must be a list of domain ids")
+    declared = set(_list_field(raw, "domains", "domain ids", _text))
     if ENTERPRISE_DOMAIN in declared and len(declared) > 1:
         raise ApiError(
             400,
@@ -1236,6 +1263,7 @@ async def move_ref(request: Request) -> dict:
     _require_glossary_rw(request)
     org_id = require_active_org_id(request)
     body = await request.json()
+    confirmed = _confirmed_tag_loss(body)
     pool = await _pool()
     async with pool.acquire() as conn:
         _conn = cast("Connection", conn)
@@ -1284,7 +1312,7 @@ async def move_ref(request: Request) -> dict:
                     _conn,
                     tags_before,
                     table_ids,
-                    confirm_tag_loss=body.get("confirm_tag_loss") or (),
+                    confirm_tag_loss=confirmed,
                     carry_tags=bool(body.get("carry_tags")),
                 )
                 # REQ-2281: a move that changes what an entity is grounded on is judged by the
@@ -1838,6 +1866,7 @@ async def ground_term_table(
     )
 
     told = resolve or {}
+    confirmed = _confirmed_tag_loss(told)
     try:
         async with conn.transaction():
             table_ids = {t for t, _ in released}
@@ -1848,7 +1877,7 @@ async def ground_term_table(
                     conn,
                     tags_before,
                     table_ids,
-                    confirm_tag_loss=told.get("confirm_tag_loss") or (),
+                    confirm_tag_loss=confirmed,
                     carry_tags=bool(told.get("carry_tags")),
                 )
     except TagLossRefused as exc:
@@ -1979,6 +2008,7 @@ async def change_status(
             )
         elif action == "retire":
             successor = body.get("successor")
+            confirmed = _confirmed_tag_loss(body)
             async with conn.transaction():
                 tags_before = await inherited_snapshot(conn)
                 await glossary_repo.retire_term(
@@ -1991,7 +2021,7 @@ async def change_status(
                 changes = await tag_changes_of_moves(
                     conn,
                     tags_before,
-                    confirm_tag_loss=body.get("confirm_tag_loss") or (),
+                    confirm_tag_loss=confirmed,
                     carry_tags=bool(body.get("carry_tags")),
                 )
         else:
@@ -2057,7 +2087,7 @@ async def bulk_approve(request: Request) -> dict:
     _require_glossary_rw(request)
     org_id = require_active_org_id(request)
     body = await request.json()
-    term_ids = [int(tid) for tid in body.get("term_ids") or []]
+    term_ids = _list_field(body.get("term_ids"), "term_ids", "term ids", _id)
     if not term_ids:
         raise ApiError(400, "glossary.term_ids_required", "name the terms to approve")
     pool = await _pool()
@@ -2471,7 +2501,12 @@ async def add_term_table(request: Request, term_id: int) -> dict:
     body = await request.json()
     table_id = int(body["table_id"])
     # REQ-2141 (amended 2026-12-07): the term's columns the grounding releases, if any.
-    release = [(int(r["table_id"]), str(r["column_name"])) for r in body.get("release") or ()]
+    release = _list_field(
+        body.get("release"),
+        "release",
+        "{table_id, column_name} columns",
+        lambda r: (_id(r["table_id"]), _text(r["column_name"])),
+    )
     resolve = {k: body[k] for k in ("confirm_tag_loss", "carry_tags") if k in body}
     pool = await _pool()
     async with pool.acquire() as conn:
