@@ -683,7 +683,7 @@ async def _registered_types(fn: dict, given: int, pool: Any) -> tuple[str | None
     held = await signature(pool, fn)
     if held is not None and held[1]:
         return ()
-    if held is None or len(held[0].types) != given:
+    if held is None or held[0].variadic or len(held[0].types) != given:
         reason = "its source declares no one function that its registration and arguments are of"
         raise ApiError(400, "functions.argument_refused", reason, reason=reason)
     return held[0].types

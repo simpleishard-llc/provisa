@@ -32,7 +32,9 @@ _FUNCTIONS = (
     "SELECT COALESCE(p.proargnames, ARRAY[]::text[]) AS arg_names, "
     "COALESCE(p.proargmodes::text[], ARRAY[]::text[]) AS arg_modes, "
     "ARRAY(SELECT CASE WHEN ty.typtype = 'p' THEN NULL "
-    "WHEN tn.nspname = 'pg_catalog' THEN format_type(ty.oid, -1) "
+    "WHEN tn.nspname = 'pg_catalog' THEN "
+    # The one type of PostgreSQL's whose name of two words sqlglot does not read.
+    "replace(format_type(ty.oid, -1), 'bit varying', 'varbit') "
     "ELSE quote_ident(tn.nspname) || '.' || quote_ident(ty.typname) END "
     "FROM unnest(p.proargtypes::oid[]) WITH ORDINALITY AS a(oid, at) "
     "JOIN pg_type ty ON ty.oid = a.oid JOIN pg_namespace tn ON tn.oid = ty.typnamespace "

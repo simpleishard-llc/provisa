@@ -146,9 +146,9 @@ class RuleNaming:  # REQ-1366, REQ-471, REQ-194
     domain_aliases: Mapping[str, str]
     source_conventions: Mapping[str, str | None]
     columns_outside_relation: Container[tuple[int, str]]
-    #: REQ-001: why a rule over tables of these sources, by id, may not call what it does
+    #: REQ-001: why a rule that reads these registered tables may not call what it does
     #: (:data:`CallsJudged`); one that judges none where no engine is known.
-    calls: Callable[[exp.Expr, Collection[str]], str | None] = lambda rule, source_ids: None
+    calls: Callable[[exp.Expr, list[dict]], str | None] = lambda rule, tables: None
 
     @classmethod
     def of(
@@ -170,8 +170,10 @@ class RuleNaming:  # REQ-1366, REQ-471, REQ-194
                 sid: row.get("gql_naming_convention") for sid, row in sources.items()
             },
             columns_outside_relation=inputs["columns_outside_relation"],
-            calls=lambda rule, ids: calls(
-                rule, {str(sources[i].get("type") or "") for i in ids if i in sources}
+            # A withdrawn or retired source has no row and no reader: its rules are judged where
+            # they are read, once it is put back.
+            calls=lambda rule, tables: calls(
+                rule, {sources[t["source_id"]]["type"] for t in tables if t["source_id"] in sources}
             ),
         )
 
@@ -501,7 +503,7 @@ def validate_action_rls_predicate(
         [],
         source_catalogs,
         # Its rows are the engine's: no source is read.
-        naming=replace(_NO_REGISTRY, calls=lambda rule, ids: calls(rule, ())),
+        naming=replace(_NO_REGISTRY, calls=lambda rule, tables: calls(rule, ())),
         of_action=True,
     )
 
@@ -511,11 +513,13 @@ def _over_a_table(rule: exp.Expr) -> exp.Expr:
     return exp.select(exp.Literal.number(1)).from_("t").where(rule.copy())
 
 
-def _sources_named(rule: exp.Expr, targets: list[dict], registry: list[dict]) -> set[str]:
-    """The sources of the tables ``rule`` is on and of those it may read by a name it writes."""
+def _tables_read(rule: exp.Expr, targets: list[dict], registry: list[dict]) -> list[dict]:
+    """The tables ``rule`` is on and those it may read by a name it writes."""
     said = {table.name.lower() for table in rule.find_all(exp.Table)}
-    read = [r for r in registry if said & {r["table_name"].lower(), (r.get("alias") or "").lower()}]
-    return {r.get("source_id") or "" for r in (*targets, *read)}
+    named = [
+        r for r in registry if said & {r["table_name"].lower(), (r.get("alias") or "").lower()}
+    ]
+    return [*targets, *named]
 
 
 def validate_rls_predicate(  # REQ-1676
@@ -568,7 +572,7 @@ def validate_rls_predicate(  # REQ-1676
     calls = server_calls(tree)
     if calls:
         return f"RLS predicate {server_call_problem(calls[0])}"  # REQ-1366, REQ-001
-    problem = naming.calls(_over_a_table(tree), _sources_named(tree, targets, registry))
+    problem = naming.calls(_over_a_table(tree), _tables_read(tree, targets, registry))
     if problem is not None:
         return f"RLS predicate: {problem}"  # REQ-001
     pivots = reshaped(tree)

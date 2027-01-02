@@ -151,7 +151,9 @@ def _naming(case: _Case):
         "domains": case.domains,
         "columns_outside_relation": set(),
     }
-    return RuleNaming.of(inputs, {"pg": {"gql_naming_convention": case.source_convention}})
+    return RuleNaming.of(
+        inputs, {"pg": {"type": "postgresql", "gql_naming_convention": case.source_convention}}
+    )
 
 
 @pytest.mark.parametrize("case", list(_CASES), ids=list(_CASES))

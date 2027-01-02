@@ -161,9 +161,10 @@ async def refuse_calls(
     await _refuse(refused, text, role_id, state)
     if ctx is None:
         return OfSources()  # Provisa's own forms answer it, on no source
-    functions = await _write_calls(tree, commands, text, role_id, state, governance)
     write_enums(tree, _enums(state))
-    return OfSources(functions, frozenset(named for _, named in types_named(tree)))
+    # What its caller names: a command's argument may be of any type of its source.
+    types = frozenset(named for _, named in types_named(tree))
+    return OfSources(await _write_calls(tree, commands, text, role_id, state, governance), types)
 
 
 def _enums(state: Any, source_id: str | None = None) -> Callable[[tuple[str | None, str]], Any]:
@@ -217,7 +218,7 @@ async def _write_calls(
             else:
                 found, alone = held
                 # One given fewer than it takes may be another's whole call.
-                whole = alone or len(call.expressions) == len(found.types)
+                whole = alone or (len(call.expressions) == len(found.types) and not found.variadic)
                 if not fits(call, found) or not whole:
                     wrong = f"takes {len(found.types)} argument(s), each of its declared type"
         if wrong is not None:
@@ -284,9 +285,12 @@ async def refuse_model_calls(
     if tree.find(exp.Func) is None:
         return
     from provisa.compiler.called_functions import server_calls
+    from provisa.compiler.stage2 import read_table_ids
 
+    # Those a view's body and a row rule read among them.
+    read = {*table_ids, *read_table_ids(tree, gov_ctx)}
     dialects = {state.federation_engine.dialect}
-    dialects |= {gov_ctx.dialects[t] for t in table_ids if t in gov_ctx.dialects}
+    dialects |= {gov_ctx.dialects[t] for t in read if t in gov_ctx.dialects}
     commands = every_command(state)
     refused = server_calls(tree, commands, dialects, of_the_catalog=of_the_catalog)
     await _refuse(refused, text, role_id, state)

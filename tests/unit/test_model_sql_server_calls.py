@@ -19,6 +19,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.compiler.rls_validate import (
     RuleNaming,
@@ -109,3 +110,27 @@ _INT, _BIG, _TEXT = (Signature(("i",), (t,)) for t in ("integer", "bigint", "tex
 )
 def test_a_command_is_the_function_its_arguments_were_registered_of(functions, declared, found):
     assert registered(functions, [{"name": "i", "type": declared}]) is found
+
+
+@pytest.mark.parametrize(("source", "refused"), [("clickhouse", True), ("postgres", False)])
+async def test_a_views_body_is_judged_by_the_source_it_reads(monkeypatch, source, refused):
+    """The caller names the view alone, and the engine has no such function."""
+    from provisa.compiler.sql_validator import GovernanceRefused
+    from provisa.pgwire import call_rights
+
+    async def _denied(*_args):
+        return None
+
+    monkeypatch.setattr("provisa.audit.pipeline.write_denial", _denied)
+    monkeypatch.setattr("provisa.compiler.stage2.read_table_ids", lambda tree, gov_ctx: [2])
+    governed = sqlglot.parse_one(
+        "SELECT v.h FROM (SELECT hostName() AS h FROM s.events) v", read="postgres"
+    )
+    judged = call_rights.refuse_model_calls(
+        governed, "", "analyst", _state("duckdb"), SimpleNamespace(dialects={2: source}), (1,)
+    )
+    if refused:
+        with pytest.raises(GovernanceRefused, match="V007"):
+            await judged
+    else:
+        await judged

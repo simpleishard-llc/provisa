@@ -71,6 +71,13 @@ CREATE FUNCTION public.twice(o public.orders) RETURNS integer LANGUAGE sql SECUR
 CREATE FUNCTION public.row_up(r record) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER AS
     $$ BEGIN RETURN public.tally(1); END $$;
 CREATE DOMAIN public.counted_id AS integer CHECK (public.tally(VALUE) IS NOT NULL);
+CREATE DOMAIN public.plain AS integer;
+CREATE FUNCTION public.plus(d public.plain) RETURNS integer LANGUAGE sql IMMUTABLE AS
+    $$ SELECT d + 10 $$;
+CREATE FUNCTION public.most(VARIADIC n integer[]) RETURNS integer LANGUAGE sql IMMUTABLE AS
+    $$ SELECT max(v) FROM unnest(n) AS v $$;
+CREATE FUNCTION public.most(t text) RETURNS integer LANGUAGE sql SECURITY DEFINER AS
+    $$ SELECT public.tally(7) $$;
 CREATE TYPE public.pair AS (a integer);
 CREATE FUNCTION public.to_pair(i integer) RETURNS public.pair LANGUAGE sql SECURITY DEFINER AS
     $$ SELECT ROW(public.tally(i))::public.pair $$;
@@ -103,6 +110,20 @@ _TWICE = {
     "visible_to": ["org_admin", "writer"],
     "arguments": [{"name": "i", "type": "Int"}],
     "output_columns": [{"name": "twice", "type": "integer"}],
+}
+_PLUS = {
+    **_TWICE,
+    "name": "plus",
+    "function_name": "plus",
+    "arguments": [{"name": "d", "type": "Int"}],
+}
+_PLUS["output_columns"] = [{"name": "plus", "type": "integer"}]
+_MOST = {
+    **_TWICE,
+    "name": "most",
+    "function_name": "most",
+    "arguments": [{"name": "n", "type": "integer[]"}],
+    "output_columns": [{"name": "most", "type": "integer"}],
 }
 _WRITER = {
     "id": "writer",
@@ -176,7 +197,7 @@ def server(postgres, request, tmp_path_factory) -> Iterator[WorkerBoot]:  # noqa
                 ],
                 roles=[_WRITER],
                 rls_rules=[],
-                functions=[_TWICE],
+                functions=[_TWICE, _PLUS, _MOST],
             ) as boot:
                 boot.far = far  # pyright: ignore[reportAttributeAccessIssue]
                 yield boot
@@ -304,6 +325,26 @@ def test_no_other_function_of_the_commands_name_runs(server, counted, surface):
             "SELECT twice(id, 1) FROM sales.orders",
             "SELECT twice() FROM sales.orders",
         ],
+    )
+
+
+@_SURFACE
+def test_a_command_of_a_sources_own_type_is_called(server, surface):
+    """Its argument is of a domain, which its caller may not name."""
+    accepted, said = _SURFACES[surface](
+        server, "org_admin", "SELECT plus(id) AS c FROM sales.orders WHERE id = 2"
+    )
+    assert accepted and "12" in said, said
+
+
+@_SURFACE
+def test_a_command_of_any_number_of_values_runs_no_other_of_its_name(server, counted, surface):
+    _all_refused(
+        server,
+        counted,
+        surface,
+        "org_admin",
+        ["SELECT most(region) AS c FROM sales.orders", "SELECT * FROM most('x')"],
     )
 
 
