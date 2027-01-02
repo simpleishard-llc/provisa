@@ -265,6 +265,23 @@ def test_the_build_declares_that_a_built_call_may_be_any_node(tmp_path: Path) ->
         _SCRIPT._func_answers_any_node(tmp_path)
 
 
+def test_the_build_declares_that_a_connector_may_answer_any_node(tmp_path: Path) -> None:
+    """``and_`` of one operand answers that operand: ``select.where(subquery)``, which a DuckDB
+    MERGE's check is written with, was refused as no Condition."""
+    alone = exp.Subquery(this=exp.select("a"))
+    assert not isinstance(alone, exp.Condition)
+    assert [type(f(alone)) for f in (exp.and_, exp.or_, exp.xor)] == [exp.Subquery] * 3
+    path = tmp_path / "expressions" / "core.py"
+    path.parent.mkdir()
+    method = "def and_(self) -> Condition:\n    return and_(self)\n"
+    function = "def and_(*expressions) -> Condition:\n    return t.cast(Condition, _combine(expressions))\n"
+    path.write_text(method * 4 + function * 3)
+    _SCRIPT._connectors_answer_any_node(tmp_path)
+    assert path.read_text() == (method * 4 + function * 3).replace("Condition", "Expr")
+    with pytest.raises(SystemExit, match="and_, or_ and xor are not declared"):
+        _SCRIPT._connectors_answer_any_node(tmp_path)
+
+
 def test_the_build_reads_an_imported_stub_for_its_types_only(tmp_path: Path) -> None:
     """mypy reports what it finds in an imported stub unless told to follow stubs as it follows
     sources: protoc's FlightSql_pb2.pyi, imported far below the parsers, failed every build."""
