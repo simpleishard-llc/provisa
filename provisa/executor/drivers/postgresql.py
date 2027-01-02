@@ -77,7 +77,7 @@ from provisa.core.ir_types import (
     interval_value,
 )
 from provisa.core.pg_money import cash_in
-from provisa.core.pg_session import RESEED, RESEEDS_FROM, UNDO
+from provisa.core.pg_session import UNDO
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import RowLoad
@@ -1108,10 +1108,12 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         weakref.WeakValueDictionary()
     )
 
-    def __init__(self, use_pgbouncer: bool = False, *, wipe: str | None = None) -> None:
-        """``wipe``: SQL sent as each connection is given back, by whichever path read on it, to
-        undo what a statement may have left there; the next reader's statement follows it."""
-        self._wipe = wipe
+    def __init__(self, use_pgbouncer: bool = False, *, undo: Sequence[str] = ()) -> None:
+        """``undo``: the statements sent together as each connection is given back, by whichever
+        path read on it, to undo what a statement may have left there; the next reader's statement
+        follows them."""
+        self._undo = undo
+        self._wipe: str | None = None  # those of them the server takes (connect)
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
         # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
         self._lender: pgexec.Lender[_Held] | None = None
@@ -1175,10 +1177,28 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         try:
             # min_pool connections open now, so an unreachable source fails at registration.
             pool.wait(timeout=self._ACQUIRE_TIMEOUT)
+            # None behind PgBouncer, which may run them on another session than the statement's.
+            if self._undo and not self._use_pgbouncer:
+                self._wipe = self._undone_by(pool)
         except BaseException:
             pool.close()
             raise
         self._use(pool)
+
+    def _undone_by(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> str | None:
+        """The statements of ``_undo`` ``pool``'s server takes, each asked once. One of PostgreSQL's
+        wire that is not PostgreSQL refuses by name what it has not (CockroachDB has no seed of
+        random() to set), and together they would then all be refused."""
+        taken: list[str] = []
+        with pool.connection() as conn:
+            for statement in self._undo:
+                try:
+                    conn.execute(_q(statement))
+                except (psycopg.ProgrammingError, psycopg.NotSupportedError) as refused:
+                    log.warning("%s does not take %r: %s", pool.name, statement, refused)
+                else:
+                    taken.append(statement)
+        return "; ".join(taken) or None
 
     def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
         """Lend ``pool``'s connections."""
@@ -1251,19 +1271,9 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                     zone=_zone_read_in(conn),
                     prepares=not self._use_pgbouncer,
                 )
-                wipe = self._wipe_of(conn)
-                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX, wipe), {})
+                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX, self._wipe), {})
                 self._known[conn] = known
         return _Held(lender, conn, *known)
-
-    def _wipe_of(self, conn: psycopg.Connection[Any]) -> str | None:
-        """What undoes all a statement may leave on ``conn``'s session. None behind PgBouncer, which
-        may run it on another session than the statement's."""
-        if self._wipe is None or self._use_pgbouncer:
-            return None
-        if conn.info.server_version < RESEEDS_FROM:
-            return self._wipe
-        return f"{self._wipe}; {RESEED}"
 
     def _release(self, held: _Held, failure: BaseException | None) -> None:
         """Give a connection back. A release section (REQ-1905): the request's deadline does not
@@ -1605,4 +1615,4 @@ def source_driver() -> PostgreSQLDriver:  # REQ-2404
     """The driver of a source: each connection is given back as it was opened, whatever the source's
     own functions did to its session (a view's body, a cast, a row policy may call one, which no
     statement says)."""
-    return PostgreSQLDriver(wipe=UNDO)
+    return PostgreSQLDriver(undo=UNDO)

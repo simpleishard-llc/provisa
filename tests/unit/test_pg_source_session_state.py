@@ -23,6 +23,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from provisa.core.pg_session import UNDO
 from provisa.executor.drivers.pgwire_server import PgwireServerDriver
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
 from provisa.executor.pool import close_connected, connected
@@ -147,10 +148,24 @@ def test_the_passthrough_is_lent_no_connection_that_could_not_be_put_back(source
 
 def test_a_connection_shared_by_a_pooler_or_of_another_server_is_not_told_to_undo(made):
     """A pooler may run it on another session, and a source's own pgwire server has none to undo."""
-    for drv in (PostgreSQLDriver(use_pgbouncer=True), PgwireServerDriver()):
+    for drv in (PostgreSQLDriver(use_pgbouncer=True, undo=UNDO), PgwireServerDriver()):
         asyncio.run(drv.connect("127.0.0.1", made.port, DATABASE, ROLE, PASSWORD, 1, 1))
         try:
             _whole(drv, "SELECT set_config('TimeZone', 'Asia/Tokyo', false)")
             assert _whole(drv, "SELECT current_setting('TimeZone')") == "Asia/Tokyo"
         finally:
             asyncio.run(drv.close())
+
+
+def test_a_server_is_sent_what_it_takes_alone(made):
+    """One that refuses a statement by name has none of what it would undo."""
+    drv = PostgreSQLDriver(undo=("RESET ALL", "SELECT no_such_function()", "NO SUCH STATEMENT"))
+    asyncio.run(drv.connect("127.0.0.1", made.port, DATABASE, ROLE, PASSWORD, 1, 1))
+    try:
+        opened = _whole(drv, "SELECT concat_ws('|', pg_backend_pid(), current_setting('TimeZone'))")
+        for _ in range(3):
+            _whole(drv, "SELECT set_config('TimeZone', 'Asia/Tokyo', false)")
+            session = "SELECT concat_ws('|', pg_backend_pid(), current_setting('TimeZone'))"
+            assert _whole(drv, session) == opened
+    finally:
+        asyncio.run(drv.close())

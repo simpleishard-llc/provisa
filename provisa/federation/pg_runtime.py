@@ -42,7 +42,7 @@ import psycopg2.pool
 
 from provisa.core import request_deadline, sync_pool
 from provisa.core.pg_range import RANGE_TYPES
-from provisa.core.pg_session import RESEED, UNDO
+from provisa.core.pg_session import UNDO
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
 from provisa.core.sync_pool import POOL_IDLE_S
@@ -137,7 +137,7 @@ _DROP_WAIT = "10s"
 
 
 # REQ-1895: what a statement can leave on its session, undone before the connection's next user.
-_WIPE = f"{UNDO}; {RESEED}"
+_WIPE = "; ".join(UNDO)
 
 
 # psycopg2 reads dates in ISO form only, and sets it as it connects; RESET ALL undoes that.
@@ -2566,7 +2566,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 for key, value in conninfo_to_dict(self._session_dsn).items()
                 if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
             }
-            driver = PostgreSQLDriver(wipe=UNDO)
+            driver = PostgreSQLDriver(undo=UNDO)
             _done(
                 driver.connect(
                     info.host,
