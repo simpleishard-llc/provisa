@@ -129,23 +129,21 @@ async def config_patch(request: Request):  # REQ-164
     )
 
 
-def _require_trigger_roles(request: Request, body: bytes) -> None:  # REQ-1003
-    """Each SQL trigger the uploaded config adds, changes or enables runs as its role, so saving
-    it is acting as that role (``capabilities.require_trigger_role``). A trigger carried over
-    unchanged, or one left disabled, is not checked: it starts nothing new."""
-    import yaml
-
+def _require_trigger_roles(request: Request, uploaded: dict) -> None:  # REQ-1003
+    """Each trigger the uploaded config adds, changes or enables that runs a statement or a command
+    runs as its role, so saving it is acting as that role (``capabilities.require_trigger_role``).
+    A trigger carried over unchanged, or one left disabled, is not checked: it starts nothing new.
+    Asked before the file is written: start-up reads the file as the operator's own."""
     from provisa.api.admin.capabilities import require_trigger_role
 
     current = {t.get("id"): t for t in (read_config().get("scheduled_triggers") or [])}
-    uploaded = (yaml.safe_load(body.decode("utf-8")) or {}).get("scheduled_triggers") or []
-    for trigger in uploaded:
+    for trigger in uploaded.get("scheduled_triggers") or []:
         if (
-            trigger.get("sql") is None
+            (trigger.get("sql") is None and trigger.get("command") is None)
             or not trigger.get("enabled", True)
             or not trigger.get("role")
         ):
-            # A SQL trigger with no role is refused by the config's own validation on load.
+            # Such a trigger with no role is refused by the config's own validation on load.
             continue
         if trigger == current.get(trigger.get("id")):
             continue
@@ -273,7 +271,6 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
     from provisa.api.app import _load_and_build, state  # lazy to avoid circular import
 
     body = await request.body()
-    _require_trigger_roles(request, body)
     if getattr(state, "config_live_export", False):
         import yaml
 
@@ -291,6 +288,7 @@ async def upload_config(request: Request):  # REQ-164, REQ-1919
         uploaded = _uploaded(path, body)
     except (OSError, ValueError) as e:  # an include that cannot be read: nothing is written
         return {"success": False, "message": client_text(str(e))}
+    _require_trigger_roles(request, uploaded)
     identity = getattr(request.state, "identity", None)
     applied_by = getattr(identity, "user_id", "anonymous")
     await _refuse_sensitive_changes(request, copy.deepcopy(uploaded))  # REQ-1943
