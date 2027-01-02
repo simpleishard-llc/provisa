@@ -19,17 +19,17 @@ A node is known in Neo4j by one label and its id, whichever label a read found i
 relationship names its ends so: :meth:`_Elements.graph`. What to read is one of :data:`Asked`,
 and each has its reader in :func:`gather`."""
 
-# Requirements: REQ-713, REQ-2176
+# Requirements: REQ-352, REQ-713, REQ-2176
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, model_validator
 
 from provisa.api.errors import ApiError
 from provisa.api.json_response import loads
@@ -60,7 +60,21 @@ class WholeQuery(BaseModel):
 
     read: Literal["query"]
     query: str
-    params: dict[str, Any] = Field(default_factory=dict)
+    # REQ-352: the values of its parameters, as ``/data/cypher`` takes them.
+    variables: Annotated[
+        dict[str, Any], BeforeValidator(lambda sent: {} if sent is None else sent)
+    ] = {}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _params_refused(cls, sent: Any) -> Any:
+        """REQ-352: a query sent with ``params`` is refused by the Cypher request's own rule."""
+        from provisa.api.rest.cypher_router import CypherRequest
+
+        # Every kind of export's body is tried as this one: only a query's own is judged.
+        if isinstance(sent, dict) and sent.get("read") == "query" and "params" in sent:
+            CypherRequest.model_validate(sent)
+        return sent
 
 
 class OwnSession(BaseModel):
@@ -261,11 +275,11 @@ async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
             "This statement changes data, and an export only reads. Export a query that reads "
             "what it wrote.",
         )
-    if is_call(query, asked.params):
+    if is_call(query, asked.variables):
         raise _no_graph()
     try:
         # Planning a query runs the commands it calls, so they are looked for before it is planned.
-        refuse_no_query_commands(reader.state, reader.role_id, query, asked.params)
+        refuse_no_query_commands(reader.state, reader.role_id, query, asked.variables)
     except (CommandCallRefused, NotJudged) as exc:
         # A call that cannot be made, or that hands a command what cannot be told to be a read.
         raise ApiError(400, "cypher.command_call_refused", str(exc), reason=str(exc)) from exc
@@ -277,7 +291,7 @@ async def _of_query(reader: _Reader, asked: WholeQuery) -> _Elements:
             "was run. Export a query that calls no such command.",
         ) from exc
     elements = _Elements()
-    await _take_answer(reader, query, asked.params, elements.take)
+    await _take_answer(reader, query, asked.variables, elements.take)
     return elements
 
 
@@ -298,7 +312,7 @@ async def _take_answer(
     from provisa.api.rest import cypher_router
     from provisa.core.statement_warnings import collecting_apart
 
-    body = cypher_router.CypherRequest(query=query, params=params)
+    body = cypher_router.CypherRequest(query=query, variables=params)
     with collecting_apart() as said:
         planned = await cypher_router.planned_read(body, reader.request, row_bound=EXPORT_LIMIT + 1)
         if isinstance(planned, Response):

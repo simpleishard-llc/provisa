@@ -78,7 +78,8 @@ export function Neo4jExportModal({
     if (exported === "drawn") return { nodes, edges };
     if (exported === "session") return { read: "session" };
     if (!query) throw new Error("no query is chosen"); // "query" is offered only where there is one
-    return { read: "query", query: query.query };
+    // REQ-352: its parameters' values, as the page sent them when it ran the query: none.
+    return { read: "query", query: query.query, variables: {} };
   };
 
   const run = async (

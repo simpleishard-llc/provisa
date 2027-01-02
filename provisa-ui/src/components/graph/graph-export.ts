@@ -34,7 +34,9 @@ export interface KeptAsText {
 /** What is exported: what is drawn, or what the server reads itself, whole (REQ-713): a query's
  * answer, or the graph session. */
 export type Neo4jSource =
-  { nodes: GNode[]; edges: GEdge[] } | { read: "query"; query: string } | { read: "session" };
+  | { nodes: GNode[]; edges: GEdge[] }
+  | { read: "query"; query: string; variables: Record<string, unknown> }
+  | { read: "session" };
 
 /** Who asks for an export, and what stops it. */
 export interface Neo4jAsker {

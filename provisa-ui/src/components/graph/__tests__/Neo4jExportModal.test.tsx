@@ -132,12 +132,23 @@ describe("the Neo4j export dialog", () => {
       body: {
         read: "query",
         query: "MATCH (n) RETURN n",
+        variables: {},
         url: "http://localhost:7474",
         username: "neo4j",
         password: "pw",
         database: "neo4j",
       },
     });
+  });
+
+  // REQ-352: a Cypher query's values are its variables, and a body with params is refused.
+  it("sends a query's variables for its script too", async () => {
+    answering({ script: "MERGE (n);", kept_as_text: [] });
+    choose("This query");
+    fireEvent.click(screen.getByTestId("neo4j-download-script-btn"));
+    await waitFor(() => expect(download).toHaveBeenCalled());
+    expect(sent().url).toBe("/data/neo4j-export/script?domains=sales");
+    expect(sent().body).toEqual({ read: "query", query: "MATCH (n) RETURN n", variables: {} });
   });
 
   it("asks for the session's script by name alone", async () => {

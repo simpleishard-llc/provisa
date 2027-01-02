@@ -232,8 +232,8 @@ def _export(
     return _sent(boot, "/data/neo4j-export", {**asked, **_LOGIN, "url": neo4j.url}, role)
 
 
-def _query(query: str, **params: Any) -> dict[str, Any]:
-    return {"read": "query", "query": query, "params": params}
+def _query(query: str, **variables: Any) -> dict[str, Any]:
+    return {"read": "query", "query": query, "variables": variables}
 
 
 @pytest.fixture
@@ -292,6 +292,28 @@ def test_a_path_and_a_parameter(server, neo4j):
     asked = _query("MATCH p = (t:Trips)-[]->(:Orders) WHERE t.id = $id RETURN p", id=2)
     status, said = _export(server, neo4j, asked)
     assert (status, said["imported"]) == (200, 3), said
+
+
+@pytest.mark.parametrize("path", ["/data/neo4j-export", "/data/neo4j-export/script"])
+def test_a_query_sent_with_params_is_refused_by_name(server, neo4j, path):  # REQ-352
+    """As /data/cypher refuses it, and never read without its values."""
+    asked = {"read": "query", "query": "MATCH (n:Orders) RETURN n", "params": {"id": 2}}
+    refused = _sent(server, "/data/cypher", {k: asked[k] for k in ("query", "params")})
+    if not path.endswith("script"):
+        asked |= {**_LOGIN, "url": neo4j.url}
+    status, said = _sent(server, path, asked)
+    assert (status, said["code"]) == (400, "cypher.refused"), said
+    assert said["detail"] == refused[1]["detail"]
+    assert neo4j.calls == []
+
+
+@pytest.mark.parametrize("path", ["/data/neo4j-export", "/data/neo4j-export/script"])
+def test_null_variables_are_none_given(server, neo4j, path):  # REQ-352
+    asked = {**_query("MATCH (n:Orders) RETURN n"), "variables": None}
+    if not path.endswith("script"):
+        asked |= {**_LOGIN, "url": neo4j.url}
+    status, said = _sent(server, path, asked)
+    assert status == 200, said
 
 
 @pytest.mark.parametrize(
