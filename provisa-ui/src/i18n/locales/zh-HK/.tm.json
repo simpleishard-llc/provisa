@@ -6144,7 +6144,6 @@
   "zh-HK/navBar.json::navBar.tourStart": "Take a guided tour",
   "zh-HK/navBar.json::navBar.userMenu": "User menu",
   "zh-HK/navBar.json::navBar.whatsNew": "What's new",
-  "zh-HK/neo4jExportModal.json::neo4jExportModal.cancel": "Cancel",
   "zh-HK/neo4jExportModal.json::neo4jExportModal.cancelled": "Export cancelled.",
   "zh-HK/neo4jExportModal.json::neo4jExportModal.close": "Close",
   "zh-HK/neo4jExportModal.json::neo4jExportModal.database": "Database",
