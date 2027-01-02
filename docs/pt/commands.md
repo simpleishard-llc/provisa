@@ -662,7 +662,7 @@ A descrição que você escreve no docstring ou no comentário JSDoc vira a desc
 
 `provisa metadata export` é uma tarefa de camada shell e roda fora do caminho RPC governado. Ele aciona a publicação de metadados sob demanda do servidor em execução, enviando por POST para `/admin/syncing/publish`, a publicação que o **Publish now** da página Context Sync executa, para toda entrada cuja direção inclua Export.
 
-Use-o para conduzir exportações temporizadas a partir do cron ou do CI quando o agendamento `reconcile_cron` configurado não é granular o bastante:
+Use-o para conduzir exportações temporizadas a partir do cron ou do CI quando o agendamento `export_cron` configurado não é granular o bastante:
 
 ```bash
 provisa metadata export --api https://acme.provisa.org --token "$PROVISA_API_TOKEN"

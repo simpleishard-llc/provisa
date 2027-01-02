@@ -224,7 +224,7 @@ provisa metadata export \
 # 0 6 * * *  provisa metadata export --api https://acme.provisa.org >> /var/log/provisa-export.log 2>&1
 ```
 
-ב-[ייצוא מטא-דאטה](metadata-export.md#from-the-command-line) נמצא מדריך התצורה המלא, כולל ספקים, פרטי התחברות, `reconcile_cron` ותוכן תמונת המצב.
+ב-[ייצוא מטא-דאטה](metadata-export.md#from-the-command-line) נמצא מדריך התצורה המלא, כולל ספקים, פרטי התחברות, `export_cron` ותוכן תמונת המצב.
 
 ---
 

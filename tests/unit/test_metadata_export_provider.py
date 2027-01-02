@@ -33,7 +33,6 @@ from provisa.api.metadata_export.registry import (
 from provisa.core.models import (
     CatalogConnection,
     CatalogsConfig,
-    MetadataExportConfig,
     MetadataExportTarget,
 )
 
@@ -87,10 +86,15 @@ def test_unknown_provider_is_refused_at_construction(isolated_registry):
     assert "openlineage" in str(exc.value)
 
 
-def test_the_export_settings_hold_only_the_organisation_wide_schedule():
-    # REQ-2247: what is published, and where, is on each Syncing entry; the export keeps the
-    # schedule of the reconcile alone (REQ-1072).
-    assert set(MetadataExportConfig.model_fields) == {"reconcile_cron"}
+def test_a_configuration_stating_the_org_wide_export_schedule_is_refused_by_name():
+    # REQ-1072, REQ-2247: the schedule is each Syncing entry's own; a file stating the former one is
+    # told where it goes rather than read past.
+    from provisa.core.config_loader import parse_config_dict
+
+    with pytest.raises(ValueError) as exc:
+        parse_config_dict({"metadata_export": {"reconcile_cron": "0 * * * *"}})
+    assert "metadata_export.reconcile_cron is no longer a setting" in str(exc.value)
+    assert "Set export_cron on each entry" in str(exc.value)
 
 
 def test_provider_without_a_name_fails_registration(isolated_registry):
@@ -208,10 +212,11 @@ def test_credentials_are_redacted_in_repr_and_logs(caplog):
     assert "sk-live-do-not-print" not in caplog.text
 
 
-def test_config_is_mounted_on_provisa_config():
+def test_the_entries_are_mounted_on_provisa_config_and_no_export_section_is():
     from provisa.core.models import ProvisaConfig
 
-    assert "metadata_export" in ProvisaConfig.model_fields
+    assert "catalogs" in ProvisaConfig.model_fields
+    assert "metadata_export" not in ProvisaConfig.model_fields
 
 
 # ---------------------------------------------------------------------------

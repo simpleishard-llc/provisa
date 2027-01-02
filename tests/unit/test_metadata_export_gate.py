@@ -24,7 +24,7 @@ import types
 
 import pytest
 
-from provisa.api.metadata_export import publishing
+from provisa.api.metadata_export import entry_schedules, publishing
 
 ORG_ID = "acme"
 
@@ -36,12 +36,10 @@ _ATLAS = {
     "endpoint": "http://atlas:21000",
     "domains": ["sales"],
     "role": "steward",
+    "export_cron": "0 * * * *",
 }
 # REQ-2247: what a publish reaches is each Syncing entry whose direction includes Export.
-_CONFIGURED: dict = {
-    "catalogs": [_ATLAS],
-    "metadata_export": {"reconcile_cron": "0 * * * *"},
-}
+_CONFIGURED: dict = {"catalogs": [_ATLAS]}
 
 
 @pytest.fixture
@@ -80,6 +78,9 @@ def org(monkeypatch):
     return _at
 
 
+_SCHEDULED = entry_schedules.job_id(ORG_ID, "export", "atlas")
+
+
 def _scheduler():
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
@@ -94,13 +95,13 @@ async def test_an_entitled_org_gets_both_sync_jobs_on_its_own_schedule(org):
     await publishing.register_org_jobs(scheduler, ORG_ID)
 
     drain = scheduler.get_job(publishing.drain_job_id(ORG_ID))
-    reconcile = scheduler.get_job(publishing.reconcile_job_id(ORG_ID))
+    reconcile = scheduler.get_job(_SCHEDULED)
     assert drain is not None and list(drain.args) == [ORG_ID]
-    assert reconcile is not None and list(reconcile.args) == [ORG_ID]
+    assert reconcile is not None and list(reconcile.args) == [ORG_ID, "atlas"]
     # The org id is bound to the job rather than read from ambient state when it fires, which is
     # what keeps one org's cron from publishing whatever org happened to be current.
     assert drain.func is publishing.drain_org
-    assert reconcile.func is publishing.reconcile_org
+    assert reconcile.func is publishing.reconcile_entry
 
 
 @pytest.mark.asyncio
@@ -114,14 +115,14 @@ async def test_an_unentitled_org_has_its_sync_jobs_disarmed(org):
     await publishing.register_org_jobs(scheduler, ORG_ID)
 
     assert scheduler.get_job(publishing.drain_job_id(ORG_ID)) is None
-    assert scheduler.get_job(publishing.reconcile_job_id(ORG_ID)) is None
+    assert scheduler.get_job(_SCHEDULED) is None
 
 
 @pytest.mark.asyncio
 async def test_an_unentitled_org_cannot_publish_even_on_the_scheduled_path(org):
     org("standard")
     with pytest.raises(publishing.ExportNotAllowed, match="not entitled"):
-        await publishing.publish_snapshot(ORG_ID)
+        await publishing.publish_snapshot(ORG_ID, trigger="schedule")
 
 
 @pytest.mark.asyncio
@@ -129,7 +130,7 @@ async def test_a_scheduled_reconcile_for_an_unentitled_org_is_skipped_not_raised
     """The job fires on a schedule nobody re-armed for the lapse, so it reports nothing to do
     rather than raising into the scheduler's error log every hour."""
     org("standard")
-    assert await publishing.reconcile_org(ORG_ID) is None
+    assert await publishing.reconcile_entry(ORG_ID, "atlas") is None
 
 
 @pytest.mark.asyncio
@@ -148,7 +149,7 @@ async def test_publishing_reads_the_entries_that_export(org):
     org("premium")
     org.configured["catalogs"] = [
         _ATLAS,
-        {**_ATLAS, "id": "atlas-in", "direction": "import"},
+        {**_ATLAS, "id": "atlas-in", "direction": "import", "export_cron": ""},
         {"id": "terms", "type": "ontology", "direction": "both"},
     ]
     _, targets = await publishing._export_config(ORG_ID)
@@ -162,11 +163,11 @@ async def test_an_org_with_no_entry_that_exports_has_its_sync_jobs_disarmed(org)
     scheduler = _scheduler()
     await publishing.register_org_jobs(scheduler, ORG_ID)
 
-    org.configured["catalogs"] = [{**_ATLAS, "direction": "import"}]
+    org.configured["catalogs"] = [{**_ATLAS, "direction": "import", "export_cron": ""}]
     await publishing.register_org_jobs(scheduler, ORG_ID)
 
     assert scheduler.get_job(publishing.drain_job_id(ORG_ID)) is None
-    assert scheduler.get_job(publishing.reconcile_job_id(ORG_ID)) is None
+    assert scheduler.get_job(_SCHEDULED) is None
 
 
 @pytest.mark.asyncio
@@ -180,7 +181,8 @@ async def test_a_run_to_an_entry_whose_export_is_off_is_refused_before_a_snapsho
 
     monkeypatch.setattr(publishing, "org_snapshot", _no_snapshot)
     org("premium")
-    org.configured["catalogs"] = [_ATLAS, {**_ATLAS, "id": "atlas-in", "direction": "import"}]
+    imports_only = {**_ATLAS, "id": "atlas-in", "direction": "import", "export_cron": ""}
+    org.configured["catalogs"] = [_ATLAS, imports_only]
 
     with pytest.raises(SyncDirectionOff, match="'atlas-in' does not export"):
-        await publishing.publish_snapshot(ORG_ID, only="atlas-in")
+        await publishing.publish_snapshot(ORG_ID, only="atlas-in", trigger="schedule")

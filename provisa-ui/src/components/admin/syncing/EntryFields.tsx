@@ -12,8 +12,8 @@
 // read it. Every entry has its name, type, direction and domains. A data catalog also has its
 // provider, how Provisa reaches it and signs in (REQ-2122), and, when its direction includes
 // Export, its export settings: the role it is published as (REQ-2152), the DataZone project and
-// the Delta Share option. A data catalog whose direction includes Import has its import schedule;
-// the server's refusal of it is shown on the field (`importCronProblem`).
+// the Delta Share option. A data catalog has a schedule for each direction it syncs in; the
+// server's refusal of one is shown on its field (`scheduleProblems`).
 //
 // Credentials are entered here and never read back: the server reports each as set/not-set, so an
 // empty field means "leave the stored one alone" rather than "no secret".
@@ -27,6 +27,7 @@ import {
   SYNC_DIRECTIONS,
   startingDirection,
   SYNC_ENTRY_TYPES,
+  type ScheduleField,
   type SyncEntry,
   type SyncSecretField,
 } from "../../../api/syncing";
@@ -60,8 +61,8 @@ export interface EntryFieldsProps {
   entitled: boolean;
   onChange: (patch: Partial<SyncEntry>) => void;
   onSecret: (field: SyncSecretField, value: string) => void;
-  /** The server's refusal of the import schedule, shown on its field. */
-  importCronProblem?: string;
+  /** The server's refusal of a direction's schedule, shown on its field. */
+  scheduleProblems?: Partial<Record<ScheduleField, string>>;
 }
 
 export function EntryFields({
@@ -75,7 +76,7 @@ export function EntryFields({
   entitled,
   onChange,
   onSecret,
-  importCronProblem,
+  scheduleProblems,
 }: EntryFieldsProps) {
   const { t } = useTranslation();
   const read = useFormRead();
@@ -249,6 +250,26 @@ export function EntryFields({
     );
   };
 
+  const schedule = (
+    field: ScheduleField,
+    testId: string,
+    label: string,
+    help: string,
+    disabled = false,
+  ) => (
+    <FormField docs="metadata-export/#configuration" help={help} size="medium">
+      <TextInput
+        label={label}
+        data-testid={testId}
+        placeholder={t("syncingTab.importCronPlaceholder")}
+        value={entry[field]}
+        error={scheduleProblems?.[field]}
+        disabled={disabled}
+        onChange={(e) => onChange({ [field]: e.currentTarget.value })}
+      />
+    </FormField>
+  );
+
   const exportSettings = () =>
     isCatalog && exportsTo(entry.direction) ? (
       <>
@@ -352,6 +373,7 @@ export function EntryFields({
                     role: null,
                     datazone_project_id: "",
                     delta_share: false,
+                    export_cron: "",
                     import_cron: "",
                   },
             );
@@ -372,9 +394,13 @@ export function EntryFields({
           onChange={(v) => {
             if (!v) return;
             const direction = v as SyncEntry["direction"];
-            // A direction that is off never runs, so an entry that stops importing drops its
-            // import schedule.
-            onChange(importsFrom(direction) ? { direction } : { direction, import_cron: "" });
+            // A direction that is off never runs, so an entry that stops syncing in one drops that
+            // direction's schedule.
+            onChange({
+              direction,
+              ...(exportsTo(direction) ? {} : { export_cron: "" }),
+              ...(importsFrom(direction) ? {} : { import_cron: "" }),
+            });
           }}
         />
       </FormField>
@@ -418,23 +444,25 @@ export function EntryFields({
           </FormField>
         </>
       )}
-      {isCatalog && importsFrom(entry.direction) && (
-        <FormField
-          docs="metadata-export/#configuration"
-          help={t("syncingTab.importCronHelp")}
-          size="medium"
-        >
-          <TextInput
-            label={t("syncingTab.importCron")}
-            data-testid="syncing-import-cron"
-            placeholder={t("syncingTab.importCronPlaceholder")}
-            value={entry.import_cron}
-            error={importCronProblem}
-            onChange={(e) => onChange({ import_cron: e.currentTarget.value })}
-          />
-        </FormField>
-      )}
       {exportSettings()}
+      {isCatalog &&
+        exportsTo(entry.direction) &&
+        schedule(
+          "export_cron",
+          "syncing-export-cron",
+          t("syncingTab.exportCron"),
+          t("syncingTab.exportCronHelp"),
+          // Below the plan's tier nothing is published, on a schedule or by hand.
+          !entitled,
+        )}
+      {isCatalog &&
+        importsFrom(entry.direction) &&
+        schedule(
+          "import_cron",
+          "syncing-import-cron",
+          t("syncingTab.importCron"),
+          t("syncingTab.importCronHelp"),
+        )}
     </>
   );
 }

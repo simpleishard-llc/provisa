@@ -221,20 +221,12 @@ async def import_job(org_id: str, entry_id: str) -> dict[str, Any] | None:
         reset_current_org(token)
 
 
-def import_job_id(org_id: str, entry_id: str) -> str:
-    return f"{_job_prefix(org_id)}{entry_id}"
-
-
-def _job_prefix(org_id: str) -> str:
-    return f"syncing:import:{org_id}:"
-
-
 async def register_import_jobs(scheduler: "AsyncIOScheduler", org_id: str) -> None:
-    """Arm, or re-arm, this org's import jobs: one per entry that imports and has an import
-    schedule; every other import job of the org is removed. Called at startup and whenever the
-    org's entries are saved, so a changed schedule takes effect now."""
+    """Arm, or re-arm, this org's import jobs: one per entry that has an import schedule. Called
+    at startup and whenever the org's entries are saved, on this server or another, so a changed
+    schedule takes effect now."""
     from provisa.api.admin.syncing_router import catalogs_config, stored_settings
-    from provisa.core.cron import cron_trigger
+    from provisa.api.metadata_export import entry_schedules
     from provisa.core.request_context import reset_current_org, set_current_org
 
     token = set_current_org(org_id)
@@ -242,24 +234,7 @@ async def register_import_jobs(scheduler: "AsyncIOScheduler", org_id: str) -> No
         config = catalogs_config(await stored_settings())
     finally:
         reset_current_org(token)
-    scheduled = {c.id: c.import_cron for c in config.catalogs if c.imports and c.import_cron}
-    for job in scheduler.get_jobs():
-        if job.id.startswith(_job_prefix(org_id)) and job.id[len(_job_prefix(org_id)) :] not in (
-            scheduled
-        ):
-            scheduler.remove_job(job.id)
-    for entry_id, cron in scheduled.items():
-        scheduler.add_job(
-            import_job,
-            trigger=cron_trigger(cron),
-            args=[org_id, entry_id],
-            id=import_job_id(org_id, entry_id),
-            name=import_job_id(org_id, entry_id),
-            replace_existing=True,
-            # One import at a time per entry: two would decide the same differences twice.
-            max_instances=1,
-            coalesce=True,
-        )
+    entry_schedules.arm(scheduler, org_id, "import", import_job, config.scheduled("import"))
 
 
 async def register_all_orgs(scheduler: "AsyncIOScheduler") -> None:

@@ -3517,6 +3517,11 @@ async def _build_org_runtime(
                 from provisa.scheduler.jobs import register_org_triggers
 
                 await register_org_triggers(scheduler, org_id, env)
+                # REQ-1072, REQ-2247: and its Syncing entries' jobs, for an org built after the boot
+                # armed those it had.
+                from provisa.api.model_reload import reschedule_syncing
+
+                await reschedule_syncing(org_id, rt.env)
                 # REQ-286/REQ-1266: the org's own live-query engine (prod only).
                 from provisa.api.app_rebuild import start_org_live_engine
 

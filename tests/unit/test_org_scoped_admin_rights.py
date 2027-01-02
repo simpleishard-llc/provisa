@@ -129,8 +129,8 @@ class TestOrgScopedGates:
 
 def test_overridable_keys_exclude_every_deployment_wide_concern():
     # The allow-list is the boundary: a key absent from it has no per-org representation at all.
-    # metadata_export joined the set with REQ-1074: the catalog an org publishes to, and the
-    # credentials it publishes with, are that org's, not the deployment's. REQ-1266 added `naming`
+    # catalogs holds what REQ-1074 made the org's: the catalogs it publishes to, the credentials it
+    # publishes with and each one's schedules (REQ-2247). REQ-1266 added `naming`
     # (domain mode and, with REQ-1327, conventions — NAMING_ORG_KEYS bounds it); REQ-1327 added
     # `sampling`, `hot_tables`, `replication` and `graphql_remote`, field by field in
     # ORG_BLOCK_FIELDS; plus `redirect` and `cache`, which
@@ -144,7 +144,6 @@ def test_overridable_keys_exclude_every_deployment_wide_concern():
         "vector_models",
         "ai_endpoints",
         "nl",
-        "metadata_export",
         "naming",
         "redirect",
         "cache",

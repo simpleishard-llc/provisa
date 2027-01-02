@@ -50,6 +50,7 @@ const MARQUEZ: SyncEntry = {
   role: "steward",
   datazone_project_id: "",
   delta_share: false,
+  export_cron: "",
   import_cron: "",
   api_key_set: false,
   token_set: false,
@@ -68,7 +69,6 @@ const BASE: SyncingState = {
   providers: ["openlineage"],
   beta_providers: [],
   publishable_roles: ["steward"],
-  reconcile_cron: "0 * * * *",
   entries: [MARQUEZ],
 };
 

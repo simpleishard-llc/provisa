@@ -41,10 +41,10 @@ from provisa.api.metadata_export.collibra import CollibraExport
 from provisa.api.metadata_export.datahub import DataHubExport
 from provisa.api.metadata_export.openmetadata import OpenMetadataExport
 from provisa.core.models import (
+    CatalogsConfig,
     Column,
     DataProduct,
     Domain,
-    MetadataExportConfig,
     MetadataExportTarget,
     ProvisaConfig,
     Role,
@@ -638,7 +638,7 @@ def _route_publish(monkeypatch, snapshot, db, exporters: dict) -> None:
         # REQ-2118: the bindings are kept per target, under the target's id. REQ-2122: each
         # target's catalog serves the snapshot's domains, so its tables are published to it.
         domains = sorted({t.domain_id for t in snapshot.tables})
-        return MetadataExportConfig(), [
+        return CatalogsConfig(), [
             MetadataExportTarget(
                 id=target_id,
                 provider="atlas",
@@ -733,7 +733,7 @@ async def test_publish_snapshot_loads_persists_and_prunes_bindings(
 
     _route_publish(monkeypatch, snapshot, db, {"atlas": _Exporter()})
 
-    results = await publishing.publish_snapshot("acme")
+    results = await publishing.publish_snapshot("acme", trigger="manual")
 
     assert results["atlas"].ok
     # The provider was handed both stored bindings before it published.
@@ -770,14 +770,14 @@ async def test_a_publish_after_a_rename_sends_the_uri_the_one_before_it_sent(
             )
 
     _route_publish(monkeypatch, snapshot, db, {"atlas": _Exporter()})
-    await publishing.publish_snapshot("acme")
+    await publishing.publish_snapshot("acme", trigger="manual")
     renamed = replace(
         snapshot,
         tables=[replace(snapshot.tables[0], semantic_uri="provisa://acme/sales/tables/Order")],
         model_uris=frozenset({"provisa://acme/sales/tables/Order"}),
     )
     _route_publish(monkeypatch, renamed, db, {"atlas": _Exporter()})
-    await publishing.publish_snapshot("acme")
+    await publishing.publish_snapshot("acme", trigger="manual")
 
     assert sent[0].previous_uris == ()
     assert sent[1].previous_uris == ("provisa://acme/sales/tables/orders",)
@@ -816,7 +816,10 @@ async def test_two_publishes_of_one_org_send_one_after_the_other(
     _route_publish(monkeypatch, snapshot, db, {"atlas": _Exporter()})
 
     first, second = await asyncio.wait_for(
-        asyncio.gather(publishing.publish_snapshot("acme"), publishing.publish_snapshot("acme")),
+        asyncio.gather(
+            publishing.publish_snapshot("acme", trigger="manual"),
+            publishing.publish_snapshot("acme", trigger="manual"),
+        ),
         timeout=30,
     )
 
@@ -850,11 +853,11 @@ async def test_a_binding_the_publish_captured_is_kept_though_it_names_no_snapsho
 
     _route_publish(monkeypatch, snapshot, db, {"atlas": _Exporter()})
 
-    await publishing.publish_snapshot("acme")
+    await publishing.publish_snapshot("acme", trigger="manual")
     async with db.acquire() as conn:
         assert await catalog_binding.load_bindings(conn, "atlas") == captured
     captured = {snapshot.tables[0].semantic_uri: ("guid-1", f"{TABLE_FQN}@provisa")}
-    await publishing.publish_snapshot("acme")
+    await publishing.publish_snapshot("acme", trigger="manual")
     async with db.acquire() as conn:
         assert await catalog_binding.load_bindings(conn, "atlas") == captured
 
@@ -902,7 +905,7 @@ async def test_what_one_entry_cannot_be_read_stops_no_other_entry(
         return answer
 
     monkeypatch.setattr(publishing, "entry_profiles", _profiles)
-    results = await publishing.reconcile_org("acme")
+    results = await publishing.publish_snapshot("acme", trigger="schedule")
 
     assert results is not None
     (error,) = results["first"].errors
@@ -929,7 +932,7 @@ async def test_an_entry_whose_record_rules_cannot_be_read_is_sent_the_rest_and_s
         return next(answers)
 
     monkeypatch.setattr(publishing, "entry_record_rules", _rules)
-    results = await publishing.publish_snapshot("acme")
+    results = await publishing.publish_snapshot("acme", trigger="manual")
 
     assert [len(c.taken) for c in (first, second)] == [1, 1]
     (error,) = results["first"].errors
@@ -970,7 +973,7 @@ async def test_a_refusal_an_adapter_does_not_report_is_its_targets_named_failure
         monkeypatch, snapshot, control_plane.org(), {"first": _Refused(), "second": _Accepted()}
     )
 
-    results = await publishing.publish_snapshot("acme")
+    results = await publishing.publish_snapshot("acme", trigger="manual")
 
     (error,) = results["first"].errors
     assert error.asset.fqn() == "first"
@@ -1205,7 +1208,7 @@ async def test_a_retired_product_is_sent_only_where_it_was_published(
     current: dict = {}
 
     async def _export_config(org_id, *, only=None):
-        return MetadataExportConfig(), [
+        return CatalogsConfig(), [
             MetadataExportTarget(
                 id="horizon",
                 provider="snowflake_horizon",
@@ -1253,7 +1256,7 @@ async def test_a_retired_product_is_sent_only_where_it_was_published(
 
     async def publish(*products: DataProductAsset) -> None:
         current["snapshot"] = dataclasses.replace(snapshot, data_products=list(products))
-        assert (await publishing.publish_snapshot("acme"))["horizon"].ok
+        assert (await publishing.publish_snapshot("acme", trigger="manual"))["horizon"].ok
 
     # c360 is published live; old was retired before this target ever had it.
     await publish(product("c360", "live"), product("old", "retired"))
@@ -1295,7 +1298,7 @@ async def test_a_publish_hands_a_catalog_only_its_domains_tables(
     _route_publish(monkeypatch, two_domains, control_plane.org(), {"finance-catalog": _Exporter()})
 
     async def _export_config(org_id, *, only=None):
-        return MetadataExportConfig(), [
+        return CatalogsConfig(), [
             MetadataExportTarget(
                 id="finance-catalog",
                 provider="atlas",
@@ -1307,5 +1310,5 @@ async def test_a_publish_hands_a_catalog_only_its_domains_tables(
 
     monkeypatch.setattr(publishing, "_export_config", _export_config)
 
-    assert (await publishing.publish_snapshot("acme"))["finance-catalog"].ok
+    assert (await publishing.publish_snapshot("acme", trigger="manual"))["finance-catalog"].ok
     assert seen == [["finance"]]

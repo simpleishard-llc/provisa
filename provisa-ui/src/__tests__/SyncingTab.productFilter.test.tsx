@@ -69,7 +69,6 @@ function state(entries: SyncEntry[]): SyncingState {
     providers: ["openlineage"],
     beta_providers: [],
     publishable_roles: ["steward"],
-    reconcile_cron: "",
     entries,
   };
 }

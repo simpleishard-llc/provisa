@@ -25,7 +25,7 @@ import pytest
 from pytest_bdd import given, scenarios, then, when
 from sqlalchemy import select
 
-from provisa.api.metadata_export import publishing
+from provisa.api.metadata_export import entry_schedules, publishing
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
 from provisa.core.database import Database
 from provisa.core.db import init_schema
@@ -52,7 +52,9 @@ def _run(shared_data, coro):
 
 
 def _publishes_ok(published: list[str]):
-    async def _publish(org_id: str) -> dict[str, PublishResult]:  # REQ-2118: by target id
+    async def _publish(
+        org_id: str, *, trigger: str, only: str | None = None
+    ) -> dict[str, PublishResult]:  # REQ-2118: by target id
         published.append(org_id)
         result = PublishResult(provider_name="atlas")
         result.published["table"] = 3
@@ -122,7 +124,9 @@ def _one_publish(shared_data):
 
 @then("a publish the catalog rejected stays claimable instead of being completed")
 def _rejected_stays_claimable(shared_data, monkeypatch):
-    async def _rejecting(org_id: str) -> dict[str, PublishResult]:
+    async def _rejecting(
+        org_id: str, *, trigger: str, only: str | None = None
+    ) -> dict[str, PublishResult]:
         result = PublishResult(provider_name="atlas")
         result.errors.append(AssetError(asset=AssetRefStub("wh.public.orders"), message="HTTP 500"))
         return {"atlas": result}
@@ -149,20 +153,20 @@ def _rejected_stays_claimable(shared_data, monkeypatch):
 def _reconcile_is_scheduled(shared_data):
     from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-    # The reconcile is the same publish on a cron the org owns, so what is asserted is that the
-    # armed job carries that org's id and calls that publish.
+    # The reconcile is the same publish on a cron the org sets on each entry (REQ-2247), so what is
+    # asserted is that the armed job carries that org and that entry and calls that publish.
     scheduler = AsyncIOScheduler()
-    scheduler.add_job(
-        publishing.reconcile_org, trigger="cron", args=[ORG], id=publishing.reconcile_job_id(ORG)
+    entry_schedules.arm(
+        scheduler, ORG, "export", publishing.reconcile_entry, {"atlas": "0 * * * *"}
     )
-    job = scheduler.get_job(publishing.reconcile_job_id(ORG))
+    job = scheduler.get_job(entry_schedules.job_id(ORG, "export", "atlas"))
     assert job is not None
-    assert list(job.args) == [ORG]
-    assert job.func is publishing.reconcile_org
+    assert list(job.args) == [ORG, "atlas"]
+    assert job.func is publishing.reconcile_entry
 
     async def _reconcile() -> None:
-        result = await publishing.reconcile_org(ORG)
-        assert result is not None and all(r.ok for r in result.values())
+        result = await publishing.reconcile_entry(ORG, "atlas")
+        assert result is not None and result.ok
 
     _run(shared_data, _reconcile())
     assert shared_data["published"][-1] == ORG
