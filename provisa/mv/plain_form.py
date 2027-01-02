@@ -16,8 +16,9 @@ narrowed by a mask, a row rule or a hidden column on anything it reads only when
 in the plain form: one SELECT over registered tables and views named directly, joined with ON, each
 output a column or a call with an alias of its own, each column one table's under any engine's rule
 of letter case. A view it reads, where the reader is narrowed on what that reads, is as plain. A
-history may also group one table (:func:`transform_view_rules.grouped_select`). Any other form is
-refused by name (:class:`ViewNotPlain`): what is not known to be read rightly is not read.
+history may also group one table (:func:`transform_view_rules.grouped_select`) by columns the reader
+reads in clear (:func:`transform_view_rules.key_withheld`). Any other form is refused by name
+(:class:`ViewNotPlain`): what is not known to be read rightly is not read.
 
 Whether a call can carry a value of a table the definition does not name is judged by one fixed
 list of names, :data:`ROW_FUNCTIONS` and :data:`FOLDS`. A function someone made in the build engine
@@ -52,6 +53,7 @@ from provisa.mv.transform_view_rules import (
     _relations,
     _table_name,
     grouped_select,
+    key_withheld,
     tables_read,
 )
 from provisa.pgcatalog_core.pg_text import pg_tokens
@@ -527,7 +529,13 @@ def _judged(view: str | None, definition: str, reading: Reading) -> Iterator[exp
     parsed = parsed_view(definition)
     if view is None and reading.history and all(grouped_select(text) for text in texts):
         assert isinstance(parsed, exp.Select)  # grouped_select admits no other
+        why = key_withheld(
+            parsed, reading.gov, reading.state, reading.views, reading.commands, reading.expands
+        )
+        if why is not None:
+            raise _NotPlain(why)
         yield parsed
+        yield from _below(parsed, reading)
         return
     selects = [_plain_select(tree, reading.transforms, reading.lowered) for tree in trees]
     select = selects[-1]  # as the model names it
@@ -546,8 +554,13 @@ def _judged(view: str | None, definition: str, reading: Reading) -> Iterator[exp
         raise _NotPlain("has an outer join, which a row rule cannot filter")
     assert isinstance(parsed, exp.Select)  # _plain_select admits no other
     yield parsed
+    yield from _below(select, reading)
+
+
+def _below(select: exp.Select, reading: Reading) -> Iterator[exp.Select]:
+    """:func:`_judged` of each view ``select`` reads that the reader is narrowed through."""
     for relation in _relations(select):
-        assert isinstance(relation, exp.Table)  # _plain_select admits no other
+        assert isinstance(relation, exp.Table)  # no other in a plain or a grouped SELECT
         below = view_of(relation, reading.views, reading.names)
         if below is None or below in reading.owned:
             continue
