@@ -119,7 +119,7 @@ const ROWS = [
     row_key: '["10", "2"]',
     score: 0.4,
     snippet: "Arrived after the date",
-    ranked_by: "meaning+keyword",
+    ranked_by: "meaning",
   }),
   hit({
     domain: "crm",
@@ -300,6 +300,23 @@ describe("the Search page (REQ-2282)", () => {
     expect(found(second)).toEqual(["Meaning"]);
     expect(found(third)).toEqual(["Keyword"]);
     expect(first).toHaveTextContent("sales_eu · notes · body");
+  });
+
+  it("says what the server says found a result, whatever its snippet holds", async () => {
+    answers = [
+      // The word is in another part of a long text than the one quoted.
+      hit({ row_key: "1", snippet: "Arrived after the date", ranked_by: "meaning+keyword" }),
+      hit({ row_key: "2", snippet: "Translated at last", ranked_by: "meaning" }),
+    ];
+    open("/context/search?q=late");
+    const rows = await screen.findAllByTestId("search-hit");
+    expect(
+      rows.map((r) =>
+        within(r)
+          .getAllByTestId("search-found-by")
+          .map((b) => b.textContent),
+      ),
+    ).toEqual([["Meaning", "Keyword"], ["Meaning"]]);
   });
 
   it("links each entity to its row on the Entities page, and a term to its own", async () => {

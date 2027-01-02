@@ -467,6 +467,45 @@ class TestSearch:
         assert [h["row_key"] for h in hits] == ["a", "b", "c"]
 
 
+class TestHowARowMatched:
+    """REQ-2282: each hit says what matched it, which its snippet may not show."""
+
+    async def test_a_word_outside_the_quoted_chunk_is_a_keyword_match(self):
+        rows = {"1": "Gadget. " + LONG}
+        (hit,) = await _search(await _held(rows), rows, question="gadget")
+        assert "gadget" not in hit["snippet"].lower()
+        assert hit["ranked_by"] == ["meaning", "keyword"]
+
+    async def test_a_row_holding_no_word_of_the_question_is_matched_by_meaning_alone(self):
+        rows = {"1": LONG, "2": "Gadget weather"}
+        hits = await _search(await _held(rows), rows, question="gadget")
+        assert {h["row_key"]: h["ranked_by"] for h in hits} == {
+            "1": ["meaning"],
+            "2": ["meaning", "keyword"],
+        }
+
+    async def test_a_row_not_embedded_yet_is_matched_by_keyword_alone(self):
+        rows = {"1": "weather", "2": "Gadget"}
+        hits = await _search(await _held({"1": "weather"}), rows, question="gadget")
+        assert {h["row_key"]: h["ranked_by"] for h in hits} == {
+            "1": ["meaning"],
+            "2": ["keyword"],
+        }
+
+    @pytest.mark.parametrize("state", ["plain", "faked"])
+    async def test_a_row_only_the_keyword_read_found_says_so_though_it_scores_no_word(self, state):
+        """The read finds pay inside payroll, which the score does not count as the word."""
+        rows = {"1": "The payroll office"}
+        (hit,) = await _search(await _held({}), rows, question="pay", state=state)
+        assert hit["score"] == 0 and hit["ranked_by"] == ["keyword"]
+
+    async def test_a_word_the_caller_does_not_read_is_not_told(self):
+        """The embedded text holds the word; the text the caller reads does not."""
+        store = await _held({"1": "Gadget. " + LONG})
+        (hit,) = await _search(store, {"1": "Xxxxxx. " + LONG}, question="gadget")
+        assert hit["ranked_by"] == ["meaning"]
+
+
 def _as_main_quotes(text: str, *words: str) -> str:
     """The quote of a row that has no chunk to quote: of its whole text."""
     return text_search.snippet(text, list(words))
