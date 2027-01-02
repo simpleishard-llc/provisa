@@ -33,6 +33,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 
+import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, traverse_scope
@@ -290,6 +291,14 @@ def with_source_enums(
     return written if changed else tree
 
 
+def type_said(said: str) -> exp.DataType:
+    """The type PostgreSQL spells ``said``, its name held as the identifiers it is of, as a
+    statement's own cast holds it: ``DataType.build`` keeps the text, quotes and all, in which the
+    engine finds no type's name (``duckdb_runtime._type_parts``)."""
+    # REQ-913: template -- a type's name alone, as the catalog or the parser wrote it.
+    return sqlglot.parse_one(f"CAST(NULL AS {said})", read="postgres").args["to"]
+
+
 def marked_source_casts(tree: exp.Expr, enums: SourceEnums) -> exp.Expr:
     """``tree`` with each cast to a source's enum, or to an array of one, written as a call of
     SOURCE_CAST that names the type: a new tree where it writes one, else ``tree`` itself, never
@@ -321,7 +330,7 @@ def _written_for_postgres(call: exp.Anonymous) -> exp.Expr:
     """A marker or a form, as the source that holds the type reads it."""
     if call.name.lower() == SOURCE_CAST:
         value, shown = call.expressions
-        return exp.cast(value.copy(), exp.DataType.build(shown.this, dialect="postgres", udt=True))
+        return exp.Cast(this=value.copy(), to=type_said(shown.this))
     params, form = _POSTGRES_FORMS[call.name.lower()]
     values = dict(zip(params, call.expressions))
 

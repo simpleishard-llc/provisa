@@ -372,7 +372,8 @@ def _type_parts(data_type: exp.DataType) -> tuple[str, ...]:
     (read as PostgreSQL) or as the name itself (read as DuckDB)."""
     kind = data_type.args.get("kind")
     if isinstance(kind, exp.Dot):
-        return tuple(p.name for p in kind.parts)
+        # Not Dot.parts, which reads the first of them as a column and drops it.
+        return tuple(p.name for p in kind.flatten())
     if isinstance(kind, exp.Identifier):
         return (kind.name,)
     if isinstance(kind, str):

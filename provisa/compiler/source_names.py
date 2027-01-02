@@ -28,7 +28,6 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
@@ -45,7 +44,7 @@ from provisa.compiler.called_functions import (
 from provisa.compiler.rls import returns_rows
 from provisa.compiler.sql_validator import ValidationViolation
 from provisa.core.ir_types import is_ir_type
-from provisa.transpiler.pg_forms_enum import SOURCE_CAST
+from provisa.transpiler.pg_forms_enum import SOURCE_CAST, type_said
 from provisa.transpiler.server_functions import postgres_names_type
 
 #: A type as a statement names it: its schema, None where it says none, and its name.
@@ -142,15 +141,9 @@ def _named_argument(argument: exp.Expr) -> str:
     return name.name if name.args.get("quoted") else name.name.lower()
 
 
-def _type(said: str) -> exp.DataType:
-    """The type PostgreSQL's catalog spells ``said``."""
-    # REQ-913: template -- a type's name alone, as the catalog or the parser wrote it.
-    return sqlglot.parse_one(f"CAST(NULL AS {said})", read="postgres").args["to"]
-
-
 def of_type(value: exp.Expr, said: str | None) -> exp.Expr:
     """``value`` as one of the type the catalog spells ``said``; as it is where none is told."""
-    return value if said is None else exp.Cast(this=value, to=_type(said))
+    return value if said is None else exp.Cast(this=value, to=type_said(said))
 
 
 def _is_row(value: exp.Expr) -> bool:
@@ -183,7 +176,7 @@ def given_as(value: exp.Expr, said: str | None, both_ways: bool = False) -> exp.
     is then of arrays of one type or refused."""
     if said is None:
         return value
-    untold = exp.Cast(this=exp.Null(), to=_type(said))
+    untold = exp.Cast(this=exp.Null(), to=type_said(said))
     if any(_may_return_rows(node) for node in value.walk()):
         # No CASE holds a function that returns rows; the elements of an array are brought to one
         # type too, and two arrays joined are.
@@ -199,7 +192,7 @@ def given_as(value: exp.Expr, said: str | None, both_ways: bool = False) -> exp.
     if not both_ways:
         return of_type(one, said)
     same = exp.EQ(
-        this=exp.Cast(this=exp.Null(), to=_type(f"{said}[]")),
+        this=exp.Cast(this=exp.Null(), to=type_said(f"{said}[]")),
         expression=exp.Array(expressions=[one.copy()]),
     )
     return exp.Case(ifs=[exp.If(this=same, true=exp.Null())], default=one)
@@ -255,7 +248,7 @@ def _marked(call: exp.Expr) -> bool:
 
 
 def _type_marked(call: exp.Expr) -> exp.DataType:
-    return _type(call.expressions[1].this)
+    return type_said(call.expressions[1].this)
 
 
 def _a_sources(data_type: exp.DataType) -> bool:
@@ -341,7 +334,7 @@ def write_enums(tree: exp.Expr, enum: Callable[[Named], Any]) -> bool:
         value = cast.this if isinstance(cast, exp.Cast) else cast.expressions[0]
         if not isinstance(value, (exp.Literal, exp.Null, exp.Parameter, exp.Placeholder)):
             text = "TEXT[]" if to.this == exp.DataType.Type.ARRAY else "TEXT"
-            value.replace(exp.Cast(this=value.copy(), to=_type(text)))
+            value.replace(exp.Cast(this=value.copy(), to=type_said(text)))
         if isinstance(cast, exp.Cast):
             cast.set("to", to)
         else:

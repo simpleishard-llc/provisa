@@ -34,13 +34,15 @@ from chdb.session import Session
 from provisa.audit.context import current_audit_identity, with_audit_identity
 from provisa.core.pg_enum import SourceEnum, array_text
 from provisa.core.pg_error import PostgresError
+from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire.cast_types import statement_casts
 from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import MetadataFunctionRefused, expand
 from provisa.transpiler import pg_forms_enum
-from provisa.transpiler.transpile import transpile, transpile_to_duckdb
+from provisa.transpiler.bind_style import DIALECT
+from provisa.transpiler.transpile import lowered_statement, transpile, transpile_to_duckdb
 from tests.unit.pgwire.everyday_function_statements import PROBES, STATEMENTS
 from tests.unit.pgwire.pg17_everyday_function_answers import RECORDED
 
@@ -362,6 +364,21 @@ def test_a_cast_to_a_source_enum_is_refused_by_the_types_name(dialect: str, sql:
 
 def test_a_cast_to_a_source_enum_reaches_the_duckdb_that_attaches_it():
     assert f"CAST('a' AS {_NAME})" in transpile_to_duckdb(_marked(_DERIVED), generated=False)
+
+
+@pytest.mark.parametrize("name", [_NAME, '"conformance"."probe_enum"'])
+def test_a_marked_cast_runs_on_the_duckdb_that_attaches_its_source(name: str):
+    """However the mark writes the type's name, quoted as the calls' check writes it or not."""
+    runtime = DuckDBFederationRuntime()
+    runtime.connection.execute("ATTACH ':memory:' AS \"_src_probe\"")
+    runtime.connection.execute('CREATE SCHEMA "_src_probe".conformance')
+    runtime.connection.execute(
+        "CREATE TYPE \"_src_probe\".conformance.probe_enum AS ENUM ('a', 'b', 'c')"
+    )
+    b, a = (f"{pg_forms_enum.SOURCE_CAST}('{label}', '{name}')" for label in "ba")
+    sql = f"SELECT pg_catalog.enum_lt({a}, {b}) AS v, pg_catalog.enum_cmp({b}, {a}) AS w"
+    written = lowered_statement(sql, "duckdb", generated=False)
+    assert asyncio.run(runtime.run(written.bound(DIALECT, ()))).rows == [(True, 1)]
 
 
 def test_a_cast_to_a_source_enum_reaches_the_postgresql_that_holds_it():

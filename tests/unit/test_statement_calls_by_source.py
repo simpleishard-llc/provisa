@@ -21,6 +21,7 @@ of them the command. Each function here counts its calls where it is.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
@@ -517,6 +518,19 @@ def test_a_cast_to_an_enum_of_the_source_is_served(server, counted, surface, val
 def test_an_enum_is_the_one_of_the_source_read(server, surface, sql):
     accepted, said = _SURFACES[surface](server, "org_admin", sql)
     assert accepted and "west" in said, said
+
+
+@_SURFACE
+@pytest.mark.parametrize("name", ["b.hue", '"b"."hue"'])
+def test_an_enums_order_with_no_table_is_the_engines_that_attaches_its_source(
+    server, surface, name, request
+):
+    sql = f"SELECT enum_lt('east'::{name}, 'west'::{name}) AS c"
+    accepted, said = _SURFACES[surface](server, "org_admin", sql)
+    if request.node.callspec.params["server"] == "duckdb":
+        assert accepted and "true" in said.lower(), said
+    else:  # which holds no type of a source's: refused by the type's name, or the function's
+        assert not accepted and re.search("hue|enum_lt.. has no form", said), said
 
 
 #: Types each engine ships that sqlglot has no type of.
