@@ -254,7 +254,7 @@ async def test_data_products_projected_from_live_state():  # REQ-1634
         "support_contact": "data-team@example.com",
     }
     # A stored row has every column; a draft with no successor writes none of the status fields.
-    stored = {**row, "status": "draft", "successor_id": None}
+    stored = {**row, "status": "draft", "successor_id": None, "questions": []}
     cfg = await _run(base={"tables": []}, tables=[], data_products=[stored])
     assert cfg["data_products"] == [row]
 
@@ -443,6 +443,7 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
         "domain_id": "shelter",
         "name": "Workforce Ops",
         "successor_id": None,
+        "questions": [],  # NOT NULL in the store
     }
     cfg = await _run(base={"tables": []}, tables=tables, data_products=[stored], member_ids=[5, 1])
     assert cfg["data_products"][0]["tables"] == ["assignments", "pets"]
