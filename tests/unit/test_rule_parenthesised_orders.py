@@ -20,6 +20,7 @@ from __future__ import annotations
 import psycopg
 import pytest
 
+from provisa.compiler.rls import RuleNameUnanswered
 from provisa.compiler.write_admission import WriteNotAdmitted
 from tests.embedded_pg import own_database
 from tests.unit import test_rule_column_list_names as names
@@ -90,6 +91,14 @@ _QUERIES = [
     f"(({_UNION}) LIMIT 2) ORDER BY id",
     f"({_ALL} LIMIT 3) ORDER BY id",
     f"{_UNION} ORDER BY 1 DESC LIMIT 2",
+    # By an output that PostgreSQL names after the column it is of, as the row's own is named.
+    "(SELECT (t.fare) FROM s.trips t UNION SELECT id FROM s.zones LIMIT 2) ORDER BY fare DESC",
+    "(SELECT t.fare::int FROM s.trips t UNION SELECT id FROM s.zones LIMIT 2) ORDER BY fare",
+    "(SELECT (t.id) FROM s.trips t UNION SELECT id FROM s.zones LIMIT 2) ORDER BY id DESC",
+    "(SELECT t.fare::int FROM s.trips AS t(id, fare) UNION SELECT id FROM s.zones LIMIT 2)"
+    " ORDER BY fare",
+    "SELECT x.id FROM ((SELECT * FROM s.trips UNION SELECT * FROM s.trips LIMIT 2)"
+    " ORDER BY fare DESC) AS x",
     "(SELECT id FROM s.trips INTERSECT SELECT id FROM s.zones LIMIT 1) ORDER BY id DESC",
     "(SELECT id FROM s.trips EXCEPT SELECT id FROM s.zones LIMIT 1) ORDER BY id DESC",
     # One of a UNION's own.
@@ -124,6 +133,12 @@ _BROUGHT_IN = [
     "id NOT IN ((SELECT t.i FROM s.trips AS t(i, f) LIMIT 2) ORDER BY i)",
     "id IN ((SELECT i FROM s.trips AS t(i, f) LIMIT 2) ORDER BY f)",
     "id NOT IN ((SELECT i FROM s.trips AS t(i, f) LIMIT 2) ORDER BY f)",
+]
+#: Ordered by what PostgreSQL does not order a UNION by: a column that is no output, or the row's.
+_REFUSED = [
+    f"id IN (({_UNION} LIMIT 2) ORDER BY fare)",
+    f"id IN (({_UNION} LIMIT 2) ORDER BY trips.fare)",
+    f"id NOT IN (({_UNION} LIMIT 2) ORDER BY trips.id DESC)",
 ]
 
 
@@ -160,6 +175,16 @@ async def test_it_is_ordered_and_then_cut(monkeypatch, reference, postgres, rule
     physical = await lists._physical(monkeypatch, rule, lists._TRIPS)
     given["clickhouse"] = lists._clickhouse(physical, _CLICKHOUSE)
     assert given == dict.fromkeys(given, expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _REFUSED)
+async def test_a_union_ordered_by_no_output_is_refused(monkeypatch, reference, rule):
+    with pytest.raises(psycopg.errors.FeatureNotSupported):
+        reference.execute(f"SELECT id FROM s.trips WHERE {rule}")
+    assert lists._saved(monkeypatch, rule, lists._TRIPS) is not None
+    with pytest.raises(RuleNameUnanswered):
+        await lists._physical(monkeypatch, rule, lists._TRIPS)
 
 
 @pytest.mark.asyncio

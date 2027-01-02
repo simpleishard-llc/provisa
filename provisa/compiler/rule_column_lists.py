@@ -38,6 +38,7 @@ from sqlglot import exp
 from provisa.compiler.cte_utils import (
     RULE_ROW_NAME,
     cte_in_scope,
+    first_select,
     folded_identifier,
     gives_columns,
     is_a_group,
@@ -145,7 +146,7 @@ def _figured(output: exp.Expr) -> str | None:
     where it is none of these (:data:`_CALLS`)."""
     while True:
         if isinstance(output, exp.Column):
-            return None if isinstance(output.this, exp.Star) else output.name
+            return None if isinstance(output.this, exp.Star) else folded_identifier(output.this)
         if type(output) in _CALLS:
             return _CALLS[type(output)]
         if isinstance(
@@ -163,17 +164,14 @@ def _figured(output: exp.Expr) -> str | None:
 
 
 def names_written_out(rule: Rule) -> Rule:
-    """``rule`` as it is when it has no column alias list; else a copy with each name inside its
-    subqueries as PostgreSQL reads it: folded unless quoted, then quoted, and an output named
-    after a column or a call (``t.fare``, ``t.fare::int``, ``max(t.fare)``) given that name as its
-    alias. What the author wrote is kept for a refusal to quote (:data:`SAID`).
-
-    With a list or without, each query in parentheses first has its clauses inside them
-    (:func:`_clauses_inside`): its ORDER BY names what the query's own would."""
+    """A copy of ``rule`` with the clauses outside a query's parentheses read as the query's own
+    (:func:`_clauses_inside`). Where it has a column alias list, each name inside its subqueries is
+    also as PostgreSQL reads it: folded unless quoted, then quoted, and an output named after a
+    column or a call (``t.fare``, ``t.fare::int``, ``max(t.fare)``) given that name as its alias.
+    What the author wrote is kept for a refusal to quote (:data:`SAID`)."""
     rule = _clauses_inside(rule)
     if not _by_place(rule):
         return rule
-    rule = rule.copy()
     for column in rule.find_all(exp.Column):
         if column.find_ancestor(exp.Query) is not None and isinstance(column.this, exp.Identifier):
             column.meta.setdefault(SAID, _said(column))
@@ -187,12 +185,16 @@ def names_written_out(rule: Rule) -> Rule:
         for name in join.args.get("using") or []:
             _write_out(name)
     for select in rule.find_all(exp.Select):
-        outputs = list(select.expressions)
-        for output in outputs:
-            name = None if isinstance(output, exp.Alias) else _figured(output)
-            if name is not None:
-                output.replace(exp.alias_(output.copy(), name, quoted=True))
+        _name_outputs(select)
     return rule
+
+
+def _name_outputs(select: exp.Select) -> None:
+    """Give each output of ``select`` the name PostgreSQL gives it, where known, as its alias."""
+    for output in list(select.expressions):
+        name = None if isinstance(output, exp.Alias) else _figured(output)
+        if name is not None:
+            output.replace(exp.alias_(output.copy(), name, quoted=True))
 
 
 #: What PostgreSQL takes inside or outside the parentheses of a query, and once in all.
@@ -267,7 +269,7 @@ def _write_orders_in_selects(rule: Rule) -> None:
     """Each query in parentheses still ordered or cut outside them,
     ``(.. UNION ..) ORDER BY 1``, as ``SELECT * FROM (.. UNION ..) ORDER BY 1``, IN PLACE: ClickHouse
     has no such form, and DuckDB's writer states where an ORDER BY puts its nulls in a SELECT's
-    alone."""
+    alone. A name that orders it is an output's (:func:`_order_by_outputs`)."""
     queries = [
         query
         for query in rule.find_all(exp.Subquery)
@@ -285,6 +287,32 @@ def _write_orders_in_selects(rule: Rule) -> None:
         query.replace(ordered)
         query.set("alias", exp.TableAlias(this=name))
         ordered.set("from_", exp.From(this=query))
+        _order_by_outputs(ordered, query, name)
+
+
+def _order_by_outputs(ordered: exp.Select, query: exp.Subquery, name: exp.Identifier) -> None:
+    """Qualify each column that orders ``ordered`` by ``name``, what it reads ``query`` by, IN
+    PLACE, and name the outputs of ``query`` as PostgreSQL does: an engine gives ``(t.fare)`` or
+    ``t.fare::int`` another name, and a bare one it did not find there would be read as the
+    row's."""
+    order = ordered.args.get("order")
+    columns = [
+        column
+        for column in (order.find_all(exp.Column) if order is not None else [])
+        if column.find_ancestor(exp.Select) is ordered and isinstance(column.this, exp.Identifier)
+    ]
+    for column in columns:
+        if column.table:
+            _refuse(
+                f"{_said(column)!r} orders a query in parentheses, which only its outputs can. "
+                "Order it by an output's name or position"
+            )
+        column.meta.setdefault(SAID, _said(column))
+        _write_out(column.this)
+        column.set("table", name.copy())
+    first = first_select(query)
+    if columns and first is not None:
+        _name_outputs(first)
 
 
 def _write_out(name: exp.Expr) -> None:
