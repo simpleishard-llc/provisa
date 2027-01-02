@@ -1191,7 +1191,7 @@ def unstated_relationships(
             unstated.add((source, rel["graphql_field"]))
         elif described is not None and source in described:
             # A computed relationship reaches a function, no table.
-            if target is not None and target not in described:
+            if target not in (None, "") and target not in described:
                 unstated.add((source, rel["graphql_field"]))
     return unstated
 

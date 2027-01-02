@@ -3726,6 +3726,8 @@ async def _govern_anew(
     # Governance/routing below this point are untouched and always run per call, on every hit
     # or miss alike.
     from provisa.compiler.prepared import prepare_front_end
+    from provisa.compiler.untold_names import hide_untold, hides_untold
+    from provisa.pgwire.catalog_data import served_database_name
 
     from provisa.compiler.definitions import DefinitionNotAvailable
     from provisa.compiler.served_statements import ExpressionNotStatement, StatementNotServed
@@ -3742,6 +3744,10 @@ async def _govern_anew(
     )
 
     async def _judge_calls(tree: Any) -> None:
+        # REQ-2153: a table that does not exist for the role is, from here on, a name no table
+        # has, before any rule reads the statement.
+        _rights = _governance()
+        hide_untold(tree, _rights.untold, _rights.table_map, served_database_name(state))
         await refuse_calls(tree, sql, role_id, state, _governance, ctx, names_written)
 
     try:
@@ -3780,21 +3786,10 @@ async def _govern_anew(
     # governs it again (_Governed.front).
     _parsed_input = _front.parsed.copy() if _front.localized else _front.parsed
     _metric_semantic_sql = _front.metric_semantic_sql
-    # REQ-2153: a table that does not exist for the role is, from here on, a name no table has.
-    if _callers:
-        from provisa.compiler.untold_names import hide_untold
-        from provisa.pgwire.catalog_data import served_database_name
-
-        _rights = _governance()
-        if hide_untold(
-            _parsed_input,
-            _rights.untold,
-            _rights.table_map,
-            served_database_name(state),
-        ):
-            normalized_sql = _parsed_input.sql(dialect="postgres")
-            if _metric_semantic_sql is not None:
-                _metric_semantic_sql = normalized_sql
+    if _callers and hides_untold(_parsed_input):  # REQ-2153: the text is the marked tree's too
+        normalized_sql = _parsed_input.sql(dialect="postgres")
+        if _metric_semantic_sql is not None:
+            _metric_semantic_sql = normalized_sql
     # REQ-2515: a GRAPH_TABLE is, from here on, the joins it stands for, over the tables and
     # relationships of this role's graph: every later step reads it as those joins by hand.
     from provisa.gql import pgq

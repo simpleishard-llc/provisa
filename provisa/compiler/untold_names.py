@@ -37,36 +37,43 @@ def hidden_table(table: exp.Table) -> int | None:
     return table.meta.get(_HIDDEN)
 
 
+def hides_untold(tree: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]
+    """Whether :func:`hide_untold` marked a name of ``tree``."""
+    return any(hidden_table(table) is not None for table in tree.find_all(exp.Table))
+
+
 def hide_untold(
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     untold: Collection[int],
     table_map: Mapping[str, int],
     database: str,
-) -> bool:
+) -> None:
     """Mark, in place, the schema of each relation of ``tree`` naming a table of ``untold``, and
-    of each column qualified by that schema; whether any was. ``database``: the
-    served database's name, which a reference may be qualified by.
+    of each column qualified by that schema. ``database``: the served database's name, which a
+    reference may be qualified by.
 
     The schema and not the name: a column is qualified by its relation's bare name, which still
     names it. Only a qualified name reaches such a table: a bare one names a served table."""
+    from provisa.compiler.name_binding import travels
     from provisa.compiler.naming import registered_name
 
     if not untold:
-        return False
+        return
     marked: set[tuple[str, str]] = set()
     for table in tree.find_all(exp.Table):
         if not table.db or table.catalog not in ("", database):
             continue
-        table_id = registered_name(f"{table.db}.{table.name}", table_map)
+        # A table read at a time is written as a call, whose name is the table's (REQ-1163).
+        name = table.this.name if travels(table) else table.name
+        table_id = registered_name(f"{table.db}.{name}", table_map)
         if table_id not in untold:
             continue
-        marked.add((table.db.lower(), table.name.lower()))
+        marked.add((table.db.lower(), name.lower()))
         _mark(table.args["db"])
         table.meta[_HIDDEN] = table_id
     for column in tree.find_all(exp.Column) if marked else ():
         if (column.db.lower(), column.table.lower()) in marked:
             _mark(column.args["db"])
-    return bool(marked)
 
 
 def _mark(schema: exp.Identifier) -> None:

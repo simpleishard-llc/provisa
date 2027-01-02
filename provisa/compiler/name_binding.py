@@ -62,7 +62,7 @@ class _Relation:
         return (
             isinstance(node, exp.Table)
             and not node.args.get("alias")
-            and (isinstance(node.this, exp.Identifier) or _travels(node))
+            and (isinstance(node.this, exp.Identifier) or travels(node))
             and not names_a_cte_in_scope(node)
         )
 
@@ -141,7 +141,7 @@ class _Read:
         return self.around is not None and self.around.scope.held.write
 
 
-def _travels(table: exp.Table) -> bool:
+def travels(table: exp.Table) -> bool:
     """Whether ``table`` is a table read in the call form time travel writes
     (``s.t(as_of => ...)``), and no function."""
     call = table.this
@@ -592,7 +592,7 @@ def _columns_named(node: exp.Expr) -> bool:
     if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
         return True
     if isinstance(node, exp.Table):
-        return isinstance(node.this, exp.Identifier) or _travels(node)
+        return isinstance(node.this, exp.Identifier) or travels(node)
     body = node.this if isinstance(node, exp.Lateral) else node
     return isinstance(body, (exp.Subquery, exp.Values))
 

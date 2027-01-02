@@ -42,6 +42,7 @@ import bcrypt
 import psycopg
 import pytest
 import sqlalchemy as sa
+from neo4j import GraphDatabase
 
 from provisa.entities.served import GOLDEN, stored_name
 from tests.integration.worker_boot_harness import WorkerBoot
@@ -609,6 +610,34 @@ def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_othe
     for told in (listed, classes):
         assert table in {name for _, name in told}
         assert _told([list(row) for row in told], hidden) == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "CALL db.labels()",
+        "CALL db.relationshipTypes()",
+        "CALL db.propertyKeys()",
+        "CALL apoc.meta.data()",
+        "CALL apoc.meta.schema()",
+    ],
+)
+def test_the_cypher_schema_calls_name_a_reader_of_one_domain_nothing_of_the_other(party, statement):
+    """Over HTTP and Bolt; a refusal of a call HTTP does not serve says nothing of it either."""
+    for user, role, hidden in (
+        ("cora", "crm_alone", ("billing", "account", "entity_pairs", "entitypairs")),
+        ("cleo", "crm_entities", ("billing", "account", "entity_pairs", "entitypairs")),
+        ("bill", "billing_reader", ("crm", "customer", "entity_pairs", "entitypairs")),
+    ):
+        _, said = _answer(party, user, role, "/data/cypher", {"query": statement})
+        assert _told(said, hidden) == [], said
+        with GraphDatabase.driver(
+            f"bolt://127.0.0.1:{party.ports['bolt']}", auth=(user, _PASSWORD)
+        ) as driver:
+            with driver.session(database=f"provisa_{role}") as session:
+                answered = [repr(r.data()) for r in session.run(statement)]
+        assert answered
+        assert _told(answered, hidden) == [], answered
 
 
 def test_derived_tags_name_a_reader_of_one_domain_nothing_of_the_other(party):

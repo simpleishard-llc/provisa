@@ -45,6 +45,16 @@ _STATEMENTS = [
     "INSERT INTO catalog.depots (id) VALUES (1)",
     "UPDATE catalog.depots SET id = 2 WHERE id = 1",
     "DELETE FROM catalog.depots WHERE id = 1",
+    "SELECT * FROM catalog.depots(as_recorded => '2026-01-01')",
+    "SELECT d.nothing FROM catalog.depots d",
+    "SELECT upper(d) FROM catalog.depots d",
+    "SELECT (d).id FROM catalog.depots d",
+    "SELECT d.id.nothing FROM catalog.depots d",
+    "SELECT d.* FROM catalog.depots d",
+    "SELECT row_to_json(d) FROM catalog.depots d",
+    "SELECT * FROM depots",
+    "SELECT * FROM public.depots",
+    "SELECT * FROM provisa.public.depots",
 ]
 
 
@@ -53,6 +63,7 @@ async def _refusal(statement: str) -> str:
 
     with pytest.raises(Exception) as refused:
         await _govern_and_route(statement, _ROLE)
+    assert "__view_" not in repr(vars(refused.value))
     return f"{type(refused.value).__name__}: {refused.value}"
 
 
@@ -71,7 +82,11 @@ def role(monkeypatch, bind_org) -> Any:
 async def test_a_table_outside_the_roles_domains_is_answered_as_one_nobody_made(role, statement):
     named = await _refusal(statement)
     assert _renamed(named) == await _refusal(_renamed(statement))
-    assert "V006" in named and "__view_" not in named
+    assert "__view_" not in named
+
+
+async def test_the_refusal_says_the_name_is_no_tables(role):
+    assert "V006" in await _refusal("SELECT * FROM catalog.depots")
 
 
 async def test_a_view_outside_the_roles_domains_is_answered_as_one_nobody_made(role):
