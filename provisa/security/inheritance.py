@@ -19,8 +19,9 @@ data here rather than consulted at every lookup:
   a grant is a union up the chain (a column's mask list is read against the chain itself,
   security/masking.resolve, REQ-2059);
 - RLS resolves per table so a role reads no row its parents could not (REQ-1677): its own rule (its
-  table rule before its domain rule) AND the rules its parents resolve ORed, a parent with no rule
-  standing for every row. A role with no rule of its own reads under its parents' rules;
+  table rule before its domain rule, and its rule on every domain above the table's, REQ-1363) AND
+  the rules its parents resolve ORed, a parent with no rule standing for every row. A role with no
+  rule of its own reads under its parents' rules;
 - a role holds what it is given, narrowed by its parents (:func:`effective_rights`, REQ-2155): its
   capabilities, domains and regions are the given ones intersected with the union of what its
   parents hold. A role with no parents holds what it is given. A standard role is the palette: its
@@ -543,18 +544,25 @@ def materialize_rls(
     tables: Iterable[dict],
     parents: dict[str, list[str]],
     actions: Iterable[dict] = (),
+    *,
+    domain_parents: dict[str, str | None],
 ) -> list[dict]:
     """The rule list a role's rows resolve to, as table-level rules per role (REQ-1677).
 
     For every role with parents and every table: the role's own rule (its table rule, else its
-    domain rule for the table's domain) AND the OR of what its parents resolve, the same way. A
+    domain rule for the table's domain) AND the OR of what its parents resolve. A parent resolves
+    its own rule the same way, its rule on every domain above the table's ANDed in (REQ-1363), and
+    what its own parents resolve. ``domain_parents`` is the domain tree (``domain_tree.parent_map``).
+    The role's own rules on the domains above stay domain rules, which ``resolve_table_rules`` ANDs
+    onto every role's tables, one with parents or not. A
     parent with no rule stands for every row, so it lifts the OR; a role with no rule of its own
     reads under its parents' rules; only where nothing narrows is a role unrestricted. So a role
     reads no row its parents could not, in one plain predicate per right, role and target. Roles
     without parents, and every rule its role's parents do not narrow, pass through unchanged, so a
     role's own domain rule still covers a table registered after this build the way it did before.
     """
-    from provisa.compiler.rls import read_rule_row
+    from provisa.compiler.rls import all_of, read_rule_row
+    from provisa.security.domain_tree import ancestors
 
     # REQ-913: each stored rule is read once, here, where it enters; every rule from here on is
     # an expression.
@@ -572,9 +580,22 @@ def materialize_rls(
 
     out = list(rls_rules)
 
+    def inherited(
+        rid: str,
+        own: Callable[[str], list[dict]],
+        memo: dict[str, tuple[Any, list[tuple[str, dict]]]],
+        path: tuple[str, ...] = (),
+    ) -> tuple[Any, list[tuple[str, dict]]]:
+        """The OR of what ``rid``'s parents resolve, None for every row, and the (role, rule) it
+        was made from."""
+        above = [rows_of(p, own, memo, (*path, rid)) for p in parents.get(rid, [])]
+        if not above or any(expr is None for expr, _ in above):
+            return None, []
+        return _ored(e for e, _ in above), [s for _, made in above for s in made]
+
     def rows_of(
         rid: str,
-        own: Callable[[str], dict | None],
+        own: Callable[[str], list[dict]],
         memo: dict[str, tuple[Any, list[tuple[str, dict]]]],
         path: tuple[str, ...] = (),
     ) -> tuple[Any, list[tuple[str, dict]]]:
@@ -583,31 +604,36 @@ def materialize_rls(
             return memo[rid]
         if rid in path:
             raise ValueError(f"role inheritance cycle at {rid!r}: {' -> '.join(path)}")
-        above = [rows_of(p, own, memo, (*path, rid)) for p in parents.get(rid, [])]
-        lifted = not above or any(expr is None for expr, _ in above)
-        expr = None if lifted else _ored(e for e, _ in above)
-        sources = [] if lifted else [s for _, made in above for s in made]
+        expr, sources = inherited(rid, own, memo, path)
         mine = own(rid)
-        if mine is not None:
-            mine_expr = mine["filter_expr"]
-            expr = mine_expr if expr is None else _anded(mine_expr, expr)
-            sources = [(rid, mine), *sources]
+        if mine:
+            expr = _anded(all_of(m["filter_expr"] for m in mine), expr)
+            sources = [*((rid, m) for m in mine), *sources]
         memo[rid] = (expr, sources)
         return memo[rid]
 
     def resolve(
-        rid: str, own: Callable[[str], dict | None], memo: dict, stored: dict | None, **target
+        rid: str,
+        base: dict | None,
+        own: Callable[[str], list[dict]],
+        memo: dict,
+        stored: dict | None,
+        **target,
     ) -> None:
-        expr, sources = rows_of(rid, own, memo)
-        mine = own(rid)
-        if expr is None or (mine is not None and expr == mine["filter_expr"]):
+        """Add ``rid``'s rule on ``target`` where its parents narrow it: ``base``, its own rule
+        there, AND what they resolve. ``own`` gives every rule of a role that reaches the target."""
+        above, sources = inherited(rid, own, memo)
+        if above is None:
+            return
+        expr = above if base is None else _anded(base["filter_expr"], above)
+        if base is not None and expr == base["filter_expr"]:
             return
         if stored is not None:
             out.remove(stored)
         named = list(dict.fromkeys(source for source, _rule in sources if source != rid))
         out.append(
             {
-                **sources[0][1],
+                **(sources[0][1] if base is None else base),
                 "id": None,
                 "role_id": rid,
                 "table_id": None,
@@ -625,21 +651,35 @@ def materialize_rls(
         a_domain = a.get("domain_id") or ""
         memo: dict[str, tuple[Any, list[tuple[str, dict]]]] = {}
 
-        def own_action(rid: str, aname: str = aname, a_domain: str = a_domain) -> dict | None:
+        def action_rule(rid: str, aname: str = aname, a_domain: str = a_domain) -> dict | None:
             return action_rules.get((rid, aname)) or domain_rules.get((rid, a_domain))
 
-        for rid, mine in parents.items():
-            if mine:
-                resolve(rid, own_action, memo, action_rules.get((rid, aname)), action_name=aname)
+        def own_action(rid: str, action_rule: Callable = action_rule) -> list[dict]:
+            rule = action_rule(rid)
+            return [] if rule is None else [rule]
+
+        for rid, has in parents.items():
+            if has:
+                stored = action_rules.get((rid, aname))
+                resolve(rid, action_rule(rid), own_action, memo, stored, action_name=aname)
     for t in tables:
         tid = t["id"]
         domain_id = t.get("domain_id") or ""
         memo = {}
 
-        def own_table(rid: str, tid: int = tid, domain_id: str = domain_id) -> dict | None:
+        def table_rule(rid: str, tid: int = tid, domain_id: str = domain_id) -> dict | None:
             return table_rules.get((rid, tid)) or domain_rules.get((rid, domain_id))
 
-        for rid, mine in parents.items():
-            if mine:
-                resolve(rid, own_table, memo, table_rules.get((rid, tid)), table_id=tid)
+        def own_table(
+            rid: str,
+            table_rule: Callable = table_rule,
+            above: list[str] = ancestors(domain_id, domain_parents),
+        ) -> list[dict]:
+            held = [table_rule(rid), *(domain_rules.get((rid, d)) for d in above)]
+            return [rule for rule in held if rule is not None]
+
+        for rid, has in parents.items():
+            if has:
+                stored = table_rules.get((rid, tid))
+                resolve(rid, table_rule(rid), own_table, memo, stored, table_id=tid)
     return out

@@ -75,6 +75,7 @@ jobs:
       core_images_amd64_manifest_name: ${{ steps.meta.outputs.core_images_amd64_manifest_name }}
       trino_image_name: ${{ steps.meta.outputs.trino_image_name }}
       trino_image_amd64_name: ${{ steps.meta.outputs.trino_image_amd64_name }}
+      trino_tier_images_name: ${{ steps.meta.outputs.trino_tier_images_name }}
       plugins_name: ${{ steps.meta.outputs.plugins_name }}
     steps:
       - uses: actions/checkout@v4
@@ -132,6 +133,7 @@ jobs:
             provisa-core-image-*-amd64-${{ inputs.version }}.tar.gz*
             ${{ needs.metadata.outputs.trino_image_name }}
             ${{ needs.metadata.outputs.trino_image_amd64_name }}
+            ${{ needs.metadata.outputs.trino_tier_images_name }}
             ${{ needs.metadata.outputs.plugins_name }}
             provisa_client-${{ needs.metadata.outputs.py_version }}-py3-none-any.whl
             provisa_notebook-${{ needs.metadata.outputs.py_version }}-py3-none-any.whl

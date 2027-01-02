@@ -349,16 +349,21 @@ def _with_acting_roles(pending: PendingAudit) -> Any:
     return {**enforced, "acting_roles": members}
 
 
-def _with_approval(
+def _with_facts(
     enforced: "dict[str, Any] | Callable[[], dict[str, Any]]", remembered: bool
 ) -> "dict[str, Any] | Callable[[], dict[str, Any]]":
-    """``enforced``, saying the approval was a remembered one when it was (REQ-203)."""
-    if not remembered:
+    """``enforced``, saying the approval was a remembered one when it was (REQ-203), and where the
+    rows were sent on to when they were read for an export (``AuditIdentity.exported_to``)."""
+    facts: dict[str, Any] = {"approval": "remembered"} if remembered else {}
+    identity = current_audit_identity()
+    if identity is not None and identity.exported_to is not None:
+        facts["exported_to"] = identity.exported_to
+    if not facts:
         return enforced
     if callable(enforced):
         resolve = enforced
-        return lambda: {**resolve(), "approval": "remembered"}
-    return {**enforced, "approval": "remembered"}
+        return lambda: {**resolve(), **facts}
+    return {**enforced, **facts}
 
 
 def build_audit_record(
@@ -456,7 +461,7 @@ def build_audit_record(
         route=route,
         row_count=row_count,
         model_stamp=pending.model_stamp,
-        enforced=_with_approval(_with_acting_roles(pending), pending.approval_remembered),
+        enforced=_with_facts(_with_acting_roles(pending), pending.approval_remembered),
         route_reason=route_reason,
         sources=tuple(sources),
         data_age=data_age,

@@ -16,7 +16,9 @@ import base64
 import binascii
 import logging
 import re
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import jwt
 
@@ -273,9 +275,60 @@ def _loaded_user_attributes(user_id: str) -> dict[str, str]:  # REQ-1382
     return dict(state.user_attributes.get(user_id, {}))
 
 
+#: The most people each store below remembers the sign-in of (REQ-2149). The one seen longest ago
+#: goes first: their next request writes again, and the write compares with what is stored.
+KEPT_USERS = 4096
+
+
+class _PerUser[K, V](dict[K, V]):
+    """What this process last wrote for each person, at most ``KEPT_USERS`` of them. Requests run
+    on their own threads (REQ-1882), so each step is taken under a lock and a loop over the keys
+    is over a copy of them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+
+    def get(self, key: K, default: Any = None) -> Any:
+        with self._lock:
+            if not super().__contains__(key):
+                return default
+            value = super().pop(key)
+            super().__setitem__(key, value)  # the last seen
+            return value
+
+    def __setitem__(self, key: K, value: V) -> None:
+        with self._lock:
+            super().pop(key, None)
+            super().__setitem__(key, value)
+            while len(self) > KEPT_USERS:
+                super().pop(next(super().__iter__()))
+
+    def pop(self, key: K, default: Any = None) -> Any:
+        with self._lock:
+            return super().pop(key, default)
+
+    def __iter__(self) -> Iterator[K]:
+        with self._lock:
+            return iter(list(super().__iter__()))
+
+
+class _PerUserKeys[K](_PerUser[K, bool]):
+    """:class:`_PerUser` where that it was done is all there is to remember: used as a set."""
+
+    def __contains__(self, key: object) -> bool:  # object-ok: dict.__contains__'s own signature
+        return self.get(key, False)  # pyright: ignore[reportArgumentType]
+
+    def add(self, key: K) -> None:
+        self[key] = True
+
+    def discard(self, key: K) -> None:
+        self.pop(key, None)
+
+
 # REQ-1383: (org, environment, user) -> what this process last recorded of the user's provider
 # attributes there. A user's requests after the first cost a dictionary lookup.
-_recorded_idp: dict[tuple[str | None, str | None, str], dict[str, str]] = {}
+_recorded_idp: _PerUser[tuple[str | None, str | None, str], dict[str, str]] = _PerUser()
 
 
 @on_forget(size=lambda: len(_recorded_idp))
@@ -305,13 +358,13 @@ async def _record_idp_attributes(db_pool, identity: AuthIdentity) -> None:  # RE
 
 # REQ-2219 (IDENTITY PROVIDER ROLES ARE MIRRORED): (org, environment, user) -> the role claims this
 # process last mirrored for the user there.
-_recorded_idp_roles: dict[tuple[str | None, str | None, str], list[RoleAssignment]] = {}
+_recorded_idp_roles: _PerUser[tuple[str | None, str | None, str], list[RoleAssignment]] = _PerUser()
 
 
 @on_forget(size=lambda: len(_recorded_idp_roles))
 def _forget_recorded_idp_roles(org_id: str) -> None:
     for key in [k for k in _recorded_idp_roles if k[0] == org_id]:
-        del _recorded_idp_roles[key]
+        _recorded_idp_roles.pop(key, None)
 
 
 async def _record_idp_roles(db_pool, identity: AuthIdentity) -> bool:  # REQ-2219
@@ -332,13 +385,13 @@ async def _record_idp_roles(db_pool, identity: AuthIdentity) -> bool:  # REQ-221
     return True
 
 
-_recorded_idp_lists: dict[tuple[str | None, str | None, str], dict] = {}
+_recorded_idp_lists: _PerUser[tuple[str | None, str | None, str], dict] = _PerUser()
 
 
 @on_forget(size=lambda: len(_recorded_idp_lists))
 def _forget_recorded_idp_lists(org_id: str) -> None:
     for key in [k for k in _recorded_idp_lists if k[0] == org_id]:
-        del _recorded_idp_lists[key]
+        _recorded_idp_lists.pop(key, None)
 
 
 def forget_person_idp(user_id: str) -> None:  # REQ-2219
@@ -347,7 +400,7 @@ def forget_person_idp(user_id: str) -> None:  # REQ-2219
     sign-in under that id records afresh."""
     for cache in (_recorded_idp, _recorded_idp_roles, _recorded_idp_lists):
         for key in [k for k in cache if k[2] == user_id]:
-            del cache[key]
+            cache.pop(key, None)
 
 
 async def _record_idp_entitlements(  # REQ-2219
@@ -386,7 +439,7 @@ async def _record_idp_entitlements(  # REQ-2219
 
 
 # REQ-2219: (org, environment, user, email) whose waiting grants this process has attached.
-_attached_pending: set[tuple[str | None, str | None, str, str]] = set()
+_attached_pending: _PerUserKeys[tuple[str | None, str | None, str, str]] = _PerUserKeys()
 
 
 @on_forget(size=lambda: len(_attached_pending))

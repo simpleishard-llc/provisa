@@ -51,10 +51,10 @@ from provisa.gql.ir import (
     ReturnItem,
 )
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
+from provisa.gql.pgq.declared import ReaderGraphs
 from provisa.gql.pgq.matching import Edge, Match, Pattern, matches, read
-from provisa.gql.pgq.names import Kind, Names, NotInGraph, Source, refuse_other_graph
+from provisa.gql.pgq.names import Kind, Names, NotInGraph, Source, is_model_graph
 from provisa.gql.translator import cypher_to_sql
-from provisa.gql.translator_union import attribute_type, union_type
 from provisa.transpiler.graph_table import GraphTableRefused, not_served
 from provisa.transpiler.sqlglot_nodes import GraphTable
 
@@ -83,6 +83,7 @@ def plain_definition(
     graph: CypherLabelMap,
     ctx: CompilationContext,
     classes: Iterable[dict[str, Any]],
+    declared: ReaderGraphs,
 ) -> str:
     """A view's definition with each GRAPH_TABLE in it as the joins it stands for over ``graph``, its
     author's, as :func:`rewrite` takes it. Who reads the view is governed on those joins, as on a
@@ -92,7 +93,7 @@ def plain_definition(
     reader's, and the joins a definition is kept as name the table alone."""
     # REQ-913: admin-rule -- a view's definition is the administrator's, read once where it is saved.
     tree = sqlglot.parse_one(sql, read="postgres")
-    if not rewrite(tree, graph, ctx, classes):
+    if not rewrite(tree, graph, ctx, classes, declared):
         return sql
     if any(IN_CLASS in table.meta for table in tree.find_all(exp.Table)):
         not_served(
@@ -133,10 +134,12 @@ def rewrite(
     graph: CypherLabelMap,
     ctx: CompilationContext,
     classes: Iterable[dict[str, Any]],
+    declared: ReaderGraphs,
 ) -> bool:
     """Replace each GRAPH_TABLE of ``tree`` by the derived table it stands for, in place; whether
     there was any. ``graph`` and ``ctx``: the label map and the model of whoever reads it;
-    ``classes``: the model's Class tables. A table read for its rows in a Class says so
+    ``classes``: the model's Class tables; ``declared``: the graphs declared over the model that they
+    may read. A table read for its rows in a Class says so
     (``ontology_classes.IN_CLASS``), for the Class's rules to be put on it with its own."""
     found = list(tree.find_all(GraphTable))
     if not found:
@@ -151,7 +154,7 @@ def rewrite(
         other = [p for p, value in item.args.items() if value and p not in ("this", *_KEPT)]
         if other:
             not_served(f"{other[0].upper()} after it")
-        derived = exp.Subquery(this=_query(table, names, ctx))
+        derived = exp.Subquery(this=_query(table, names, ctx, declared))
         for part in _KEPT:
             if item.args.get(part):
                 derived.set(part, item.args[part])
@@ -193,8 +196,11 @@ def _free_name(item: exp.Expr) -> exp.Identifier:
 # ---- one GRAPH_TABLE ---------------------------------------------------------------------------
 
 
-def _query(table: GraphTable, names: Names, ctx: CompilationContext) -> exp.Query:
-    refuse_other_graph(table.this)
+def _query(
+    table: GraphTable, names: Names, ctx: CompilationContext, declared: ReaderGraphs
+) -> exp.Query:
+    if not is_model_graph(table.this):
+        names, ctx = declared.find(table.this)
     pattern = read(table, names)
     columns = _columns(table)
     reads = _reads(pattern, columns)
@@ -292,7 +298,7 @@ class _Properties:
                 admitted = (
                     (matched or names.free_kinds())
                     if labelled is None
-                    else (labelled or pattern.labelled[element])
+                    else (labelled or pattern.labelled[element] or names.free_kinds())
                 )
                 self._note_nodes(of, identifier, matched, admitted)
             else:
@@ -300,7 +306,7 @@ class _Properties:
                 named = pattern.edges[element]
                 every = list(names.graph.relationships.values())
                 self._note_edges(
-                    of, identifier, found, (found or every) if named is None else named
+                    of, identifier, found, (found or every) if named is None else (named or every)
                 )
 
     def _said(self, element: str, way: Match) -> Kind:
@@ -321,14 +327,7 @@ class _Properties:
             of, identifier, holding(admitted), (graph.nodes[k.read].table_id for k in admitted)
         )
         held = holding(matched) or holding(admitted)
-        self._note(
-            of,
-            [
-                union_type(p, [s.node_type for s in held if s.prop == p], graph)
-                for p in {s.prop for s in held}
-            ],
-            [dict(graph.nodes[s.node_type].property_types).get(s.prop) for s in held],
-        )
+        self._note(of, *self._names.node_types(held))
 
     def _note_edges(
         self,
@@ -343,11 +342,7 @@ class _Properties:
 
         self._refuse_none(of, identifier, holding(admitted), along=admitted)
         held = holding(matched) or holding(admitted)
-        self._note(
-            of,
-            [attribute_type(p, [rm for rm, q in held if q == p]) for p in {q for _, q in held}],
-            [dict(rm.via.attribute_types).get(prop) for rm, prop in held if rm.via is not None],
-        )
+        self._note(of, *self._names.edge_types(held))
 
     @staticmethod
     def _refuse_none(
@@ -364,10 +359,10 @@ class _Properties:
                 relationships=(rm.rel_type for rm in along),
             )
 
-    def _note(self, of: Read, common: list[exp.DataType | None], registered: list) -> None:
+    def _note(self, of: Read, common: exp.DataType | None, registered: list) -> None:
         """Hold the one type of ``of``, None where its tables have none in common, and whether a
         value is written in it: where they register it as more than one."""
-        self._types[of] = common[0] if all(kind == common[0] for kind in common) else None
+        self._types[of] = common
         if len(set(registered)) > 1:
             self._cast.add(of)
 
@@ -385,11 +380,14 @@ class _Properties:
 
     def read_in(self, of: Read, way: Match) -> exp.Expr | None:
         """What ``of`` reads where the pattern matches as ``way``, each column in it a property of
-        the graph; None where the element has none of its name."""
+        the graph, of its own element or of the one it is qualified by; None where the element has none of its name."""
         name = self.reads[of]
         if of[0] in way.edges:
-            prop = self._names.edge_property(way.edges[of[0]].relationship, name)
-            return None if prop is None else exp.column(prop, quoted=True)
+            edge = way.edges[of[0]]
+            prop = self._names.edge_property(edge.relationship, name)
+            if prop is None:
+                return None
+            return self._names.edge_value(edge.relationship, prop, (edge.source, edge.target))
         source = self._names.node_property(self._said(of[0], way), name)
         return None if source is None else self._names.value(way.nodes[way.node(of[0])], source)
 
@@ -410,7 +408,7 @@ def _select(
     props: dict[tuple[str, str], str] = {}
     for of, value in reads.items():
         for column in [] if value is None else value.find_all(exp.Column):
-            props.setdefault((of[0], column.name), f"p{len(props)}")
+            props.setdefault((column.table or of[0], column.name), f"p{len(props)}")
     variables = {name: f"n{i}" for i, name in enumerate(way.nodes)}
     edges = {name: f"e{i}" for i, name in enumerate(way.edges)}
 
@@ -447,7 +445,9 @@ def _select(
             of,
             value.transform(
                 lambda node, element=of[0]: (
-                    made[props[element, node.name]].copy() if isinstance(node, exp.Column) else node
+                    made[props[node.table or element, node.name]].copy()
+                    if isinstance(node, exp.Column)
+                    else node
                 )
             ),
         )

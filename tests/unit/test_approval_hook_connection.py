@@ -43,6 +43,11 @@ from provisa.auth import approval_hook
 from provisa.auth.approval_hook import ApprovalRequest, ApprovalResponse, create_hook
 from provisa.core import request_deadline
 from provisa.core.connection_loop import connection_loop, run_on_connection_loop
+from tests.deadline_clock import DeadlineClock
+
+# How long anything that does come is waited for, so that a fault ends a test rather than hangs it.
+# No test passes or fails by how much of it a slow machine uses.
+_HANG_S = 60.0
 
 
 class _Service:
@@ -216,7 +221,7 @@ def any_service(request, monkeypatch: pytest.MonkeyPatch):
 
 
 def _hook(service: _Service, **settings) -> Any:
-    block = {**service.where, "timeout_ms": 5000, **settings}
+    block = {**service.where, "timeout_ms": int(_HANG_S * 1000), **settings}
     config = approval_hook.load_approval_hook_config(block)
     assert config is not None
     return create_hook(config)
@@ -299,22 +304,46 @@ def test_a_service_that_never_answers_is_asked_once_more_at_most(service, fallba
     assert len(service.asked) == 1 + 2 + 1
 
 
-def test_a_late_answer_is_nobody_elses(service):
-    """Ann's approval comes after her request stopped waiting. Bob's answer is his own."""
+def test_a_late_answer_is_nobody_elses(service, monkeypatch):
+    """Ann's approval comes after her request stopped waiting. Bob's answer is his own, both before
+    hers is sent and after.
 
-    def answer(user: str, nth: int) -> dict:
+    Only ann is given a short timeout, and hers is not answered until bob has been. The hook's own
+    clock stands still, so the whole of each timeout is for the wait on the service."""
+    asked, release, sent = threading.Event(), threading.Event(), threading.Event()
+
+    def sends(connection: socket.socket, user: str, question: str, nth: int) -> None:
         if user == "ann":
-            time.sleep(0.4)
-        return {"approved": user != "bob", "reason": user}
+            asked.set()
+            release.wait(_HANG_S)
+            try:
+                connection.sendall(_message({"approved": True, "reason": "ann"}, question))
+            except OSError:
+                pass  # her request stopped waiting and closed it
+            sent.set()
+        else:
+            connection.sendall(_message({"approved": user != "bob", "reason": user}, question))
 
-    service.answer = answer
+    service.sends = sends
+    monkeypatch.setattr(approval_hook, "time", SimpleNamespace(monotonic=lambda: 0.0))
     hook = _hook(service, timeout_ms=200, fallback="deny")
-    assert _ask(hook, "cy").reason == "cy"
-    assert _ask(hook, "ann").reason.startswith("fallback deny")
-    assert _ask(hook, "bob") == ApprovalResponse(False, "bob")
-    time.sleep(0.4)
-    assert _ask(hook, "bob") == ApprovalResponse(False, "bob")
+    anns_timeout = hook._timeout
+    try:
+        hook._timeout = _HANG_S
+        assert _ask(hook, "cy").reason == "cy"
+        hook._timeout = anns_timeout
+        assert _ask(hook, "ann").reason.startswith("fallback deny")
+        assert asked.wait(_HANG_S)
+        hook._timeout = _HANG_S
+        assert _ask(hook, "bob") == ApprovalResponse(False, "bob")
+        assert not sent.is_set()
+        release.set()
+        assert sent.wait(_HANG_S)
+        assert _ask(hook, "bob") == ApprovalResponse(False, "bob")
+    finally:
+        release.set()
     assert service.asked == ["cy", "ann", "bob", "bob"]
+    assert service.connections == 2  # cy's, which ann's question went on, and bob's
 
 
 def test_a_service_that_went_down_and_came_back_is_asked_again(service, unix):
@@ -343,15 +372,20 @@ def test_no_cookie_goes_from_one_users_call_to_the_next(service):
 
 def test_a_request_out_of_time_ends_and_assumes_nothing(service):
     """Its own deadline, shorter than the hook's timeout, is not a failure of the service."""
-    release = threading.Event()
-    service.answer = lambda user, nth: {"approved": release.wait(5)}
+    release, answered = threading.Event(), threading.Event()
+
+    def answer(user: str, nth: int) -> dict:
+        approved = release.wait(_HANG_S)
+        answered.set()
+        return {"approved": approved}
+
+    service.answer = answer
     hook = _hook(service, fallback="allow")
     request = ApprovalRequest("ann", ["analyst"], ["1"], ["id"], "query")
-    began = time.monotonic()
     with connection_loop(), pytest.raises(TimeoutError):
         with request_deadline.within(0.2):
             run_on_connection_loop(hook.evaluate(request))
-    assert time.monotonic() - began < 2
+    assert not answered.is_set()  # it ended while the service still had not answered
     release.set()
     assert _failures(hook) == 0
     assert _ask(hook, "bob") == ApprovalResponse(True)
@@ -363,7 +397,7 @@ def test_idle_connections_are_few_and_not_kept_for_long(service, monkeypatch):
 
     def answer(user: str, nth: int) -> dict:
         if user == "burst":
-            together.wait(5)
+            together.wait(_HANG_S)
         return {"approved": True}
 
     service.answer = answer
@@ -388,14 +422,14 @@ def test_the_hook_and_the_flags_change_while_requests_run(service, unix):
     def answer(user: str, nth: int) -> dict:
         if user == "slow":
             asked.set()
-            release.wait(5)
+            release.wait(_HANG_S)
         return {"approved": True, "reason": "first"}
 
     service.answer = answer
     st: Any = AppState()
 
     def configure(where: _Service, hooked: dict[str, bool]) -> Any:
-        block = {**where.where, "timeout_ms": 5000}
+        block = {**where.where, "timeout_ms": int(_HANG_S * 1000)}
         st.config = SimpleNamespace(auth=SimpleNamespace(approval_hook=block))
         _setup_approval_hook(st, hooked, {})
         return st.approval_hook
@@ -407,7 +441,7 @@ def test_the_hook_and_the_flags_change_while_requests_run(service, unix):
         assert st.table_approval_hooks == {"2": True}
         with ThreadPoolExecutor(1) as running:
             under_way = running.submit(_ask, first, "slow")
-            assert asked.wait(5)
+            assert asked.wait(_HANG_S)
             second = configure(other, {"2": True})
             assert _ask(second) == ApprovalResponse(False, "other")
             release.set()
@@ -565,24 +599,28 @@ def _answers_within(hook: Any, seconds: float) -> list[ApprovalResponse]:
 
 
 @pytest.mark.parametrize("fallback", ["allow", "deny"])
-def test_an_approval_past_the_requests_own_deadline_is_not_used(service, fallback):
-    """Its head comes in time and its last bytes do not."""
+def test_an_approval_past_the_requests_own_deadline_is_not_used(
+    service, fallback, deadline_clock: DeadlineClock
+):
+    """Its head comes in time and its last bytes do not: the deadline passes between the two."""
 
     def sends(connection: socket.socket, user: str, question: str, nth: int) -> None:
         whole = _message(_ANNS, question)
-        time.sleep(0.15)
         connection.sendall(whole[:-5])
-        time.sleep(0.07)
+        deadline_clock.advance(_HANG_S)
         connection.sendall(whole[-5:])
 
     service.sends = sends
     hook = _hook(service, fallback=fallback)
-    assert _answers_within(hook, 0.2) == []
+    assert _answers_within(hook, _HANG_S) == []
+    assert service.asked == ["ann"]
     assert _failures(hook) == 0
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_a_grpc_approval_past_the_requests_own_deadline_is_not_used(fails):
+def test_a_grpc_approval_past_the_requests_own_deadline_is_not_used(
+    fails, deadline_clock: DeadlineClock
+):
     """Nor is the fallback's, for a call that the request's own deadline ended."""
     config = approval_hook.load_approval_hook_config(
         {"type": "grpc", "url": "unused", "timeout_ms": 5000, "fallback": "allow"}
@@ -593,12 +631,12 @@ def test_a_grpc_approval_past_the_requests_own_deadline_is_not_used(fails):
 
     def evaluate(question: Any, timeout: float) -> Any:
         given.append(timeout)
-        time.sleep(0.12)
+        deadline_clock.advance(0.125)
         if fails:
             raise RuntimeError("deadline exceeded")
         return SimpleNamespace(approved=True, reason="", additional_filter="")
 
     hook._channel, hook._stub = object(), SimpleNamespace(Evaluate=evaluate)
-    assert _answers_within(hook, 0.1) == []
-    assert len(given) == 1 and given[0] <= 0.1
+    assert _answers_within(hook, 0.125) == []
+    assert given == [0.125]
     assert _failures(hook) == 0

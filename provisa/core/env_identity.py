@@ -159,7 +159,7 @@ def _named_as_before(
     uncompiled: Collection[tuple[str, str, str]],
 ) -> list[str]:
     renamed = [
-        (_called(old, current[old]), new, _names(old, current[old]), _names(new, incoming[new]))
+        (_called(old, current[old]), new, named_as(old, current[old]), named_as(new, incoming[new]))
         for old, new in sorted(moves.items())
         if not incoming[new].get("retired")  # retired, not renamed: what reads it is left as is
     ]
@@ -168,7 +168,7 @@ def _named_as_before(
     if not renamed:
         return []
     live = [
-        _names(p, b)
+        named_as(p, b)
         for p, b in merged.items()
         if registration(p, b) is not None and not b.get("retired")
     ]
@@ -196,7 +196,7 @@ def _named_as_before(
     return problems
 
 
-def _names(path: str, body: Mapping[str, Any]) -> TableNames:
+def named_as(path: str, body: Mapping[str, Any]) -> TableNames:
     return TableNames.of({"alias": None, **body, "domain_id": _domain_of(path)})
 
 
@@ -215,6 +215,7 @@ _SQL_COLUMN = {
     "registered_tables": "view_sql",
     "materialized_views": "custom_sql",
     "metrics": "expression",
+    "property_graphs": "definition",  # REQ-2515
 }
 
 

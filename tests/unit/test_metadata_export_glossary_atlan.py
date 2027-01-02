@@ -342,6 +342,18 @@ async def test_deprecation_rides_certificate_status(monkeypatch):
     assert "Provisa registry" in entity["attributes"]["certificateStatusMessage"]
 
 
+async def test_a_retired_term_is_certified_deprecated_saying_it_is_retired(monkeypatch):
+    """REQ-1387, ENDINGS ARE PUBLISHED."""
+    fake = _FakeAtlan(glossary_guid="g-1")
+    fake.install(monkeypatch)
+    term = replace(_term(1, "legacy"), status="retired", status_reason="Merged.")
+    result = await _export().publish(_snapshot([term]))
+    assert result.ok
+    (entity,) = _bulk_entities(fake)
+    assert entity["attributes"]["certificateStatus"] == TERM_DEPRECATION_STATUS
+    assert entity["attributes"]["certificateStatusMessage"] == "[Retired in Provisa] Merged."
+
+
 async def test_only_provisas_own_deprecation_marker_is_cleared(monkeypatch):
     """Un-deprecating clears the DEPRECATED Provisa wrote; a human-set status survives."""
     was_deprecated = {

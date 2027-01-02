@@ -321,7 +321,7 @@ async def test_native_tables_mysql_uses_the_drivers_placeholder():
 
 @pytest.mark.asyncio
 async def test_native_columns_mysql():
-    pool = _pool([("id", "int", 10, 0), ("name", "varchar", None, None)], "mysql")
+    pool = _pool([("id", "int", 10, 0, None), ("name", "varchar", None, None, 64)], "mysql")
     result = await native_columns("src", "mysql", "verify_db", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
     statement = _sent(pool)
@@ -331,7 +331,7 @@ async def test_native_columns_mysql():
 
 @pytest.mark.asyncio
 async def test_native_columns_mariadb():
-    pool = _pool([("id", "int", 10, 0)], "mariadb")
+    pool = _pool([("id", "int", 10, 0, None)], "mariadb")
     result = await native_columns("src", "mariadb", "verify_db", "widgets", pool)
     assert result == [("id", "int")]
 
@@ -371,7 +371,7 @@ async def test_native_tables_tidb_uses_the_drivers_placeholder():
 
 @pytest.mark.asyncio
 async def test_native_columns_tidb():
-    pool = _pool([("id", "int", 10, 0), ("name", "varchar", None, None)], "tidb")
+    pool = _pool([("id", "int", 10, 0, None), ("name", "varchar", None, None, 64)], "tidb")
     result = await native_columns("src", "tidb", "verify_db", "widgets", pool)
     assert result == [("id", "int"), ("name", "varchar")]
     statement = _sent(pool)

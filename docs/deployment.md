@@ -207,11 +207,12 @@ The base installer is a **native install**: the DuckDB federation engine, an emb
 | `provisa-compose-<version>.tar.gz` | Trino, or observability or the demo on Docker |
 | `provisa-trino-plugins-<version>.tar.gz` | Trino, or observability or the demo on Docker |
 | `provisa-trino-image-<version>.tar.gz` | Trino, or observability or the demo on Docker |
+| `provisa-trino-tier-images-<version>.tar.gz` | Trino, or observability or the demo on Docker |
 | `provisa-core-images-arm64-<version>.sha256` and every file it lists | Trino, or observability or the demo on Docker |
 | `provisa-obs-images-<version>.tar.gz` | Observability on Docker |
 | `provisa-demo-images-<version>.tar.gz` | The demo on Docker |
 
-These files don't hold every image the Docker stack runs: the Hive metastore and the MinIO client are missing, and the MinIO server comes only with the observability images. Docker pulls those on the first start, so a machine with no network needs them loaded beforehand.
+These files hold every image the Docker stack runs, so a machine with no network starts it from the copies next to the installer.
 
 ### Steps
 

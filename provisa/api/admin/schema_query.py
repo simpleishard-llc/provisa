@@ -78,6 +78,7 @@ from provisa.api.admin.types import (
     FileGlobPreviewType,
     AvailableColumnType,
     AvailableTableType,
+    RoutineOutputType,
     CompanionImportSetType,
     ImportSetType,
     ReverseAliasSuggestionType,
@@ -2052,7 +2053,8 @@ class Query:  # REQ-021, REQ-042
         offers write operations (REQ-1924): an OpenAPI source's operations that are not GETs, a
         remote GraphQL source's mutations, a gRPC source's mutation methods. An OpenAPI source
         also offers each GET whose response declares no row schema. A database source
-        offers the routines of ``schema_name`` (REQ-887), each with its read/write kind. A code
+        offers the routines of ``schema_name`` (REQ-887), each with its read/write kind and the
+        values its OUT and INOUT parameters answer. A code
         source offers its ``@columns`` functions (REQ-2131) and its ``@command`` and ``@query``
         functions (REQ-2226) under schema ``code``. Listing
         them registers none: registration is the steward's curation step."""
@@ -2096,6 +2098,8 @@ class Query:  # REQ-021, REQ-042
                     AvailableTableType(
                         name=r.routine_name,
                         comment=" — ".join(p for p in (r.kind, r.description) if p),
+                        outputs=[RoutineOutputType(name=o.name, type=o.type) for o in r.outputs],
+                        gives_values=r.gives_values,
                     )
                     for r in routines or []
                 ),

@@ -342,15 +342,16 @@ def test_a_ui_lane_not_green_refuses_a_beta_or_production_cut_through_the_gate()
 # -- the release branch ---------------------------------------------------------------------------
 
 _VERSION = "v0.1.0-alpha.480"
-#: The branches each workflow's push trigger names; a release branch's push starts only lint and
-#: requirements-ci, the rest run there on dispatch.
+#: The branches each workflow's push trigger names, None for a workflow no push starts; a release
+#: branch's push starts only lint and requirements-ci, the rest run there on dispatch.
 _TRIGGERS = {
     "cve-audit.yml": ["main"],
     "docker-image.yml": ["main"],
     "lint.yml": ["main", "release/**"],
     "requirements-ci.yml": ["main", "release/**"],
     "ui-unit-tests.yml": ["main"],
-    "unit-tests.yml": ["main"],
+    # On main every three hours instead (REQ-1989).
+    "unit-tests.yml": None,
     "devcontainer-smoke.yml": ["main", "ci/**"],
     # Publishes a demo and gates no release.
     "demo-bundles.yml": ["main"],
@@ -361,7 +362,11 @@ _TRIGGERS = {
 
 @pytest.mark.parametrize("name", sorted(_TRIGGERS))
 def test_a_push_runs_the_workflow_on_the_branches_the_release_lines_give_it(name):
-    assert _on(_load(name))["push"]["branches"] == _TRIGGERS[name]
+    on = _on(_load(name))
+    if _TRIGGERS[name] is None:
+        assert "push" not in on
+    else:
+        assert on["push"]["branches"] == _TRIGGERS[name]
 
 
 @pytest.mark.parametrize("name", sorted(_TRIGGERS))

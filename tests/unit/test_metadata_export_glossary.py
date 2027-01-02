@@ -364,10 +364,11 @@ def test_axioms_ride_along_with_the_terms_they_state():
     ]
 
 
-def test_an_approved_term_a_curator_deprecated_publishes_marked_and_a_retired_one_does_not():
+def test_a_deprecated_term_publishes_marked_and_a_retired_one_is_held_apart_as_an_ending():
     """REQ-1387 (DOWN IS FROM BROADER TO NARROWER): the export publishes an approved term a
-    curator later deprecated, marked deprecated, so catalogs keep the marker; retired terms do
-    not publish."""
+    curator later deprecated, marked deprecated, so catalogs keep the marker. ENDINGS ARE
+    PUBLISHED: a retired one is no term in service, and is carried as an ending for the catalogs
+    that hold it (test_metadata_export_endings)."""
     config = _config([_table("orders", columns=["cust_id"])])
     glossary = _glossary()
     glossary["terms"][0]["deprecation_asserted"] = True  # a curator deprecated customer
@@ -385,3 +386,4 @@ def test_an_approved_term_a_curator_deprecated_publishes_marked_and_a_retired_on
         config, org_id="acme", dialect="postgres", contexts={}, glossary=glossary
     )
     assert "customer" not in {t.name for t in snapshot.glossary_terms}
+    assert [(t.name, t.status) for t in snapshot.retired_terms] == [("customer", "retired")]
