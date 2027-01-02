@@ -26,7 +26,6 @@
     "queryLabel": "查询",
     "queryHint": "服务器会重新运行查询，并导出其完整结果，无论是否已绘制。",
     "sessionHint": "您的会话中的节点和关系，以及会话标记、更改或关联的模型节点。",
-    "cancel": "取消",
     "cancelled": "导出已取消。",
     "exportCancelled": "导出已取消。如果 Neo4j 当时已在存储，数据可能已存储在其中。"
   }
