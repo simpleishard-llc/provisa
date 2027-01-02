@@ -187,16 +187,16 @@ def _parsed(value: exp.Expression) -> exp.Anonymous:
     return exp.Anonymous(this="JSON_PARSE", expressions=[value])
 
 
-def _column(name: str, kind: exp.DataType, at: int, dialect: str) -> exp.Expr:
-    """The cell at ``at`` of each row, cast to ``kind``, as the column ``name``, as ``dialect`` is
-    given it (:func:`_cell_of`); of a column with no value, NULL."""
+def _column(name: str, kind: exp.DataType, at: int, *, documents: bool) -> exp.Expr:
+    """The cell at ``at`` of each row, cast to ``kind``, as the column ``name``, a JSON one's each
+    the document (``documents``, :func:`_document`) or its text; of a column with no value, NULL."""
     if kind.this == exp.DataType.Type.NULL:
         return exp.alias_(exp.Null(), name, quoted=True)
     path = exp.JSONPath(expressions=[exp.JSONPathRoot(), exp.JSONPathSubscript(this=at)])
     row = exp.column(_ROW, table=_ROWS)
     cell: exp.Expression = exp.JSONExtractScalar(this=row, expression=path, only_json_types=True)
     if _is_json(kind):
-        if dialect == "trino":
+        if documents:
             path.append("expressions", exp.JSONPathSubscript(this=0))
             cell = exp.JSONExtract(this=row.copy(), expression=path.copy(), only_json_types=True)
         else:
@@ -218,7 +218,7 @@ def relation(
         alias=exp.TableAlias(this=exp.to_identifier(_ROWS), columns=[exp.to_identifier(_ROW)]),
     )
     typed = enumerate(zip(names, types, strict=True))
-    columns = [_column(n, t, at, dialect) for at, (n, t) in typed]
+    columns = [_column(n, t, at, documents=dialect == "trino") for at, (n, t) in typed]
     return exp.select(*columns).from_(rows)
 
 
@@ -265,18 +265,21 @@ def cells(text: str, at: int) -> list[Any]:
 
 
 def add_json(source: exp.Subquery, bound: Bound, name: str, values: Sequence[str | None]) -> None:
-    """``values``, one for each of the given rows ``source`` reads, as their JSON column ``name``."""
+    """``values``, one for each of the given rows ``source`` reads, as their JSON column ``name``:
+    as text where one is no document, for the engine to answer of as it does of a literal."""
     number = number_of(source)
     assert number is not None, "a column is added to given rows"
     held = bound.order[number - 1]
     rows = json.loads(bound.rows[held])
-    kind = exp.DataType.build("JSON")
-    cell = _cell_of(kind, bound.dialect)
-    assert cell is not None, "a JSON column is given to every engine"
-    for row, value in zip(rows, values, strict=True):
-        row.append(None if value is None else cell(value))
+    cells: Sequence[Any] = values
+    documents = bound.dialect == "trino"
+    if documents:
+        cells = [None if v is None else _document(v) for v in values]
+        documents = not any(c is None and v is not None for c, v in zip(cells, values, strict=True))
+    for row, cell in zip(rows, cells if documents else values, strict=True):
+        row.append(cell)
     bound.rows[held] = _written(rows)
     query = source.this
-    added = _column(name, kind, len(query.expressions), bound.dialect)
+    added = _column(name, exp.DataType.build("JSON"), len(query.expressions), documents=documents)
     query.append("expressions", added)
     source.args["alias"].append("columns", exp.to_identifier(name, quoted=True))

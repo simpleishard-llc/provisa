@@ -392,6 +392,25 @@ class TestTheStatementTrinoIsSent:
         written, given = sent
         assert given <= written
 
+    @pytest.mark.parametrize("nodes", ["ids", "lists"])
+    @pytest.mark.parametrize("odd", [math.nan, "\ud800"])
+    async def test_a_node_json_cannot_hold_as_a_document_is_not_lost(self, odd, nodes, monkeypatch):
+        """Its text is given instead, for the engine to answer of as it does of a literal."""
+        monkeypatch.setitem(_COMMAND, "output_columns", [{"name": "id", "type": "bigint"}])
+        one: list = [{"id": i, "label": "Pet", "properties": {"v": i}} for i in range(1001)]
+        one[7]["properties"]["v"] = odd
+        one[9] = None
+        values = one if nodes == "ids" else [n and {"nodes": [n, None]} for n in one]
+        rows = [{"id": i} for i in range(1001)]
+        tree, bound = await _put(rows, 1000, monkeypatch, dialect="trino", yields=["id"])
+        held = exp.column("id", table="_c", quoted=True)
+        as_node._added(held, tree.find(exp.Subquery), "_node_id", values, bound)
+        (text,) = bound.rows.values()
+        cells = given_rows.cells(text, 1)
+        assert cells == [as_node._node_text(v) for v in values]
+        said = trino_lowered(tree.sql(dialect="postgres"), generated=True).sql("trino")
+        assert "JSON_PARSE(JSON_EXTRACT_SCALAR(_given._row, '$[1]')) AS \"_node_id\"" in said
+
     async def test_a_value_is_written_once(self, monkeypatch):
         tree, bound = await _put([_row(i) for i in range(1001)], 1000, monkeypatch, dialect="trino")
         physical = _Trino().physical_tree(tree.sql(dialect="postgres"), generated=True)
