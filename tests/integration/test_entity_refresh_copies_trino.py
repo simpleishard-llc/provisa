@@ -11,7 +11,8 @@
 """An entity fed by a SQLite table is refreshed on Trino over its PostgreSQL store (REQ-2281).
 Trino cannot read the file, so the refresh reads the store's copy of the table (REQ-1915): the
 orphan sweep (REQ-234) leaves every registered table's copy alone, and a refresh asks for a copy
-the store no longer holds, as any other read does."""
+the store no longer holds, as any other read does. Removed, the entity's own tables are dropped and
+the copy stays; its source removed too, the server starts (run 53090296329)."""
 
 # Requirements: REQ-2281, REQ-1915, REQ-234
 
@@ -163,6 +164,11 @@ async def copied(connector_client, tmp_path, request) -> AsyncIterator[SimpleNam
             key=key,
             catalog=catalog,
             views=views,
+            client=client,
+            table_id=table_id,
+            term_id=grounded[0],
+            entity=made["name"],
+            domain=domain,
         )
     finally:
         direct.dispose()
@@ -258,3 +264,77 @@ async def test_a_refresh_asks_for_a_copy_the_store_no_longer_holds(copied, monke
     assert await copied.refresh() == ("built", None)
     assert copied.address.table in copied.standing(copied.address.schema)
     assert await copied.read() == NAMES
+
+
+def _entity_tables(copied) -> set[str]:
+    """The stored names of everything a build of the entity and of its domain's links may leave."""
+    import provisa.api.app as app_mod
+    from provisa.entities import removal, served, views
+
+    with as_deployment_org():
+        store = views.entity_store(app_mod.state, "test")
+        return {
+            store.node(table).name
+            for stored in (
+                removal.Stored(served.HUB, copied.entity),
+                removal.Stored(served.LINKS, copied.domain),
+            )
+            for table in stored.tables()
+        }
+
+
+@pytest.mark.parametrize("copied", ["removed"], indirect=True)
+async def test_a_removed_entitys_tables_go_and_its_sources_copy_stays(copied, monkeypatch):
+    import provisa.api.app as app_mod
+    from provisa.entities.removal import RemovedTables
+    from provisa.federation import replica_converge
+
+    assert await copied.refresh() == ("built", None)
+    own = _entity_tables(copied)
+    before = copied.standing(copied.address.schema)
+    assert len(own & before) >= 5  # the hub, its values and keys, the links, the observations
+    monkeypatch.setattr(replica_converge, "drop_grace_seconds", lambda: -1.0)
+
+    await RemovedTables(app_mod.state).sweep()
+    assert own & copied.standing(copied.address.schema) == own & before
+
+    successor = await _sent(
+        copied.client,
+        "POST",
+        "/admin/glossary/terms",
+        {"name": f"{copied.entity} successor", "definition": "What replaces it"},
+    )
+    await _sent(
+        copied.client,
+        "POST",
+        f"/admin/glossary/terms/{copied.term_id}/retire",
+        {"reason": "replaced", "successor": successor["id"], "confirm_tag_loss": True},
+    )
+    await rebuild_schemas(copied.client)
+    await RemovedTables(app_mod.state).sweep()
+    left = copied.standing(copied.address.schema)
+    assert own & left == set()
+    assert copied.address.table in left
+    assert await copied.read() == NAMES
+
+
+@pytest.mark.parametrize("copied", ["start"], indirect=True)
+async def test_a_server_starts_after_an_entitys_only_source_is_removed(copied):
+    import provisa.api.app as app_mod
+    from provisa.entities import views
+
+    assert await copied.refresh() == ("built", None)
+    for mutation, argument in (
+        ("deleteTable", f"id: {copied.table_id}"),
+        ("deleteSource", f'id: "{copied.key[0]}"'),
+    ):
+        done = await _gql(
+            copied.client, f"mutation {{ {mutation}({argument}) {{ success message }} }}", mutation
+        )
+        assert done["success"], done["message"]
+    with as_deployment_org():
+        # The start's own load: the store read, the schemas built, the views checked.
+        await app_mod._load_and_build(apply=False)
+        async with app_mod.state.model_db.acquire() as conn:
+            held = await views.registered(conn)
+    assert not [n for n, row in held.items() if copied.key[2] in (row["view_sql"] or "")]
