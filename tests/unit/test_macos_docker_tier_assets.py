@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -531,25 +532,83 @@ def test_keep_current_keeps_the_data_quality_checker_the_config_names(tmp_path):
     assert (mac.provisa / "config.yaml").read_bytes() == kept
 
 
+def _server(mac: _Mac, signal: str, stopped: Path) -> subprocess.Popen:
+    """A server of the native tier: its command is in the install's runtime. Told to end, it takes a
+    second, and writes ``stopped`` if its runtime is still there."""
+    venv = mac.provisa / "venv"
+    (venv / "old-release").touch()
+    ready = mac.tmp / f"{stopped.name}-ready"
+    body = (
+        f'trap \'sleep 1; [ -e "{venv}/old-release" ] && touch "{stopped}"; exit 0\' {signal}\n'
+        f'touch "{ready}"\n'
+        "while :; do sleep 0.1; done\n"
+    )
+    server = subprocess.Popen([f"{venv}/bin/python3", "-c", body], executable="/bin/bash")
+    while not ready.exists():
+        assert server.poll() is None
+        time.sleep(0.01)
+    return server
+
+
 def test_an_upgrade_stops_the_old_releases_servers_before_replacing_their_runtime(tmp_path):
-    """`provisa start` leaves servers that are running, so the old release's would go on running."""
+    """`provisa start` leaves servers that are running, and the control plane's PostgreSQL outlives
+    `provisa stop`, so the old release's would go on running, over a runtime that is gone."""
     mac = _Mac(tmp_path)
     _native_runtime(mac)
     assert mac.launch().returncode == 0
-    with subprocess.Popen(["sleep", "60"]) as server:
-        pids = mac.provisa / ".native.pid"
+    stopped = [tmp_path / "api-stopped", tmp_path / "postgres-stopped"]
+    api, postgres = servers = [_server(mac, "TERM", stopped[0]), _server(mac, "INT", stopped[1])]
+    try:
+        (mac.provisa / "native/control-pg").mkdir(parents=True)
+        (mac.provisa / ".native.pid").write_text(f"{api.pid}\n")
+        (mac.provisa / "native/control-pg/postmaster.pid").write_text(
+            f"{postgres.pid}\n{mac.provisa}/native/control-pg\n1790000000\n5432\n"
+        )
+        # The same release: they go on running.
+        assert _keep_current(mac).returncode == 0
+        assert [server.poll() for server in servers] == [None, None]
+        mac.version.write_text(_NEXT_TAG)
+        done = _keep_current(mac)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert [path.exists() for path in stopped] == [True, True]
+        assert not (mac.provisa / ".native.pid").exists()
+    finally:
+        for server in servers:
+            server.kill()
+            server.wait()
+
+
+def test_an_upgrade_leaves_a_program_that_took_a_servers_number(tmp_path):
+    """The pid files outlive a restart of the Mac, and their numbers are then other programs'."""
+    mac = _Mac(tmp_path)
+    _native_runtime(mac)
+    assert mac.launch().returncode == 0
+    with subprocess.Popen(["sleep", "60"]) as other:
         try:
-            pids.write_text(f"{server.pid}\n")
-            # The same release: they go on running.
-            assert _keep_current(mac).returncode == 0
-            assert server.poll() is None and pids.exists()
+            (mac.provisa / ".native.pid").write_text(f"{other.pid} {other.pid}\n")
+            (mac.provisa / "native/control-pg").mkdir(parents=True)
+            (mac.provisa / "native/control-pg/postmaster.pid").write_text(f"{other.pid}\n")
             mac.version.write_text(_NEXT_TAG)
             done = _keep_current(mac)
             assert done.returncode == 0, done.stdout + done.stderr
-            assert server.wait(timeout=10) != 0
-            assert not pids.exists()
+            assert other.poll() is None
         finally:
-            server.kill()
+            other.kill()
+
+
+def test_the_cli_is_installed_again_only_when_it_changed(tmp_path):
+    """Installing it asks for an administrator's password where /usr/local/bin is root's."""
+    mac = _Mac(tmp_path)
+    _native_runtime(mac)
+    assert mac.launch().returncode == 0
+    cli = tmp_path / "bin/provisa"
+    os.utime(cli, (1, 1))
+    assert _keep_current(mac).returncode == 0
+    assert cli.stat().st_mtime == 1
+    (mac.beside / "Provisa.app/Contents/Resources/provisa-cli").write_text("#!/bin/bash\n# new\n")
+    assert _keep_current(mac).returncode == 0
+    assert cli.read_text() == "#!/bin/bash\n# new\n"
+    assert os.access(cli, os.X_OK)
 
 
 _APP_DELEGATE = _ROOT / "packaging/macos/ProvisaLauncher/Sources/ProvisaLauncher/AppDelegate.swift"

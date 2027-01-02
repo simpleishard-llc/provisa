@@ -608,6 +608,47 @@ _find_payload() {
   return 1
 }
 
+# ── Stop the native tier's servers before an upgrade replaces their runtime ───
+# The API and UI servers, then the control plane's PostgreSQL, which `provisa stop` leaves running.
+# `provisa start` uses servers that are running, so the old release's would go on.
+# Usage: stop_native_servers <venv>
+stop_native_servers() {
+  local venv="$1"
+  # INT ends PostgreSQL without waiting for its clients to leave; it still shuts down cleanly.
+  stop_servers_of "$venv" TERM "${PROVISA_HOME}/.native.pid"
+  rm -f "${PROVISA_HOME}/.native.pid"
+  stop_servers_of "$venv" INT "${PROVISA_HOME}/native/control-pg/postmaster.pid"
+}
+
+# A pid file's first line holds the pids. The file outlives a restart of the Mac, and its numbers are
+# then other programs': only a process whose command is in <venv> is signalled.
+# Usage: stop_servers_of <venv> <signal> <pid_file>
+stop_servers_of() {
+  local venv="$1" signal="$2" file="$3" pids pid tries
+  [ -f "$file" ] || return 0
+  pids="$(head -n 1 "$file")"
+  for pid in $pids; do
+    # One that has just ended by itself is what is wanted.
+    if runs_from "$venv" "$pid"; then kill -s "$signal" "$pid" 2>/dev/null || true; fi
+  done
+  for pid in $pids; do
+    tries=0
+    while runs_from "$venv" "$pid"; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 150 ]; then
+        err "Provisa is still running (process ${pid}) and did not stop. Stop it, then re-open Provisa.app."
+        exit 1
+      fi
+      sleep 0.2
+    done
+  done
+}
+
+runs_from() {
+  case "$(ps -ww -o command= -p "$2" || true)" in "$1"/*) return 0 ;; esac
+  return 1
+}
+
 # ── Native tier: stage the prebuilt runtime (REQ-979) ────────────────────────
 # The DMG ships `runtime/` — a python-build-standalone interpreter with provisa[embedded],
 # uvicorn, mcp-proxy, and the built UI ALREADY installed (build-dmg.sh does the pip work).
@@ -637,13 +678,7 @@ stage_native_runtime() {
   }
 
   info "Staging Python runtime..."
-  # An upgrade: the old release's servers run from the runtime replaced here, and `provisa start`
-  # leaves running ones alone.
-  local pids="${PROVISA_HOME}/.native.pid" pid
-  if [ -f "$pids" ]; then
-    for pid in $(cat "$pids"); do kill "$pid" 2>/dev/null || true; done
-    rm -f "$pids"
-  fi
+  stop_native_servers "$venv"
   rm -rf "$venv"
   mkdir -p "$venv"
   cp -R "$src"/. "${venv}/"
@@ -770,6 +805,8 @@ upgrade_docker_tier() {
 install_cli() {
   local cli_src="${RESOURCES}/provisa-cli"
   local cli_dst="/usr/local/bin/provisa"
+  # The copy may ask for an administrator's password: only when there is something to install.
+  if [ -x "$cli_dst" ] && cmp -s "$cli_src" "$cli_dst"; then return 0; fi
   info "Installing provisa CLI to /usr/local/bin/..."
   if [ -w /usr/local/bin ]; then
     cp "$cli_src" "$cli_dst"
