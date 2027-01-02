@@ -30,6 +30,7 @@ import {
 import { useLazyScene } from "../../pages/tables/profile3d/useLazyScene";
 import type { GraphData, LayoutKind, NodeType } from "./graphModel";
 import type { GraphHover, GraphScene } from "./graphScene";
+import { useCameraMemory } from "./useCameraMemory";
 import { GroundIcon } from "../GroundIcon";
 import { ROLE_MARK, kindKey, labelClass, lookColour, nodeLook, type Look } from "./nodeLook";
 import { classCards, hasClassCard, hoverBody } from "./hoverBody";
@@ -91,12 +92,15 @@ export function GraphStage({
   controls,
   bare = false,
   refit = 0,
+  remember,
 }: {
   s: StageState;
   command: CameraCommand | null;
   /** REQ-2239: changes when the canvas has changed width (its side panel hidden or shown), so the
    * graph is fitted to it again. */
   refit?: number;
+  /** REQ-2239: what the camera is remembered as (useCameraMemory). */
+  remember?: string;
   /** What the view's exports are named after (the graph and its view). */
   exportName: string;
   testId: string;
@@ -202,6 +206,7 @@ export function GraphStage({
     if (command.kind === "reset") scene.resetView();
     else if (command.target != null) scene.focus(command.target);
   }, [scene, command]);
+  useCameraMemory(scene, remember, s.at, { refit, command });
 
   const body = tip ? hoverBody(s.graph, tip.h, t, s.sources) : null;
 

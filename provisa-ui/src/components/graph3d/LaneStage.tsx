@@ -48,6 +48,7 @@ export function LaneStage({
   onMore,
   command,
   opensOn = null,
+  remember,
   exportName,
   testId,
   bare = false,
@@ -64,6 +65,8 @@ export function LaneStage({
   command: CameraCommand | null;
   /** The focus the diagram is drawn round: it opens, and Reset view comes back, with it in view. */
   opensOn?: string | null;
+  /** REQ-2239: what its view is remembered as (ProvisaGraph). */
+  remember?: string;
   /** The view's name, which a downloaded image takes (REQ-2239). */
   exportName: string;
   testId: string;
@@ -144,6 +147,7 @@ export function LaneStage({
         keyNodes={keyNodes}
         command={command}
         opensOn={opensOn}
+        remember={remember}
         copy={{
           label: t("graph3d.copyMermaid"),
           done: t("graph3d.mermaidCopied"),
