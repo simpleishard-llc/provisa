@@ -330,11 +330,15 @@ def test_the_rest_of_an_answer_is_not_given_once_its_reader_lost_their_access(se
 
 def test_an_answer_too_large_to_hold_is_begun_here_and_goes_on_from_python(server):
     """Whether one may wait for its client on its connection is Python's to say: it is given the
-    open answer, and the socket is lent again after its last record."""
+    open answer, and the socket is lent again once its last record is sent."""
 
     def ask(client: Client) -> Any:
         said = _in_one_write(client, (msg.RUN, _WIDE, {}, {}), (msg.PULL, {"n": 1500}))
-        return said + _in_one_write(client, _ALL, _run(4), _ALL)
+        said += _in_one_write(client, _ALL)
+        # Python reads the next message itself while some of the answer is still to be sent: a
+        # RUN sent with that PULL is its or the adapter's by how soon the client takes the rows.
+        said += _in_one_write(client, (msg.RESET,))
+        return said + _in_one_write(client, _run(4), _ALL)
 
     with _SignedIn(server, "lent-admin", (5, 4)) as client:
         _made_kept(server, client, _WIDE)
