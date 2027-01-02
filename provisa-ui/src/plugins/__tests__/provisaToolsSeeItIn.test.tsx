@@ -21,6 +21,11 @@ vi.mock("react-router-dom", async (importOriginal) => ({
   useNavigate: () => navigate,
 }));
 
+// REQ-2469: a person whose rights open the pages the links lead to.
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["query_development"] }),
+}));
+
 const editor = vi.hoisted(() => ({ variables: "" }));
 const QUERY = "query Q($n: Int) { orders(limit: $n) { id } customers { id } }";
 vi.mock("@graphiql/react", async (importOriginal) => ({
@@ -93,7 +98,7 @@ describe("Provisa panel, See it in", () => {
       ["jsonapi", "JSON:API", "/jsonapi", { jsonapiUrl: JSONAPI, autoRun: true }],
       ["rest", "OpenAPI", "/openapi", { openApiUrl: REST, autoRun: true }],
     ] as const) {
-      const link = within(orders).getByTestId(`see-it-in-${surface}`);
+      const link = within(orders).getByTestId(`see-it-in-query-${surface}`);
       expect(link).toHaveTextContent(`See it in ${name}`);
       fireEvent.click(link);
       expect(navigate).toHaveBeenLastCalledWith(to, { state });
@@ -102,7 +107,7 @@ describe("Provisa panel, See it in", () => {
 
   it("says what an API has no request for, and that a request reads a first page", async () => {
     const [, customers] = await panels();
-    expect(within(customers).queryByTestId("see-it-in-grpc")).toBeNull();
+    expect(within(customers).queryByTestId("see-it-in-query-grpc")).toBeNull();
     const none = within(customers).getByTestId("see-it-in-none-grpc");
     expect(none).toHaveTextContent("limit: 0");
     expect(none).toHaveTextContent("these APIs read at least one row");
