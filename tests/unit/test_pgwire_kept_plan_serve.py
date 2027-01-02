@@ -119,6 +119,19 @@ async def test_a_served_repeat_is_audited_as_its_own_request(planning):
     assert not again.audit_written and again.audit_deferred is None
 
 
+async def test_a_served_repeats_record_is_of_its_own_answer(planning):
+    """REQ-1174: the bytes a client is sent from a kept plan are on the repeat's record."""
+    from provisa.audit.context import audit_identity_scope
+    from provisa.usage.delivery import Answer
+
+    await _planned(planning)
+    answer = Answer()
+    with audit_identity_scope("u-2", "pgwire", answer):
+        again = served_plan.served(_slot(planning), "u-2", "the text as said")
+    assert again is not None and again.audit is not None
+    assert again.audit.answer is answer
+
+
 async def test_the_kept_plan_is_not_the_request_plan(planning):
     """The miss's plan goes on to its terminal, which records what the run did on it; the kept
     copy is not changed by that."""

@@ -410,10 +410,7 @@ def test_a_read_that_fails_at_a_row_ends_as_pythons_does(server, records, at):
     ids = [row["id"] for row in answer["data"]["brittle"]]
     assert ids == list(range(1, len(ids) + 1))
     assert _STREAM_BATCH_ROWS <= len(ids) < at
-    own = type(records)._ITS_OWN
-    assert [{k: v for k, v in r.items() if k not in own} for r in kept] == [
-        {k: v for k, v in r.items() if k not in own} for r in theirs
-    ]
+    assert [records.compared(r) for r in kept] == [records.compared(r) for r in theirs]
     assert [r["status_code"] for r in kept] == [500, 200, 200]
 
 
@@ -472,10 +469,7 @@ def test_a_value_root_after_a_list_already_sent_fails_the_request_as_pythons_doe
             conn.execute("ALTER TABLE public.zones_kept RENAME TO zones")
     assert pythons.status == 500, pythons
     assert failed == pythons
-    own = type(records)._ITS_OWN
-    assert [{k: v for k, v in r.items() if k not in own} for r in kept] == [
-        {k: v for k, v in r.items() if k not in own} for r in theirs
-    ]
+    assert [records.compared(r) for r in kept] == [records.compared(r) for r in theirs]
 
 
 def test_a_list_before_a_value_root_that_fails_at_its_first_rows_is_the_read_that_fails(
@@ -506,10 +500,7 @@ def test_a_list_before_a_value_root_that_fails_at_its_first_rows_is_the_read_tha
             conn.execute("ALTER TABLE public.brittle_kept RENAME TO brittle")
     assert pythons.status == 500, pythons
     assert failed == pythons
-    own = type(records)._ITS_OWN
-    assert [{k: v for k, v in r.items() if k not in own} for r in kept] == [
-        {k: v for k, v in r.items() if k not in own} for r in theirs
-    ]
+    assert [records.compared(r) for r in kept] == [records.compared(r) for r in theirs]
 
 
 def test_the_deadline_part_way_ends_the_answer_unfinished(server, records):

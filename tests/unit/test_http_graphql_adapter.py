@@ -354,9 +354,9 @@ class Records:
     """The audit rows written since the last look."""
 
     #: What differs between two runs of one request. The text is compared as it was written:
-    #: ``query_text_enc`` is read back as ``query_text``. The bytes are those of the answer, whose
-    #: timings differ: ``test_a_requests_record_has_the_bytes_of_its_answer`` holds them.
-    _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "logged_at", "bytes_sent")
+    #: ``query_text_enc`` is read back as ``query_text``. How many bytes its answer had is a run's
+    #: own too (its timings' digits), whether it has any is not: :meth:`compared`.
+    _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "logged_at")
 
     def __init__(self, boot: WorkerBoot) -> None:
         assert boot.workers == 1, "each worker writes its own records, and one is asked for them"
@@ -391,7 +391,14 @@ class Records:
             time.sleep(0.05)
         assert len(rows) == count, rows
         self._seen = rows[-1]["id"]
-        return [_read_text({k: v for k, v in r.items() if k not in self._ITS_OWN}) for r in rows]
+        return [_read_text(self.compared(r)) for r in rows]
+
+    @classmethod
+    def compared(cls, row: dict[str, Any]) -> dict[str, Any]:
+        """``row`` without what is a run's own, and whether it has the bytes of an answer
+        (REQ-1174) in place of how many."""
+        told = {k: v for k, v in row.items() if k not in cls._ITS_OWN}
+        return {**told, "bytes_sent": told["bytes_sent"] is not None}
 
     def settled(self) -> None:
         """Everything written by now is seen."""

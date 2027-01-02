@@ -913,7 +913,7 @@ Usage by principal, data product, protocol surface and day, as CSV for a billing
 
 The columns are `day`, `user_id`, `user_name`, `product_id`, `source`, `stage`, `query_count`, `row_count` and `bytes_sent`, read from the governed table `ops.usage_by_principal`. Needs the `observability` right and a role that reads every column of that table; the role's masks and row rules apply. Answers `403` when the role does not read the table, and `409` when the query log is off or the role's row limit would cut the export.
 
-A query that reads two data products counts in full under each, and one that reads none has an empty `product_id`. `bytes_sent` is what the caller was sent, cached answers included.
+A query that reads two data products counts in full under each, and one that reads none has an empty `product_id`. `bytes_sent` is what the caller was sent, cached answers included. The servers of a region share one record, so their usage is one number. A deployment of several regions records usage in each: take one export per region and add them.
 
 #### `POST /admin/query-engine/reload-catalog`
 

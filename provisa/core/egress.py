@@ -114,8 +114,8 @@ async def drain_job() -> None:
 def before_sending(message: dict, answer: "Answer") -> None:
     """Count the ASGI ``message`` about to be sent on the records of the statements it answers
     (REQ-1174). Those records go to the audit writer before the answer begins where its length is
-    known, so a request whose record the full queue does not take is still refused (503); else with
-    the message that ends the body. The parts before that one are counted once each is sent
+    known, else with the message that ends the body: a client that has its answer is on the record.
+    The parts before that one are counted once each is sent
     (:func:`meter_response`)."""
     if message["type"] == "http.response.start":
         length = _declared_length(message)

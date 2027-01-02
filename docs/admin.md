@@ -518,7 +518,7 @@ Because the views are governed tables, you can write the same queries in GraphQL
 
 The Reports viewer is at `/admin/reports`. Roles without the `observability` capability cannot reach it.
 
-The left panel lists every registered table in the `ops` domain, sorted by alias. The eight seeded management views appear there automatically. Click any report to load it in the governed data viewer on the right.
+The left panel lists every registered table in the `ops` domain, sorted by alias. The nine seeded management views appear there automatically. Click any report to load it in the governed data viewer on the right.
 
 **Adding a custom report.** The "Add report" button opens a dialog where you give a name, an optional description and a SELECT statement. Saving registers the view as a governed derived table in the `ops` domain. It's cataloged, access-controlled and queryable through every surface, alongside the seeded views.
 

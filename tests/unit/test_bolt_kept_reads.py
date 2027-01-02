@@ -541,6 +541,8 @@ def test_the_audit_record_is_the_one_python_writes(server, query, given):
             recorded += records.take(1)
     _keep(server, False)
     assert recorded[0] == recorded[1]
+    # REQ-1174: an answer's bytes are on its record, a refusal's has none.
+    assert recorded[1]["bytes_sent"] == (recorded[1]["status_code"] == 200)
 
 
 @pytest.mark.parametrize("limit", [2499, 2500, 2501])
