@@ -47,15 +47,36 @@ class Answer:
     """What one caller is being sent, and the records of the statements it answers. Any thread may
     hold a record; the protocol's own writer, one thread at a time, counts the bytes. One dropped
     before it was over (a stream its client never read) is over then, and one still being sent as
-    the audit writer stops is over there (:meth:`AuditWriter.close`), with what was sent by then."""
+    the audit writer stops is over there (:meth:`AuditWriter.close`), with what was sent by then.
 
-    __slots__ = ("__weakref__", "_bytes", "_held", "_lock", "_over", "_writer", "streamed")
+    A writer that hands its bytes on to be sent (HTTP's) is told later what the caller's socket
+    took (:meth:`told`, :meth:`reached`): each part waits for its last byte, or for the caller's
+    leaving."""
+
+    __slots__ = (
+        "__weakref__",
+        "_from",
+        "_given",
+        "_gone",
+        "_held",
+        "_lock",
+        "_over",
+        "_parts",
+        "_reached",
+        "_writer",
+        "streamed",
+    )
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._held: "list[tuple[AuditRecord, Event | None]]" = []
         self._writer: "AuditWriter | None" = None  # the one whose records are held
-        self._bytes = 0
+        self._given = 0  # bytes written
+        self._reached: int | None = None  # how many of them the caller has; None: every one
+        self._gone = False  # the caller is: it gets no more
+        self._from = 0  # where the part being written begins
+        # Parts written and not yet the caller's: their records, and where each begins and ends.
+        self._parts: "list[tuple[list[tuple[AuditRecord, Event | None]], int, int]]" = []
         self._over = False
         # Its parts are sent after the call that answers has returned (:meth:`streaming`).
         self.streamed = False
@@ -74,36 +95,96 @@ class Answer:
         return True
 
     def sent(self, n_bytes: int) -> None:
-        """``n_bytes`` more of the answer are the caller's."""
-        self._bytes += n_bytes
+        """``n_bytes`` more of the answer are written."""
+        self._given += n_bytes
 
-    def unsent(self, n_bytes: int) -> None:
-        """The caller left with as many as ``n_bytes`` of those counted still on their way to it."""
-        self._bytes = max(self._bytes - n_bytes, 0)
+    def told(self) -> None:
+        """What is written is the caller's only once :meth:`reached` says so."""
+        self._reached = 0
+
+    def reached(self, n_bytes: int) -> None:
+        """The caller has the answer's first ``n_bytes``."""
+        with self._lock:
+            self._reached = n_bytes
+            parts = self._whole_parts()
+        self._hand_over(parts)
+
+    def left(self) -> None:
+        """The caller gets no more than it has: what waited for that waits no longer."""
+        with self._lock:
+            self._gone = True
+            parts = self._whole_parts()
+        self._hand_over(parts)
+
+    @property
+    def waits(self) -> bool:
+        """Whether a record waits for the caller to have its bytes."""
+        return bool(self._held or self._parts)
 
     def made(self) -> None:
         """The answer is made whole and still to be sent: no later record is part of it."""
         with self._lock:
             self._over = True
 
-    def done(self) -> None:
-        """The answer is over, sent whole or not: hand over what it held. Again does nothing."""
-        with self._lock:
-            held, self._held, self._over = self._held, [], True
-        self._hand_over(held, self._bytes)
-
     def part(self) -> None:
-        """What was sent so far answered what is held; the answer goes on (a subscription's)."""
+        """What was written so far answered what is held; the answer goes on (a subscription's)."""
         with self._lock:
-            held, self._held = self._held, []
-            n_bytes, self._bytes = self._bytes, 0
-        self._hand_over(held, n_bytes)
+            self._end_part()
+            parts = self._whole_parts()
+        self._hand_over(parts)
 
-    def _hand_over(self, held: "list[tuple[AuditRecord, Event | None]]", n_bytes: int) -> None:
-        if held:
-            assert self._writer is not None  # set by the hold of each
+    def done(self) -> None:
+        """The answer is written, whole or not: its records go as the caller has it. Again does
+        nothing."""
+        with self._lock:
+            self._over = True
+            self._end_part()
+            parts = self._whole_parts()
+        self._hand_over(parts)
+
+    def end(self) -> None:
+        """Nothing more reaches the caller, or is waited for: hand over every record, with what was
+        sent by now."""
+        with self._lock:
+            self._over = True
+            self._end_part()
+            parts, self._parts = self._parts, []
+        self._hand_over(parts)
+
+    def _end_part(self) -> None:
+        if self._held:
+            self._parts.append((self._held, self._from, self._given))
+            self._held = []
+        self._from = self._given
+
+    def _whole_parts(self) -> "list[tuple[list[tuple[AuditRecord, Event | None]], int, int]]":
+        """The parts the caller has all it will get of, which are then no longer this answer's."""
+        if self._reached is None or self._gone:
+            whole, self._parts = self._parts, []
+            return whole
+        at = 0
+        while at < len(self._parts) and self._parts[at][2] <= self._reached:
+            at += 1
+        whole, self._parts = self._parts[:at], self._parts[at:]
+        return whole
+
+    def _hand_over(
+        self, parts: "list[tuple[list[tuple[AuditRecord, Event | None]], int, int]]"
+    ) -> None:
+        if not parts:
+            return
+        assert self._writer is not None  # set by the hold of each
+        if not self.waits:
             self._writer.released(self)
-            _hand_over(held, n_bytes, self._writer)
+        failed: list[Exception] = []
+        for held, begins, ends in parts:
+            reached = ends if self._reached is None else min(self._reached, ends)
+            try:
+                _hand_over(held, max(reached - begins, 0), self._writer)
+            except Exception as exc:  # allow-ble: raised below, once the others are handed over
+                failed.append(exc)
+        if failed:
+            raise failed[0]
 
     def streaming(self, parts: Iterable[_T], size: "Callable[[_T], int]") -> Iterator[_T]:
         """``parts``, each of ``size`` bytes, sent as they are pulled; the answer is over with the
@@ -119,7 +200,7 @@ class Answer:
         return _sent()
 
     def __del__(self) -> None:
-        self.done()
+        self.end()
 
 
 def _hand_over(

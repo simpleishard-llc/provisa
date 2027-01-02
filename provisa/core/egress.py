@@ -32,7 +32,6 @@ failing drain raises rather than retrying.
 
 from __future__ import annotations
 
-import asyncio
 import io
 import logging
 import threading
@@ -125,18 +124,15 @@ def meter_response(scope: dict, message: dict) -> None:
         state["answer"].made()
 
 
-#: How much of a body the server is given at a time, so its flow control says what the client took.
-_PART = 64 * 1024
-#: What can be on its way when a client leaves: a part and asyncio's own buffer above it, what the
-#: kernel holds between this process's server and its listener, and the listener's one read.
-_ON_ITS_WAY = 512 * 1024
+#: Where a server leaves, in its requests' state, what says how much of an answer its client's
+#: socket has taken (provisa/api/client_bytes.py). The protocol it is has ``answering(answer)``.
+CLIENT_BYTES = "provisa.client_bytes"
 
 
 class AnswerMiddleware:
-    """The bytes each HTTP answer's statements are recorded with (REQ-1174): counted here, outside
-    every layer that holds or rewrites a body, as the server takes them and never before. A client
-    that leaves is counted at most what reached it: a body is handed on in parts, none is once it
-    has left, and what was still on its way is taken back."""
+    """The bytes each HTTP answer's statements are recorded with (REQ-1174): those of its body the
+    client's socket took, counted outside every layer that holds or rewrites a body. The server
+    says how many that is, also once the answer has left this process's hands."""
 
     def __init__(self, app: "Callable[..., Awaitable[None]]") -> None:
         self.app = app
@@ -147,49 +143,36 @@ class AnswerMiddleware:
             return
         from provisa.usage.delivery import Answer
 
+        state = scope.setdefault("state", {})
         # Authentication binds it with its caller (``AuditIdentity.answer``).
-        answer = scope.setdefault("state", {})["answer"] = Answer()
+        answer = state["answer"] = Answer()
+        # No server, and so no socket, for a request made inside this process (httpx's
+        # ASGITransport): its caller has what it is given.
+        client = state.get(CLIENT_BYTES)
+        sending = None if client is None else client.answering(answer)
         bodiless = scope.get("method") == "HEAD"  # the server sends its headers alone
-        left = cut = False
-
-        async def heard() -> dict:
-            nonlocal left
-            message = await receive()
-            left = left or message["type"] == "http.disconnect"
-            return message
-
-        def taken(n_bytes: int) -> None:
-            nonlocal cut
-            if left and not cut:
-                answer.unsent(_ON_ITS_WAY)
-                cut = True
-            elif not left and not bodiless:
-                answer.sent(n_bytes)
 
         async def counted(message: dict) -> None:
-            if message["type"] != "http.response.body":
-                await send(message)
+            await send(message)
+            if message["type"] == "http.response.start":
+                if sending is not None:
+                    sending.begun()
                 return
-            body, more = message.get("body", b""), message.get("more_body", False)
-            last = max(len(body) - 1, 0) // _PART * _PART
-            for at in range(0, last, _PART):
-                await send({**message, "body": body[at : at + _PART], "more_body": True})
-                # A write the client's leaving failed: the server learns of it on the loop's next
-                # turn, and its disconnect is heard on the one after.
-                await asyncio.sleep(0)
-                await asyncio.sleep(0)
-                taken(_PART)
-                if left:
-                    return
-            await send({**message, "body": body[last:]} if last else message)
-            taken(len(body) - last)
-            if not more:
+            if message["type"] != "http.response.body":
+                return
+            n_bytes = 0 if bodiless else len(message.get("body", b""))
+            answer.sent(n_bytes if sending is None else sending.written(n_bytes))
+            if not message.get("more_body", False):
                 answer.done()
+            if sending is not None:
+                sending.look()
 
         try:
-            await self.app(scope, heard, counted)
+            await self.app(scope, receive, counted)
         finally:
             answer.done()
+            if sending is not None:
+                sending.look()
 
 
 class EgressMeterMiddleware:

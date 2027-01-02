@@ -15,7 +15,7 @@ use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsAcceptor;
 
 use crate::relay::{carry, exchange, read_more, Owed, Scratch};
-use crate::server::{Arrival, Counter};
+use crate::server::{Arrival, Counter, Line};
 
 /// asyncio's own bounds on a TLS client that does not finish its hello or its goodbye.
 const HANDSHAKE: Duration = Duration::from_secs(60);
@@ -61,8 +61,9 @@ pub async fn serve(socket: TcpStream, peer: SocketAddr, shop: Rc<Shop>) {
 }
 
 /// Python's end of the pair, between two of its answers.
-struct Python {
+struct Python<'a> {
     socket: UnixStream,
+    line: Line<'a>,
     answered: Instant,
 }
 
@@ -82,7 +83,7 @@ where
     C: AsyncRead + AsyncWrite + Unpin,
 {
     let mut held = Vec::new();
-    let mut python: Option<Python> = None;
+    let mut python: Option<Python<'_>> = None;
     // None until the first answer: uvicorn waits for a first request without a limit.
     let mut idle = None;
     loop {
@@ -90,14 +91,14 @@ where
         let (mut length, head_only, close, ask) = match request {
             Next::Request { length, head_only, close, ask } => (length, head_only, close, ask),
             Next::More | Next::Forever => {
-                let mut socket = match python.and_then(|p| p.fit(shop)) {
-                    Some(socket) => socket,
+                let (mut socket, line) = match python.and_then(|p| p.fit(shop)) {
+                    Some(open) => open,
                     None => match hand_over(peer, local, shop).await {
-                        Some(socket) => socket,
+                        Some(open) => open,
                         None => return,
                     },
                 };
-                return carry(client, &mut socket, held, &shop.scratch).await;
+                return carry(client, &mut socket, held, Some(&line), &shop.scratch).await;
             }
         };
         let mut told = false;
@@ -140,17 +141,18 @@ where
             }
             held.append(&mut next);
         }
-        let mut socket = match python.take().and_then(|p| p.fit(shop)) {
-            Some(socket) => socket,
+        let (mut socket, line) = match python.take().and_then(|p| p.fit(shop)) {
+            Some(open) => open,
             None => match hand_over(peer, local, shop).await {
-                Some(socket) => socket,
+                Some(open) => open,
                 None => return,
             },
         };
-        if !exchange(client, &mut socket, &mut held, (length, head_only), told, &shop.scratch).await {
+        let asked = (length, head_only);
+        if !exchange(client, &mut socket, &mut held, asked, told, Some(&line), &shop.scratch).await {
             return;
         }
-        python = Some(Python { socket, answered: Instant::now() });
+        python = Some(Python { socket, line, answered: Instant::now() });
         idle = Some(shop.keep_alive);
     }
 }
@@ -167,10 +169,10 @@ async fn write<C: AsyncWrite + Unpin>(client: &mut C, bytes: &[u8]) -> usize {
     written
 }
 
-impl Python {
+impl<'a> Python<'a> {
     /// The pair again, when uvicorn cannot be closing its end of it meanwhile for having been idle.
-    fn fit(self, shop: &Shop) -> Option<UnixStream> {
-        (self.answered.elapsed() < shop.keep_alive / 2).then_some(self.socket)
+    fn fit(self, shop: &Shop) -> Option<(UnixStream, Line<'a>)> {
+        (self.answered.elapsed() < shop.keep_alive / 2).then_some((self.socket, self.line))
     }
 }
 
@@ -213,17 +215,15 @@ where
 }
 
 /// Gives Python one end of a new socket pair; None when the server has stopped taking connections.
-async fn hand_over(client: SocketAddr, server: SocketAddr, shop: &Shop) -> Option<UnixStream> {
+async fn hand_over(client: SocketAddr, server: SocketAddr, shop: &Shop) -> Option<(UnixStream, Line<'_>)> {
     let mut told = false;
     loop {
         match pair() {
             Ok((mine, theirs)) => {
-                let arrival = Arrival {
-                    socket: theirs,
-                    client,
-                    server,
-                };
-                return shop.counter.hand(arrival).then_some(mine);
+                let line = Line { tally: shop.counter.tally(), counter: &shop.counter };
+                let sent = Arc::clone(&line.tally);
+                let arrival = Arrival { socket: theirs, client, server, sent };
+                return shop.counter.hand(arrival).then_some((mine, line));
             }
             // Out of descriptors: the client waits, as one not yet accepted does.
             Err(e) => {

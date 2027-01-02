@@ -847,6 +847,8 @@ class RequestThreadMiddleware:
                 await send({"type": "http.response.body", "body": body})
         finally:
             answered = True  # the request is over: nothing is left for a disconnect to end
+            for waiting in after_body:
+                waiting.cancel()
             # The complete response, written on this loop's transport. A failed send (the client
             # gone) surfaces here, as the request's own error would.
             token = current_org.set(answered_in)
@@ -855,6 +857,3 @@ class RequestThreadMiddleware:
                     await send(message)
             finally:
                 current_org.reset(token)
-                # Not before: a client that leaves while this is written is heard of here.
-                for waiting in after_body:
-                    waiting.cancel()

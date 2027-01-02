@@ -822,8 +822,8 @@ class App:
         if scope["path"] == "/slow":
             print("slow started", flush=True)
             await asyncio.sleep(1)
-        import provisa.api.http_listener as listener
-        body = repr((listener.uvicorn.Server.startup is listener._startup, os.getpid())).encode()
+        # Loaded only where it is put in front of the server.
+        body = repr(("provisa.api.compiled_listener" in sys.modules, os.getpid())).encode()
         head = [(b"content-length", str(len(body)).encode())]
         await send({"type": "http.response.start", "status": 200, "headers": head})
         await send({"type": "http.response.body", "body": body})
@@ -925,29 +925,32 @@ def test_every_server_of_the_application_has_it(startup):
     assert uvicorn.Server.startup is http_listener._startup
 
 
+async def _fronts(app) -> list[str]:
+    """What stands at the public sockets of a server of ``app``."""
+    config = uvicorn.Config(app, port=0, lifespan="off", log_config=None)
+    server = uvicorn.Server(config)
+    config.load()
+    server.lifespan = config.lifespan_class(config)
+    await server.startup()
+    names = [type(s).__name__ for s in server.servers]
+    await server.shutdown()
+    assert names
+    return names
+
+
 def test_windows_keeps_the_python_server(startup, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
-    http_listener.serve_behind_compiled_listener(_App())
-    assert uvicorn.Server.startup is http_listener._uvicorn_startup
+    app = _App()
+    http_listener.serve_behind_compiled_listener(app)
+    assert "CompiledFront" not in asyncio.run(_fronts(app))
 
 
 def test_only_the_applications_own_servers_get_it(startup):
     """The MCP server and the UI's run on uvicorn in the same process."""
     ours, other = _App(), _App()
     http_listener.serve_behind_compiled_listener(ours)
-
-    async def fronts(app) -> list[str]:
-        config = uvicorn.Config(app, port=0, lifespan="off", log_config=None)
-        server = uvicorn.Server(config)
-        config.load()
-        server.lifespan = config.lifespan_class(config)
-        await server.startup()
-        names = [type(s).__name__ for s in server.servers]
-        await server.shutdown()
-        return names
-
-    assert asyncio.run(fronts(ours)) == ["CompiledFront"]
-    assert "CompiledFront" not in asyncio.run(fronts(other))
+    assert asyncio.run(_fronts(ours)) == ["CompiledFront"]
+    assert "CompiledFront" not in asyncio.run(_fronts(other))
 
 
 def test_the_open_file_limit_bounds_as_many_clients_as_before(monkeypatch):

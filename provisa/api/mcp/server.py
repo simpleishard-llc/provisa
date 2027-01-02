@@ -2251,7 +2251,11 @@ def _uvicorn_config(app: Any, fd: int, ssl_kwargs: dict[str, Any]) -> Any:
     startup and access lines. Both stay ``None``; the loggers keep the level the main server set."""
     import uvicorn
 
-    return uvicorn.Config(app, fd=fd, log_config=None, log_level=None, **ssl_kwargs)
+    from provisa.api.client_bytes import count_client_bytes
+
+    config = uvicorn.Config(app, fd=fd, log_config=None, log_level=None, **ssl_kwargs)
+    count_client_bytes(config)  # REQ-1174
+    return config
 
 
 def start_mcp_server(state: Any, log_: logging.Logger | None = None) -> Any | None:

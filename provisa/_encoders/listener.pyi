@@ -17,6 +17,19 @@ from provisa._encoders.http_graphql import Adapter
 _Address = tuple[str, int]
 
 @final
+class Sent:
+    """What one connection's client has been sent of what Python wrote to its socket."""
+
+    @property
+    def number(self) -> int:
+        """The connection's, among those of its listener."""
+
+    def ask(self, until: int) -> tuple[int, bool]:
+        """The bytes its client's socket has taken, and whether it will take no more. When they are
+        fewer than ``until``, ``news`` names the connection once they are not, or none will follow.
+        Never waits."""
+
+@final
 class Listener:
     """One event-loop thread, which never takes the GIL, on ``sockets``: descriptors that are
     listening already and are the listener's from here on. A read ``adapter`` has kept is answered
@@ -38,10 +51,12 @@ class Listener:
     def fileno(self) -> int:
         """Readable when ``news`` has something to say."""
 
-    def news(self) -> tuple[list[tuple[int, _Address, _Address]], list[str], bool]:
+    def news(
+        self,
+    ) -> tuple[list[tuple[int, _Address, _Address, Sent]], list[int], list[str], bool]:
         """What happened since the last call: each connection Python is to serve, as its socket's
-        descriptor (the caller's from here on), the client's address and the address it dialled;
-        failures for the log; and whether the thread has ended. Never waits."""
+        descriptor (the caller's from here on), the client's address, the address it dialled and
+        what its client is sent; the connections ``Sent.ask`` has an answer for; failures for the log; and whether the thread has ended. Never waits."""
 
     def stop(self) -> None:
         """Accept no more and close what has sent nothing. The thread ends once the connections

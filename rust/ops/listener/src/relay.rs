@@ -11,6 +11,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use ops_http_graphql::Client;
 
 use crate::reply::Reply;
+use crate::server::Line;
 
 /// The most one read takes, and so the most either way of a connection ever holds: no more is
 /// read from one side until the other has taken it.
@@ -34,7 +35,7 @@ enum Broken {
 
 /// One way of a connection.
 #[derive(Default)]
-struct Way {
+struct Way<'a> {
     /// What was read and not yet taken by the other side, from `sent` on.
     held: Vec<u8>,
     sent: usize,
@@ -46,9 +47,13 @@ struct Way {
     left: Option<u64>,
     /// The answer this way carries: the way ends where it does.
     reply: Option<Reply>,
+    /// Told of every byte the sink's socket has taken.
+    tell: Option<&'a Line<'a>>,
+    /// Written and not yet told of.
+    untold: u64,
 }
 
-impl Way {
+impl Way<'_> {
     fn holding(held: Vec<u8>) -> Self {
         Self {
             held,
@@ -72,7 +77,10 @@ impl Way {
         loop {
             while self.sent < self.held.len() {
                 match ready!(Pin::new(&mut *sink).poll_write(cx, &self.held[self.sent..])) {
-                    Ok(n) if n > 0 => self.sent += n,
+                    Ok(n) if n > 0 => {
+                        self.sent += n;
+                        self.untold += n as u64;
+                    }
                     _ => return Poll::Ready(Err(Broken::Sink)),
                 }
                 self.unflushed = true;
@@ -86,6 +94,9 @@ impl Way {
                     return Poll::Ready(Err(Broken::Sink));
                 }
                 self.unflushed = false;
+                if let Some(line) = self.tell {
+                    line.sent(std::mem::take(&mut self.untold));
+                }
             }
             if self.ended {
                 return Poll::Ready(Ok(()));
@@ -116,6 +127,7 @@ impl Way {
                 Poll::Pending => 0,
             };
             self.unflushed = true;
+            self.untold += written as u64;
             self.held.extend_from_slice(&scratch[written..n]);
         }
     }
@@ -213,6 +225,7 @@ pub async fn exchange<C, P>(
     held: &mut Vec<u8>,
     (length, head_only): (u64, bool),
     told: bool,
+    line: Option<&Line<'_>>,
     scratch: &Scratch,
 ) -> bool
 where
@@ -225,7 +238,7 @@ where
         left: Some(length - whole as u64),
         ..Way::holding(std::mem::replace(held, next))
     });
-    let mut down = Way { reply: Some(Reply::new(head_only)), ..Way::default() };
+    let mut down = Way { reply: Some(Reply::new(head_only)), tell: line, ..Way::default() };
     let (mut gone, mut answered) = (told, false);
     poll_fn(|cx| {
         let mut scratch = scratch.borrow_mut();
@@ -279,13 +292,18 @@ where
 /// A client that stops sending ends Python's input and no more: Python decides what that means, as
 /// it does on a socket of its own (uvicorn takes it for a client that left, and the query is
 /// cancelled). Python closing its end ends the connection once the client has been sent the rest.
-pub async fn carry<C, P>(client: &mut C, python: &mut P, first: Vec<u8>, scratch: &Scratch)
-where
+pub async fn carry<C, P>(
+    client: &mut C,
+    python: &mut P,
+    first: Vec<u8>,
+    line: Option<&Line<'_>>,
+    scratch: &Scratch,
+) where
     C: AsyncRead + AsyncWrite + Unpin,
     P: AsyncRead + AsyncWrite + Unpin,
 {
     let mut up = Some(Way::holding(first));
-    let mut down = Way::default();
+    let mut down = Way { tell: line, ..Way::default() };
     poll_fn(|cx| {
         let mut scratch = scratch.borrow_mut();
         if let Some(way) = &mut up {
@@ -330,7 +348,7 @@ mod tests {
             let scratch = scratch();
             let (first, rest) = asked.split_at(10);
             let relay = async {
-                carry(&mut client_end, &mut python_end, first.to_vec(), &scratch).await;
+                carry(&mut client_end, &mut python_end, first.to_vec(), None, &scratch).await;
                 drop((client_end, python_end));
             };
             let (client_read, python_read) = {
@@ -362,7 +380,7 @@ mod tests {
             let (mut python, mut python_end) = duplex(1024);
             let scratch = scratch();
             let mut wrote = 0;
-            let relay = carry(&mut client_end, &mut python_end, Vec::new(), &scratch);
+            let relay = carry(&mut client_end, &mut python_end, Vec::new(), None, &scratch);
             let writer = async {
                 loop {
                     python.write_all(&[7; 512]).await.unwrap();
@@ -383,7 +401,7 @@ mod tests {
             let (mut python, mut python_end) = duplex(64);
             let scratch = scratch();
             let relay = async {
-                carry(&mut client_end, &mut python_end, b"ask".to_vec(), &scratch).await;
+                carry(&mut client_end, &mut python_end, b"ask".to_vec(), None, &scratch).await;
                 drop((client_end, python_end));
             };
             let python_side = async {
@@ -412,7 +430,7 @@ mod tests {
             let scratch = scratch();
             let mut held = b"first ".to_vec();
             let relay = async {
-                let open = exchange(&mut client_end, &mut python_end, &mut held, (12, false), false, &scratch).await;
+                let open = exchange(&mut client_end, &mut python_end, &mut held, (12, false), false, None, &scratch).await;
                 (open, held)
             };
             let python_side = async {
@@ -442,7 +460,7 @@ mod tests {
             let scratch = scratch();
             let mut held = b"ask".to_vec();
             let relay = async {
-                let open = exchange(&mut client_end, &mut python_end, &mut held, (3, false), false, &scratch).await;
+                let open = exchange(&mut client_end, &mut python_end, &mut held, (3, false), false, None, &scratch).await;
                 drop(python_end);
                 open
             };
@@ -466,7 +484,7 @@ mod tests {
             let scratch = scratch();
             let mut held = b"ask".to_vec();
             let relay = async {
-                let open = exchange(&mut client_end, &mut python_end, &mut held, (3, false), true, &scratch).await;
+                let open = exchange(&mut client_end, &mut python_end, &mut held, (3, false), true, None, &scratch).await;
                 drop(python_end);
                 open
             };

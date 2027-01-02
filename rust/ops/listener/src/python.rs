@@ -5,8 +5,28 @@ use std::path::PathBuf;
 use ops_http_graphql::python::PyAdapter;
 use pyo3::prelude::*;
 
-/// `(descriptor, (client host, port), (server host, port))`: the caller owns the descriptor.
-type Arrival = (i32, (String, u16), (String, u16));
+/// `(descriptor, (client host, port), (server host, port), sent)`: the caller owns the descriptor.
+type Arrival = (i32, (String, u16), (String, u16), PySent);
+
+/// What one connection's client has been sent (the module's stub says what each method gives).
+#[pyclass(name = "Sent", module = "provisa._encoders.listener", frozen)]
+pub struct PySent {
+    #[cfg(unix)]
+    inner: std::sync::Arc<crate::Sent>,
+}
+
+#[cfg(unix)]
+#[pymethods]
+impl PySent {
+    #[getter]
+    fn number(&self) -> u64 {
+        self.inner.number
+    }
+
+    fn ask(&self, until: u64) -> (u64, bool) {
+        self.inner.ask(until)
+    }
+}
 
 /// A running listener (the module's stub says what each method gives).
 #[pyclass(name = "Listener", module = "provisa._encoders.listener", frozen)]
@@ -63,16 +83,16 @@ impl PyListener {
         self.inner.bell()
     }
 
-    fn news(&self) -> (Vec<Arrival>, Vec<String>, bool) {
+    fn news(&self) -> (Vec<Arrival>, Vec<u64>, Vec<String>, bool) {
         use std::os::fd::IntoRawFd;
         let news = self.inner.news();
         let named = |a: std::net::SocketAddr| (a.ip().to_string(), a.port());
         let arrivals = news
             .arrivals
             .into_iter()
-            .map(|a| (a.socket.into_raw_fd(), named(a.client), named(a.server)))
+            .map(|a| (a.socket.into_raw_fd(), named(a.client), named(a.server), PySent { inner: a.sent }))
             .collect();
-        (arrivals, news.troubles, news.ended)
+        (arrivals, news.sent, news.troubles, news.ended)
     }
 
     fn stop(&self) {
@@ -103,7 +123,7 @@ impl PyListener {
         unreachable!("no listener is made on this platform")
     }
 
-    fn news(&self) -> (Vec<Arrival>, Vec<String>, bool) {
+    fn news(&self) -> (Vec<Arrival>, Vec<u64>, Vec<String>, bool) {
         unreachable!("no listener is made on this platform")
     }
 
@@ -115,5 +135,6 @@ impl PyListener {
 pub fn module<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyModule>> {
     let m = PyModule::new(py, name)?;
     m.add_class::<PyListener>()?;
+    m.add_class::<PySent>()?;
     Ok(m)
 }

@@ -1,5 +1,6 @@
 // The listener's thread, and what passes between it and Python.
 
+use std::cell::Cell;
 use std::future::{pending, poll_fn};
 use std::io::{self, ErrorKind, Read, Write};
 use std::mem;
@@ -20,25 +21,30 @@ use tokio::time::sleep;
 
 use crate::connection::{serve, Shop};
 use crate::relay::scratch;
+use crate::sent::Sent;
 use crate::tls::Certificate;
 
 /// How long accepting rests when the process is out of descriptors or memory (asyncio's delay).
 const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 
 /// A client connection Python is to serve.
-#[derive(Debug)]
 pub struct Arrival {
     /// Python's end of the pair: non-blocking, closed on exec.
     pub socket: OwnedFd,
     pub client: SocketAddr,
     /// The address the client dialled.
     pub server: SocketAddr,
+    /// What the client has been sent of what Python writes to `socket`.
+    pub sent: Arc<Sent>,
 }
 
 /// What happened since Python last asked.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct News {
     pub arrivals: Vec<Arrival>,
+    /// The connections (`Sent::number`) whose client has been sent what Python asked to be told of,
+    /// or will not be.
+    pub sent: Vec<u64>,
     /// Failures for the server's log.
     pub troubles: Vec<String>,
     /// The thread has ended: every connection is closed.
@@ -63,6 +69,34 @@ pub struct Counter {
     /// A byte here wakes Python's event loop; its end, when the thread ends, says so.
     bell: Wire,
     closing: watch::Receiver<bool>,
+    /// How many connections Python was handed.
+    connections: Cell<u64>,
+}
+
+/// A connection's tally, and the way to tell Python of it. Dropped, it is over.
+pub struct Line<'a> {
+    pub tally: Arc<Sent>,
+    pub counter: &'a Counter,
+}
+
+impl Line<'_> {
+    pub fn sent(&self, n: u64) {
+        if self.tally.add(n) {
+            self.tell();
+        }
+    }
+
+    fn tell(&self) {
+        self.counter.put(|tray| tray.news.sent.push(self.tally.number));
+    }
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        if self.tally.end() {
+            self.tell();
+        }
+    }
 }
 
 impl Counter {
@@ -85,7 +119,8 @@ impl Counter {
     fn put(&self, add: impl FnOnce(&mut Tray)) {
         let first = {
             let mut tray = open(&self.tray);
-            let first = tray.news.arrivals.is_empty() && tray.news.troubles.is_empty();
+            let news = &tray.news;
+            let first = news.arrivals.is_empty() && news.sent.is_empty() && news.troubles.is_empty();
             add(&mut tray);
             first
         };
@@ -93,6 +128,12 @@ impl Counter {
             // Full means a wake-up is already waiting; gone means Python is.
             let _ = (&self.bell).write(&[1]);
         }
+    }
+
+    /// A new connection's tally.
+    pub fn tally(&self) -> Arc<Sent> {
+        self.connections.set(self.connections.get() + 1);
+        Arc::new(Sent::new(self.connections.get()))
     }
 
     /// Ready once the server has stopped taking connections.
@@ -138,6 +179,7 @@ impl Listener {
             tray: Arc::clone(&tray),
             bell: mine,
             closing: closed,
+            connections: Cell::new(0),
         };
         // Never one of the pool's, which its requests' own jobs (a query's cancel) need (REQ-2445).
         ops_runtime::serve("provisa-http", move || {

@@ -197,71 +197,38 @@ def _http(app):
     return AnswerMiddleware(EgressMeterMiddleware(app))
 
 
-class _Server:
-    """uvicorn, as an application sees it: takes what it is sent until ``takes`` bytes of body,
-    where its client is gone; drops the rest without a word, and says so to who waits to hear."""
-
-    def __init__(self, takes: int) -> None:
-        self.left = asyncio.Event()
-        self.takes = takes
-        self.taken = 0
-
-    async def receive(self):
-        await self.left.wait()
-        return {"type": "http.disconnect"}
-
-    async def send(self, message):
-        body = message.get("body", b"")
-        if self.left.is_set():
-            return
-        if self.taken + len(body) > self.takes:
-            # As a transport whose write failed: its loss is told on the loop's next turn.
-            asyncio.get_running_loop().call_soon(self.left.set)
-            return
-        self.taken += len(body)
+def test_a_part_waits_until_its_caller_has_it(rows):
+    """What an answer's writer only hands on is the caller's when its socket has taken it."""
+    answer = Answer()
+    answer.told()
+    with _asked(answer):
+        rows.enqueue(_record("first"))
+    answer.sent(10)
+    answer.part()
+    with _asked(answer):
+        rows.enqueue(_record("second"))
+    answer.sent(20)
+    answer.reached(9)
+    assert answer.waits
+    answer.reached(10)
+    answer.done()
+    answer.reached(25)
+    assert answer.waits
+    answer.left()
+    assert not answer.waits
+    assert rows() == {"first": 10, "second": 15}
 
 
-@pytest.mark.parametrize("threaded", [False, True], ids=["in place", "on a request thread"])
-@pytest.mark.parametrize("streamed", [False, True], ids=["whole", "in parts"])
-@pytest.mark.parametrize("takes", [0, 100_000, 3_000_000, 10_000_000])
-async def test_a_client_that_leaves_is_never_counted_more_than_it_was_sent(
-    rows, threaded, streamed, takes
-):
-    from provisa.core.egress import AnswerMiddleware
-    from provisa.core.request_thread import RequestThreadMiddleware
-
-    size = 10_000_000
-    sizes = [500_000] * 20 if streamed else [size]
-
-    async def app(scope, receive, send):
-        listening = None if threaded else asyncio.create_task(receive())
-        with audit_identity_scope("ann", "http", scope["state"]["answer"]):
-            rows.enqueue(_record("ann"))
-        length = (b"content-length", str(size).encode())
-        await send({"type": "http.response.start", "status": 200, "headers": [length]})
-        for at, n in enumerate(sizes, 1):
-            body = {"type": "http.response.body", "body": b"x" * n, "more_body": at < len(sizes)}
-            await send(body)
-        if listening is not None:
-            listening.cancel()
-
-    server = _Server(takes)
-    asked = iter([{"type": "http.request", "body": b"", "more_body": False}])
-
-    async def receive():
-        return next(asked, None) or await server.receive()
-
-    served = AnswerMiddleware(RequestThreadMiddleware(app)) if threaded else AnswerMiddleware(app)
-    if not threaded:
-        next(asked)
-    await served(
-        {"type": "http", "method": "GET", "path": "/x", "headers": []}, receive, server.send
-    )
-    recorded = rows()["ann"]
-    assert recorded <= server.taken
-    assert recorded >= server.taken - 512 * 1024
-    if takes >= size:
-        assert recorded == size
+def test_a_record_made_after_the_caller_left_has_what_it_had(rows):
+    answer = Answer()
+    answer.told()
+    answer.sent(100)
+    answer.reached(60)
+    answer.left()
+    with _asked(answer):
+        rows.enqueue(_record("ann"))
+    answer.done()
+    assert rows() == {"ann": 60}
 
 
 async def test_a_head_requests_answer_has_no_bytes(rows):

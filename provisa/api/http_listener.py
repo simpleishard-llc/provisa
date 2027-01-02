@@ -57,7 +57,7 @@ import uvicorn
 REQUESTS_END_S = 10
 
 _uvicorn_startup = uvicorn.Server.startup
-#: The applications whose servers get the compiled listener.
+#: The applications whose servers get what the product adds to uvicorn's start-up.
 _fronted: weakref.WeakSet[Any] = weakref.WeakSet()
 
 
@@ -65,28 +65,29 @@ def compiled_listener_on() -> bool:
     return sys.platform != "win32"
 
 
-async def _start_behind_compiled_listener(
-    self: uvicorn.Server, sockets: list[socket.socket] | None = None
-) -> None:
-    """uvicorn's own start-up, and then its public sockets on the compiled listener."""
-    await _uvicorn_startup(self, sockets=sockets)
+async def _start(self: uvicorn.Server, sockets: list[socket.socket] | None = None) -> None:
+    """uvicorn's own start-up, its protocol saying what each client was sent (REQ-1174), and then
+    its public sockets on the compiled listener."""
     # Here and not above: this module loads without the application (its spread check), and the
     # compiled listener's only where it runs.
-    from provisa.api.compiled_listener import put_in_front
+    from provisa.api.client_bytes import count_client_bytes
 
-    await put_in_front(self)
+    count_client_bytes(self.config)
+    await _uvicorn_startup(self, sockets=sockets)
+    if compiled_listener_on():
+        from provisa.api.compiled_listener import put_in_front
+
+        await put_in_front(self)
 
 
-class _FrontedServer(uvicorn.Server):
-    startup = _start_behind_compiled_listener
+class _ProductServer(uvicorn.Server):
+    startup = _start
 
 
 def serve_behind_compiled_listener(app: Any) -> None:
-    """Put the compiled listener in front of every uvicorn server in this process that serves
-    ``app``. The launcher makes that server (``uvicorn main:app``) before
+    """Put the compiled listener, where there is one, in front of every uvicorn server in this
+    process that serves ``app``. The launcher makes that server (``uvicorn main:app``) before
     the application exists, so it is reached through uvicorn's class."""
-    if not compiled_listener_on():
-        return
     _fronted.add(app)
     uvicorn.Server.startup = _startup
 
@@ -96,7 +97,7 @@ async def _startup(self: uvicorn.Server, sockets: list[socket.socket] | None = N
     while served not in _fronted and hasattr(served, "app"):
         served = served.app  # uvicorn's own wrappers (proxy headers, the trace log)
     if served in _fronted:
-        await _start_behind_compiled_listener(self, sockets)
+        await _start(self, sockets)
     else:
         await _uvicorn_startup(self, sockets=sockets)
 
@@ -143,7 +144,7 @@ class WorkerHttpListener:
             ssl_certfile=cert if with_tls else None,
             ssl_keyfile=key if with_tls else None,
         )
-        self._server = (_FrontedServer if compiled_listener_on() else uvicorn.Server)(config)
+        self._server = _ProductServer(config)
         self._task: asyncio.Task[None] | None = None
 
     def start(self) -> None:

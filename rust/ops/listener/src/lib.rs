@@ -15,10 +15,14 @@ mod relay;
 #[cfg(unix)]
 mod reply;
 #[cfg(unix)]
+mod sent;
+#[cfg(unix)]
 mod server;
 #[cfg(unix)]
 mod tls;
 
+#[cfg(unix)]
+pub use sent::Sent;
 #[cfg(unix)]
 pub use server::{Arrival, Listener, News};
 #[cfg(unix)]

@@ -1868,12 +1868,15 @@ class AuditWriter:
             return False
         self._answers[id(answer)] = weakref.ref(answer)
         if self._closing:  # since it was asked above: the stop may have looked before this one
-            answer.done()
+            answer.end()
         return True
 
     def released(self, answer: "Answer") -> None:
-        """``answer`` holds nothing now. Called from a finalizer too, so it takes no lock."""
+        """``answer`` held nothing when it said so. Called from a finalizer too, so it takes no
+        lock."""
         self._answers.pop(id(answer), None)
+        if answer.waits:  # it was given a record since, whose own entry this may have been
+            self._answers[id(answer)] = weakref.ref(answer)
 
     def _end_answers(self, answers: "dict[int, weakref.ref[Answer]]") -> None:
         """Hand over what ``answers`` hold, each with the bytes sent so far."""
@@ -1882,7 +1885,7 @@ class AuditWriter:
             if answer is None:
                 continue  # dropped since: its finalizer handed them over
             try:
-                answer.done()
+                answer.end()
             except Exception:
                 log.exception("the audit records of an answer being sent were not handed over")
 

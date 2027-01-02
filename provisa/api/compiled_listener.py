@@ -33,7 +33,7 @@ import ssl
 import sys
 from typing import TYPE_CHECKING, Any
 
-from provisa._encoders.listener import Listener
+from provisa._encoders.listener import Listener, Sent
 from provisa.api import http_graphql
 
 if TYPE_CHECKING:
@@ -79,12 +79,15 @@ class _ClientSocket:
 
 
 class _ClientTransport:
-    """The transport of a connection's pair, describing the client's connection."""
+    """The transport of a connection's pair, describing the client's connection. What is written to
+    it is the client's once the listener says so (``client_bytes.CountedTransport``)."""
 
     def __init__(
-        self, pair: Any, client: Address, server: Address, tls: ssl.SSLContext | None
+        self, pair: Any, client: Address, server: Address, tls: ssl.SSLContext | None, sent: Sent
     ) -> None:
         self._pair = pair
+        self.written = 0
+        self.ask = sent.ask
         self._client = {
             "socket": _ClientSocket(client, server),
             "peername": client,
@@ -92,8 +95,21 @@ class _ClientTransport:
             "sslcontext": tls,
         }
         # The per-answer calls go straight to the pair's own.
-        self.write = pair.write
+        self._write = pair.write
         self.is_closing = pair.is_closing
+
+    def write(self, data: bytes) -> None:
+        self.written += len(data)
+        self._write(data)
+
+    def made(self) -> None:
+        """The pair keeps asyncio's own limits: what it holds is not the client's in any case."""
+
+    def resumed(self) -> None:
+        """The pair took what waited; the client may not have."""
+
+    def lost(self) -> None:
+        """The pair is closed; the listener may still be sending what it took from it."""
 
     def get_extra_info(self, name: str, default: Any = None) -> Any:
         if name in self._client:
@@ -117,6 +133,8 @@ class CompiledFront:
         self._stopping = False
         self._opening: set[asyncio.Task[None]] = set()
         self._ended = asyncio.Event()
+        # The connections with an answer whose records wait for its last byte, by their number.
+        self._waiting: dict[int, Any] = {}
         self._protocol = self._protocol_class()
         tls: dict[str, Any] = {}
         if config.ssl is not None:
@@ -138,18 +156,30 @@ class CompiledFront:
         class ClientProtocol(uvicorns):
             """uvicorn's HTTP protocol, told of the client instead of the pair."""
 
-            def __init__(self, client: Address, dialled: Address) -> None:
+            def __init__(self, client: Address, dialled: Address, sent: Sent) -> None:
                 super().__init__(
                     config=server.config,
                     server_state=server.server_state,
                     app_state=server.lifespan.state,
                 )
                 self._provisa_addresses = (client, dialled)
+                self._provisa_sent = sent
+
+            def provisa_transport(self, transport: Any) -> Any:
+                return _ClientTransport(
+                    transport, *self._provisa_addresses, front._tls, self._provisa_sent
+                )
+
+            def _provisa_count(self, until: int) -> None:
+                super()._provisa_count(until)
+                # Until the listener has said the rest, also once the pair is closed.
+                if self._provisa_sending:
+                    front._waiting[self._provisa_sent.number] = self
+                else:
+                    front._waiting.pop(self._provisa_sent.number, None)
 
             def connection_made(self, transport: Any) -> None:
-                super().connection_made(
-                    _ClientTransport(transport, *self._provisa_addresses, front._tls)
-                )
+                super().connection_made(transport)
                 if front._stopping:
                     # uvicorn has already told its connections to finish; this one has asked for
                     # nothing uvicorn has read, and ends as such a connection does.
@@ -158,12 +188,15 @@ class CompiledFront:
         return ClientProtocol
 
     def _read_news(self) -> None:
-        arrivals, troubles, ended = self._listener.news()
+        arrivals, sent, troubles, ended = self._listener.news()
         for trouble in troubles:
             logger.error(trouble)
-        for descriptor, client, dialled in arrivals:
+        for number in sent:
+            if (waiting := self._waiting.get(number)) is not None:
+                waiting.provisa_told()
+        for descriptor, client, dialled, tally in arrivals:
             pair = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM, 0, descriptor)
-            opening = self._loop.create_task(self._open(pair, client, dialled))
+            opening = self._loop.create_task(self._open(pair, client, dialled, tally))
             self._opening.add(opening)
             opening.add_done_callback(self._opened)
         if ended and not self._ended.is_set():
@@ -174,8 +207,12 @@ class CompiledFront:
                 logger.critical("The compiled HTTP listener ended by itself; stopping this worker.")
                 self._server.should_exit = True
 
-    async def _open(self, pair: socket.socket, client: Address, dialled: Address) -> None:
-        await self._loop.connect_accepted_socket(lambda: self._protocol(client, dialled), pair)
+    async def _open(
+        self, pair: socket.socket, client: Address, dialled: Address, sent: Sent
+    ) -> None:
+        await self._loop.connect_accepted_socket(
+            lambda: self._protocol(client, dialled, sent), pair
+        )
 
     def _opened(self, opening: asyncio.Task[None]) -> None:
         self._opening.discard(opening)
