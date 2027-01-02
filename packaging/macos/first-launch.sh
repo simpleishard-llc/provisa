@@ -730,8 +730,8 @@ load_images() {
 
 # ── Upgrade the Docker tier of a completed install ───────────────────────────
 # Once per release: the images, compose files and plugins the install runs are replaced by this
-# release's. Everything is fetched before the compose files change, so a launch that stops for a
-# missing file leaves a stack that still starts. Containers and volumes are not touched.
+# release's. The images are fetched before the compose files change, so a launch that stops for a
+# missing one leaves a stack that still starts. Containers and volumes are not touched.
 upgrade_docker_tier() {
   local dirs="images" exts="" ext dir
   if [ -f "${PROVISA_HOME}/extensions/observability/docker-compose.observability.yml" ]; then

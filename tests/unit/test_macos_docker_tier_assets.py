@@ -338,10 +338,11 @@ _EVERYTHING = {
 }
 
 
-@pytest.mark.parametrize("path", ["kept", "overwritten"])
+@pytest.mark.parametrize("path", ["rerun", "overwritten"])
 def test_an_upgrade_loads_the_new_releases_images(tmp_path, release, next_release, path):
-    """Whether the user keeps the config or overwrites it (the launcher then removes the sentinel
-    and the config, and setup runs again over the old release's files)."""
+    """``rerun``: the script runs again on a completed install. ``overwritten``: the user chose
+    Overwrite, so the launcher removed the sentinel and the config, and setup runs again over the
+    old release's files."""
     mac = _Mac(tmp_path)
     mac.serve(release)
     assert mac.launch(**_EVERYTHING).returncode == 0
