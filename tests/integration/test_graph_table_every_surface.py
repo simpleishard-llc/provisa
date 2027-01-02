@@ -269,8 +269,90 @@ def test_what_the_role_may_not_read_is_refused_by_name_on_each(server, surface):
             "SELECT * FROM GRAPH_TABLE (provisa_graph MATCH (c IS customers)-[]->{1,2}(d) "
             "COLUMNS (c.id))",
         )
-    with pytest.raises(Exception, match="CREATE PROPERTY GRAPH"):
-        read(server, "owner", "CREATE PROPERTY GRAPH g VERTEX TABLES (sales.customers)")
+
+
+# ---- a declared graph -----------------------------------------------------------------------------
+
+_DECLARED = """
+CREATE PROPERTY GRAPH sales.{name}
+  VERTEX TABLES (
+    customers LABEL customer PROPERTIES (id, name, email),
+    products LABEL product PROPERTIES (id, name AS title)
+  )
+  EDGE TABLES (
+    purchases SOURCE customers DESTINATION products
+      LABEL bought PROPERTIES (qty, qty * 2 AS twice)
+  )
+"""
+_OF_DECLARED = (
+    "SELECT * FROM GRAPH_TABLE (sales.{name} MATCH (c IS customer)-[p IS bought]->(x IS product) "
+    "COLUMNS (c.name, x.title AS product, p.qty)) AS g ORDER BY name, product"
+)
+
+
+def _pgwire_change(boot, role: str, sql: str, **how) -> str:
+    """Run a statement that answers no rows; its command tag."""
+    import psycopg
+
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=boot.ports["pgwire"],
+        user=role,
+        password="provisa",
+        dbname="provisa",
+        connect_timeout=30,
+        autocommit=True,
+    ) as conn:
+        cursor = conn.execute(sql, **how)
+        assert cursor.description is None
+        return cursor.statusmessage
+
+
+@pytest.mark.parametrize("surface", ["http", "pgwire", "pgwire, prepared", "flight sql"])
+def test_a_graph_is_declared_read_by_each_role_and_dropped_on_each(server, surface):
+    name = "g_" + surface.replace(" ", "_").replace(",", "")
+    prepared = surface == "pgwire, prepared"
+    read = _pgwire if prepared else _SURFACES[surface]
+
+    def change(role: str, sql: str) -> None:
+        if not surface.startswith("pgwire"):
+            assert read(server, role, sql) == []
+            return
+        tag = _pgwire_change(server, role, sql, prepare=prepared)
+        assert tag == " ".join(sql.split()[:3])
+
+    change("org_admin", _DECLARED.format(name=name))
+    said = _OF_DECLARED.format(name=name)
+    for role, rows in _ROWS.items():
+        for where in _SURFACES.values():
+            assert where(server, role, said) == rows
+    hidden = f"SELECT * FROM GRAPH_TABLE (sales.{name} MATCH (c IS customer) COLUMNS (c.email))"
+    assert len(read(server, "owner", hidden)) == 3
+    with pytest.raises(Exception, match="email"):
+        read(server, "reader", hidden)
+    # A deployment with no sign-in, as this one is, asks no right of an HTTP or a Flight caller
+    # (admin.capabilities.no_rights_asked); a pgwire caller is the role it signs in as.
+    asked = (
+        f"DROP PROPERTY GRAPH sales.{name}",
+        _DECLARED.replace(", email", "").format(name="other"),
+    )
+    for refused in asked if surface.startswith("pgwire") else ():
+        with pytest.raises(Exception, match="not dropped|not created"):
+            change("reader", refused)
+    with pytest.raises(Exception, match="already"):
+        change("org_admin", _DECLARED.format(name=name))
+    change("org_admin", f"DROP PROPERTY GRAPH sales.{name}")
+    with pytest.raises(Exception, match="no property graph"):
+        read(server, "owner", said)
+
+
+def test_a_view_over_a_declared_graph_outlives_it(server):
+    _pgwire_change(server, "org_admin", _DECLARED.format(name="viewed"))
+    made = _view(server, "of_graph", _OF_DECLARED.format(name="viewed"), stored=False)
+    assert made["success"], made
+    _pgwire_change(server, "org_admin", "DROP PROPERTY GRAPH sales.viewed")
+    for role, rows in _ROWS.items():
+        assert _http(server, role, "SELECT * FROM of_graph ORDER BY name, product") == rows
 
 
 def _admin(boot, mutation: str) -> dict:
@@ -338,3 +420,30 @@ def test_a_view_that_names_what_the_graph_has_not_is_not_saved(server):
         stored=False,
     )
     assert not refused["success"] and "nope" in refused["message"]
+
+
+def test_a_graph_over_a_join_no_relationship_makes_registers_it(server):
+    """The model is built again with the relationship, and every read of it still answers."""
+    _pgwire_change(
+        server,
+        "org_admin",
+        "CREATE PROPERTY GRAPH sales.numbered VERTEX TABLES (customers, products) EDGE TABLES ("
+        "purchases KEY (customer_id, product_id) SOURCE KEY (qty) REFERENCES customers (id) "
+        "DESTINATION products)",
+    )
+    by_hand = (
+        "SELECT c.name, x.name AS product FROM sales.purchases p JOIN sales.customers c "
+        "ON p.qty = c.id JOIN sales.products x ON p.product_id = x.id ORDER BY name, product"
+    )
+    said = (
+        "SELECT * FROM GRAPH_TABLE (sales.numbered MATCH (c IS customers)-[IS purchases]->"
+        "(x IS products) COLUMNS (c.name, x.name AS product)) AS g ORDER BY name, product"
+    )
+    assert _http(server, "owner", said) == [
+        {"name": "Ada", "product": "jam"},
+        {"name": "Bo", "product": "tea"},
+        {"name": "Cy", "product": "tea"},
+    ]
+    for role in _ROWS:
+        assert _http(server, role, said) == _http(server, role, by_hand)
+    _pgwire_change(server, "org_admin", "DROP PROPERTY GRAPH sales.numbered")

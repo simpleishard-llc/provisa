@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use crate::fmt;
 use crate::nest::{self, Batch, Col, Encoder, LeafKind, Plan, Sink, Tree, V};
-use crate::pyval::{err, Res};
+use crate::pyval::{err, Res, P};
 
 /// What the rows written said about themselves: how many, each relationship's matched rows (a
 /// to-many's elements, a to-one's objects, by the root key holding it), and the to-one paths that
@@ -368,7 +368,8 @@ fn truthy(t: &Tree, v: V) -> bool {
         V::Float4(f) => f != 0.0,
         V::Obj(o) => !t.objs[o as usize].is_empty(),
         V::Arr(a) => !t.arrs[a as usize].is_empty(),
-        V::Json(_) => true,
+        // A null inside a JSON value is held unread: a to-one below an include with no related row.
+        V::Json(i) => !matches!(t.jv[i as usize], P::None),
     }
 }
 

@@ -58,6 +58,10 @@ _KINDS: dict[str, tuple[str, tuple[Any, Any]]] = {
 }
 
 
+#: The kinds whose statement reads a text's length too (REQ-1961); a number has none.
+_REPORT_A_LENGTH = frozenset({"mysql", "mariadb", "tidb", "singlestore"})
+
+
 @pytest.fixture(autouse=True)
 def _catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _database(_source_id: str, _conn: Any) -> str:
@@ -68,6 +72,8 @@ def _catalog(monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def _listed(kind: str, *rows: tuple) -> dict[str, str]:
     conn: Any = object()
+    if kind in _REPORT_A_LENGTH:
+        rows = tuple((*row, None) for row in rows)
     columns = await native_columns("s", kind, "sch", "orders", _Pool(kind, list(rows)), conn)
     assert columns is not None
     return dict(columns)

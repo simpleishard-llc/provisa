@@ -148,8 +148,13 @@ def runtime():
         # (its catalog names the staged objects' directory), the bucket's storage credential if
         # this run created it, and the run's staged objects. Every step attempted, read back.
         cat = _to_catalog_name(_SRC)
+
+        def _drop_catalog() -> None:
+            with rt.borrowed() as conn:
+                databricks_uc.drop_catalog(conn, cat)
+
         steps = [
-            (f"drop catalog {cat}", lambda: databricks_uc.drop_catalog(rt.connection, cat)),
+            (f"drop catalog {cat}", _drop_catalog),
             ("close the runtime", rt.close),
         ]
         if _HAVE_R2:

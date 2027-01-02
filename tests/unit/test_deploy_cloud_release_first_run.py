@@ -176,13 +176,15 @@ SLOTS_FILE={slots}
 {_assignment("RELEASE_KEYS")}
 {_assignment("RELEASE_PHASES")}
 RELEASE_DIR={tmp_path} RELEASE_STATE={tmp_path}/state
-TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 PHASE='' CUTOVER_AT='' TIER_RESET=''
+TAG={_TAG} SLOT={_SLOT} OLD_SLOT=base OLD_NAMESPACE=provisa-engines CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 PHASE='' CUTOVER_AT='' TIER_RESET=''
 release_apply() {{ echo "tf_apply" >> {log}; }}
 {_function("phase_index")}
 {_function("phase_reached")}
 {_function("release_set")}
 {_function("slots_json")}
 {_function("slot_actions")}
+{_function("slot_namespace")}
+{_function("engine_actions")}
 {_assignment("SLOT_RESOURCES")}
 {_function("release_create")}
 release_create
@@ -299,6 +301,13 @@ variable "sandbox_vm" {
   type    = object({ enabled = bool })
   default = { enabled = true }
 }
+
+variable "coordinator_slots" {
+  type = map(object({
+    engine_namespace = optional(string)
+  }))
+  default = {}
+}
 """
 
 
@@ -361,6 +370,7 @@ registry_has() {{ :; }}
 fetch_release_tag() {{ :; }}
 release_module() {{ TF_MODULE_DIR="$CLOUD_TF_DIR"; }}
 {_function("release_variables_set")}
+{_function("release_module_has_slot_engines")}
 {_function("release_terraform_ready")}
 {_function("release_disks_ready")}
 {_function("release_deployment_ready")}

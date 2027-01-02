@@ -126,6 +126,13 @@ def withholds(rule: MaskingRule) -> bool:
     return rule.only_from is not None and rule.within is None
 
 
+def bars_conditions(rule: MaskingRule) -> bool:
+    """Whether a condition on a column ``rule`` masks is refused (V005), for it would read the
+    real value under the mask. A faked column's conditions read its fake (REQ-1494), and a value
+    withheld by its row's source is read as it is or as NULL (:func:`withholds`)."""
+    return rule.mask_type != MaskType.fake and not withholds(rule)
+
+
 class MaskingValidationError(Exception):
     """Raised when masking config is invalid for the column type."""
 

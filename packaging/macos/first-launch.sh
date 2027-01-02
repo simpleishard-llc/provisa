@@ -42,12 +42,16 @@ _lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 images_staged() { [ -f "$1/.version" ] && [ "$(cat "$1/.version")" = "$PROVISA_VERSION" ]; }
 images_loaded() { images_staged "$1" && [ -f "$1/.loaded" ]; }
 
-# The Trino engine image is its own release asset; the core images are one asset each. Called plainly,
-# never in a condition, where bash would go on past a failed copy.
+# The Trino engine image is its own release asset, the Hive metastore, MinIO and its client are
+# another, and the core images are one asset each. Called plainly, never in a condition, where bash
+# would go on past a failed copy.
 stage_images() {
-  local staged="${PROVISA_HOME}/images"
+  local staged="${PROVISA_HOME}/images" tier="${PROVISA_HOME}/trino-tier-images-download"
   if images_staged "$staged"; then return 0; fi
   unpack_release_asset "Trino engine image" "provisa-trino-image-${PROVISA_VERSION}.tar.gz" "$staged"
+  unpack_release_asset "Hive metastore and MinIO images" "provisa-trino-tier-images-${PROVISA_VERSION}.tar.gz" "$tier"
+  mv "$tier"/*.tar.gz "$staged/"
+  rm -rf "$tier"
   acquire_core_images "$PROVISA_VERSION" "$staged"
   printf '%s' "$PROVISA_VERSION" > "${staged}/.version"
 }
@@ -564,7 +568,7 @@ install_addons() {
   if [ -z "$version" ] && command -v provisa &>/dev/null; then
     version="$(provisa version 2>/dev/null | head -1 | awk '{print $NF}')" || version=""
   fi
-  # Note: the core-images add-on (postgres/trino/zaychik/redis/pgbouncer + python base) is
+  # Note: every image of the stack itself (postgres/trino/hive/minio/zaychik/redis/pgbouncer) is
   # acquired by stage_images for ANY Docker tier (slim base ships no images in the DMG).
   # Observability integration demo (collector+prometheus+grafana) — only in docker mode.
   if [ "$OBS_MODE" = "docker" ]; then
@@ -608,6 +612,47 @@ _find_payload() {
   return 1
 }
 
+# ── Stop the native tier's servers before an upgrade replaces their runtime ───
+# The API and UI servers, then the control plane's PostgreSQL, which `provisa stop` leaves running.
+# `provisa start` uses servers that are running, so the old release's would go on.
+# Usage: stop_native_servers <venv>
+stop_native_servers() {
+  local venv="$1"
+  # INT ends PostgreSQL without waiting for its clients to leave; it still shuts down cleanly.
+  stop_servers_of "$venv" TERM "${PROVISA_HOME}/.native.pid"
+  rm -f "${PROVISA_HOME}/.native.pid"
+  stop_servers_of "$venv" INT "${PROVISA_HOME}/native/control-pg/postmaster.pid"
+}
+
+# A pid file's first line holds the pids. The file outlives a restart of the Mac, and its numbers are
+# then other programs': only a process whose command is in <venv> is signalled.
+# Usage: stop_servers_of <venv> <signal> <pid_file>
+stop_servers_of() {
+  local venv="$1" signal="$2" file="$3" pids pid tries
+  [ -f "$file" ] || return 0
+  pids="$(head -n 1 "$file")"
+  for pid in $pids; do
+    # One that has just ended by itself is what is wanted.
+    if runs_from "$venv" "$pid"; then kill -s "$signal" "$pid" 2>/dev/null || true; fi
+  done
+  for pid in $pids; do
+    tries=0
+    while runs_from "$venv" "$pid"; do
+      tries=$((tries + 1))
+      if [ "$tries" -gt 150 ]; then
+        err "Provisa is still running (process ${pid}) and did not stop. Stop it, then re-open Provisa.app."
+        exit 1
+      fi
+      sleep 0.2
+    done
+  done
+}
+
+runs_from() {
+  case "$(ps -ww -o command= -p "$2" || true)" in "$1"/*) return 0 ;; esac
+  return 1
+}
+
 # ── Native tier: stage the prebuilt runtime (REQ-979) ────────────────────────
 # The DMG ships `runtime/` — a python-build-standalone interpreter with provisa[embedded],
 # uvicorn, mcp-proxy, and the built UI ALREADY installed (build-dmg.sh does the pip work).
@@ -637,11 +682,12 @@ stage_native_runtime() {
   }
 
   info "Staging Python runtime..."
+  stop_native_servers "$venv"
   rm -rf "$venv"
   mkdir -p "$venv"
   cp -R "$src"/. "${venv}/"
   # The copied stamp would mark a runtime whose assets are not staged yet as up to date: it is
-  # written only once the stage command below has succeeded.
+  # written only once the stage command and the checker's install below have succeeded.
   rm -f "${venv}/.runtime-version"
   # Gatekeeper: everything copied off a downloaded DMG carries com.apple.quarantine, and a
   # quarantined .dylib/.so inside the runtime is refused at load time, not just at launch.
@@ -656,9 +702,8 @@ stage_native_runtime() {
     err "The connector bundles and DuckDB extensions did not stage (see above)."
     exit 1
   }
-  printf '%s' "$bundle_ver" > "${venv}/.runtime-version"
-
   install_dq_checker
+  printf '%s' "$bundle_ver" > "${venv}/.runtime-version"
   ok "Native runtime ready."
 }
 
@@ -764,6 +809,8 @@ upgrade_docker_tier() {
 install_cli() {
   local cli_src="${RESOURCES}/provisa-cli"
   local cli_dst="/usr/local/bin/provisa"
+  # The copy may ask for an administrator's password: only when there is something to install.
+  if [ -x "$cli_dst" ] && cmp -s "$cli_src" "$cli_dst"; then return 0; fi
   info "Installing provisa CLI to /usr/local/bin/..."
   if [ -w /usr/local/bin ]; then
     cp "$cli_src" "$cli_dst"
@@ -784,12 +831,15 @@ main() {
     # An upgrade re-opens a NEWER DMG over an existing install, and each tier the install has
     # stays on the old release until this restages it (no-op when the versions already match).
     # The Docker tier's files may have to be downloaded: before the app is replaced.
-    if grep -q '^runtime: docker' "${PROVISA_HOME}/config.yaml"; then
+    # A config that names no runtime is an earlier release's: scripts/provisa runs it on Docker.
+    if ! grep -q '^runtime: native' "${PROVISA_HOME}/config.yaml"; then
       upgrade_docker_tier
     fi
     install_to_applications
     if [ -d "${PROVISA_HOME}/venv" ]; then
-      DQ_CHECKER=none stage_native_runtime
+      # The checker lives in the runtime being replaced. scripts/provisa reads no key as none.
+      DQ_CHECKER="$(sed -n 's/^dq_checker: *//p' "${PROVISA_HOME}/config.yaml")"
+      stage_native_runtime
     fi
     echo "PROGRESS:finalize"
     install_cli
@@ -831,8 +881,8 @@ main() {
   # The Provisa app images (provisa/provisa:local, provisa-ui, zaychik) are built from
   # source at DMG-build time and shipped in the core-images tarball; we docker load them
   # (image_source=tarball → the CLI adds docker-compose.airgap.yml so build: services
-  # resolve to the loaded tags). Registry images (postgres/trino/redis/minio) are loaded
-  # from the same tarball offline, or pulled by `docker compose up` online.
+  # resolve to the loaded tags). The registry images (postgres/trino/hive/redis/minio) are
+  # loaded from the release's assets too, so `docker compose up` pulls nothing.
   require_docker
   IMAGE_SOURCE=tarball
   write_config

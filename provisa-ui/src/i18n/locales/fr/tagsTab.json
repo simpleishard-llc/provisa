@@ -36,6 +36,11 @@
     "paramPolicyDesc": "Indique si une affectation précise une valeur, comme dans entity:customer",
     "paramPolicy_none": "Aucun",
     "paramPolicy_required": "Obligatoire",
+    "copyToDerivedLabel": "Copier vers les colonnes dérivées",
+    "copyToDerivedDesc": "Indique si une colonne de vue ou calculée, créée à partir d'une colonne portant ce tag, le reçoit aussi. Mêmes valeurs : seulement si elle contient les valeurs de la source sans changement. Tout usage : dès qu'elle est calculée à partir de la source. Son créateur peut retirer le tag.",
+    "copyToDerived_never": "Jamais",
+    "copyToDerived_same_values": "Mêmes valeurs",
+    "copyToDerived_any_use": "Tout usage",
     "editValues": "Modifier les valeurs acceptées par {{id}}",
     "deleteValue": "Supprimer {{value}}",
     "noValues": "Aucune valeur pour l'instant. Ajoutez-en une avant de faire une affectation.",
@@ -45,8 +50,6 @@
     "policy_hidden": "Masqué",
     "policy_optional": "Facultatif",
     "policy_required": "Obligatoire",
-    "sensitiveLabel": "Données sensibles",
-    "sensitiveDesc": "Une colonne portant ce tag est une colonne sensible. Modifier la façon dont elle est masquée exige le droit sensitive_data. Activer ou désactiver cette option exige ce droit dans tous les domaines.",
     "requiredLabel": "Obligatoire",
     "requiredDesc": "Tout objet des types indiqués dans « S'applique à » doit porter ce tag. Un objet sans ce tag apparaît comme manquant dans le rapport des tags.",
     "createButton": "Créer le tag",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, dans {{domains}}",
     "templateSection": "Modèle",
     "noMatch": "Aucun tag ne correspond au filtre",
-    "scope_domain": "Domaine"
+    "scope_domain": "Domaine",
+    "sensitiveLabel": "Données sensibles",
+    "sensitiveDesc": "Une colonne portant ce tag est une colonne sensible. Modifier la façon dont elle est masquée exige le droit sensitive_data. Activer ou désactiver cette option exige ce droit dans tous les domaines."
   }
 }

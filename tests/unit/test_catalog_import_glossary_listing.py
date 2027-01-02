@@ -24,6 +24,7 @@ import pytest
 
 from provisa.api.catalog_import import (
     CatalogReader,
+    BroaderTerm,
     CatalogTerm,
     GlossaryListingFailed,
     GlossaryListingUnsupported,
@@ -88,7 +89,13 @@ async def test_openmetadata_lists_every_page_with_definition_and_parent(monkeypa
 
     assert terms == [
         CatalogTerm("Customer", "A buyer.", (), "om-1", "Business"),
-        CatalogTerm("Enterprise Customer", "A large buyer.", ("Customer",), "om-2", "Business"),
+        CatalogTerm(
+            "Enterprise Customer",
+            "A large buyer.",
+            (BroaderTerm("Customer", "om-1"),),
+            "om-2",
+            "Business",
+        ),
         CatalogTerm("Region", None, (), "om-3", "provisa_acme"),
     ]
     assert [c["url"] for c in calls] == ["https://catalog.example/api/v1/glossaryTerms"] * 2
@@ -145,7 +152,10 @@ async def test_datahub_scrolls_every_page_with_definition_and_isa(monkeypatch):
     assert terms == [
         CatalogTerm("Customer", "A buyer.", (), "urn:li:glossaryTerm:customer"),
         CatalogTerm(
-            "Enterprise Customer", "A large buyer.", ("Customer",), "urn:li:glossaryTerm:ent"
+            "Enterprise Customer",
+            "A large buyer.",
+            (BroaderTerm("Customer", "urn:li:glossaryTerm:customer"),),
+            "urn:li:glossaryTerm:ent",
         ),
         CatalogTerm("Region", None, (), "urn:li:glossaryTerm:region"),
     ]

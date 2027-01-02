@@ -16,11 +16,15 @@ fires through the protocol, and the term payload round-trips serialization.
 from __future__ import annotations
 
 import json
+import types
 from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
+import sqlglot
 from sqlalchemy import insert
 
+import provisa.api.app as appmod
 from provisa.core.models import Column, Table
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
@@ -71,11 +75,19 @@ async def _server(control_plane):
         ),
         "analyst",
     )
-    yield build_mcp_server(state), db
+    yield build_mcp_server(state), state
+
+
+def _reader() -> Any:
+    """The assistant's request: a person acting as ``analyst``, who may read the glossary."""
+    identity = types.SimpleNamespace(user_id="u1", roles=["analyst"], acting_roles=["analyst"])
+    return types.SimpleNamespace(
+        state=types.SimpleNamespace(identity=identity, active_org_id="acme", role="analyst")
+    )
 
 
 async def test_search_terms_is_a_registered_tool(control_plane):
-    async with _server(control_plane) as (server, _db):
+    async with _server(control_plane) as (server, _state):
         names = {t.name for t in await server.list_tools()}
         assert "search_terms" in names
 
@@ -83,13 +95,13 @@ async def test_search_terms_is_a_registered_tool(control_plane):
 async def test_search_terms_round_trips_through_the_protocol(control_plane, monkeypatch):
     monkeypatch.setenv("PROVISA_MCP_ROLE", "analyst")  # stdio names roles within its pin
     act_for(monkeypatch)  # REQ-1105: and the principal it acts for
-    async with _server(control_plane) as (server, db):
+    async with _server(control_plane) as (server, state):
         # Derived and a draft, so the protocol offers nothing: an agent sees what a steward
-        # approved, on a path to data (REQ-1387).
+        # approved (REQ-1387).
         empty = await server.call_tool("search_terms", {"query": "customer", "role": "analyst"})
         # No hits serializes as no content blocks, so the structured half carries the answer.
         assert empty[1] == {"result": []}
-        async with db.acquire() as conn:
+        async with state.model_db.acquire() as conn:
             term = (await glossary_repo.list_terms(conn))[0]
             await glossary_repo.set_definition(conn, term["id"], "The buyer.")
             await glossary_repo.approve_term(conn, term["id"], by=None)
@@ -102,10 +114,56 @@ async def test_search_terms_round_trips_through_the_protocol(control_plane, monk
         assert term["refs"][0]["column_name"] == "cust_id"
 
 
+async def test_an_ungrounded_approved_term_is_the_same_hit_on_every_surface(
+    control_plane, monkeypatch
+):
+    """REQ-1387 (TWO KINDS OF SEARCH): an approved term tied to no data is found, told as not
+    grounded, alike by the MCP tool, by the statement HTTP runs, and by the assistant's statement
+    (every identifier quoted, so its call is composed by localization) and its term tool."""
+    from provisa.api import search_commands
+    from provisa.api.mcp import chat
+    from provisa.api.mcp.sql_quoting import quote_identifiers
+    from provisa.pgwire._pipeline import _localize_inline_commands, execute_sql_batch
+
+    monkeypatch.setenv("PROVISA_MCP_ROLE", "analyst")
+    act_for(monkeypatch)
+    async with _server(control_plane) as (server, state):
+        state.roles["analyst"] |= {"capabilities": ["glossary_read"], "own_domain_access": ["*"]}
+        monkeypatch.setattr(appmod.state, "roles", state.roles, raising=False)
+        monkeypatch.setattr(
+            appmod.state, "role_build_inputs", {"withdrawn_tables": []}, raising=False
+        )
+        async with state.model_db.acquire() as conn:
+            term_id = await glossary_repo.create_abstract_term(
+                conn, "churn risk", definition="How likely a buyer leaves.", domains={"d"}
+            )
+            await glossary_repo.approve_term(conn, term_id, by=None)
+        answered = await server.call_tool("search_terms", {"query": "churn", "role": "analyst"})
+        [hit] = answered[1]["result"]
+        sql = "SELECT * FROM provisa.search_terms('churn')"
+        over_http = await execute_sql_batch(sql, "analyst", state)
+        quoted, error = quote_identifiers(sql)
+        assert error is None
+        composed = sqlglot.parse_one(quoted, read="postgres")
+        assert await _localize_inline_commands(composed, "analyst", state)
+        listed = await chat._dispatch_tool(
+            state, "analyst", "list_glossary_terms", {"q": "churn"}, scope=None, request=_reader()
+        )
+    assert (hit["id"], hit["status"], hit["grounding"]) == (term_id, "approved", "not_grounded")
+    assert [hit[k] for k in ("refs", "bindings", "paths", "commands")] == [[], [], [], []]
+    rows = [dict(zip(over_http.column_names, row)) for row in over_http.rows]
+    assert search_commands.terms_from_rows(rows) == [hit]
+    told = {literal.this for literal in composed.find_all(sqlglot.exp.Literal)}
+    assert {"churn risk", "approved", "not_grounded"} <= told
+    assert [(t["id"], t["status"], t["grounding"]) for t in listed] == [
+        (term_id, "approved", "not_grounded")
+    ]
+
+
 async def test_unknown_role_fails_through_the_protocol(control_plane, monkeypatch):
     monkeypatch.setenv("PROVISA_MCP_ROLE", "nobody")  # pinned, yet no role the model knows
     act_for(monkeypatch)
-    async with _server(control_plane) as (server, _db):
+    async with _server(control_plane) as (server, _state):
         # REQ-1008: provisa.search_terms admits no role the model does not hold.
         with pytest.raises(Exception, match="no acting role"):
             await server.call_tool("search_terms", {"query": "customer", "role": "nobody"})

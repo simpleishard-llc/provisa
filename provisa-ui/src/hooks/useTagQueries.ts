@@ -89,6 +89,29 @@ export function useOfferedTags(target: TagTarget, enabled: boolean) {
   return { offered: data ? new Set(data.offeredTags) : null, loading };
 }
 
+/** A tag's definition as it is saved. A field left out of an update stays as it is. */
+export interface TagFields {
+  id: string;
+  description: string;
+  appliesTo: string[];
+  reasonPolicy: string;
+  expiresPolicy: string;
+  /** REQ-1467 */
+  paramPolicy: string;
+  /** REQ-2208 */
+  requiresCitation: boolean;
+  /** REQ-2208: on every object of the kinds in appliesTo. */
+  required: boolean;
+  /** The whole set of the definition's citations, saved with the tag. */
+  citations?: CitationPlace[];
+  /** The domains whose objects the tag is offered on (none: every domain). */
+  allowedDomains?: string[];
+  /** REQ-1375: whether a derived column is given the tag. */
+  copyToDerived?: string;
+  /** REQ-1943 */
+  sensitive?: boolean;
+}
+
 /** A tag saved: a new one is created (an id that exists is refused), one that exists updated. */
 export function useSaveTag() {
   const saved = { refetchQueries: [{ query: TAGS_QUERY }] };
@@ -100,42 +123,28 @@ export function useSaveTag() {
     UPDATE_TAG_MUTATION,
     saved,
   );
-  const input = (
-    id: string,
-    description: string,
-    appliesTo: string[],
-    reasonPolicy: string,
-    expiresPolicy: string,
-    paramPolicy: string, // REQ-1467
-    requiresCitation: boolean, // REQ-2208
-    required: boolean, // REQ-2208: on every object of the kinds in appliesTo
-    // The whole set of the definition's citations, saved with the tag; left out, they stay.
-    citations?: CitationPlace[],
-    // The domains whose objects the tag is offered on (none: every domain); left out, they stay.
-    allowedDomains?: string[],
-    sensitive?: boolean, // REQ-1943; left out, it stays
-  ) => ({
+  const input = ({
+    citations,
+    allowedDomains,
+    copyToDerived,
+    sensitive,
+    ...fields
+  }: TagFields) => ({
     citations: citations === undefined ? null : citations.map(citationInput),
     input: {
-      id,
-      description,
-      appliesTo,
-      reasonPolicy,
-      expiresPolicy,
-      paramPolicy,
-      requiresCitation,
-      required,
+      ...fields,
       allowedDomains: allowedDomains ?? null,
+      copyToDerived: copyToDerived ?? null,
       sensitive: sensitive ?? null,
     },
   });
   return {
-    createTag: async (...fields: Parameters<typeof input>) => {
-      const result = await createTag({ variables: input(...fields) });
+    createTag: async (fields: TagFields) => {
+      const result = await createTag({ variables: input(fields) });
       return (result.data?.createTag ?? { success: false, message: "" }) as MutationResult;
     },
-    updateTag: async (...fields: Parameters<typeof input>) => {
-      const result = await updateTag({ variables: input(...fields) });
+    updateTag: async (fields: TagFields) => {
+      const result = await updateTag({ variables: input(fields) });
       return (result.data?.updateTag ?? { success: false, message: "" }) as MutationResult;
     },
     loading: creating || updating,

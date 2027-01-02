@@ -41,6 +41,8 @@ outputs:
     value: ${{ steps.meta.outputs.trino_image_name }}
   trino_image_amd64_name:
     value: ${{ steps.meta.outputs.trino_image_amd64_name }}
+  trino_tier_images_name:
+    value: ${{ steps.meta.outputs.trino_tier_images_name }}
   plugins_name:
     value: ${{ steps.meta.outputs.plugins_name }}
 runs:
@@ -97,4 +99,7 @@ runs:
         # core-images archives past GitHub's 2 GiB per-asset limit (alpha.308-310 failures).
         echo "trino_image_name=provisa-trino-image-${TAG}.tar.gz"          >> "$GITHUB_OUTPUT"
         echo "trino_image_amd64_name=provisa-trino-image-amd64-${TAG}.tar.gz" >> "$GITHUB_OUTPUT"
+        # REQ-227: the other images docker-compose.core.yml runs that no asset above holds (the Hive
+        # metastore, MinIO and its client), which the macOS first launch loads.
+        echo "trino_tier_images_name=provisa-trino-tier-images-${TAG}.tar.gz" >> "$GITHUB_OUTPUT"
         echo "plugins_name=provisa-trino-plugins-${TAG}.tar.gz"            >> "$GITHUB_OUTPUT"

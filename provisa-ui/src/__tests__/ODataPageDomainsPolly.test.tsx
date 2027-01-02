@@ -37,7 +37,14 @@ vi.mock("../context/DomainFilterContext", () => ({
 
 import { ODataPage } from "../pages/ODataPage";
 import { parseMetadata, setsInDomains } from "../pages/odata/metadata";
-import { HandoffRefused, parseQueryUrl, EMPTY_QUERY } from "../pages/odata/queryUrl";
+import {
+  buildQueryUrl,
+  EMPTY_QUERY,
+  expandedName,
+  expandedWithin,
+  HandoffRefused,
+  parseQueryUrl,
+} from "../pages/odata/queryUrl";
 import { readScreen } from "../mcp/screenState";
 
 const t = i18n.getFixedT("en");
@@ -177,6 +184,17 @@ describe("parseQueryUrl", () => {
     });
   });
 
+  it("reads each expansion with the options of its own, and writes it back", () => {
+    const expand =
+      "customer($select=id;$filter=name eq 'a, (b';$expand=orders($select=id,amount;$top=2)),lines";
+    const { set, query } = parseQueryUrl(`/data/odata/orders?$expand=${expand}`, "/data/odata");
+    expect(query.expand.map(expandedName)).toEqual(["customer", "lines"]);
+    expect(expandedWithin(query.expand[0])).toEqual(["orders($select=id,amount;$top=2)"]);
+    expect(expandedWithin(query.expand[1])).toEqual([]);
+    const written = buildQueryUrl("/data/odata", set, query);
+    expect(new URL(written, window.location.origin).searchParams.get("$expand")).toBe(expand);
+  });
+
   it("reads an absolute URL and a bare set", () => {
     expect(parseQueryUrl(`${window.location.origin}/data/odata/orders`, "/data/odata")).toEqual({
       set: "orders",
@@ -190,7 +208,8 @@ describe("parseQueryUrl", () => {
     ["/data/odata/orders/customer", "odataPage.handoffPath"],
     ["/data/odata/$metadata", "odataPage.handoffPath"],
     ["/data/odata/orders?$top=many", "odataPage.handoffNumber"],
-    ["/data/odata/orders?$expand=customer($select=id)", "odataPage.handoffOption"],
+    ["/data/odata/orders?$expand=customer($select=id", "odataPage.handoffOption"],
+    ["/data/odata/orders?$expand=customer/orders", "odataPage.handoffOption"],
     ["/data/odata/orders?$search=x", "odataPage.handoffOption"],
     ["/data/odata/orders?$count=yes", "odataPage.handoffOption"],
     ["/data/odata/orders?$orderby=amount sideways", "odataPage.handoffOption"],

@@ -33,7 +33,7 @@ import { DetailFields } from "../../components/detail/DetailFields";
 import { FormChecks, FormField, FormLayout } from "../../components/form/FormLayout";
 import { useScreenInputs } from "../../mcp/screenState";
 import type { ODataEntitySet, ODataNavigation } from "./metadata";
-import { buildQueryUrl, EMPTY_QUERY, type ODataQuery } from "./queryUrl";
+import { buildQueryUrl, EMPTY_QUERY, expandedName, type ODataQuery } from "./queryUrl";
 import { ODataResults } from "./ODataResults";
 import { usePagedRead } from "./usePagedRead";
 
@@ -147,6 +147,12 @@ export function EntitySetPanel({
     t("odataPage.descending"),
   ).filter((c) => orderValues.includes(c.value) || !ordered.has(c.value.split(" ")[0]));
 
+  // A navigation property is expanded once: one expanded with options of its own (a read handed to
+  // the page) is offered as it is written, in the place of its bare name.
+  const expandData = entity.navigations.map(
+    (n) => query.expand.find((item) => expandedName(item) === n.name) ?? n.name,
+  );
+
   const typeFields = [
     { label: t("odataPage.entityType"), value: entity.typeName, testId: "odata-entity-type" },
     {
@@ -226,7 +232,7 @@ export function EntitySetPanel({
               <MultiSelect
                 size="xs"
                 label="$expand"
-                data={entity.navigations.map((n) => n.name)}
+                data={expandData}
                 value={query.expand}
                 onChange={(v) => set("expand", v)}
                 clearable

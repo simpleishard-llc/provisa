@@ -72,6 +72,16 @@ class Pattern:
     guess: bool = False
 
 
+@dataclass(frozen=True)
+class Identifier:
+    """An identifier a hub row holds: its kind (its grounding's key space), its value and the hub
+    row's key. Looked for by :mod:`.identifiers`, not as a phrase."""
+
+    kind: str
+    value: str
+    key: PatternKey
+
+
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 _NON_WORD = re.compile(r"[^0-9A-Za-z]+")
 _SPACE = re.compile(r"\s+")
@@ -148,6 +158,8 @@ class EntityValues:
     unheld: dict[str, str] = field(default_factory=dict)
     #: The normalized names it holds only because a scan added them.
     guessed: frozenset[str] = frozenset()
+    #: The identifiers its in-service hub rows hold: hub key, kind, value.
+    identifiers: tuple[tuple[str, str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -221,6 +233,15 @@ def entity_patterns(entity: EntityValues) -> list[Pattern]:
     return [p for p in out if p.phrase and p.phrase not in negatives]
 
 
+def entity_identifiers(entity: EntityValues) -> list[Identifier]:
+    """The identifiers of ``entity``'s hub rows, none of a row under a key no identity holds."""
+    return [
+        Identifier(kind, value, PatternKey(ENTITY, key, entity=entity.name))
+        for key, kind, value in sorted(entity.identifiers)
+        if not _former(key)
+    ]
+
+
 def term_patterns(term: GlossaryTerm) -> list[Pattern]:
     key = PatternKey(TERM, str(term.id))
     return [Pattern(phrase_of(n), key) for n in (term.name, *term.synonyms) if phrase_of(n)]
@@ -258,6 +279,7 @@ class PatternList:
     patterns: tuple[Pattern, ...]
     entity_names: frozenset[str] = frozenset()
     term_names: dict[str, str] = field(default_factory=dict)  # term id -> name
+    identifiers: tuple[Identifier, ...] = ()
 
     @property
     def fingerprint(self) -> str:
@@ -266,7 +288,8 @@ class PatternList:
             (p.phrase, p.key.kind, p.key.key, p.key.entity or "", p.key.one_word, p.score, p.guess)
             for p in self.patterns
         )
-        return hashlib.sha256(repr(listed).encode()).hexdigest()
+        held = [(i.kind, i.value, i.key.key, i.key.entity) for i in self.identifiers]
+        return hashlib.sha256(repr([*listed, *held]).encode()).hexdigest()
 
     def table_phrases(self, table_id: int) -> frozenset[str]:
         """The phrases a table goes by: what a one-word column name of it needs in its sentence."""
@@ -286,7 +309,8 @@ class PatternList:
             if (p.key.kind == ENTITY and p.key.entity in names)
             or (p.key.kind == TERM and self.term_names.get(p.key.key) in names)
         )
-        return PatternList(kept, self.entity_names, self.term_names)
+        identifiers = tuple(i for i in self.identifiers if i.key.entity in names)
+        return PatternList(kept, self.entity_names, self.term_names, identifiers)
 
 
 def build(
@@ -313,4 +337,5 @@ def build(
         tuple(best[k] for k in sorted(best, key=lambda k: (k[0], k[1].kind, k[1].key))),
         frozenset(e.name for e in listed_entities),
         {str(t.id): t.name for t in listed_terms},
+        tuple(i for e in listed_entities for i in entity_identifiers(e)),
     )

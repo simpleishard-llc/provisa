@@ -335,6 +335,58 @@ async def test_a_reader_is_told_only_of_what_it_may_read(org):
     assert [t["id"] for t in told["carries_out"]] == [term_id]
 
 
+_REGISTRAR = {
+    "capabilities": ["command_execution", "table_registration", "view_governance", "glossary_read"],
+    "domain_access": ["sales"],
+    "own_domain_access": ["sales"],
+}
+
+
+@pytest.mark.parametrize(
+    ("role", "told"),
+    [
+        ("assigned", [REFRESH]),  # and not CLOSE, assigned to it outside its domains
+        ("outside", []),
+        ("unassigned", []),
+        ("no_execution", []),
+    ],
+)
+async def test_a_columns_term_names_only_the_commands_its_reader_may_call(
+    org, monkeypatch, role, told
+):
+    """REQ-1159: the column's term tells of a command's output columns, and REQ-2178 of the
+    commands that carry it out, as the term's own detail does."""
+    roles = {
+        "assigned": _REGISTRAR | {"id": "assigned"},
+        "outside": _REGISTRAR | {"id": "outside"},
+        "unassigned": _REGISTRAR | {"id": "unassigned"},
+        "no_execution": _REGISTRAR
+        | {
+            "id": "no_execution",
+            "capabilities": [c for c in _REGISTRAR["capabilities"] if c != "command_execution"],
+        },
+    }
+    assigned = {REFRESH: ["assigned", "no_execution"], CLOSE: ["assigned", "outside"]}
+    monkeypatch.setattr(appmod.state, "roles", roles)
+    monkeypatch.setattr(
+        appmod.state,
+        "tracked_functions",
+        {n: _command(n, d) | {"visible_to": assigned[n]} for n, d in COMMANDS.items()},
+    )
+    async with org.acquire() as conn:
+        table_id = await _table(conn)
+        term = await glossary_repo.get_term_by_ref(conn, table_id, "customer_name")
+        assert term is not None
+        for name in COMMANDS:
+            await glossary_repo.ground_command_column(conn, term["id"], name, "customer")
+            await glossary_repo.link_command(conn, term["id"], name)
+    by_ref = await glossary_router.term_for_ref(_request(role), table_id, "customer_name")
+    detail = await glossary_router.get_term(_request(role), term["id"])
+    for answer in (by_ref, detail):
+        assert [r["command_name"] for r in answer["command_refs"]] == told
+        assert answer["commands"] == told
+
+
 # --- term discovery ------------------------------------------------------------------------------
 
 
@@ -364,9 +416,13 @@ async def test_a_role_that_may_not_call_the_command_is_not_told_of_it(org):
         process = await _term(conn, "customer refresh")
         await glossary_repo.link_command(conn, process, REFRESH)
     state = _agents_state(org)
-    # The grounded term is found by its data, naming no command; the process term not at all.
-    [hit] = await search_commands.search_terms(state, "reader", "customer")
-    assert (hit["id"], hit["commands"]) == (grounded["id"], [])
+    # Both approved terms are found (REQ-1387), neither naming the command.
+    told = await search_commands.search_terms(state, "reader", "customer")
+    assert {h["id"]: (h["grounding"], h["commands"]) for h in told} == {
+        grounded["id"]: ("grounded", []),
+        process: ("not_grounded", []),
+    }
+    assert REFRESH not in str(told)
     found = await search_commands.search_terms(state, "runner", "customer")
     assert {h["id"]: [c["name"] for c in h["commands"]] for h in found} == {
         grounded["id"]: [REFRESH],
@@ -383,8 +439,9 @@ async def test_a_link_shows_no_draft_no_withdrawn_term_and_none_of_another_domai
         for term_id in (draft, retired, elsewhere):
             await glossary_repo.link_command(conn, term_id, REFRESH)
         await glossary_repo.retire_term(conn, retired, reason="merged", successor=None, by=None)
-        assert unlinked
-    assert await search_commands.search_terms(_agents_state(org), "runner", "refresh") == []
+    # The approved term with no link is found on its own account (REQ-1387), naming no command.
+    [hit] = await search_commands.search_terms(_agents_state(org), "runner", "refresh")
+    assert (hit["id"], hit["commands"]) == (unlinked, [])
 
 
 async def test_the_limit_counts_only_the_terms_the_caller_may_read(org):
