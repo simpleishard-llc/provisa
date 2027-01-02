@@ -9,7 +9,7 @@ use ops_pgexec::Failure;
 use ops_token::SessionValue;
 
 use crate::answer::Caller;
-use crate::core::{bind, pending, record, Client, Fault, Judged, Limits, Pending, Short, Source, Why};
+use crate::core::{bind, kept_for, pending, Client, Fault, Hold, Judged, Limits, Pending, Short, Source, Why};
 use crate::front::{Adapter, Statement};
 use crate::json;
 use crate::sending::{warned, Sending};
@@ -52,7 +52,7 @@ pub(crate) fn session_value(
 
 impl Adapter {
     /// The statement run and the document written around its rows, none of it sent: its length is
-    /// in its head. How many rows the source gave, and how long the statement took.
+    /// in its head. How many rows the source gave, how long the statement took, and its record.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn statement<C: Client>(
         &self,
@@ -63,7 +63,7 @@ impl Adapter {
         started: Instant,
         limits: &mut Limits<'_, C>,
         sending: &mut Sending<'_>,
-    ) -> Result<(u64, Duration), Short> {
+    ) -> Result<(u64, Duration, Option<(Box<dyn Hold>, Pending)>), Short> {
         let read = &statement.read;
         let ready = bind(&read.template, &read.run.statements, values).ok_or(Short::Python(Why::Value))?;
         let mut source = Source::new(batch_rows, true);
@@ -95,13 +95,9 @@ impl Adapter {
         }
         sending.text.extend_from_slice(&statement.close);
         // The statement's record is the request's: one, from its governance to its last row.
-        let bytes = Some(sending.document());
-        let read_from = Pending { replicas: judged.read, bytes, ..pending(values.caller, started, 200, Some(rows)) };
+        let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(rows)) };
         let took = read_from.duration;
-        if let Some(recorder) = read.recorder.as_deref() {
-            record(recorder, read_from)?;
-        }
-        Ok((rows, took))
+        Ok((rows, took, kept_for(read.recorder.as_deref(), read_from)?))
     }
 }
 

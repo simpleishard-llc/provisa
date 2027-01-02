@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ops_redis::{Lent, Link};
 
 use crate::answer::{timings, Caller, Read};
-use crate::core::{pending, record, Hold, Pending, Recorder, Short, Why};
+use crate::core::{kept_for, pending, record, Hold, Pending, Recorder, Short, Why};
 use crate::front::{Adapter, Cached, CachedTimes, Encoded, Served};
 use crate::json::{self, Encoding, Kept, Segment};
 use crate::core::{Client, Limits};
@@ -44,8 +44,8 @@ async fn within<C: Client, T>(
 }
 
 /// The records a request owes: its fields', handed over before any of its answer is sent, and its
-/// own, which says how long the answer is (REQ-1174): room for it is kept then, and it is handed
-/// over once the answer is written.
+/// own, which says how much of the answer was sent (REQ-1174): room for it is kept then, and it
+/// goes with the answer.
 struct Owed<'a> {
     fields: Vec<(&'a dyn Recorder, Pending)>,
     request: Option<(&'a dyn Recorder, Pending)>,
@@ -65,13 +65,6 @@ impl Owed<'_> {
         }
         self.took += begun.elapsed();
         Ok(())
-    }
-
-    /// The request's own, of an answer of which `bytes` are sent. Nothing when it is Python's.
-    fn answered(&mut self, bytes: u64) {
-        if let Some((room, pending)) = self.room.take() {
-            room.record(Pending { bytes: Some(bytes), ..pending });
-        }
     }
 }
 
@@ -142,13 +135,14 @@ impl Adapter {
             took: Duration::ZERO,
         };
 
-        let answered = |whole: bool, sending: &Sending<'_>| Read {
+        let answered = |whole: bool, sending: &Sending<'_>, owed| Read {
             org: caller.org.id.clone(),
             whole,
             reads: reads.clone(),
             rows: outer.rows,
             cached: Some(CachedTimes { read, written: writing.elapsed().saturating_sub(sending.took) }),
             tracer: served.tracer.clone(),
+            owed,
         };
         for segment in &outer.segments {
             let written = match segment {
@@ -169,12 +163,11 @@ impl Adapter {
                 if let Broken::Store(said) = why {
                     self.cut_short("the response cache's answer".into(), said);
                 }
-                owed.answered(sending.sent());
-                return Ok(answered(false, sending));
+                return Ok(answered(false, sending, owed.room));
             }
         }
-        let answer = answered(true, sending);
         owed.settle()?;
+        let answer = answered(true, sending, owed.room.take());
         lent.give_back();
         // REQ-2441: the kept document's closing brace, its last text's and not yet sent, follows its
         // time, as Python writes it after the answer the store gave it (StreamedDocument).
@@ -192,7 +185,6 @@ impl Adapter {
         let stats = collecting.elapsed();
         let timings = timings(started, read.saturating_sub(audit), audit, stats, sending.took);
         sending.text.extend_from_slice(&[timings.as_bytes(), b"}}"].concat());
-        owed.answered(sending.document());
         Ok(answer)
     }
 }
@@ -232,13 +224,10 @@ impl Adapter {
         let owed = Pending {
             cache_age: Some(age),
             cache_reads: Some(kept.all.into()),
-            bytes: Some(sending.document()),
             ..pending(&caller, started, 200, Some(count))
         };
         let took = owed.duration;
-        if let Some(recorder) = served.recorder.as_deref() {
-            record(recorder, owed)?;
-        }
+        let owed = kept_for(served.recorder.as_deref(), owed)?;
         Ok(Read {
             org: caller.org.id.clone(),
             whole: true,
@@ -246,6 +235,7 @@ impl Adapter {
             rows: count,
             cached: Some(CachedTimes { read, written }),
             tracer: served.tracer.clone(),
+            owed,
         })
     }
 }

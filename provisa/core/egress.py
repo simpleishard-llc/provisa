@@ -32,6 +32,7 @@ failing drain raises rather than retrying.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import threading
@@ -41,8 +42,6 @@ from provisa.core.held_sizes import held
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, MutableMapping
-
-    from provisa.usage.delivery import Answer
 
 log = logging.getLogger(__name__)
 
@@ -111,48 +110,86 @@ async def drain_job() -> None:
 # --- the HTTP seam --------------------------------------------------------------------------- #
 
 
-def before_sending(message: dict, answer: "Answer") -> None:
-    """Count the ASGI ``message`` about to be sent on the records of the statements it answers
-    (REQ-1174). Those records go to the audit writer before the answer begins where its length is
-    known, else with the message that ends the body: a client that has its answer is on the record.
-    The parts before that one are counted once each is sent
-    (:func:`meter_response`)."""
-    if message["type"] == "http.response.start":
-        length = _declared_length(message)
-        if length is not None:
-            answer.sent(length)
+def meter_response(scope: dict, message: dict) -> None:
+    """Report the body bytes of an ASGI ``message`` already sent to the client of ``scope``. The one
+    that ends the body ends what the answer is made of (REQ-1174): a statement the request runs
+    after it is no part of it."""
+    if message["type"] != "http.response.body":
+        return
+    state = scope.get("state", {})
+    body = message.get("body", b"")
+    if body:
+        # Read per chunk, not once: auth resolves the org after the request begins.
+        report(state.get("active_org_id"), len(body))
+    if not message.get("more_body", False) and "answer" in state:
+        state["answer"].made()
+
+
+#: How much of a body the server is given at a time, so its flow control says what the client took.
+_PART = 64 * 1024
+#: What can be on its way when a client leaves: a part and asyncio's own buffer above it, what the
+#: kernel holds between this process's server and its listener, and the listener's one read.
+_ON_ITS_WAY = 512 * 1024
+
+
+class AnswerMiddleware:
+    """The bytes each HTTP answer's statements are recorded with (REQ-1174): counted here, outside
+    every layer that holds or rewrites a body, as the server takes them and never before. A client
+    that leaves is counted at most what reached it: a body is handed on in parts, none is once it
+    has left, and what was still on its way is taken back."""
+
+    def __init__(self, app: "Callable[..., Awaitable[None]]") -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        from provisa.usage.delivery import Answer
+
+        # Authentication binds it with its caller (``AuditIdentity.answer``).
+        answer = scope.setdefault("state", {})["answer"] = Answer()
+        bodiless = scope.get("method") == "HEAD"  # the server sends its headers alone
+        left = cut = False
+
+        async def heard() -> dict:
+            nonlocal left
+            message = await receive()
+            left = left or message["type"] == "http.disconnect"
+            return message
+
+        def taken(n_bytes: int) -> None:
+            nonlocal cut
+            if left and not cut:
+                answer.unsent(_ON_ITS_WAY)
+                cut = True
+            elif not left and not bodiless:
+                answer.sent(n_bytes)
+
+        async def counted(message: dict) -> None:
+            if message["type"] != "http.response.body":
+                await send(message)
+                return
+            body, more = message.get("body", b""), message.get("more_body", False)
+            last = max(len(body) - 1, 0) // _PART * _PART
+            for at in range(0, last, _PART):
+                await send({**message, "body": body[at : at + _PART], "more_body": True})
+                # A write the client's leaving failed: the server learns of it on the loop's next
+                # turn, and its disconnect is heard on the one after.
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+                taken(_PART)
+                if left:
+                    return
+            await send({**message, "body": body[last:]} if last else message)
+            taken(len(body) - last)
+            if not more:
+                answer.done()
+
+        try:
+            await self.app(scope, heard, counted)
+        finally:
             answer.done()
-    elif message["type"] == "http.response.body" and not message.get("more_body", False):
-        answer.sent(len(message.get("body", b"")))
-        answer.done()
-
-
-def _declared_length(message: dict) -> int | None:
-    """How long the body the response ``message`` starts will be, as it says; None: it does not."""
-    for name, value in message.get("headers", ()):
-        if name.lower() == b"content-length":
-            return int(value)
-    return None
-
-
-def meter_response(scope: dict, message: dict, answer: "Answer") -> None:
-    """Report the body bytes of an ASGI ``message`` already sent to the client of ``scope``."""
-    if message["type"] == "http.response.body":
-        body = message.get("body", b"")
-        if body:
-            # Read per chunk, not once: auth resolves the org after the request begins.
-            report(scope.get("state", {}).get("active_org_id"), len(body))
-            if message.get("more_body", False):
-                answer.sent(len(body))
-
-
-def open_answer(scope: dict) -> "Answer":
-    """The answer to the HTTP request of ``scope``, which authentication binds with its caller
-    (``AuditIdentity.answer``)."""
-    from provisa.usage.delivery import Answer
-
-    answer = scope.setdefault("state", {})["answer"] = Answer()
-    return answer
 
 
 class EgressMeterMiddleware:
@@ -173,17 +210,11 @@ class EgressMeterMiddleware:
             await self.app(scope, receive, send)
             return
 
-        answer = open_answer(scope)
-
         async def counting_send(message: dict) -> None:
-            before_sending(message, answer)
             await send(message)
-            meter_response(scope, message, answer)
+            meter_response(scope, message)
 
-        try:
-            await self.app(scope, receive, counting_send)
-        finally:
-            answer.done()
+        await self.app(scope, receive, counting_send)
 
 
 # --- the stream-socket seam ------------------------------------------------------------------ #

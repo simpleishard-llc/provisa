@@ -23,7 +23,7 @@ pub use file::{param, FileStatements};
 pub use org::{Caller, Named, Org, Servable};
 pub use out::{Frame, Out};
 pub use pg::PgStatements;
-pub use record::{pending, record, Hold, Meter, Pending, Recorder};
+pub use record::{kept_for, pending, record, Hold, Meter, Owing, Pending, Recorder};
 pub use replicas::{judged, Judged, Judges, Replica};
 pub use run::{Client, Limits};
 pub use source::{

@@ -16,7 +16,10 @@ a GraphQL request counts once."""
 
 from __future__ import annotations
 
+import asyncio
+import time
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -47,6 +50,7 @@ def rows(monkeypatch):
         return {row["user_id"]: row["bytes_sent"] for row in written}
 
     landed.enqueue = writer.enqueue  # type: ignore[attr-defined]
+    landed.writer, landed.written = writer, written  # type: ignore[attr-defined]
     yield landed
     writer.close(5.0)
 
@@ -169,17 +173,190 @@ async def test_each_frame_of_a_subscription_answers_what_was_read_for_it(rows):
     ids=["declared", "streamed", "one part"],
 )
 async def test_an_http_answers_bytes_are_its_bodys(rows, headers, parts, recorded):
-    from provisa.core.egress import EgressMeterMiddleware
-
     async def app(scope, _receive, send):
         with audit_identity_scope("ann", "http", scope["state"]["answer"]):
             rows.enqueue(_record("ann"))
         await send({"type": "http.response.start", "status": 200, "headers": headers})
         for at, body in enumerate(parts, 1):
             await send({"type": "http.response.body", "body": body, "more_body": at < len(parts)})
+            if at == len(parts):  # work the request left running is no part of its answer
+                with audit_identity_scope("ann", "http", scope["state"]["answer"]):
+                    rows.enqueue(_record("after"))
 
     async def send(_message):
         pass
 
-    await EgressMeterMiddleware(app)({"type": "http"}, None, send)
-    assert rows() == {"ann": recorded}
+    await _http(app)({"type": "http"}, None, send)
+    assert rows() == {"ann": recorded, "after": None}
+
+
+def _http(app):
+    """``app`` under what counts its answers and its org's bytes."""
+    from provisa.core.egress import AnswerMiddleware, EgressMeterMiddleware
+
+    return AnswerMiddleware(EgressMeterMiddleware(app))
+
+
+class _Server:
+    """uvicorn, as an application sees it: takes what it is sent until ``takes`` bytes of body,
+    where its client is gone; drops the rest without a word, and says so to who waits to hear."""
+
+    def __init__(self, takes: int) -> None:
+        self.left = asyncio.Event()
+        self.takes = takes
+        self.taken = 0
+
+    async def receive(self):
+        await self.left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(self, message):
+        body = message.get("body", b"")
+        if self.left.is_set():
+            return
+        if self.taken + len(body) > self.takes:
+            # As a transport whose write failed: its loss is told on the loop's next turn.
+            asyncio.get_running_loop().call_soon(self.left.set)
+            return
+        self.taken += len(body)
+
+
+@pytest.mark.parametrize("threaded", [False, True], ids=["in place", "on a request thread"])
+@pytest.mark.parametrize("streamed", [False, True], ids=["whole", "in parts"])
+@pytest.mark.parametrize("takes", [0, 100_000, 3_000_000, 10_000_000])
+async def test_a_client_that_leaves_is_never_counted_more_than_it_was_sent(
+    rows, threaded, streamed, takes
+):
+    from provisa.core.egress import AnswerMiddleware
+    from provisa.core.request_thread import RequestThreadMiddleware
+
+    size = 10_000_000
+    sizes = [500_000] * 20 if streamed else [size]
+
+    async def app(scope, receive, send):
+        listening = None if threaded else asyncio.create_task(receive())
+        with audit_identity_scope("ann", "http", scope["state"]["answer"]):
+            rows.enqueue(_record("ann"))
+        length = (b"content-length", str(size).encode())
+        await send({"type": "http.response.start", "status": 200, "headers": [length]})
+        for at, n in enumerate(sizes, 1):
+            body = {"type": "http.response.body", "body": b"x" * n, "more_body": at < len(sizes)}
+            await send(body)
+        if listening is not None:
+            listening.cancel()
+
+    server = _Server(takes)
+    asked = iter([{"type": "http.request", "body": b"", "more_body": False}])
+
+    async def receive():
+        return next(asked, None) or await server.receive()
+
+    served = AnswerMiddleware(RequestThreadMiddleware(app)) if threaded else AnswerMiddleware(app)
+    if not threaded:
+        next(asked)
+    await served(
+        {"type": "http", "method": "GET", "path": "/x", "headers": []}, receive, server.send
+    )
+    recorded = rows()["ann"]
+    assert recorded <= server.taken
+    assert recorded >= server.taken - 512 * 1024
+    if takes >= size:
+        assert recorded == size
+
+
+async def test_a_head_requests_answer_has_no_bytes(rows):
+    async def app(scope, _receive, send):
+        with audit_identity_scope("ann", "http", scope["state"]["answer"]):
+            rows.enqueue(_record("ann"))
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"123"})
+
+    async def send(_message):
+        pass
+
+    await _http(app)({"type": "http", "method": "HEAD"}, None, send)
+    assert rows() == {"ann": 0}
+
+
+def test_a_writer_that_closes_writes_what_answers_hold(rows):
+    answer, late = Answer(), Answer()
+    with _asked(answer):
+        rows.enqueue(_record("ann"))
+    answer.sent(5)
+    late.sent(7)
+    rows.writer._closing = True  # as one closing, before its queues do
+    with _asked(late):
+        rows.enqueue(_record("late"))
+    assert rows.writer.close(5.0) == 0
+    assert {row["user_id"]: row["bytes_sent"] for row in rows.written} == {"ann": 5, "late": None}
+    answer.sent(5)
+    answer.done()  # the answer goes on, and nothing is left to hand over
+
+
+def test_a_writer_told_of_a_stop_waits_for_no_answer(rows):
+    answer = Answer()
+    with _asked(answer):
+        rows.enqueue(_record("ann"))
+    answer.sent(5)
+    rows.writer.keep_from_now()
+    until = time.monotonic() + 10
+    while not rows():
+        assert time.monotonic() < until
+        time.sleep(0.05)
+    assert rows() == {"ann": 5}
+
+
+def test_a_record_that_cannot_be_handed_over_keeps_no_other_back(rows, monkeypatch):
+    real = rows.writer.hand_over
+
+    def refuses_the_first(record, event):
+        if record.user_id == "first":
+            raise RuntimeError("no")
+        real(record, event)
+
+    monkeypatch.setattr(rows.writer, "hand_over", refuses_the_first)
+    answer = Answer()
+    with _asked(answer):
+        rows.enqueue(_record("first"))
+        rows.enqueue(_record("second"))
+    answer.sent(4)
+    with pytest.raises(RuntimeError, match="no"):
+        answer.done()
+    assert rows() == {"second": 2}
+
+
+async def test_the_statements_of_a_chat_are_on_the_record_as_it_goes_on(rows, monkeypatch):
+    """Each of its events is an answer: a chat may last for as long as its model thinks."""
+    from types import SimpleNamespace
+
+    from provisa.api.mcp import chat, status
+
+    async def turn(*_args, **_kwargs):
+        rows.enqueue(_record("first"))
+        yield {"type": "tool_result"}
+        seen.append(rows())
+        yield {"type": "done"}
+
+    async def no_agent(*_args):
+        return None
+
+    async def body():
+        return {"messages": []}
+
+    seen: list[dict] = []
+    monkeypatch.setattr(chat, "run_chat", turn)
+    monkeypatch.setattr(status, "_agent_of", no_agent)
+    monkeypatch.setattr(status, "require_capability_request", lambda *_args: None)
+    request: Any = SimpleNamespace(state=SimpleNamespace(role="analyst"), json=body)
+    answer = Answer()
+
+    async def send(message):
+        answer.sent(len(message.get("body", b"")))
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    with _asked(answer):
+        response = await status.mcp_chat(request)
+        await response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
+    assert seen == [{"first": len(b'data: {"type": "tool_result"}\n\n')}]

@@ -85,6 +85,7 @@ import logging
 import os
 import threading
 import time
+import weakref
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -1814,6 +1815,10 @@ class AuditWriter:
         # Ends the thread that keeps what the logs lack while the application stops.
         self._closed = threading.Event()
         self._keeper: threading.Thread | None = None
+        # REQ-1174: the answers being sent that hold records for this writer, by id. Read whole or
+        # written at one key, each in one step of the interpreter: a finalizer may take no lock.
+        self._answers: "dict[int, weakref.ref[Answer]]" = {}
+        self._closing = False
 
     def start(self) -> "AuditWriter":
         """Accept records. Called once, at application startup — never by a request."""
@@ -1850,11 +1855,36 @@ class AuditWriter:
         answer = record.answer
         if answer is not None:
             record = replace(record, answer=None)
-        if record.is_read and (answer is None or not answer.hold(record, event)):
+        if record.is_read and (answer is None or not self._held_by(answer, record, event)):
             self.hand_over(record, event)
         enqueued = request_records.get()
         if enqueued is not None:
             enqueued.append(record)
+
+    def _held_by(self, answer: "Answer", record: AuditRecord, event: Event | None) -> bool:
+        """Whether ``answer`` holds ``record`` until it has been sent (REQ-1174), known here so that
+        a stop hands over what it finds held. None is held once this writer is closing."""
+        if self._closing or not answer.hold(record, event, self):
+            return False
+        self._answers[id(answer)] = weakref.ref(answer)
+        if self._closing:  # since it was asked above: the stop may have looked before this one
+            answer.done()
+        return True
+
+    def released(self, answer: "Answer") -> None:
+        """``answer`` holds nothing now. Called from a finalizer too, so it takes no lock."""
+        self._answers.pop(id(answer), None)
+
+    def _end_answers(self, answers: "dict[int, weakref.ref[Answer]]") -> None:
+        """Hand over what ``answers`` hold, each with the bytes sent so far."""
+        for found in answers.values():
+            answer = found()
+            if answer is None:
+                continue  # dropped since: its finalizer handed them over
+            try:
+                answer.done()
+            except Exception:
+                log.exception("the audit records of an answer being sent were not handed over")
 
     def hand_over(self, record: AuditRecord, event: Event | None) -> None:
         """Queue ``record`` now: as it is made, or once the answer that held it was sent
@@ -2096,7 +2126,8 @@ class AuditWriter:
     def keep_from_now(self) -> None:
         """The application is stopping: keep what each log lacks now, and again as that changes,
         until :meth:`close` is done. The steps of the stop before it may fail, or wait on a store or
-        on a client until the process is killed. The stop signal's thread and the shutdown's both
+        on a client until the process is killed. An answer that holds records from one look to the
+        next is not waited for. The stop signal's thread and the shutdown's both
         call this."""
         with self._lock:
             if self._keeper is not None:
@@ -2106,7 +2137,11 @@ class AuditWriter:
             self._keeper.start()
 
     def _keep_on(self) -> None:
+        before: "dict[int, weakref.ref[Answer]]" = {}
         while True:
+            held = self._answers.copy()
+            self._end_answers({at: ref for at, ref in held.items() if before.get(at) is ref})
+            before = held
             stores = self._all()
             for store in stores:  # each thread waits for its queue as it was told before
                 store.keeping = True
@@ -2120,6 +2155,8 @@ class AuditWriter:
         records that could not be written within ``timeout`` (reported at error, then given up:
         a writer being shut down does not keep retrying a store that is gone). Every store's writer
         has the whole of ``timeout``: they stop side by side."""
+        self._closing = True
+        self._end_answers(self._answers.copy())
         with self._lock:
             self._stopping.set()
             stores = [*self._stores.values(), *self._leaving]

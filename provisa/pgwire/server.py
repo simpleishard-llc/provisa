@@ -1935,7 +1935,7 @@ class _CursorRowsResult(BVQueryResult):  # REQ-1862
         self._columns = [source.column(i) for i in range(source.column_count())]
         self._coercers = source.coercers()
         self._kinds = source.kinds()
-        self.answer = source.answer  # REQ-1174: over when the cursor is closed
+        self.answer = source.answer  # REQ-1174: over once its last row was read (_read_out)
         self._data = ResultData(iter(fetched), raw=cursor.buffer.raw, rows=cursor.buffer.row_form)
 
     def has_results(self) -> bool:
@@ -2069,6 +2069,14 @@ def _cursor_fill(cs: _CursorState, upto) -> None:
             cs.source_exhausted = True
             break
         cs.buffer.add(chunk)
+
+
+def _read_out(cs: _CursorState) -> None:
+    """REQ-1174: a cursor whose every row was read has its statement answered, closed or not. What a
+    SCROLL cursor sends again after that is not counted."""
+    answer = cs.query_result.answer
+    if cs.source_exhausted and answer is not None:
+        answer.done()
 
 
 def _cursor_move(cs: _CursorState, direction: str, count: int | None) -> list[Any]:
@@ -2309,6 +2317,7 @@ class _SessionReads:  # REQ-2167
         rows = _python_rows(
             cursor.query_result, iter(fetched), cursor.buffer.raw, cursor.buffer.row_form
         )
+        _read_out(cursor)  # its rows are sent in the document of the statement that reads them
         return _columns_of(cursor.query_result), rows
 
     def cursor_shape(self, name: str) -> list[xml_mapping.Column]:
@@ -4912,10 +4921,14 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             return
         if is_fetch:
             result = _CursorRowsResult(cs, fetched)
-            self.send_row_description(result)
-            self.send_data_rows(result)
+            try:
+                self.send_row_description(result)
+                self.send_data_rows(result)
+            finally:
+                _read_out(cs)
             self.send_command_complete(f"FETCH {_fetched_rows(fetched)}\x00")
         else:
+            _read_out(cs)
             self.send_command_complete(f"MOVE {_fetched_rows(fetched)}\x00")
 
     def _handle_close_cursor(self, ctx: BVContext, stmt: str) -> None:  # REQ-1862

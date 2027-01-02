@@ -26,6 +26,9 @@ const NO_DESCRIPTORS: Duration = Duration::from_millis(100);
 /// wakes both sides for every 8 KiB of an answer.
 const PAIR_BUFFER: usize = 128 * 1024;
 
+/// What rustls may hold of what was written, not yet on the socket (its default limit).
+const TLS_HOLDS: usize = 64 * 1024;
+
 /// What every connection of the listener uses.
 pub struct Shop {
     pub counter: Counter,
@@ -111,8 +114,11 @@ where
             let outcome = adapter.answer(&held, (peer, local, scheme), close, &mut owed).await;
             match outcome {
                 Outcome::Answer(answer) => {
-                    if client.write_all(&answer.bytes).await.is_err() || client.flush().await.is_err() {
-                        return;
+                    let written = write(client, &answer.bytes).await;
+                    let flushed = client.flush().await;
+                    if written < answer.bytes.len() || flushed.is_err() {
+                        let held = if shop.tls.is_some() { TLS_HOLDS } else { 0 };
+                        return answer.cut(written.saturating_sub(held));
                     }
                     let close = close || !answer.whole;
                     adapter.sent(answer);
@@ -147,6 +153,18 @@ where
         python = Some(Python { socket, answered: Instant::now() });
         idle = Some(shop.keep_alive);
     }
+}
+
+/// Writes `bytes`; how many the client's socket took, fewer than all only when the client left.
+async fn write<C: AsyncWrite + Unpin>(client: &mut C, bytes: &[u8]) -> usize {
+    let mut written = 0;
+    while written < bytes.len() {
+        match client.write(&bytes[written..]).await {
+            Ok(n) if n > 0 => written += n,
+            _ => break,
+        }
+    }
+    written
 }
 
 impl Python {
@@ -233,4 +251,20 @@ fn pair() -> io::Result<(UnixStream, OwnedFd)> {
         end.set_recv_buffer_size(PAIR_BUFFER)?;
     }
     Ok((UnixStream::from_std(mine)?, theirs.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{duplex, AsyncReadExt};
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn what_a_client_took_before_it_left_is_known() {
+        let (mut client, mut end) = duplex(7);
+        let reads = async move {
+            client.read_exact(&mut [0; 10]).await.unwrap();
+        };
+        let (written, ()) = tokio::join!(write(&mut end, &[1; 1000]), reads);
+        assert!((10..=17).contains(&written), "{written}");
+    }
 }

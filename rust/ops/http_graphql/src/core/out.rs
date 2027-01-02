@@ -63,12 +63,14 @@ impl<F: Frame> Out<F> {
             self.frame.head(&mut out);
         }
         self.frame.part(&self.text, &mut out);
-        self.sent += self.text.len() as u64;
+        let text = self.text.len() as u64;
         self.text.clear();
         let begun = Instant::now();
         let sent = limits.send(&out).await;
         self.took += begun.elapsed();
-        sent
+        sent?;
+        self.sent += text;
+        Ok(())
     }
 
     /// What is left to send, which ends the reply: one part when it is all of it.

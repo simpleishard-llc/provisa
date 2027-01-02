@@ -47,9 +47,7 @@ from provisa.api.query_gate import QueryUiGate
 from provisa.auth.middleware import AuthMiddleware
 from provisa.core.egress import (
     EgressMeterMiddleware,
-    before_sending,
     meter_response,
-    open_answer,
 )
 from provisa.core.statement_warnings import collecting
 
@@ -109,7 +107,6 @@ class DataPathMiddleware:
         auth = self._auth
         extra = request_headers(self._state, scope["path"])
         started = False
-        sent = open_answer(scope)
         async with request_change(scope) as change:
             # One collector for the request (REQ-1350): a statement it runs, on whatever thread,
             # adds to it (the request's thread runs in a copy of this context).
@@ -123,9 +120,8 @@ class DataPathMiddleware:
                             message = auth.challenge(message)
                         message = with_headers(message, extra, warnings)
                         await commit_before_answer(change)
-                    before_sending(message, sent)
                     await send(message)
-                    meter_response(scope, message, sent)
+                    meter_response(scope, message)
 
                 try:
                     await auth.serve(scope, receive, answer)
@@ -134,5 +130,3 @@ class DataPathMiddleware:
                         raise
                     await commit_before_answer(change)
                     await answer_client_closed(send)
-                finally:
-                    sent.done()

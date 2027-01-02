@@ -41,6 +41,7 @@ from provisa.api.admin.capabilities import (
 )
 from provisa.api.engine_error_names import client_text
 from provisa.api.mcp.command_tools import CONFIRMED_PATH
+from provisa.usage.delivery import by_frame
 
 if TYPE_CHECKING:
     from provisa.agents.chat_page import AgentTurn
@@ -471,4 +472,4 @@ async def mcp_chat(request: Request):  # REQ-1008
         except Exception as exc:  # noqa: BLE001 - surface any LLM/transport failure to the client
             yield f"data: {json.dumps({'type': 'error', 'error': client_text(str(exc))})}\n\n"
 
-    return _ChatStream(_events())
+    return _ChatStream(by_frame(_events()))

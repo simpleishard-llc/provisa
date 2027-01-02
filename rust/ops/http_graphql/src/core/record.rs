@@ -51,6 +51,27 @@ pub trait Hold: Send {
     fn record(self: Box<Self>, record: Pending);
 }
 
+/// The record of an answer on its way: how many of its bytes its client was sent is known once
+/// they are (REQ-1174). Dropped with its answer, sent whole or not, it is handed over with those.
+pub struct Owing {
+    pub bytes: u64,
+    record: Option<(Box<dyn Hold>, Pending)>,
+}
+
+impl Owing {
+    pub fn new(record: Option<(Box<dyn Hold>, Pending)>, bytes: u64) -> Self {
+        Self { bytes, record }
+    }
+}
+
+impl Drop for Owing {
+    fn drop(&mut self) {
+        if let Some((room, pending)) = self.record.take() {
+            room.record(Pending { bytes: Some(self.bytes), ..pending });
+        }
+    }
+}
+
 /// What a read begun at `begun` and finished now is recorded with.
 pub fn pending<S>(caller: &Caller<S>, begun: Instant, status: u16, rows: Option<u64>) -> Pending {
     Pending {
@@ -71,6 +92,13 @@ pub fn pending<S>(caller: &Caller<S>, begun: Instant, status: u16, rows: Option<
 /// and raises what it raises for a queue it cannot use.
 pub fn record(recorder: &dyn Recorder, pending: Pending) -> Result<(), Short> {
     recorder.record(pending).then_some(()).ok_or(Short::Python(Why::Unrecorded))
+}
+
+/// `pending` with room in its queue until its answer has been sent. When nothing drains that,
+/// Python reads again, as for `record`.
+pub fn kept_for(recorder: Option<&dyn Recorder>, pending: Pending) -> Result<Option<(Box<dyn Hold>, Pending)>, Short> {
+    let Some(recorder) = recorder else { return Ok(None) };
+    Ok(Some((recorder.hold().ok_or(Short::Python(Why::Unrecorded))?, pending)))
 }
 
 /// The bytes of the answers sent to each org's clients, which Python's meter drains.

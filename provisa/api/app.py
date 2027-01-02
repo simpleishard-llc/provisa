@@ -7194,6 +7194,12 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ErrorRedactionMiddleware)
 
+    # REQ-1174: outside the request thread and the redaction, which hold or rewrite a body: what the
+    # server takes of each answer is what its statements are recorded with.
+    from provisa.core.egress import AnswerMiddleware
+
+    app.add_middleware(AnswerMiddleware)
+
     # REQ-1916 (amended 2026-11-02): a coordinator-served UI sends its data calls to a query node,
     # cross-origin, with its bearer. Outermost, so a browser's preflight (which carries no token) is
     # answered before auth asks for one, and every answer -- a gate's refusal, auth's 401 -- carries

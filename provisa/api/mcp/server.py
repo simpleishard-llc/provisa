@@ -2167,11 +2167,11 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
             _request_org_id.reset(org_id_reset)
             reset_serving(org_token)
 
-    from provisa.core.egress import EgressMeterMiddleware
+    from provisa.core.egress import AnswerMiddleware, EgressMeterMiddleware
 
     # REQ-1174: a request's answer, whose bytes its statements are recorded with. Its scope names
     # no org, so no org's egress quota is charged for it.
-    return EgressMeterMiddleware(_middleware)
+    return AnswerMiddleware(EgressMeterMiddleware(_middleware))
 
 
 def _request_user() -> str | None:

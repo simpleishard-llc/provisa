@@ -11,7 +11,7 @@ use ops_pgexec::Failure;
 use ops_plans::Kept;
 use ops_token::{Moment, Principal, PrincipalKey, Serving};
 
-use crate::core::{bind, judged, pending, record, Client, Fault, Hold, Judged, Limits, Pending, Ready, Short, Source, Why};
+use crate::core::{bind, judged, pending, record, Client, Fault, Hold, Judged, Limits, Owing, Pending, Ready, Short, Source, Why};
 use crate::front::{Adapter, CachedTimes, Front, LogLine, Reads, Seen, Served, Tracer, RATE_WINDOW_S};
 use crate::http::{Ask, Headers};
 use crate::json;
@@ -32,10 +32,23 @@ pub struct Answer {
     org: Arc<str>,
     /// Its JSON's length, which is what is metered.
     document: u64,
+    /// Its request's own record, with the document's bytes sent so far.
+    owing: Owing,
+    /// The document's bytes in `bytes`, the rest of which is its frames.
+    rest: u64,
     line: Option<LogLine>,
     /// Who is told of the request once it is answered, and what.
     trace: Option<(Arc<dyn Tracer>, Seen)>,
     started: Instant,
+}
+
+impl Answer {
+    /// Its client left with the first `written` of `bytes`: how many of them are the document's is
+    /// known to within its frames, and no more are counted than are sure to be.
+    pub fn cut(mut self, written: usize) {
+        let frames = self.bytes.len() as u64 - self.rest;
+        self.owing.bytes += (written as u64).saturating_sub(frames);
+    }
 }
 
 #[allow(clippy::large_enum_variant)] // moved once, to the connection that sends it
@@ -92,8 +105,10 @@ impl Adapter {
         let mut limits = Limits { until: started + answers.timeout, client, stopping, over: false };
         let mut sending = Sending::new(Http::new(&front, answers, ask.headers.origin, close));
         match self.read(&front, &ask, started, &mut limits, &mut sending).await {
-            Ok(Read { org, whole, reads, rows, cached, tracer }) => Outcome::Answer(Answer {
+            Ok(Read { org, whole, reads, rows, cached, tracer, owed }) => Outcome::Answer(Answer {
                 document: if whole { sending.document() } else { sending.sent() },
+                owing: Owing::new(owed, sending.sent()),
+                rest: if whole { sending.text.len() as u64 } else { 0 },
                 bytes: if whole { sending.rest() } else { Vec::new() },
                 whole,
                 org,
@@ -128,7 +143,9 @@ impl Adapter {
     }
 
     /// The client has been sent `answer`.
-    pub fn sent(&self, answer: Answer) {
+    pub fn sent(&self, mut answer: Answer) {
+        answer.owing.bytes = answer.document;
+        drop(answer.owing);
         self.count(&answer.org, answer.document, answer.line);
         if let Some((tracer, seen)) = answer.trace {
             tracer.answered(Seen { took: answer.started.elapsed(), ..seen });
@@ -212,12 +229,12 @@ impl Adapter {
                 self.asked(&caller.org.id, &plan.destination.source_id);
                 let values = Values { body: &ask.body, caller: &caller, constants: &statement.constants };
                 let judged = judged.pop().expect("a statement's replicas are judged once");
-                let (rows, took) = self
+                let (rows, took, owed) = self
                     .statement(statement, &values, judged, front.batch_rows, started, limits, sending)
                     .await?;
                 let tracer = plan.served.tracer.clone();
                 let org = caller.org.id.clone();
-                return Ok(Read { org, whole: true, reads: vec![took], rows, cached: None, tracer });
+                return Ok(Read { org, whole: true, reads: vec![took], rows, cached: None, tracer, owed });
             }
             Reads::Cached(cached) => {
                 let shown = ask.headers.stats();
@@ -370,8 +387,8 @@ impl Adapter {
         let query_text = recorder.map(|_| ask.body.query.as_ref().into());
         let request = Pending { replicas, query_text, ..pending(&caller, started, 200, Some(rows)) };
         let recording = Instant::now();
-        // The request's own record says how long the document is, so it is handed over once that is
-        // written; whether the queue takes it is known here, while Python can still answer.
+        // The request's own record says how much of the document was sent, so it is handed over
+        // after that; whether the queue takes it is known here, while Python can still answer.
         let room = match (rooms.pop().flatten(), recorder) {
             (Some(room), _) => Some(room),
             (None, Some(recorder)) => match recorder.hold() {
@@ -418,12 +435,9 @@ impl Adapter {
         let read = reads.iter().sum();
         sending.text.extend_from_slice(timings(started, read, audit, stats, sending.took).as_bytes());
         sending.text.extend_from_slice(b"}}");
-        if let Some(room) = room {
-            let bytes = if whole { sending.document() } else { sending.sent() };
-            room.record(Pending { bytes: Some(bytes), ..request });
-        }
         let tracer = plan.served.tracer.clone();
-        Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer })
+        let owed = room.map(|room| (room, request));
+        Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer, owed })
     }
 
     /// The caller `headers` name, as the core takes them: the anonymous one of an unsecured
@@ -492,6 +506,8 @@ pub(crate) struct Read {
     pub rows: u64,
     pub cached: Option<CachedTimes>,
     pub tracer: Option<Arc<dyn Tracer>>,
+    /// The request's own record, and its room in the audit queue.
+    pub owed: Option<(Box<dyn Hold>, Pending)>,
 }
 
 /// A caller, as the core takes it.
@@ -601,8 +617,8 @@ mod tests {
         Epochs { model, governance: 1, replicas: 1, hot: 1, views: 1, sources: 1, engine: 1 }
     }
 
-    #[tokio::test]
-    async fn rows_sent_before_the_audit_queue_closes_are_recorded() {
+    /// A list's answer, part of it sent before the audit queue closes, and the adapter it is of.
+    async fn answered() -> (Arc<Audit>, Adapter, Answer) {
         let audit = Arc::new(Audit::default());
         let recorder = || Some(Arc::new(Recording(audit.clone())) as Arc<dyn Recorder>);
         let written = Written::new(&["SELECT 1"], &[], Style::Dollar, 0, None, None).unwrap();
@@ -654,12 +670,74 @@ mod tests {
         };
         assert!(!client.1.is_empty(), "part of the answer was sent first");
         assert!(answer.whole);
+        (audit, adapter, answer)
+    }
+
+    /// The bytes of each record, in the order they were handed over.
+    fn bytes(audit: &Audit) -> Vec<Option<u64>> {
+        audit.records.lock().unwrap().iter().map(|record| record.bytes).collect()
+    }
+
+    #[tokio::test]
+    async fn rows_sent_before_the_audit_queue_closes_are_recorded() {
+        let (audit, adapter, answer) = answered().await;
+        let document = answer.document;
+        assert!(document > 70_000);
+        // REQ-1174: the request's record has the document's bytes, once they are sent, and its
+        // field's none.
+        assert_eq!(bytes(&audit), [None]);
+        adapter.sent(answer);
+        assert_eq!(bytes(&audit), [None, Some(document)]);
         let records = audit.records.lock().unwrap();
         assert_eq!(records.iter().map(|record| record.rows).collect::<Vec<_>>(), [Some(2), Some(2)]);
-        // REQ-1174: the request's record has the document's bytes, and its field's none.
-        assert_eq!(records.iter().map(|record| record.bytes).collect::<Vec<_>>(), [None, Some(answer.document)]);
-        assert!(answer.document > 70_000);
         assert_eq!(records[1].query_text.as_deref(), Some("{ a { id } }"));
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_by_its_client_s_leaving_is_recorded_with_what_was_sent() {
+        let (audit, _, answer) = answered().await;
+        let (before, frames) = (answer.owing.bytes, answer.bytes.len() as u64 - answer.rest);
+        assert_eq!(before + answer.rest, answer.document);
+        // Dropped with nothing more sent, as when its connection's task is; then with one more byte
+        // of the document than its frames can account for; then with its frames alone.
+        drop(answer);
+        let (again, _, answer) = answered().await;
+        answer.cut(frames as usize + 1);
+        let (none, _, answer) = answered().await;
+        answer.cut(1);
+        for (audit, sent) in [(audit, before), (again, before + 1), (none, before)] {
+            assert_eq!(bytes(&audit), [None, Some(sent)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_part_its_client_did_not_take_is_not_counted() {
+        struct Leaves(usize);
+        impl Client for Leaves {
+            async fn left(&mut self) {
+                std::future::pending::<()>().await;
+            }
+            async fn send(&mut self, _bytes: &[u8]) -> bool {
+                self.0 += 1;
+                self.0 == 1
+            }
+        }
+        struct Bare;
+        impl crate::core::Frame for Bare {
+            fn head(&self, _out: &mut Vec<u8>) {}
+            fn part(&self, text: &[u8], out: &mut Vec<u8>) {
+                out.extend_from_slice(text);
+            }
+            fn end(&self, _out: &mut Vec<u8>) {}
+        }
+        let (mut client, until) = (Leaves(0), Instant::now() + Duration::from_secs(5));
+        let mut limits = Limits { until, client: &mut client, stopping: pin!(std::future::pending()), over: false };
+        let mut out = crate::core::Out::new(Bare);
+        out.text.extend_from_slice(b"first");
+        assert!(out.send(&mut limits).await.is_ok());
+        out.text.extend_from_slice(b"second");
+        assert!(out.send(&mut limits).await.is_err());
+        assert_eq!(out.sent(), 5);
     }
 
     #[test]
