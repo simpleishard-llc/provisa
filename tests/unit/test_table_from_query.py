@@ -520,9 +520,6 @@ def made(asked_as, monkeypatch):
             def transaction(self):
                 return self
 
-        async def pool():
-            return SimpleNamespace(acquire=_Conn)
-
         async def discard(_conn, table_id):
             removed.append(table_id)
             sources.ran.append("discard")
@@ -532,7 +529,7 @@ def made(asked_as, monkeypatch):
 
         monkeypatch.setattr(making, "_register", register)
         monkeypatch.setattr(making, "_registration", held_now)
-        monkeypatch.setattr("provisa.api.admin.schema_helpers._get_pool", pool)
+        state.model_db = SimpleNamespace(acquire=_Conn)
         monkeypatch.setattr("provisa.api.admin.schema_helpers._rebuild_schemas", nothing)
         monkeypatch.setattr("provisa.cache.tenancy.invalidate_tables", nothing)
         monkeypatch.setattr("provisa.core.repositories.table.discard", discard)
