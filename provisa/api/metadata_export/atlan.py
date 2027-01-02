@@ -53,6 +53,7 @@ from provisa.api.metadata_export.atlas import (
     _is_provisa_assignment,
     to_entities,
 )
+from provisa.api.metadata_export.model import ENDING_PREFIX, AssetKind
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
 from provisa.api.metadata_export.registry import register_provider
 from provisa.security import sandbox_egress  # REQ-2006: held to public destinations
@@ -196,6 +197,7 @@ class AtlanExport(AtlasExport):  # REQ-1069
     """
 
     provider_name = "atlan"
+    deprecates = frozenset({AssetKind.TABLE, AssetKind.COLUMN})  # REQ-1387: its certificate
     # No live Atlan tenant has run its end-to-end test yet.
     beta = True
 
@@ -229,6 +231,12 @@ class AtlanExport(AtlasExport):  # REQ-1069
             for tag in snapshot.model_tags
             if tag.tag_id == "deprecated" and tag.asset is not None
         }
+        # REQ-1387: a retired table or column carries the same certificate, saying it is retired.
+        endings = {
+            asset.ref.fqn(): asset.ending
+            for asset in (*snapshot.tables, *snapshot.columns())
+            if asset.ending is not None
+        }
         for entity in entities:
             # A type Atlan has no equivalent for would be published under a name its API
             # rejects. Mapping is total, so an unmapped type is a wiring fault and raises here
@@ -246,7 +254,31 @@ class AtlanExport(AtlasExport):  # REQ-1069
                 if _dep.expires_on:
                     _msg = f"{_msg} (removal: {_dep.expires_on})"
                 entity.attributes["certificateStatusMessage"] = _msg
+            ending = endings.get(entity.asset.fqn()) if entity.asset is not None else None
+            if ending is not None:
+                entity.attributes["certificateStatus"] = TERM_DEPRECATION_STATUS
+                entity.attributes["certificateStatusMessage"] = ending
         return entities
+
+    async def _canonicalize_identity(
+        self,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        entities: list[AtlasEntity],
+        result: PublishResult,
+    ) -> list[AtlasEntity]:
+        """The Atlas merge, then the certificate of an ending cleared from an asset back in
+        service (REQ-1387). Only the one Provisa wrote, which its message says: any other
+        certificate is a person's. The bulk update replaces the attribute map, so dropping the
+        pair clears it."""
+        certified = {id(entity) for entity in entities if "certificateStatus" in entity.attributes}
+        sent = await super()._canonicalize_identity(client, headers, entities, result)
+        for entity in sent:
+            message = str(entity.attributes.get("certificateStatusMessage") or "")
+            if id(entity) not in certified and message.startswith(ENDING_PREFIX):
+                entity.attributes.pop("certificateStatus", None)
+                del entity.attributes["certificateStatusMessage"]
+        return sent
 
     async def publish(self, snapshot: MetadataSnapshot) -> PublishResult:
         entities = self._atlan_entities(snapshot)
@@ -378,8 +410,8 @@ class AtlanExport(AtlasExport):  # REQ-1069
         and cleared only when the live value is the one Provisa itself writes."""
         if term.in_deprecation:
             attributes["certificateStatus"] = TERM_DEPRECATION_STATUS
-            # REQ-2144: the curator's stated reason, when they gave one.
-            attributes["certificateStatusMessage"] = term.status_reason or TERM_DEPRECATION_MESSAGE
+            # REQ-2144, REQ-1387: the curator's stated reason, or what a retired term's ending is.
+            attributes["certificateStatusMessage"] = term.deprecation_note(TERM_DEPRECATION_MESSAGE)
         elif attributes.get("certificateStatus") == TERM_DEPRECATION_STATUS:
             # Bulk updates replace the full attribute map, so dropping the pair clears it.
             del attributes["certificateStatus"]

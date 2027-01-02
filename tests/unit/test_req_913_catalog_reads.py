@@ -365,7 +365,7 @@ GOLDEN = {
     ("hiveserver2", "tables"): [("SHOW TABLES IN `sch`", ())],
     ("mysql", "columns"): [
         (
-            "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE FROM information_schema.COLUMNS WHERE "
+            "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE, CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE "
             "TABLE_SCHEMA = %s AND TABLE_NAME = %s ORDER BY CASE WHEN "
             "ORDINAL_POSITION IS NULL THEN 1 ELSE 0 END, ORDINAL_POSITION",
             ("sch", "tbl"),

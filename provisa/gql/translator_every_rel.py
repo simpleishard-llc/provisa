@@ -698,7 +698,8 @@ class _EveryRelMixin:  # mixin for _Translator
                 )
                 if held_row is not None:
                     # A node of one table the statement holds: joined on that table's key, as a
-                    # second read of its row (REQ-603), never on a value built from it.
+                    # second read of its row (REQ-603), never on a value built from it: by the
+                    # key's real value, which a role may read masked or not at all (told).
                     held_alias, held_nm = held_row
                     keyed[-1] = True
                     of_union = var in self._union_types

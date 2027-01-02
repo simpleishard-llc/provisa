@@ -125,7 +125,7 @@ def require_right(
     contract = of(stored)
     if contract is None:
         return
-    if held is not None and _call_of(held) == _call_of(stored):
+    if held is not None and call_of(held) == call_of(stored):
         return
     if right is None:
         raise ContractNotAsked(
@@ -135,7 +135,8 @@ def require_right(
     right(stored["name"], contract.role)
 
 
-def _call_of(command: Mapping[str, Any]) -> dict[str, Any]:
+def call_of(command: Mapping[str, Any]) -> dict[str, Any]:
+    """What of a stored command says what a call to it runs, and as whom."""
     return {k: v for k, v in command.items() if k not in _NOT_THE_CALL}
 
 

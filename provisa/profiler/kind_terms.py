@@ -234,7 +234,7 @@ async def _keep(
         await _set_pii(conn, term_id, carried=False)  # the kind is no longer sensitive
     ref = _ref(kinds)
     if adopted_for != ref:
-        await glossary_repo.add_term_source(conn, term_id, catalog=CATALOG, catalog_ref=ref, at=now)
+        await glossary_repo.set_term_source(conn, term_id, catalog=CATALOG, catalog_ref=ref, at=now)
 
 
 async def took_column(conn: "Connection", term_id: int) -> None:

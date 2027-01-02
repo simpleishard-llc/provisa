@@ -598,22 +598,41 @@ def _drop_on_engine(state: Any, source_id: str) -> None:
     so there is nothing to drop. Engines without a named catalog directory (ClickHouse, DuckDB)
     never set ``state.source_catalogs``, so every stopped source id is forwarded to drop.
 
-    The environment the sidecar served is bound (``pgwire_sidecar._stopped``). One whose runtime
-    this process let go of before it was retired names no engine to drop it on: an attach left in a
-    DuckDB engine is set aside at the next listing its server does not answer
-    (``duckdb_runtime._set_aside_unreachable``), and no statement of the environment reads it."""
+    The environment the sidecar served is bound (``pgwire_sidecar._stopped``). This process may have
+    let go of its runtime before it was retired: :func:`_drop_for_unheld` drops the catalog then."""
     from provisa.core.runtime_gone import RuntimeNotBuilt
 
     try:
         catalogs = getattr(state, "source_catalogs", None)
     except RuntimeNotBuilt:
-        log.info("source %r: its environment's runtime is not held; nothing to drop", source_id)
+        _drop_for_unheld(state, source_id)
         return
     if catalogs is not None and source_id not in catalogs:
         # Trino: the source was deleted and its catalog dropped with it; nothing left to drop.
         return
     catalog_name = catalogs.get(source_id) if catalogs is not None else None
     state.federation_engine.drop_source(source_id, catalog_name=catalog_name)
+
+
+def _drop_for_unheld(state: Any, source_id: str) -> None:
+    """:func:`_drop_on_engine` for a bound environment whose runtime this process does not hold. An
+    engine of the runtime's own was closed with it (``org_runtime._retire``), so what is left is on
+    the shared engine, which the deployment org's runtime holds: the drop is bound to that one.
+    Kept, the attach would be taken for the one of an environment made again by this name with the
+    same connection, and read with no sidecar started behind it (REQ-1542, REQ-2267)."""
+    from provisa.compiler.naming import org_prefixed_catalog, source_to_catalog
+    from provisa.core.environments import PROD
+    from provisa.core.request_context import active_env, require_current_org, serving
+
+    # Its own name, as ``app_loaders`` gives it: never prod's, which a clone may have read under.
+    catalog = org_prefixed_catalog(
+        require_current_org(),
+        source_to_catalog(source_id),
+        default_org=state.org_id,
+        env=active_env(),
+    )
+    with serving(state.org_id, PROD):
+        state.federation_engine.drop_source(source_id, catalog_name=catalog)
 
 
 async def _prepare_built(state: Any) -> None:

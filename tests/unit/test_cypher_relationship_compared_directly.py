@@ -80,18 +80,17 @@ def _org(bind_org):
 @pytest.fixture
 def governed_in(monkeypatch):
     """The statement ``tree`` governed by the compiled stage, for a role held to the registered
-    relationships of ``context``, a model of ``tables``."""
+    relationships of ``context``, a model of ``tables``, or ``unheld`` to them (REQ-264)."""
     import provisa.api.app as app_mod
     from provisa.pgwire import _pipeline
 
-    async def _govern_in(tree, context, tables, *, rls, masks, views):
+    async def _govern_in(tree, context, tables, *, rls, masks, views, unheld=False):
+        capabilities = ["full_results", *(["ignore_relationships"] if unheld else [])]
         state = RoleState(
             admin_db=None,
             contexts={"admin": context},
             rls_contexts={"admin": rls},
-            roles={
-                "admin": {"id": "admin", "capabilities": ["full_results"], "domain_access": ["*"]}
-            },
+            roles={"admin": {"id": "admin", "capabilities": capabilities, "domain_access": ["*"]}},
             masking_rules=masks,
             tables=tables,
             source_types={"pg": "postgresql"},

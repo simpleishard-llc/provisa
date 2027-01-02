@@ -13,6 +13,7 @@
 import pytest
 
 from graphql import (
+    GraphQLArgument,
     GraphQLField,
     GraphQLInt,
     GraphQLList,
@@ -79,16 +80,16 @@ class TestFederationConfig:
         cfg = FederationConfig()
         assert cfg.enabled is False
         assert cfg.subgraph_name == "provisa"
-        assert cfg.role is None
+        assert cfg.sdl_role is None
 
     def test_disabled_by_default(self):
         """Federation features absent when federation.enabled is false."""
         cfg = FederationConfig()
         assert not cfg.enabled
 
-    def test_enabled_names_its_role(self):
-        """A subgraph is an endpoint with a declared role: enabling it without one is refused."""
-        with pytest.raises(ValueError, match="no role"):
+    def test_enabled_names_its_sdl_role(self):
+        """A subgraph publishes one role's schema: enabling it without one is refused."""
+        with pytest.raises(ValueError, match="no sdl_role"):
             FederationConfig(enabled=True)
 
     def test_role_is_one_of_the_config(self):
@@ -98,17 +99,31 @@ class TestFederationConfig:
             domains=[],
             tables=[],
             roles=[role],
-            federation=FederationConfig(enabled=True, role="partner"),
+            federation=FederationConfig(enabled=True, sdl_role="partner"),
         )
-        assert ok.federation.role == "partner"
+        assert ok.federation.sdl_role == "partner"
         with pytest.raises(ValueError, match="not a role of this configuration"):
             ProvisaConfig(
                 sources=[],
                 domains=[],
                 tables=[],
                 roles=[role],
-                federation=FederationConfig(enabled=True, role="nobody"),
+                federation=FederationConfig(enabled=True, sdl_role="nobody"),
             )
+
+
+def test_published_fields_are_nullable():
+    """A field the router's caller cannot see is null, which a non-null one would not hold; what
+    a request is asked with stays as it is."""
+    row = GraphQLObjectType("Orders", {"id": GraphQLField(GraphQLNonNull(GraphQLInt))})
+    root = GraphQLField(
+        GraphQLNonNull(GraphQLList(GraphQLNonNull(row))),
+        args={"by": GraphQLArgument(GraphQLNonNull(GraphQLInt))},
+    )
+    schema = GraphQLSchema(query=GraphQLObjectType("Query", {"orders_group_by": root}))
+    sdl = generate_federation_sdl(schema)
+    assert "orders_group_by(by: Int!): [Orders!]\n" in sdl
+    assert "id: Int\n" in sdl
 
 
 # --- build_federation_schema ---

@@ -45,7 +45,7 @@ def _product_object(product_id: str) -> str:
     return f"data-product:{product_id}"
 
 
-def _term_object(term_id: int) -> str:
+def term_object(term_id: int) -> str:
     return f"term:{term_id}"
 
 
@@ -58,7 +58,7 @@ def published_objects(snapshot: MetadataSnapshot) -> dict[str, str]:
             current[_column_object(column.ref.fqn())] = column.semantic_uri
     current.update({_relationship_object(r.id): r.semantic_uri for r in snapshot.relationships})
     current.update({_product_object(p.id): p.semantic_uri for p in snapshot.data_products})
-    current.update({_term_object(t.term_id): t.semantic_uri for t in snapshot.glossary_terms})
+    current.update({term_object(t.term_id): t.semantic_uri for t in snapshot.glossary_terms})
     return current
 
 
@@ -130,6 +130,6 @@ def with_previous_uris(snapshot: MetadataSnapshot, held: Mapping[str, str]) -> M
             replace(p, previous_uris=of(_product_object(p.id))) for p in snapshot.data_products
         ],
         glossary_terms=[
-            replace(t, previous_uris=of(_term_object(t.term_id))) for t in snapshot.glossary_terms
+            replace(t, previous_uris=of(term_object(t.term_id))) for t in snapshot.glossary_terms
         ],
     )

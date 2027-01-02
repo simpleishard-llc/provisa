@@ -84,6 +84,9 @@ class GroupByMixin:  # REQ-653
     def _parse_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
         raise NotImplementedError
 
+    def _value_column(self, var: str, table: str | None = None) -> exp.Column:
+        raise NotImplementedError
+
     def _edge_properties(self, var: str, table: str | None = None) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         raise NotImplementedError
 
@@ -127,7 +130,7 @@ class GroupByMixin:  # REQ-653
                 if expr.name in getattr(self, "_cte_sources", set())
                 else getattr(self, "_all_rels_var_alias", {}).get(expr.name, self._all_rels_name)
             )
-            keys: list[exp.Expression] = [exp.column(expr.name, table=held_in)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+            keys: list[exp.Expression] = [self._value_column(expr.name, held_in)]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if expr.name in getattr(self, "_all_rels_rel_vars", set()):
                 keys.append(self._edge_properties(expr.name, held_in))
                 keys.append(self._edge_type(expr.name, held_in))

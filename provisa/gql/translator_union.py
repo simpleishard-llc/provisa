@@ -16,6 +16,7 @@ instantiated alone.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -296,6 +297,30 @@ def _is_arm_of(arm: exp.Expression, nm: "NodeMapping") -> bool:  # pyright: igno
     )
 
 
+#: How the column a node's key is carried in to be joined on is named, alone or after the column of
+#: the end it is of, however an engine reads a name's case.
+_JOINED_KEY = re.compile(r"__key\d+$", re.IGNORECASE)
+
+
+def not_a_joined_key(name: str) -> str:
+    """``name``, which a statement reads as a property; refused where it names the column a node's
+    key is joined on, whose real value the role may read masked (REQ-039)."""
+    if _JOINED_KEY.search(name):
+        raise CypherTranslateError(f"{name} names the key a node is joined on, not a property")
+    return name
+
+
+def _arm_keys(arm: exp.Select, nm: "NodeMapping") -> list[exp.Expr]:
+    """Each column of ``nm``'s key as ``arm``, a read of its table, carries it to be joined on
+    (``__key<i>``): its real value, which a role may read masked or not at all (told), so no
+    property a statement names may be the same column."""
+    read = arm.args["from_"].this.alias
+    keys = {f"__key{i}": k for i, k in enumerate(key_names(nm))}
+    for name in arm.named_selects:
+        not_a_joined_key(name)
+    return [exp.alias_(told(read, nm, k), name) for name, k in keys.items()]
+
+
 def _one_type_arms(
     branch: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     var: str,
@@ -339,13 +364,7 @@ def _one_type_arms(
                 if read is not nm:
                     table = arm.args["from_"].this
                     table.set("this", exp.Identifier(this=read.sql_table_name, quoted=True))
-                arm.select(
-                    *(
-                        exp.alias_(told(arm.args["from_"].alias_or_name, nm, k), f"__key{i}")
-                        for i, k in enumerate(key_names(nm))
-                    ),
-                    copy=False,
-                )
+                arm.select(*_arm_keys(arm, nm), copy=False)
         narrowed = _union_all(arms)
         narrowed.meta[DOMAIN_UNION] = var
         if narrowed is not union:
@@ -657,7 +676,8 @@ class _UnionMixin:  # mixin for _Translator
         properties an end carries, where its column is not named by it (an end the statement
         already holds). ``loop``: only each relationship from a row to itself (a self-loop),
         that row's key on both ends. ``src_keys`` / ``tgt_keys``: each key column of an end's row
-        beside it, ``<column>__key<i>``, for a node the statement already holds to be joined on.
+        beside it, ``<column>__key<i>``, for a node the statement already holds to be joined on,
+        by its real value, which nothing the statement answers reads (node_keys.told).
         ``path_var``: the path the pattern is bound to.
         """
         # An anonymous end's column is named as no variable is, so an outer statement's variable
@@ -1412,13 +1432,7 @@ class _UnionMixin:  # mixin for _Translator
         if only is None:
             self._union_arms[var] = arms
         else:
-            branches[0].select(
-                *(
-                    exp.alias_(told(f"_{arms[0].type_name.lower()}", only, k), f"__key{i}")
-                    for i, k in enumerate(key_names(only))
-                ),
-                copy=False,
-            )
+            branches[0].select(*_arm_keys(branches[0], only), copy=False)
         if walked is not None:
             branches = [walked.beside(b, nm) for b, nm in zip(branches, arms, strict=True)]
         union = _union_all(list(branches))

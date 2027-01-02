@@ -809,6 +809,21 @@ def named_in_domain(
     return [t for t in named if domain_of(t) == domain_id] or named
 
 
+class ProductQuestion(BaseModel):  # REQ-2180
+    """A question a data product's owner writes on it (amended 2026-11-14, THE ASK ROW IS THE
+    OWNER'S LIST), with the SQL that answers it, if any. The query is run as its reader's role."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1)
+    query: str | None = None
+
+    @field_validator("query")
+    @classmethod
+    def _an_empty_query_is_none(cls, query: str | None) -> str | None:
+        return query or None
+
+
 class DataProduct(BaseModel):  # REQ-1634
     id: str
     domain_id: str  # required FK — a data product has exactly one owning domain
@@ -850,6 +865,9 @@ class DataProduct(BaseModel):  # REQ-1634
     # loads; an offer the file does not declare is kept (an apply removes nothing). A product
     # declaring none keeps the default offer it starts with.
     offers: list["DeclaredOffer"] = Field(default_factory=list)
+    # REQ-2180 (THE ASK ROW IS THE OWNER'S LIST): the questions its owner wrote, in order. None:
+    # this definition says nothing of them, and the product keeps those it has; a list replaces them.
+    questions: list[ProductQuestion] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -4542,20 +4560,22 @@ class OtelConfig(BaseModel):  # REQ-545
 
 
 class FederationConfig(BaseModel):  # REQ-259
-    """Provisa as an Apollo Federation v2 subgraph. A supergraph cannot pass its caller's
-    identity, so the subgraph is an endpoint with a declared role: the router authenticates as an
-    ordinary client acting as ``role``, and everything it fetches -- ``_entities`` included -- is
-    governed as that role. Disabled by default."""
+    """Provisa as an Apollo Federation v2 subgraph. ``sdl_role`` is the role whose schema the
+    subgraph publishes through ``_service``, so a router plans against one stable schema; it is
+    never the identity a request runs under. The router forwards its caller's ``Authorization``
+    header, and every request, ``_entities`` included, is governed as that user. Disabled by
+    default."""
 
     enabled: bool = False
     subgraph_name: str = "provisa"
-    role: str | None = None
+    sdl_role: str | None = None
 
     @model_validator(mode="after")
-    def _enabled_names_its_role(self) -> "FederationConfig":
-        if self.enabled and not self.role:
+    def _enabled_names_its_sdl_role(self) -> "FederationConfig":
+        if self.enabled and not self.sdl_role:
             raise ValueError(
-                "federation is enabled with no role: name the role the subgraph serves as"
+                "federation is enabled with no sdl_role: name the role whose schema the subgraph "
+                "publishes"
             )
         return self
 
@@ -5434,11 +5454,11 @@ class ProvisaConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _federation_serves_as_a_role_of_this_config(self) -> "ProvisaConfig":
-        # REQ-259: the subgraph's declared role is one this config defines.
-        role = self.federation.role
+    def _federation_publishes_a_role_of_this_config(self) -> "ProvisaConfig":
+        # REQ-259: the role whose schema the subgraph publishes is one this config defines.
+        role = self.federation.sdl_role
         if self.federation.enabled and role not in {r.id for r in self.roles}:
-            raise ValueError(f"federation.role {role!r} is not a role of this configuration")
+            raise ValueError(f"federation.sdl_role {role!r} is not a role of this configuration")
         return self
 
     def placed_outside(self, domain: str) -> list[str]:  # REQ-433, REQ-1919

@@ -133,7 +133,16 @@ describe("the graph's layers", () => {
     const page = (exporting: boolean) => (
       <>
         <GraphCanvas {...BASE_PROPS} {...g} onCyReady={(c) => c && (cy = c)} />
-        {exporting && <Neo4jExportModal nodes={[A, B]} edges={[]} onClose={vi.fn()} />}
+        {exporting && (
+          <Neo4jExportModal
+            nodes={[A, B]}
+            edges={[]}
+            queries={[]}
+            roleHeader={undefined}
+            domains={null}
+            onClose={vi.fn()}
+          />
+        )}
       </>
     );
     const { container, rerender } = render(page(false));

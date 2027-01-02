@@ -474,6 +474,8 @@ class DataplexExport(MetadataExport):  # REQ-2118
             saved = await self._upsert_term(client, glossary, categories[term.role], term, result)
             if saved is not None:
                 entries[term.term_id] = self._term_entry(numbered, saved)
+                # REQ-1389, REQ-1387: what this glossary holds, so a term's ending reaches it.
+                result.bindings[term.semantic_uri] = (saved, term.name)
         # A term's catalog entry appears some time after the term; until it does, Dataplex
         # answers a lookup of it 403 "(or it may not exist)", not 404.
         for term in snapshot.glossary_terms:
@@ -603,7 +605,7 @@ class DataplexExport(MetadataExport):  # REQ-2118
             labels["provisa-deprecated"] = "true"
         body = {
             "displayName": term.name,
-            "description": term.definition or "",
+            "description": term.described,
             "parent": category,
         }
         found = await client.get(self._url(name))

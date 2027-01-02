@@ -912,7 +912,10 @@ async def sweep(state: Any, now: datetime) -> list[str]:
 
 
 async def _sweep_every(state: Any) -> None:
-    """One sweep of every org environment this worker holds a runtime of."""
+    """One sweep of every org environment this worker holds a runtime of and runs the jobs of.
+    REQ-2006: the sandbox tier would end the deployment's sessions by the rights of its own build
+    of the model, and drop their objects in a store that is not theirs."""
+    from provisa.core.org_ids import runs_jobs_of
     from provisa.core.request_context import (
         reset_current_env,
         reset_current_org,
@@ -922,6 +925,8 @@ async def _sweep_every(state: Any) -> None:
 
     now = datetime.now(UTC)
     for runtime in state.org_registry.runtimes():
+        if not runs_jobs_of(runtime.org_id):
+            continue
         org, env = set_current_org(runtime.org_id), set_current_env(runtime.env)
         try:
             await sweep(state, now)

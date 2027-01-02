@@ -259,6 +259,9 @@ data_products = Table(  # REQ-1634
     Column("created_by", Text),
     # REQ-2180: the freshness every contract of the product promises, in seconds.
     Column("freshness", Integer),
+    # REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    # wrote on it, in order, each {question, query} (models.ProductQuestion).
+    Column("questions", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 naming_rules = Table(
@@ -629,6 +632,18 @@ agents = Table(
     Column("hints", JSON, nullable=False, default=dict, server_default="{}"),
     # REQ-2468: the sites its chat may be embedded in.
     Column("sites", JSON, nullable=False, default=list, server_default="[]"),
+)
+
+# REQ-2515: a property graph declared over the model (CREATE PROPERTY GRAPH), in one domain. It holds
+# no data: ``definition`` is its statement with every part written, by the names SQL serves. ``name``
+# is the name SQL reads it by, its domain's SQL schema and its own. See the matching block in
+# schema.sql.
+property_graphs = Table(
+    "property_graphs",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("domain_id", Text, ForeignKey("domains.id"), nullable=False),
+    Column("definition", Text, nullable=False),
 )
 
 # REQ-2465: a person's own values for the settings an agent lets them set. See the matching block in
@@ -1230,7 +1245,7 @@ glossary_term_statements = Table(
     UniqueConstraint("term_id", "ordinal"),
 )
 
-# REQ-2247: the catalogs a term was sourced from, one row a catalog. See schema.sql.
+# REQ-2247: the catalog terms a term was sourced from, one row each. See schema.sql.
 glossary_term_sources = Table(
     "glossary_term_sources",
     metadata,
@@ -1240,7 +1255,9 @@ glossary_term_sources = Table(
     Column("catalog_ref", Text, nullable=False),
     Column("sourced_at", DateTime(timezone=True), nullable=False),
     Column("tenant_id", Uuid),
-    UniqueConstraint("term_id", "catalog"),
+    UniqueConstraint(
+        "term_id", "catalog", "catalog_ref", name="glossary_term_sources_term_catalog_ref_key"
+    ),
 )
 
 # REQ-2178: the commands that carry a term out, by name; it grounds nothing. See schema.sql.

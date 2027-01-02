@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "De SQL van view '{{view}}' wordt gegenereerd uit de metrieken: wijzig die, of kies andere metrieken en dimensies, of maak een eigen view die deze leest",
       "golden_record_materialized": "View '{{view}}' bevat de golden records van de entiteit '{{entity}}' en blijft daarom gematerialiseerd; verwijder de view om ze niet langer over te nemen",
       "tag_bad_copy_rule": "Kopiëren naar afgeleide kolommen kan niet {{rule}} zijn",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "De tabelnaam '{{table}}' is gereserveerd: het is de eigen graaf van het geregistreerde model, die GRAPH_TABLE leest. Registreer de tabel onder een andere naam of alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -791,7 +792,20 @@
       "_modelPartKept": "De modelgegevens die deze instructie vóór de fout heeft geschreven, blijven behouden; wat ze in de grafsessie heeft geschreven, is ongedaan gemaakt.",
       "nested_too_deep": "De query is te diep genest om door deze engine te worden gepland. Elke hop van een pad voegt een niveau toe: geef het pad een hoplimiet, of een lagere.",
       "too_many_stages": "De query heeft meer fasen dan deze engine in één query uitvoert. Elke hop van een pad voegt fasen toe: geef het pad een lagere hoplimiet of noem minder relatietypen.",
-      "relationship_kept_in_session": "De relatie {{type}} is alleen in de sessie bewaard: {{reason}}"
+      "relationship_kept_in_session": "De relatie {{type}} is alleen in de sessie bewaard: {{reason}}",
+      "export_over_limit": "Een export bevat hoogstens {{limit}} knooppunten en relaties, en deze heeft er meer. Er is niets geëxporteerd. Beperk wat wordt geëxporteerd.",
+      "export_cut": "Een export is volledig of gebeurt niet, en dit antwoord is niet volledig: {{reason}} Er is niets geëxporteerd.",
+      "export_empty": "Er is niets te exporteren: er is geen knooppunt of relatie gevonden.",
+      "export_no_graph": "Deze query geeft geen knooppunt, relatie of pad terug, dus er is niets te exporteren. Geef er een terug in een eigen kolom.",
+      "export_writes": "Deze instructie wijzigt gegevens, en een export leest alleen. Exporteer een query die leest wat ze heeft geschreven.",
+      "export_runs_command": "Deze query roept een opdracht aan die geen query is, en een export leest alleen. Er is niets uitgevoerd. Exporteer een query die geen dergelijke opdracht aanroept.",
+      "export_call_blocks": "Onafhankelijke CALL-blokken voeren elk één instructie uit: exporteer elk afzonderlijk.",
+      "neo4j_unreachable": "Kan geen verbinding maken met Neo4j: {{error}}",
+      "neo4j_timed_out": "Het verzoek aan Neo4j duurde te lang",
+      "neo4j_commit_unanswered": "De export eindigde terwijl Neo4j hem opsloeg, dus de gegevens zijn mogelijk opgeslagen. Kijk in Neo4j voordat u opnieuw exporteert.",
+      "neo4j_auth_failed": "Aanmelding bij Neo4j mislukt",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j heeft de export geweigerd en er is niets geschreven: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Uw recht om relaties goed te keuren reikt niet tot een domein dat dit verzoek raakt ({{domains}})",

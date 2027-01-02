@@ -416,9 +416,13 @@ async def test_a_role_that_may_not_call_the_command_is_not_told_of_it(org):
         process = await _term(conn, "customer refresh")
         await glossary_repo.link_command(conn, process, REFRESH)
     state = _agents_state(org)
-    # The grounded term is found by its data, naming no command; the process term not at all.
-    [hit] = await search_commands.search_terms(state, "reader", "customer")
-    assert (hit["id"], hit["commands"]) == (grounded["id"], [])
+    # Both approved terms are found (REQ-1387), neither naming the command.
+    told = await search_commands.search_terms(state, "reader", "customer")
+    assert {h["id"]: (h["grounding"], h["commands"]) for h in told} == {
+        grounded["id"]: ("grounded", []),
+        process: ("not_grounded", []),
+    }
+    assert REFRESH not in str(told)
     found = await search_commands.search_terms(state, "runner", "customer")
     assert {h["id"]: [c["name"] for c in h["commands"]] for h in found} == {
         grounded["id"]: [REFRESH],
@@ -435,8 +439,9 @@ async def test_a_link_shows_no_draft_no_withdrawn_term_and_none_of_another_domai
         for term_id in (draft, retired, elsewhere):
             await glossary_repo.link_command(conn, term_id, REFRESH)
         await glossary_repo.retire_term(conn, retired, reason="merged", successor=None, by=None)
-        assert unlinked
-    assert await search_commands.search_terms(_agents_state(org), "runner", "refresh") == []
+    # The approved term with no link is found on its own account (REQ-1387), naming no command.
+    [hit] = await search_commands.search_terms(_agents_state(org), "runner", "refresh")
+    assert (hit["id"], hit["commands"]) == (unlinked, [])
 
 
 async def test_the_limit_counts_only_the_terms_the_caller_may_read(org):

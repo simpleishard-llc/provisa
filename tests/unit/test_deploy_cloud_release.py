@@ -415,6 +415,7 @@ def _steps(tmp_path: Path, function: str, names: str, setup: str) -> list[str]:
     done = _run(
         f"{stand_ins}\nslot_coordinator() {{ echo c-$1; }}\nslot_sandbox() {{ echo s-$1; }}\n"
         "slot_coordinator_address() { echo a-$1; }\nslot_address() { echo 10.0.0.9; }\n"
+        "slot_namespace() { echo n-$1; }\n"
         "clock_time() { echo later; }\n"
         "OLD_SLOT=old SLOT=new TAG=v9 SITE=x NODE=c-new SANDBOX_NODE=s-new HAS_SANDBOX=1\n"
         "CTL_COPY=ctl OBJ_COPY=obj CUTOVER_AT=0 ROLLBACK_WINDOW_SECONDS=1 SITE_CONNECT=''\n"
@@ -428,6 +429,7 @@ def _steps(tmp_path: Path, function: str, names: str, setup: str) -> list[str]:
 _CUTOVER_STEPS = (
     "wake_and_hold convert_control_db release_awake close_private_site front_door_close release_set"
     " gce_zonal coordinator_disks_cutover wake_vm open_private_site verify_api front_door_switch"
+    " give_live_credentials"
 )
 
 
@@ -487,7 +489,7 @@ def test_the_demo_stores_start_before_the_demos_are_walked(tmp_path):
         tmp_path,
         "release_verify",
         "open_private_site close_private_site verify verify_api verify_engine verify_org_base"
-        " verify_commerce release_reset_demo_tier verify_sandbox_demos release_set ssh_node",
+        " verify_engine_namespace verify_commerce release_reset_demo_tier verify_sandbox_demos release_set ssh_node",
         "phase_reached() { return 1; }\n" + _function(_SOURCE, "release_start_demo_stores"),
     )
     start = log.index("ssh_node sudo systemctl start provisa-demo-stores.service")

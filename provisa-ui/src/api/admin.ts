@@ -624,6 +624,10 @@ export interface TableMetadata {
   // REQ-1986 (amended 2026-12-08): an operation offered as a command that reads its source; it
   // is registered only under its own name, which the Commands page fills in and locks.
   sourceRead?: boolean;
+  // REQ-205: the values a database routine's OUT and INOUT parameters answer, each in an IR type.
+  outputs?: { name: string; type: string }[];
+  // REQ-205: whether it has any such value, listed in `outputs` or not (a cursor's columns are not).
+  givesValues?: boolean;
 }
 
 export interface ColumnMetadata {
@@ -1580,11 +1584,11 @@ export interface PlatformSettings {
   cache: {
     default_ttl: number;
   };
-  // REQ-259: the org's Apollo Federation subgraph and the role it serves as.
+  // REQ-259: the org's Apollo Federation subgraph and the role whose schema it publishes.
   federation: {
     enabled: boolean;
     subgraph_name: string;
-    role: string | null;
+    sdl_role: string | null;
   };
   // REQ-194 (CLASH POLICY): how the org's names table settles a name clash.
   names: {
@@ -2370,6 +2374,8 @@ export async function runSql(
   /** REQ-1350: what the answer says about itself (a row limit that cut it, …). */
   warnings?: StatementWarning[];
   error?: string;
+  /** The role may not run the statement (403), as `error` says; any other failure is not one. */
+  refused?: boolean;
   provisa_stats?: unknown;
   /**
    * REQ-1194 / REQ-1224: the result was landed in the results store and is there, not in `rows`
@@ -2395,7 +2401,13 @@ export async function runSql(
       }),
     });
     if (!resp.ok) {
-      return { columns: [], column_types: null, rows: [], error: await refusal(resp, "runSql") };
+      return {
+        columns: [],
+        column_types: null,
+        rows: [],
+        error: await refusal(resp, "runSql"),
+        ...(resp.status === 403 ? { refused: true } : {}),
+      };
     }
     const json = await resp.json();
     // A result landed in the results store comes back as a handle to it, not rows.

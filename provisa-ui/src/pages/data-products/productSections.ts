@@ -19,5 +19,6 @@ export const PRODUCT_SECTIONS = [
   "related",
   "requests",
   "access",
+  "ask",
 ] as const;
 export type ProductSection = (typeof PRODUCT_SECTIONS)[number];
