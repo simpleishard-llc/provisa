@@ -605,8 +605,9 @@ def test_the_export_roots_a_class_term_by_a_published_table():
         "edges": [],
         "experts": [],
     }
-    terms, _edges = _glossary_assets(glossary, [orders], set(), "acme")
+    terms, _edges, retired, replaces = _glossary_assets(glossary, [orders], set(), "acme")
     assert [t.name for t in terms] == ["booking"]
+    assert (retired, replaces) == ([], [])
 
 
 # --- the declarative model (REQ-2141): config load and the store's export ----------------------

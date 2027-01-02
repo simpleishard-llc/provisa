@@ -74,7 +74,8 @@ const ROWS = [
             mentions: "[]",
             ranked_by: "keyword",
           }
-        : {},
+        : // What matched a row is the server's to say: meaning alone, or a word as well.
+          { ranked_by: i === 2 ? "meaning" : "meaning+keyword" },
     ),
   ),
   // REQ-2282 (amended 2026-12-17): a library document's result, named by its document and section.
@@ -173,6 +174,11 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("search-skipped-row")).toHaveCount(2);
     // SCORE IS A COLUMN (amended 2026-12-22).
     await expect(page.getByTestId("search-score").first()).toHaveText("0.90");
+    const foundBy = (row: number) =>
+      page.getByTestId("search-hit").nth(row).getByTestId("search-found-by");
+    await expect(foundBy(0)).toHaveText(["Meaning", "Keyword"]);
+    await expect(foundBy(1)).toHaveText(["Keyword"]);
+    await expect(foundBy(2)).toHaveText(["Meaning"]);
     // REQ-2282 (amended 2026-12-14): the domains are the navbar's to narrow, the form has no field.
     await expect(page.getByTestId("navbar-domain-trigger")).toBeVisible();
     await expect(page.getByTestId("search-form").getByLabel("Tables")).toBeVisible();

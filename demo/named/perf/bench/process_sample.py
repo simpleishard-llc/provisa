@@ -22,7 +22,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from paging import PROC, pid_tree
+from paging import PROC
+
+# What /proc answers for a process, thread or descriptor that is no longer there: ENOENT when its
+# entry is looked up, ESRCH when it ended after the entry was opened.
+_GONE = (FileNotFoundError, ProcessLookupError)
 
 
 def _status(proc: Path, pid: int) -> dict[str, str]:
@@ -33,6 +37,55 @@ def _status(proc: Path, pid: int) -> dict[str, str]:
     return fields
 
 
+class _Ended(Exception):
+    """A process ended before it was read."""
+
+
+def _children(proc: Path, pid: int) -> list[int]:
+    """The children of each of ``pid``'s threads; a thread that ended while walked has none."""
+    try:
+        tasks = list((proc / str(pid) / "task").iterdir())
+    except _GONE as exc:
+        raise _Ended(pid) from exc
+    out: list[int] = []
+    for task in tasks:
+        try:
+            out.extend(int(p) for p in (task / "children").read_text().split())
+        except _GONE:
+            continue  # this thread ended; the process's other threads still name their children
+    return out
+
+
+def _live_status(proc: Path, pid: int) -> dict[str, str]:
+    """``pid``'s status. It has ended when its entry is gone, and when it has given up its memory
+    (exiting, and a zombie its parent has not reaped), which leaves its status no ``VmRSS``."""
+    try:
+        status = _status(proc, pid)
+    except _GONE as exc:
+        raise _Ended(pid) from exc
+    if "VmRSS" not in status:
+        raise _Ended(pid)
+    return status
+
+
+def _fd_targets(proc: Path, pid: int) -> list[str]:
+    """What each open descriptor of ``pid`` names; one closed while walked is left out."""
+    targets = []
+    try:
+        for fd in (proc / str(pid) / "fd").iterdir():
+            try:
+                targets.append(os.readlink(fd))
+            except _GONE:
+                continue  # this descriptor was closed; the process is still read
+    except _GONE as exc:
+        raise _Ended(pid) from exc
+    except PermissionError:
+        # The descriptors of a process that has given up its memory belong to root.
+        _live_status(proc, pid)
+        raise
+    return targets
+
+
 def _dir_bytes(path: Path) -> int:
     return sum(
         (Path(root) / name).lstat().st_size for root, _, files in os.walk(path) for name in files
@@ -41,17 +94,22 @@ def _dir_bytes(path: Path) -> int:
 
 def tree(root: int, spill_dirs: Iterable[Path], proc: Path = PROC) -> dict[str, Any]:
     """``root`` and its live descendants summed: processes, ``rss_kb``, threads, fds, the fds
-    that are sockets; and the bytes under each spill directory, by its path."""
+    that are sockets; and the bytes under each spill directory, by its path. A descendant that
+    ends while the tree is read is left out; ``root`` having ended is an error."""
     try:
         totals = {"processes": 0, "rss_kb": 0, "threads": 0, "fds": 0, "sockets": 0}
-        if not (proc / str(root)).exists():
-            raise FileNotFoundError(f"no {proc / str(root)}")
-        for pid in pid_tree(proc, root):
+        todo = [root]
+        while todo:
+            pid = todo.pop()
             try:
-                status = _status(proc, pid)
-                fds = [os.readlink(fd) for fd in (proc / str(pid) / "fd").iterdir()]
-            except FileNotFoundError:
-                continue  # exited while walked
+                todo.extend(_children(proc, pid))
+                fds = _fd_targets(proc, pid)
+                # Last: a process that still has a status was alive while its descriptors were read.
+                status = _live_status(proc, pid)
+            except _Ended as exc:
+                if pid == root:
+                    raise FileNotFoundError(f"no live process at {proc / str(root)}") from exc
+                continue
             totals["processes"] += 1
             totals["rss_kb"] += int(status["VmRSS"].split()[0])
             totals["threads"] += int(status["Threads"])

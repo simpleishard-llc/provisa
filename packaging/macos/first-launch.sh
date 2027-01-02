@@ -42,12 +42,16 @@ _lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 images_staged() { [ -f "$1/.version" ] && [ "$(cat "$1/.version")" = "$PROVISA_VERSION" ]; }
 images_loaded() { images_staged "$1" && [ -f "$1/.loaded" ]; }
 
-# The Trino engine image is its own release asset; the core images are one asset each. Called plainly,
-# never in a condition, where bash would go on past a failed copy.
+# The Trino engine image is its own release asset, the Hive metastore, MinIO and its client are
+# another, and the core images are one asset each. Called plainly, never in a condition, where bash
+# would go on past a failed copy.
 stage_images() {
-  local staged="${PROVISA_HOME}/images"
+  local staged="${PROVISA_HOME}/images" tier="${PROVISA_HOME}/trino-tier-images-download"
   if images_staged "$staged"; then return 0; fi
   unpack_release_asset "Trino engine image" "provisa-trino-image-${PROVISA_VERSION}.tar.gz" "$staged"
+  unpack_release_asset "Hive metastore and MinIO images" "provisa-trino-tier-images-${PROVISA_VERSION}.tar.gz" "$tier"
+  mv "$tier"/*.tar.gz "$staged/"
+  rm -rf "$tier"
   acquire_core_images "$PROVISA_VERSION" "$staged"
   printf '%s' "$PROVISA_VERSION" > "${staged}/.version"
 }
@@ -564,7 +568,7 @@ install_addons() {
   if [ -z "$version" ] && command -v provisa &>/dev/null; then
     version="$(provisa version 2>/dev/null | head -1 | awk '{print $NF}')" || version=""
   fi
-  # Note: the core-images add-on (postgres/trino/zaychik/redis/pgbouncer + python base) is
+  # Note: every image of the stack itself (postgres/trino/hive/minio/zaychik/redis/pgbouncer) is
   # acquired by stage_images for ANY Docker tier (slim base ships no images in the DMG).
   # Observability integration demo (collector+prometheus+grafana) — only in docker mode.
   if [ "$OBS_MODE" = "docker" ]; then
@@ -877,8 +881,8 @@ main() {
   # The Provisa app images (provisa/provisa:local, provisa-ui, zaychik) are built from
   # source at DMG-build time and shipped in the core-images tarball; we docker load them
   # (image_source=tarball → the CLI adds docker-compose.airgap.yml so build: services
-  # resolve to the loaded tags). Registry images (postgres/trino/redis/minio) are loaded
-  # from the same tarball offline, or pulled by `docker compose up` online.
+  # resolve to the loaded tags). The registry images (postgres/trino/hive/redis/minio) are
+  # loaded from the release's assets too, so `docker compose up` pulls nothing.
   require_docker
   IMAGE_SOURCE=tarball
   write_config

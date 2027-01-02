@@ -512,6 +512,10 @@ async def _handle_mutation(
     document, ctx, state, variables, role_id, request=None
 ):  # REQ-032, REQ-033, REQ-034, REQ-035, REQ-036, REQ-172, REQ-173, REQ-176
     """Handle a GraphQL mutation operation."""
+    from provisa.compiler.conditional_selection import selects_nothing
+
+    if selects_nothing(document):
+        return {"data": {}}
     action_sels, regular_names = _split_action_fields(document, state)
 
     # Pure action mutation(s)

@@ -547,6 +547,76 @@ async def test_a_read_failing_under_the_rows_lock_is_not_read_again(worker):
     assert statement.ran == [set()]
 
 
+# --- what a worker keeps of them has a limit (REQ-2149) -------------------------------------------
+
+
+@pytest.fixture
+def heard_worker(monkeypatch):
+    """A worker's sessions, connected and hearing nothing of a control plane, that keeps three."""
+    conn = _ListeningConnection()
+    monkeypatch.setattr(cache.Sessions, "_connect", lambda _self: conn)
+    monkeypatch.setattr(cache, "KEPT", 3, raising=False)
+    sessions = cache.Sessions(engine=None)  # type: ignore[arg-type]  # _connect never reads it
+    _until(lambda: sessions.connected)
+    yield sessions
+    sessions.stop()
+
+
+class _Told:
+    """What the compiled adapter was told holds nothing, and is not told otherwise since."""
+
+    def __init__(self) -> None:
+        self.keys: set[tuple[str, str]] = set()
+
+    def empty(self, schema: str, user_id: str, _until: float) -> None:
+        self.keys.add((schema, user_id))
+
+    def forget(self, schema: str, user_id: str) -> None:
+        self.keys.discard((schema, user_id))
+
+    def clear(self) -> None:
+        self.keys.clear()
+
+
+def _empty_session() -> cache.Held:
+    return cache.Held(1, "fp", datetime.now(UTC), [], None, False, True)
+
+
+def test_the_copies_a_worker_keeps_have_a_limit_and_the_least_used_goes(heard_worker):
+    keys = [("org", f"u{n}") for n in range(4)]
+    told = heard_worker.empty = _Told()
+    for key in keys[:3]:
+        heard_worker.put(key, heard_worker.ticket(key), _empty_session())
+    assert heard_worker.get(keys[0]) is not None  # used since the others were
+    heard_worker.put(keys[3], heard_worker.ticket(keys[3]), _empty_session())
+    kept = [key for key in keys if heard_worker.get(key) is not None]
+    assert kept == [keys[0], keys[2], keys[3]]
+    # The compiled adapter's copy of the one let go went with it.
+    assert told.keys == set(kept)
+
+
+def test_what_a_worker_heard_of_writes_has_a_limit_and_an_old_read_is_still_not_kept(heard_worker):
+    read_before = heard_worker.ticket(("org", "u0"))
+    for n in range(50):
+        heard_worker.invalidate(("org", f"u{n}"))
+    assert len(heard_worker._heard) <= 3
+    # u0's row was written since it was read, though its count is no longer held.
+    heard_worker.put(("org", "u0"), read_before, _empty_session())
+    assert heard_worker.get(("org", "u0")) is None
+
+
+def test_a_sessions_gate_is_kept_only_while_a_statement_is_at_it(heard_worker):
+    for n in range(50):
+        with heard_worker.reading(("org", f"r{n}")):
+            pass
+        with heard_worker.writing(("org", f"w{n}")):
+            pass
+    assert len(heard_worker._gates) <= 1  # the last one's, until its name is used again
+    with heard_worker.reading(("org", "ada")):
+        with heard_worker.writing_if_free(("org", "ada")) as free:
+            assert not free, "a statement at the gate and one that comes after meet at the same one"
+
+
 # --- shutdown ------------------------------------------------------------------------------------
 
 

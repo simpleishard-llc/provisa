@@ -63,6 +63,8 @@ DECIDING_RIGHT: dict[str, str] = {
     # changed: decided by a holder of the right in the domains the view is in and reads
     # (provisa.api.admin.materialize_right).
     "materialized_view": "materialize_view",
+    # REQ-2515: a property graph is authored with the right that authors a view, and asked for as one.
+    "property_graph": "approve_view",
     "relationship": "approve_relationship",
     "webhook": "webhook_registration",  # REQ-209
     "source": "source_registration",  # REQ-1792

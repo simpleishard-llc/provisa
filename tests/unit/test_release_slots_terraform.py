@@ -94,7 +94,7 @@ def test_the_base_slot_keeps_its_names_and_its_pinned_addresses():
     assert 'k == "base" ? "provisa-saas-coordinator" : "provisa-saas-coordinator-${k}"' in _SLOTS
     assert 'k == "base" ? "provisa-saas-sandbox" : "provisa-saas-sandbox-${k}"' in _SLOTS
     assert (
-        "base = { provisa_version = null, control_db_disk = null, object_store_disk = null }"
+        "base = { provisa_version = null, control_db_disk = null, object_store_disk = null, engine_namespace = null }"
         in _SLOTS
     )
     # A release slot's address is a free one GCE picks, reserved before its instance exists.

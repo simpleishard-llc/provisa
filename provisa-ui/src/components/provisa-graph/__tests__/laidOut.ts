@@ -40,6 +40,7 @@ export async function laidOut(data: GraphData) {
     d,
     (n) => `+${n} columns`,
     (k) => k,
+    (g) => g,
     (r) => r,
   );
   const opts: LanesOptions = {

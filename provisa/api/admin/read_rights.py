@@ -22,7 +22,8 @@ column rename would break (REQ-1484), the objects a refused delete is still refe
 - a metric or a command: it is granted to the acting role;
 - a glossary term: the caller's domains read it;
 - a tag on a term or on a library document or section: the caller reads the term, or the
-  document's domains, as a term's.
+  document's domains, as a term's;
+- a declared property graph: the caller reaches its domain (REQ-2515).
 
 Anything else a refusal names (a domain, a source, a role, a region...) is not a field, table,
 column or check, and is named as before.
@@ -136,6 +137,7 @@ async def _readable(conn: "Connection", reader: DependentsReader, dependent: "De
         agents,
         materialized_views,
         metrics,
+        property_graphs,
         registered_tables,
         rls_rules,
         table_columns,
@@ -162,6 +164,13 @@ async def _readable(conn: "Connection", reader: DependentsReader, dependent: "De
     if kind == "agent":  # REQ-2465
         row = (await conn.execute_core(select(agents).where(agents.c.name == key))).fetchone()
         return row is not None and reader.agent(dict(row._mapping))
+    if kind == "property_graph":  # REQ-2515
+        row = (
+            await conn.execute_core(
+                select(property_graphs.c.domain_id).where(property_graphs.c.name == key)
+            )
+        ).fetchone()
+        return row is not None and reader.term({row.domain_id})
     if kind == "command":
         return reader.command(str(key))
     if kind == "glossary_term":
