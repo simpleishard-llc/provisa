@@ -2155,8 +2155,13 @@ class Query:  # REQ-021, REQ-042
         """The tags saving ``input`` would copy to its derived columns, each with the columns it
         would be copied from: what a table's or a view's form shows before it is saved. The save
         leaves off those its ``declinedTags`` names."""
+        from provisa.api.admin.capabilities import require_right_in_domains
+        from provisa.api.admin.materialize_right import MAY_ASK_FOR_A_VIEW
         from provisa.api.admin.schema_mutation_ops import copied_tags
 
+        # Asked before the store is read: a table's own right is among them. Which one this save
+        # needs, and in which domain, copied_tags asks once it has what is stored.
+        require_right_in_domains(info, MAY_ASK_FOR_A_VIEW, ())
         return await copied_tags(info, input)
 
     @strawberry.field
