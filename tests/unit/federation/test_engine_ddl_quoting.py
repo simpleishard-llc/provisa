@@ -785,9 +785,8 @@ async def test_the_sql_server_comment_read_carries_each_value_whole(field, value
     ]
 
 
-@pytest.mark.parametrize("field", ["server", "database"])
-@pytest.mark.parametrize("value", ADO_HOSTILE)
-def test_the_warehouse_connection_string_carries_each_value_whole(field, value, monkeypatch):
+def _warehouse_connection_string(monkeypatch, server: str, database: str) -> str:
+    """The connection string the warehouse runtime hands to pyodbc."""
     from provisa.federation.mssql_warehouse_runtime import MssqlWarehouseRuntime
 
     sent: list[str] = []
@@ -803,23 +802,67 @@ def test_the_warehouse_connection_string_carries_each_value_whole(field, value, 
         def get_token(self, _scope: str) -> Any:
             return types.SimpleNamespace(token="not-a-real-token")
 
-    monkeypatch.delenv("PROVISA_MSSQL_ODBC_DRIVER", raising=False)
     monkeypatch.setitem(sys.modules, "pyodbc", types.SimpleNamespace(connect=_connect))
     monkeypatch.setitem(
         sys.modules, "azure.identity", types.SimpleNamespace(DefaultAzureCredential=_Credential)
     )
-    given = {"server": "h", "database": "shop", field: value}
     rt = MssqlWarehouseRuntime.__new__(MssqlWarehouseRuntime)
-    rt._server, rt._database = given["server"], given["database"]
+    rt._server, rt._database = server, database
     with pytest.raises(_Refused):
         rt._open()
-    assert _ado_tokenize(sent[0]) == [
+    return sent[0]
+
+
+@pytest.mark.parametrize("field", ["server", "database"])
+@pytest.mark.parametrize("value", ADO_HOSTILE)
+def test_the_warehouse_connection_string_carries_each_value_whole(field, value, monkeypatch):
+    monkeypatch.delenv("PROVISA_MSSQL_ODBC_DRIVER", raising=False)
+    given = {"server": "h", "database": "shop", field: value}
+    assert _ado_tokenize(_warehouse_connection_string(monkeypatch, **given)) == [
         ("DRIVER", "ODBC Driver 18 for SQL Server"),
         ("SERVER", given["server"]),
         ("DATABASE", given["database"]),
         ("Encrypt", "yes"),
         ("TrustServerCertificate", "no"),
     ]
+
+
+@pytest.mark.parametrize(
+    "driver",
+    [
+        pytest.param("x};SERVER=evil;A={b", id="name-ends-its-braces"),
+        pytest.param("/opt/x.dylib;SERVER=evil", id="path-adds-a-key"),
+        pytest.param("/opt/x};SERVER=evil;A={b", id="path-with-braces"),
+    ],
+)
+def test_the_warehouse_odbc_driver_stays_one_value(driver, monkeypatch):
+    monkeypatch.setenv("PROVISA_MSSQL_ODBC_DRIVER", driver)
+    assert _ado_tokenize(_warehouse_connection_string(monkeypatch, "h", "shop")) == [
+        ("DRIVER", driver),
+        ("SERVER", "h"),
+        ("DATABASE", "shop"),
+        ("Encrypt", "yes"),
+        ("TrustServerCertificate", "no"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("driver", "written"),
+    [
+        pytest.param(None, "{ODBC Driver 18 for SQL Server}", id="default"),
+        pytest.param("ODBC Driver 17 for SQL Server", "{ODBC Driver 17 for SQL Server}", id="name"),
+        pytest.param("/opt/lib/libmsodbcsql.dylib", "/opt/lib/libmsodbcsql.dylib", id="path"),
+    ],
+)
+def test_an_ordinary_warehouse_odbc_driver_is_written_as_odbc_expects(driver, written, monkeypatch):
+    """A registered name in braces, a library path bare."""
+    if driver is None:
+        monkeypatch.delenv("PROVISA_MSSQL_ODBC_DRIVER", raising=False)
+    else:
+        monkeypatch.setenv("PROVISA_MSSQL_ODBC_DRIVER", driver)
+    assert _warehouse_connection_string(monkeypatch, "h", "shop") == (
+        f"DRIVER={written};SERVER=h;DATABASE=shop;Encrypt=yes;TrustServerCertificate=no;"
+    )
 
 
 TSQL_HOSTILE = [
@@ -977,6 +1020,7 @@ QUOTERS = frozenset(
         "bind_table",
         "ado_dsn",
         "ado_value",
+        "odbc_driver",
         "firebird_url",
         "bigquery_dsn",
     }
@@ -984,7 +1028,7 @@ QUOTERS = frozenset(
 _SQL_TEXT = re.compile(
     r"\b(ATTACH|DETACH|CREATE|DROP|ALTER|SELECT|INSERT|UPDATE|DELETE|COPY|INSTALL|LOAD|FROM|CALL|"
     r"DESCRIBE|TYPE|SECRET|KEY_ID|ENDPOINT|REGION|SCOPE|FILEPATH|ACCOUNT|USER|PASSWORD|DATABASE|"
-    r"WAREHOUSE|ROLE|TENANT_ID|CLIENT_ID|CLIENT_SECRET|CONNECTION_STRING|OPTIONS|SERVER|IMPORT|"
+    r"WAREHOUSE|ROLE|TENANT_ID|CLIENT_ID|CLIENT_SECRET|CONNECTION_STRING|OPTIONS|SERVER|DRIVER|IMPORT|"
     r"ENGINE)\b"
     # ClickHouse's table and database engines: the name and its argument list.
     r"|\b(PostgreSQL|MySQL|SQLite|MongoDB|S3|URL|File|IcebergS3|DeltaLake)\("
@@ -1234,12 +1278,14 @@ def f(source):
     c = "DROP VIEW %s" % source.table_name
     d = "CREATE SCHEMA {}".format(source.schema_name)
     e = f"ATTACH {lit(source.path)} AS {ident(source.id)}"
+    g = f"DRIVER={source.driver};"
     return f"no statement here: {source.id}"
 """
     assert _unquoted_interpolations("m.py", spliced) == {
         ("m.py", "f", "source.path"),
         ("m.py", "f", "source.table_name"),
         ("m.py", "f", "source.schema_name"),
+        ("m.py", "f", "source.driver"),
     }
 
 

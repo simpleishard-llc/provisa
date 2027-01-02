@@ -45,7 +45,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
-from provisa.federation.duckdb_quoting import ado_dsn
+from provisa.federation.duckdb_quoting import ado_dsn, ado_value
 from provisa.federation.sql_nodes import decimal_type, drop_view, placeholders
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
@@ -280,10 +280,8 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         raw = token.encode("utf-16-le")
         token_struct = struct.pack(f"<I{len(raw)}s", len(raw), raw)
         driver = os.environ.get("PROVISA_MSSQL_ODBC_DRIVER", "ODBC Driver 18 for SQL Server")
-        # A registered driver is referenced by name in braces; a full dylib path is used bare.
-        driver_clause = driver if driver.startswith("/") else f"{{{driver}}}"
         conn_str = (
-            f"DRIVER={driver_clause};"
+            f"DRIVER={odbc_driver(driver)};"
             # ODBC reads a value in braces, "}" doubled, as the ADO.NET string's reader does.
             f"{ado_dsn(('SERVER', self._server), ('DATABASE', self._database))};"
             "Encrypt=yes;TrustServerCertificate=no;"
@@ -677,6 +675,14 @@ def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseExc
 def _tsql(node: exp.Expr) -> str:
     """``node`` written for SQL Server, where the warehouse executes it (REQ-913)."""
     return node.sql("tsql")
+
+
+def odbc_driver(driver: str) -> str:
+    """``driver`` as the one value of an ODBC string's ``DRIVER``: a registered name always in
+    braces, ``}`` doubled; a full library path bare, in braces only when :func:`ado_value` needs them."""
+    if driver.startswith("/"):
+        return ado_value(driver)
+    return "{" + driver.replace("}", "}}") + "}"
 
 
 def _tsql_name(name: str) -> str:
