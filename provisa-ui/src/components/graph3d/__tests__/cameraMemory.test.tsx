@@ -97,6 +97,7 @@ async function open(places: Places, name: string | undefined = "ontology.3d", as
     document.createElement("div"),
     { onHover: () => {}, onSelect: () => {}, onUserMove: () => {} },
     THEME,
+    (g) => g,
   );
   scene.setData(G, places, true);
   const opened = where(scene);
