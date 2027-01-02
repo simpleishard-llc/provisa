@@ -92,7 +92,7 @@ for (const width of [1280, 1900]) {
       await openQuery(page, query);
       const panel = page.getByTestId("provisa-tools-see-it-in");
       for (const other of SURFACES) {
-        await expect(panel.getByTestId(`see-it-in-${other.link}`)).toBeInViewport();
+        await expect(panel.getByTestId(`see-it-in-query-${other.link}`)).toBeInViewport();
       }
       await page.screenshot({ path: info.outputPath(`panel-${width}.png`) });
 
@@ -100,7 +100,7 @@ for (const width of [1280, 1900]) {
         (r) => r.url().includes(at) && !r.url().includes("openapi.json"),
         { timeout: 90000 },
       );
-      await panel.getByTestId(`see-it-in-${link}`).click();
+      await panel.getByTestId(`see-it-in-query-${link}`).click();
       const response = await answered;
       const body = await response.json();
       expect(response.ok(), JSON.stringify(body)).toBe(true);

@@ -61,6 +61,9 @@ _READ = {
     "cypher": "MATCH (n:{label}) RETURN n.id AS id, n.{column} AS value",
 }
 
+#: The items that are neither a column nor a call: a view holding one is not read from its stored
+#: rows by a reader a rule narrows (REQ-2131, amended 2026-12-24).
+_NOT_PLAIN = ("literal", "literal the rule refuses", "computed")
 #: The kinds a reader a rule narrows is answered by the definition, computed for it.
 _COMPUTED = ("materialized", "by definition")
 kinds = pytest.mark.parametrize("kind", ["history", "stored", "materialized", "by definition"])
@@ -194,7 +197,7 @@ async def test_a_rule_on_a_table_is_not_read_over_an_item_named_as_its_column(
     answer = await _answers(engine, _Named(monkeypatch, definition, kind), language)
     # The stored rows beside which the build kept the column, and those computed for the reader,
     # are filtered by it; no other rows tell it.
-    held = kind in _COMPUTED or (kind == "stored" and form == "select")
+    held = kind in _COMPUTED or (kind == "stored" and form == "select" and item not in _NOT_PLAIN)
     assert answer == ([(1, "raw-title")] if held else None)
 
 
@@ -233,7 +236,8 @@ async def test_a_rule_on_a_view_is_read_over_the_view_s_own_column(
     """The rule is on ``s.plain``, so it is its ``region`` that is tested, which no column of
     ``s.dept`` of that name is."""
     body = _FORMS["select"].format(item=_ITEMS[item], of="s.dept")
-    view = _Named(monkeypatch, "SELECT * FROM s.plain c", kind, body=body, ruled=_INNER)
+    definition = "SELECT c.id, c.title, c.region FROM s.plain c"
+    view = _Named(monkeypatch, definition, kind, body=body, ruled=_INNER)
     assert await view.answer(engine(view.columns), language) == expected
 
 
@@ -248,7 +252,8 @@ async def test_a_rule_on_a_view_is_not_read_over_an_item_named_as_its_column(
     definition = _FORMS["select"].format(item=_ITEMS[item], of="s.plain")
     view = _Named(monkeypatch, definition, kind, body=body, ruled=_INNER)
     answer = await _answers(engine, view, language)
-    assert answer == (None if kind == "history" else [(1, "raw-title")])
+    held = kind in _COMPUTED or (kind == "stored" and item not in _NOT_PLAIN)
+    assert answer == ([(1, "raw-title")] if held else None)
 
 
 @pytest.mark.asyncio
@@ -270,13 +275,15 @@ async def test_a_stored_column_is_not_read_as_one_of_its_name_in_other_letters(
     engine, monkeypatch, other, language
 ):
     """A store that tells letter case apart holds both columns; the first is published by the
-    name the second is stored under."""
+    name the second is stored under. A reader a rule narrows is refused the two (REQ-2131)."""
     definition = f'SELECT id, title AS "Region", {other} FROM s.dept'
     columns = ("id", "Region", "region")
     view = _Named(monkeypatch, definition, "stored", columns=columns)
     published = view.state().contexts[_READER].physical_to_sql
     assert published[(_SAID, "Region")] == "region"
     beside = published[(_SAID, "region")]
-    value = "raw-region" if other == "region" else "x"
-    assert await _answers(engine, view, language, beside) == [(1, value)]
-    assert await _answers(engine, view, language, "region") == [(1, "raw-title")]
+    values = ["raw-region", "two-region"] if other == "region" else ["x", "x"]
+    for column, held in ((beside, values), ("region", ["raw-title", "two-title"])):
+        read = await view.answer(engine(view.columns), language, column, rule=None)
+        assert read == [*enumerate(held, 1)]
+        assert await _answers(engine, view, language, column) is None
