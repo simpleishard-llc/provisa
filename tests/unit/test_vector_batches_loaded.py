@@ -51,6 +51,7 @@ from provisa.vector.text_embedding import (
     write,
 )
 from provisa.vector.text_runtime import MaterializationStore
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 
 NOTES = Companion(table_id=7, domain_id="sales", table_name="notes", column_name="body")
 NOW = "2026-12-12 12:00:00"
@@ -166,10 +167,13 @@ async def test_the_event_loop_answers_while_a_batch_is_stored(embedded):
             await asyncio.sleep(0.001)
             longest = max(longest, time.perf_counter() - asked)
 
-    beat = asyncio.create_task(answering())
-    await asyncio.sleep(0.01)
-    await write(embedded.store, NOTES, "m", batch, held=[], held_refused=[], now=NOW)
-    beat.cancel()
+    # A full collection of what a shard's earlier tests left alive stops every thread, the loop's
+    # included, and was counted as the store's (Unit run 53221421110).
+    with heap_frozen_as_a_ready_worker_freezes_it():
+        beat = asyncio.create_task(answering())
+        await asyncio.sleep(0.01)
+        await write(embedded.store, NOTES, "m", batch, held=[], held_refused=[], now=NOW)
+        beat.cancel()
     assert longest < 0.5, f"the loop was held {longest:.2f}s"  # an INSERT of 104 held it 2 to 3 s
 
 

@@ -26,6 +26,7 @@ import yaml
 
 from provisa.core import config_loader
 from provisa.core.repositories import region as region_repo
+from provisa.core.repositories import scheduled_trigger as trigger_repo
 
 pytestmark = pytest.mark.unit
 
@@ -65,6 +66,9 @@ async def test_the_regions_tiers_stores_are_stored_as_the_file_wrote_them(tier_e
     async def no_contracts(conn):
         return {}
 
+    async def no_triggers(conn):
+        return {}
+
     async def upsert_sources(conn, config, recorded):
         raise _Stop
 
@@ -72,6 +76,7 @@ async def test_the_regions_tiers_stores_are_stored_as_the_file_wrote_them(tier_e
     monkeypatch.setattr(region_repo, "upsert_region", upsert_region)
     monkeypatch.setattr(config_loader.glossary_repo, "before_ref_removal", before_ref_removal)
     monkeypatch.setattr(config_loader.function_repo, "freshness_contracts", no_contracts)
+    monkeypatch.setattr(trigger_repo, "run_as_role", no_triggers)
     monkeypatch.setattr(config_loader, "_upsert_sources", upsert_sources)
     monkeypatch.setattr(config_loader, "_refuse_placed_outside_one_domain", lambda config: None)
 

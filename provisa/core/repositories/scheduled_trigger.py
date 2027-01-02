@@ -28,6 +28,14 @@ from provisa.core.schema_org import scheduled_triggers
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
+    from provisa.core.freshness_contract import ContractRight
+
+
+#: The kinds of trigger that run as the trigger's ``role``, on every firing.
+RUN_AS_ROLE = frozenset({"sql", "command"})
+
+#: What of a stored trigger says nothing of what it runs, when, or as whom.
+_NOT_THE_RUN = frozenset({"name", "created_at", "updated_at"})
 
 
 def _values(trigger: ScheduledTrigger, *, webhook_name: str | None = None) -> dict[str, Any]:
@@ -177,6 +185,35 @@ def refuse_acting_for_another(values: dict[str, Any], stored: dict[str, Any] | N
             f"that acts for them; it is saved by "
             + ("nobody signed in" if by is None else repr(by))
         )
+
+
+async def run_as_role(conn: "Connection") -> dict[str, dict[str, Any]]:
+    """Each enabled trigger the store holds that runs as a role, by id: read before a load writes,
+    for :func:`ask_for_roles` after. A disabled one runs nothing; enabling it is what asks."""
+    return {t["id"]: t for t in await list_all(conn) if t["enabled"] and t["kind"] in RUN_AS_ROLE}
+
+
+async def ask_for_roles(
+    conn: "Connection", held: dict[str, dict[str, Any]], right: "ContractRight | None"
+) -> None:
+    """Asked by every load of a model once it has written, in its transaction (REQ-1003): a trigger
+    runs as its role on every firing, so storing one is acting as that role. Each stored now is one
+    the store ``held`` exactly so, or one ``right`` admits; with nobody to ask (None) any other is
+    refused, by name. A refusal takes back what the load wrote."""
+    from provisa.core.freshness_contract import ContractNotAsked
+
+    def _run_of(trigger: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in trigger.items() if k not in _NOT_THE_RUN}
+
+    for trigger_id, stored in (await run_as_role(conn)).items():
+        if trigger_id in held and _run_of(held[trigger_id]) == _run_of(stored):
+            continue
+        if right is None:
+            raise ContractNotAsked(
+                f"trigger {trigger_id!r} is not one this store held, and nobody was asked whether "
+                f"they may have it run as role {stored['role']!r}"
+            )
+        right(trigger_id, stored["role"], "trigger")
 
 
 async def load_from_config(conn: "Connection", triggers: list[ScheduledTrigger]) -> None:
