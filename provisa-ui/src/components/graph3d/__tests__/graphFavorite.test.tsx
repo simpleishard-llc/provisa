@@ -273,7 +273,7 @@ describe("a graph's favorite opened", () => {
   });
 
   it("opens on every term and product it was focused on", async () => {
-    const focus = ["p:c360", "term:customer"];
+    const focus = ["p:c360", "term:1"];
     fetchFavorite.mockResolvedValue(opened("p:c360", { focus }));
     open("?favorite=9", 1);
     await press("graph3d-favorite");

@@ -47,7 +47,7 @@ describe("the engine's layers", () => {
     expect(ids(folded)).not.toContain("c:customers.email");
     // The term's binding lands on the table the column is folded into.
     expect(folded.edges.find((e) => e.kind === "term_binding")).toMatchObject({
-      a: "term:customer",
+      a: "term:1",
       b: "t:customers",
     });
     const open = visibleGraph(
@@ -84,7 +84,7 @@ describe("the engine's layers", () => {
   it("Ontology draws terms, their edges, the bound columns and the products owning them", () => {
     const g = visibleGraph(DATA, preset("ontology"), NO_FILTERS, new Set(), ENGINE_SCOPE);
     expect(ids(g)).toEqual(
-      expect.arrayContaining(["term:customer", "term:party", "c:customers.email", "p:c360"]),
+      expect.arrayContaining(["term:1", "term:2", "c:customers.email", "p:c360"]),
     );
     expect(ids(g)).not.toContain("t:customers");
     expect(g.edges.find((e) => e.kind === "owns")).toMatchObject({

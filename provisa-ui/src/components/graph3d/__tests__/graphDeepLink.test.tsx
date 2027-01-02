@@ -196,7 +196,7 @@ describe("what a graph shows", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Taxonomy" }));
     fireEvent.click(radio("3D"));
     fireEvent.click(radio("3"));
-    fireEvent.click(radio("Layered"));
+    fireEvent.click(radio("Force"));
     fireEvent.click(screen.getByTestId("graph3d-lateral"));
     await choose("layers-menu", "columns");
     await choose("terms-menu", "draft");
@@ -211,7 +211,7 @@ describe("what a graph shows", () => {
       "g.preset=taxonomy",
       "g.view=3d",
       "g.hops=3",
-      "g.layout=layered",
+      "g.layout=force",
       "g.associations=off",
       "g.views=on",
       "g.parameterized=on",
@@ -230,11 +230,11 @@ describe("what a graph shows", () => {
     // Another reader, whose own settings for the graph are all others.
     cleanup();
     window.localStorage.clear();
-    const own = { preset: "ontology", flat: true, depth: "1", layout: "force", tags: ["silver"] };
+    const own = { preset: "ontology", flat: true, depth: "1", layout: "layered", tags: ["silver"] };
     writeGraphSettings(TERM_KEY, own);
     page(link);
     await waitFor(() => expect(radio("Taxonomy")).toBeChecked());
-    for (const on of ["3D", "3", "Layered"]) expect(radio(on)).toBeChecked();
+    for (const on of ["3D", "3", "Force"]) expect(radio(on)).toBeChecked();
     expect(screen.getByTestId("graph3d-rest")).toBeChecked();
     expect(savedGraphSettings(TERM_KEY)).toMatchObject(shown);
     expect(at.search).toBe(link);

@@ -87,7 +87,7 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     link: {
       param: "graph",
       routes: ["/context/ontology", "/data-products"],
-      files: ["components/graph3d/graphLink.ts", "components/graph3d/LinkedGraph.tsx"],
+      files: ["components/graph3d/graphLink.ts", "components/list/useDetailParam.ts"],
     },
   },
   "components/relationships/DiscoverDialog.tsx::discoverDialog.title": {

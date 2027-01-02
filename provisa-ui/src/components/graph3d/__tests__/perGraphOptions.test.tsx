@@ -54,8 +54,8 @@ vi.mock("../useOntology", () => {
       ...FACTS.edges,
       ...kinds.flatMap((t) => [
         edge("has_column", t, `c:${t}`),
-        edge("term_binding", "term:customer", `c:${t}`),
-        edge("term_binding", "term:party", `c:${t}`),
+        edge("term_binding", "term:1", `c:${t}`),
+        edge("term_binding", "term:2", `c:${t}`),
         edge("member", "p:c360", t),
         edge("member", "p:risk", t),
       ]),
@@ -78,8 +78,8 @@ import { OntologySnippet } from "./onPage";
 import { productPreset, termPreset, type SnippetPreset } from "../ontologyPresets";
 
 describe("the options of each graph", () => {
-  const CUSTOMER = { ...termPreset(0), focus: "term:customer" };
-  const PARTY = { ...termPreset(0), focus: "term:party" };
+  const CUSTOMER = { ...termPreset(0), focus: "term:1" };
+  const PARTY = { ...termPreset(0), focus: "term:2" };
   const C360 = productPreset("c360");
   const RISK = productPreset("risk");
   const show = async (preset: SnippetPreset) => {

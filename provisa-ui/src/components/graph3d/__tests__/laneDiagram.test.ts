@@ -63,7 +63,7 @@ describe("the lane diagram's lanes", () => {
   it("puts terms, their columns, their tables and their products in lanes on the All preset", () => {
     const d = laneDiagram(shownBy(DATA, "all"), DATA, new Set());
     expect(lanesOf(d)).toEqual({
-      term: ["term:customer", "term:party"],
+      term: ["term:1", "term:2"],
       column: ["c:customers.email"],
       table: ["t:customers", "t:orders"],
       product: ["p:c360"],
@@ -92,7 +92,7 @@ describe("the lane diagram's lanes", () => {
     expect(lanesOf(d).product).toEqual(["p:c360"]);
     expect(lanesOf(d).column).toEqual(["c:customers.email"]);
     expect(lanesOf(d).table).toEqual(["t:customers", "t:orders"]);
-    expect(lanesOf(d).term).toEqual(["term:customer", "term:party"]);
+    expect(lanesOf(d).term).toEqual(["term:1", "term:2"]);
   });
 
   it("are drawn products to terms, left to right", () => {
@@ -110,10 +110,10 @@ describe("the lane diagram's edges", () => {
     // One edge per pair of terms: the graph keeps one edge of a kind between two nodes.
     edges: [
       ...DATA.edges,
-      { id: "20", a: "term:buyer", b: "term:customer", kind: "term_edge", label: "SYNONYM_OF" },
-      { id: "21", a: "term:buyer", b: "term:party", kind: "term_edge", label: "RELATED_TO" },
-      { id: "22", a: "term:client", b: "term:customer", kind: "term_edge", label: "DERIVED_FROM" },
-      { id: "23", a: "term:client", b: "term:party", kind: "term_edge", label: "PART_OF" },
+      { id: "20", a: "term:buyer", b: "term:1", kind: "term_edge", label: "SYNONYM_OF" },
+      { id: "21", a: "term:buyer", b: "term:2", kind: "term_edge", label: "RELATED_TO" },
+      { id: "22", a: "term:client", b: "term:1", kind: "term_edge", label: "DERIVED_FROM" },
+      { id: "23", a: "term:client", b: "term:2", kind: "term_edge", label: "PART_OF" },
     ],
   };
 
@@ -123,14 +123,14 @@ describe("the lane diagram's edges", () => {
       (k) => d.lane.get(k.from) === "term" && d.lane.get(k.to) === "term",
     );
     expect(termLinks.map((k) => `${k.from}>${k.to}:${k.label}`).sort()).toEqual([
-      "term:party>term:client:PART_OF",
-      "term:party>term:customer:KIND_OF",
+      "term:2>term:1:KIND_OF",
+      "term:2>term:client:PART_OF",
     ]);
     // Lateral and flow links are drawn over the lane, each named by its type; they place nothing.
     expect(d.arcs.map((k) => `${k.from}>${k.to}:${k.label}`).sort()).toEqual([
-      "term:buyer>term:customer:SYNONYM_OF",
-      "term:buyer>term:party:RELATED_TO",
-      "term:client>term:customer:DERIVED_FROM",
+      "term:buyer>term:1:SYNONYM_OF",
+      "term:buyer>term:2:RELATED_TO",
+      "term:client>term:1:DERIVED_FROM",
     ]);
     expect(
       d.graph.edges
@@ -164,8 +164,8 @@ describe("the lane diagram's edges", () => {
       `${moreId("t:orders")}>t:orders`,
       "t:customers>p:c360",
       "t:orders>p:c360",
-      "term:customer>c:customers.email",
-      "term:party>term:customer",
+      "term:1>c:customers.email",
+      "term:2>term:1",
     ]);
   });
 
@@ -308,7 +308,7 @@ describe("the diagram as Mermaid", () => {
 
   it("is valid Mermaid, a quote in a name included", async () => {
     const data: GraphData = {
-      nodes: DATA.nodes.map((n) => (n.id === "term:party" ? { ...n, label: 'Party "legal"' } : n)),
+      nodes: DATA.nodes.map((n) => (n.id === "term:2" ? { ...n, label: 'Party "legal"' } : n)),
       edges: DATA.edges,
     };
     const text = laneMermaid(
@@ -328,8 +328,8 @@ describe("two term edges of different types between the same two terms", () => {
     nodes: DATA.nodes,
     edges: [
       ...DATA.edges.filter((e) => e.id !== "14"),
-      { id: "30", a: "term:customer", b: "term:party", kind: "term_edge", label: "RELATED_TO" },
-      { id: "31", a: "term:customer", b: "term:party", kind: "term_edge", label: "KIND_OF" },
+      { id: "30", a: "term:1", b: "term:2", kind: "term_edge", label: "RELATED_TO" },
+      { id: "31", a: "term:1", b: "term:2", kind: "term_edge", label: "KIND_OF" },
     ],
   };
 
@@ -353,7 +353,7 @@ describe("two term edges of different types between the same two terms", () => {
           .map((e) => e.label)
           .sort(),
       ).toEqual(["KIND_OF", "RELATED_TO"]);
-      expect(linked(d)).toContain("term:party>term:customer");
+      expect(linked(d)).toContain("term:2>term:1");
       expect(d.arcs.map((k) => k.label)).toEqual(["RELATED_TO"]);
     }
   });
@@ -365,8 +365,8 @@ describe("a product's hops in 2D, counted between terms", () => {
     nodes: [...DATA.nodes, { id: "term:agent", type: "term", label: "Agent" }],
     edges: [
       ...DATA.edges,
-      { id: "40", a: "term:party", b: "term:agent", kind: "term_edge", label: "PART_OF" },
-      { id: "41", a: "term:party", b: "term:customer", kind: "term_edge", label: "RELATED_TO" },
+      { id: "40", a: "term:2", b: "term:agent", kind: "term_edge", label: "PART_OF" },
+      { id: "41", a: "term:2", b: "term:1", kind: "term_edge", label: "RELATED_TO" },
     ],
   };
   const at = (depth: number) => laneDiagram(focusedBy(chain, "p:c360", depth), chain, new Set());
@@ -377,15 +377,15 @@ describe("a product's hops in 2D, counted between terms", () => {
       product: ["p:c360"],
       table: ["t:customers", "t:orders"],
       column: ["c:customers.email"],
-      term: ["term:customer", "term:party"],
+      term: ["term:1", "term:2"],
     });
     // orders' total is tied to no term drawn: one node.
     expect(d.more.map((m) => [m.table, m.count])).toEqual([["t:orders", 1]]);
   });
 
   it("steps once across the term links for each hop past 1, and to the end at All", () => {
-    expect(lanesOf(at(2)).term).toEqual(["term:agent", "term:customer", "term:party"]);
-    expect(lanesOf(at(Infinity)).term).toEqual(["term:agent", "term:customer", "term:party"]);
+    expect(lanesOf(at(2)).term).toEqual(["term:1", "term:2", "term:agent"]);
+    expect(lanesOf(at(Infinity)).term).toEqual(["term:1", "term:2", "term:agent"]);
   });
 
   it("draws the focused product alone in the product lane, and no other product's tables", () => {
@@ -447,15 +447,15 @@ describe("the term lane's places (REQ-2239, amended 2026-11-11, THE SCORE IS THE
   it("keeps a parent that binds no column on the row above its child", () => {
     const tree = laneDiagram(FOCUS_DATA, FOCUS_DATA, new Set());
     const at = placedDiagram(tree);
-    expect(at("term:customer").y).toBe(at("c:customers.email").y);
-    expect(at("term:customer").y - at("term:party").y).toBe(SIZE.nodeHeight + NODE_GAP);
-    expect(at("term:customer").x).toBe(at("term:party").x);
+    expect(at("term:1").y).toBe(at("c:customers.email").y);
+    expect(at("term:1").y - at("term:2").y).toBe(SIZE.nodeHeight + NODE_GAP);
+    expect(at("term:1").x).toBe(at("term:2").x);
   });
 
   it("gives every term a row of its own, a node gap apart at the height ProvisaGraph draws a term", () => {
     const tree = laneDiagram(FOCUS_DATA, FOCUS_DATA, new Set());
     const at = placedDiagram(tree);
-    const ys = ["term:party", "term:customer", "term:order", "term:invoice"]
+    const ys = ["term:2", "term:1", "term:order", "term:invoice"]
       .map((id) => at(id).y)
       .sort((a, b) => a - b);
     for (let i = 1; i < ys.length; i++)
@@ -477,8 +477,8 @@ describe("the term lane's places (REQ-2239, amended 2026-11-11, THE SCORE IS THE
 
 const FOCUS_DATA: GraphData = {
   nodes: [
-    { id: "term:party", type: "term", label: "Party" },
-    { id: "term:customer", type: "term", label: "Customer" },
+    { id: "term:2", type: "term", label: "Party" },
+    { id: "term:1", type: "term", label: "Customer" },
     { id: "term:order", type: "term", label: "Order" },
     { id: "term:invoice", type: "term", label: "Invoice" },
     { id: "t:customers", type: "table", label: "customers" },
@@ -488,9 +488,9 @@ const FOCUS_DATA: GraphData = {
     { id: "p:c360", type: "product", label: "c360" },
   ],
   edges: [
-    { id: "k", a: "term:customer", b: "term:party", kind: "term_edge", label: "KIND_OF" },
-    { id: "r", a: "term:customer", b: "term:invoice", kind: "term_edge", label: "RELATED_TO" },
-    { id: "b1", a: "term:customer", b: "c:customers.email", kind: "term_binding" },
+    { id: "k", a: "term:1", b: "term:2", kind: "term_edge", label: "KIND_OF" },
+    { id: "r", a: "term:1", b: "term:invoice", kind: "term_edge", label: "RELATED_TO" },
+    { id: "b1", a: "term:1", b: "c:customers.email", kind: "term_binding" },
     { id: "b2", a: "term:order", b: "c:orders.id", kind: "term_binding" },
     { id: "m1", a: "p:c360", b: "t:customers", kind: "member" },
     { id: "m2", a: "p:c360", b: "t:orders", kind: "member" },
@@ -501,16 +501,9 @@ describe("what a focused node brings forward", () => {
   const d = laneDiagram(FOCUS_DATA, FOCUS_DATA, new Set());
 
   it("brings a term's broader term, its columns, their tables and products, and no other path", () => {
-    const { nodes } = connectedTo(d, "term:customer");
+    const { nodes } = connectedTo(d, "term:1");
     expect([...nodes].sort()).toEqual(
-      [
-        "term:customer",
-        "term:party",
-        "term:invoice",
-        "c:customers.email",
-        "t:customers",
-        "p:c360",
-      ].sort(),
+      ["term:1", "term:2", "term:invoice", "c:customers.email", "t:customers", "p:c360"].sort(),
     );
   });
 
@@ -524,12 +517,12 @@ describe("what a focused node brings forward", () => {
   it("brings a column's table and product one way and its terms and their chain the other", () => {
     const { nodes } = connectedTo(d, "c:customers.email");
     expect([...nodes].sort()).toEqual(
-      ["c:customers.email", "t:customers", "p:c360", "term:customer", "term:party"].sort(),
+      ["c:customers.email", "t:customers", "p:c360", "term:1", "term:2"].sort(),
     );
   });
 
   it("lights the lines it followed, each one a line drawn", () => {
-    const { links } = connectedTo(d, "term:customer");
+    const { links } = connectedTo(d, "term:1");
     const drawnIds = new Set([...d.links, ...d.arcs].map((k) => k.id));
     expect(links.size).toBeGreaterThan(0);
     for (const id of links) expect(drawnIds.has(id)).toBe(true);
