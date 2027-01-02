@@ -235,7 +235,7 @@
     ["provisa/federation/runtime_support.py", "declared_arrow_stream._as_declared", "arrow", "Arrow columns re-typed, reordered or null-filled; no value passes through Python"],
     ["provisa/gql/assembler.py", "to_serializable", "values", "gives a graph value its form for callers that are each a site"],
     ["provisa/gql/translator.py", "_Translator._procedure_source", "json", "a JSON literal of a statement Provisa builds"],
-    ["provisa/graph_analytics/as_node.py", "_json", "values", "values bound into a statement or a graph projection"],
+    ["provisa/graph_analytics/as_node.py", "_node_text", "values", "values bound into a statement or a graph projection"],
     ["provisa/graph_analytics/projection.py", "_plain", "values", "values bound into a statement or a graph projection"],
     ["provisa/grpc/server.py", "_encoder_service", "protobuf", "the message definitions the Rust encoder reads"],
     ["provisa/kafka/sink.py", "KafkaProducer.publish_rows", "json", "rows published to a topic"],
