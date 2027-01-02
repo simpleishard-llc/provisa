@@ -332,7 +332,8 @@ async def cypher_field_names(state: Any, role: str, schema: str, table: str) -> 
         # matches nothing.
         "label": node.label,
         "node_pattern": f"(n:{node.label})",
-        "id_property": node.id_column,
+        # None where the role is not served the key.
+        "id_property": node.id_column if node.key_readable else None,
         "columns": [
             {"name": phys, "cypher_property": cyp} for cyp, phys in node.physical_properties.items()
         ],

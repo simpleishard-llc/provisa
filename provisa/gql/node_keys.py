@@ -78,17 +78,23 @@ def answered(alias: str | None, nm: "NodeMapping", column: str) -> Any:
     return read
 
 
+def refused(labels: list[str]) -> GovernanceRefused:
+    """The refusal of a statement that reads the key of a node of each of ``labels``, hidden from
+    the role: named by the node, as the column is not the role's to know."""
+    return GovernanceRefused(
+        [
+            ValidationViolation("V003", f"The key of {label} is not visible to this role")
+            for label in labels
+        ]
+    )
+
+
 def refuse_answered(tree: exp.Expr) -> None:
     """Refuse ``tree`` where it answers a hidden key of a node a WITH carries; of any other, the
     column is its table's, which governance judges."""
     labels = {c.meta[_ANSWERED] for c in tree.find_all(exp.Column) if _ANSWERED in c.meta}
     if labels:
-        raise GovernanceRefused(
-            [
-                ValidationViolation("V003", f"The key of {label} is not visible to this role")
-                for label in sorted(labels)
-            ]
-        )
+        raise refused(sorted(labels))
 
 
 def row_columns(nm: "NodeMapping", columns: list[str]) -> list[str]:

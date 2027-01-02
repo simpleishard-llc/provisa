@@ -486,7 +486,12 @@ class _Lowering:
         steps.append(MatchStep([MatchClause(pattern, None, optional=True)], None))
         sub = self.level(target, tnm, child, f, steps)
         if self.projection == GRAPHQL:
-            key = Property(Variable(child), tnm.property_of(tnm.id_column))
+            # A key the role is not served, or reads masked, tells by the node alone.
+            key = (
+                Variable(child)
+                if tnm.key_apart or not tnm.key_readable
+                else Property(Variable(child), tnm.property_of(tnm.id_column))
+            )
             fields = MapLiteral([(e.key, e.expression()) for e in sub])
             return _Entry(
                 f.alias.value if f.alias else f.name.value,

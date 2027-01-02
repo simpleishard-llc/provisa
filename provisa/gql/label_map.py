@@ -173,13 +173,18 @@ class NodeMapping:
 
     def property_of(self, column: str) -> str:
         """The property a column of this node is read and written by, the column named by its
-        physical name or by the SQL name it is published under."""
+        physical name or by the SQL name it is published under. A key the role is not served is
+        refused, its column not named."""
         for prop, phys in self.physical_properties.items():
             if phys == column:
                 return prop
         for prop, sql_name in self.properties.items():
             if sql_name == column:
                 return prop
+        if not self.key_readable and column in (self.key_columns or (self.id_column,)):
+            from provisa.gql.node_keys import refused
+
+            raise refused([self.label])
         raise KeyError(f"{column!r} is no column of node {self.type_name!r}")
 
     @property

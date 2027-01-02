@@ -63,9 +63,8 @@ def _node(graph: Any, label: str) -> Any:
 
 
 def _id_property(node: Any) -> str:
-    """The Cypher property ``node``'s key is read by."""
-    (prop,) = [p for p, column in node.properties.items() if column == node.id_column]
-    return prop
+    """The Cypher property ``node``'s key is read by; refused where the role is not served it."""
+    return node.property_of(node.id_column)
 
 
 def _property(name: str) -> str:
@@ -159,8 +158,9 @@ def _path_rows(paths: list[dict], keys: dict[str, str]) -> list[dict]:
 
 
 def _keys(graph: Any) -> dict[str, str]:
-    """Each label's key property."""
-    return {n.label: _id_property(n) for n in graph.nodes.values()}
+    """Each label's key property, of those whose key the role is served: a path through a node of
+    any other is refused."""
+    return {n.label: _id_property(n) for n in graph.nodes.values() if n.key_readable}
 
 
 async def shortest_path(args: dict, state: Any, role: str) -> list[dict]:

@@ -26,7 +26,9 @@ from decimal import Decimal
 from hashlib import md5
 
 import pytest
+import sqlglot
 
+from provisa.compiler.compiled_query_cache import compiled_query_cache_key
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
@@ -35,6 +37,7 @@ from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
+from provisa.gql.node_keys import key_columns
 from provisa.gql.translator import cypher_to_sql
 from provisa.gql.translator_types import NODE_NUMBER
 from provisa.security.masking import MaskingRule, MaskType
@@ -55,7 +58,9 @@ _COLUMNS = {
 #: Eve's key, which no other column holds: what no answer may hold, nor the number of her node
 #: (id(n)), which the harness gives as the digest of the node's identity.
 _SECRET = "unseen-5"
-_ITS_NUMBER = md5(f"Shop:People|{_SECRET}".encode()).hexdigest()
+_ITS_NUMBERS = {
+    md5(f"Shop:People|{key}".encode()).hexdigest() for key in (_SECRET, f"t2|{_SECRET}")
+}
 #: Two people of the red team are both bob: only their keys tell them apart.
 _ROWS = {
     PEOPLE: [
@@ -107,9 +112,9 @@ _BY_THE_KEY = [
 ]
 
 #: How the role is served the key, and the model that gives it: a relationship that names it, the
-#: column's own name alone, or the registry's primary key.
+#: column's own name alone, the registry's primary key, or one it is a part of.
 _SERVED = ("plain", "hidden", "masked", "masked_null")
-_KEYED_BY = ("relationship", "name", "primary")
+_KEYED_BY = ("relationship", "name", "primary", "compound")
 
 
 def _model(served: str, keyed_by: str):
@@ -118,7 +123,8 @@ def _model(served: str, keyed_by: str):
         return {
             "column_name": name,
             "visible_to": ["other"] if secret else ["admin"],
-            "is_primary_key": keyed_by == "primary" and name == "id",
+            "is_primary_key": (keyed_by in ("primary", "compound") and name == "id")
+            or (keyed_by == "compound" and (table, name) == (PEOPLE, "team_id")),
         }
 
     tables = [
@@ -211,7 +217,7 @@ def _compared(row: tuple) -> str:
 
 
 def _holds_the_key(found: Counter) -> bool:
-    return any(secret in str(found) for secret in (_SECRET, _ITS_NUMBER))
+    return any(secret in str(found) for secret in (_SECRET, *_ITS_NUMBERS))
 
 
 #: Statements whose answers hold no key.
@@ -398,16 +404,41 @@ async def test_no_name_reads_the_key_a_with_carries(answers, query):
 @pytest.mark.parametrize("keyed_by", _KEYED_BY)
 def test_the_key_needs_no_registry_beside_the_context(keyed_by):
     """A surface that gives the label map no registry resolves the same key."""
-    keys = {
-        served: {
-            registry is None: CypherLabelMap.from_schema(
-                context, domain_access=["*"], all_tables=registry
-            )
-            .nodes["People"]
-            .id_column
-            for registry in (tables, None)
-        }
-        for served in ("plain", "hidden")
-        for context, tables in [_model(served, keyed_by)]
-    }
-    assert keys == {served: {True: "id", False: "id"} for served in ("plain", "hidden")}
+    for served in ("plain", "hidden"):
+        context, tables = _model(served, keyed_by)
+        for registry in (tables, None):
+            held = CypherLabelMap.from_schema(context, domain_access=["*"], all_tables=registry)
+            expected = ("team_id", "id") if keyed_by == "compound" else ("id",)
+            assert key_columns(_people(held)) == expected
+
+
+def _people(label_map: CypherLabelMap):
+    return next(nm for nm in label_map.nodes.values() if nm.table_id == PEOPLE)
+
+
+@pytest.mark.parametrize("keyed_by", _KEYED_BY)
+def test_a_write_by_a_hidden_key_is_refused(keyed_by):
+    """A write finds its row by the key's property: never by another column, which finds others."""
+    context, tables = _model("hidden", keyed_by)
+    people = _people(CypherLabelMap.from_schema(context, domain_access=["*"], all_tables=tables))
+    with pytest.raises(GovernanceRefused) as refused:
+        people.property_of("id")
+    assert "'id'" not in str(refused.value)
+
+
+def test_the_judgement_of_a_marked_key_answers_for_no_client_statement():
+    """A count the graph compiler writes reads the hidden key, and the same text a client sends
+    is judged as its own."""
+    context, tables = _model("hidden", "name")
+    label_map = CypherLabelMap.from_schema(context, domain_access=["*"], all_tables=tables)
+    sql, _, graph_vars = cypher_to_sql(
+        parse_cypher("MATCH (a:People) RETURN count(a) AS n"), label_map, {}
+    )
+    written = apply_graph_rewrites(sql, graph_vars, label_map)
+    sent = sqlglot.parse_one(written.sql(dialect="postgres"), read="postgres")
+    assert sent.sql(dialect="postgres") == written.sql(dialect="postgres")
+    kept = [
+        compiled_query_cache_key(tree, frozenset(), "admin", None, "boot", 1, False)
+        for tree in (written, sent)
+    ]
+    assert kept[0] != kept[1]

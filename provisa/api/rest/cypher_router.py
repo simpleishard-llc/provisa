@@ -1569,7 +1569,8 @@ def _graph_schema(request: Request, include_withdrawn: bool) -> JSONResponse:
                     # REQ-392: singular primary-key column name (first designated PK), or null.
                     "pk": n.property_of(n.pk_columns[0]) if n.pk_columns else None,
                     "pk_columns": [n.property_of(c) for c in n.pk_columns],
-                    "id_column": n.property_of(n.id_column),
+                    # None where the role is not served the key.
+                    "id_column": n.property_of(n.id_column) if n.key_readable else None,
                     "native_filter_columns": sorted(
                         (
                             {"name": _cql_prop(k[4:] if k.startswith("_nf_") else k), "type": v}
