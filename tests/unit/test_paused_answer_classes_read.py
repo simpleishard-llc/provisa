@@ -25,6 +25,7 @@ from provisa.agents import paused
 from provisa.agents.paused import _of_those_read, _reads_the_same
 from provisa.api.mcp import standing_approval, tools as mcp_tools
 from provisa.audit.context import TablesRead, _tables_read, noting_tables_read
+from provisa.gql import pgq
 from provisa.mv.models import MVStatus
 from provisa.pgwire import _pipeline, governed_plan
 from provisa.security.masking import MaskingRule, MaskType
@@ -98,11 +99,20 @@ async def _noted(sql: str) -> TablesRead:
     ],
     ids=["a table", "another rule", "a mask", "a view", "a stored view"],
 )
-async def test_a_change_to_a_class_a_pattern_named(serve, sql, before, change):  # noqa: F811
+async def test_a_change_to_a_class_a_pattern_named(
+    serve,  # noqa: F811
+    monkeypatch,
+    sql,
+    before,
+    change,
+):
+    monkeypatch.setattr(governed_plan, "_rebuild_in_progress", lambda: False)
     state = serve(**before)
     reading = standing_approval.reading_of(state, ROLE)
-    # The second is answered from the statement kept of the first.
-    for read in (await _noted(sql), await _noted(sql)):
+    with patch.object(pgq, "rewrite", wraps=pgq.rewrite) as written_out:
+        reads = (await _noted(sql), await _noted(sql))
+    assert written_out.call_count == 1, "the second is of the statement kept of the first"
+    for read in reads:
         assert PARTY in read.ids and not read.any_table
         kept = _of_those_read(reading, read)
         assert _reads_the_same(kept, standing_approval.reading_of(serve(**before), ROLE).read_as)
