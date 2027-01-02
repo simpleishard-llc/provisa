@@ -352,7 +352,7 @@ if [ "$1 $2" = "run download" ]; then
 fi
 if [ "$1" = api ] && [[ "$2" == */git/trees/* ]]; then
   sha=${2#*/git/trees/}
-  jq --arg s "${sha%%\?*}" '.[] | select(.headSha == $s) | {truncated, tree: [
+  jq --arg s "${sha%%[?]*}" '.[] | select(.headSha == $s) | {truncated, tree: [
     {type: "blob", sha: .blob, path: "tests/unit/test_ci_unit_shard.py"},
     {type: "blob", sha: "1", path: "README.md"}]}' "$GH_RUNS" | jq -r "$4"
   exit 0
