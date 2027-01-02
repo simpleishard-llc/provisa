@@ -245,6 +245,7 @@ Released 2027-01-01.
 
 - The provisioning close joins the dataset along a relationship of its own
 - Count visits to the live demos by link and by first query
+- A build stages the newest bundle of the demo as it is, not the last one published
 
 #### deps
 
