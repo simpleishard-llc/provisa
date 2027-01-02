@@ -409,12 +409,6 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       dataType
       piiTerm
     }
-    copiedTags {
-      column
-      tagId
-      sources
-      hidden
-    }
   }
 }
 
