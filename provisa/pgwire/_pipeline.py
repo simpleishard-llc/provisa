@@ -3723,7 +3723,7 @@ async def _govern_anew(
     )
     from provisa.compiler.stage2 import govern, governed_tree, refuse_row_bounds
     from provisa.pgwire.call_rights import refuse_calls
-    from provisa.pgwire.governed_plan import OWN_STATEMENT, role_governance
+    from provisa.pgwire.governed_plan import OWN_STATEMENT, RoleNotServed, role_governance
     from provisa.security.selected_domains import refuse_outside
 
     state, role_id, surface = view.state, view.role_id, view.surface
@@ -3771,8 +3771,7 @@ async def _govern_anew(
     async def _judge_calls(tree: Any) -> None:
         # REQ-2153: a table that does not exist for the role is, from here on, a name no table
         # has, before any rule reads the statement.
-        _rights = _governance()
-        hide_untold(tree, _rights.untold, _rights.table_map, served_database_name(state))
+        hide_untold(tree, _governance, served_database_name(state))
         await refuse_calls(tree, sql, role_id, state, _governance, ctx, names_written)
 
     try:
@@ -3784,8 +3783,9 @@ async def _govern_anew(
             parsed=parsed,
             judge_calls=_judge_calls if _callers else None,
         )
-    except GovernanceRefused:
-        # Nor is a call of a function the role may not make (REQ-870), recorded where it is found.
+    except (GovernanceRefused, RoleNotServed):
+        # Nor is a call of a function the role may not make (REQ-870), recorded where it is found,
+        # or a role removed since the request arrived (REQ-2396).
         raise
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.

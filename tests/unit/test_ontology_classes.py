@@ -779,24 +779,42 @@ async def test_sparql_exists_over_every_predicate_reads_what_its_reader_is_serve
     assert not values & {"ada@example.com", "crm.clients", "Bo", "b1@x", "b2@x", "gold"}
 
 
+_NO_TABLE = r"\[V006\] Relation 'crm\.clients' is not a registered table"
+_NO_COLUMN = "visible to this role"
+
+
 @pytest.mark.parametrize(
-    "condition",
+    "condition, said",
     [
-        "EXISTS (SELECT 1 FROM crm.clients)",
-        "NOT EXISTS (SELECT 1 FROM crm.clients)",
-        "(SELECT count(*) FROM crm.clients) > 0",
-        "id IN (SELECT id FROM crm.clients)",
-        "EXISTS (SELECT 1 FROM sales.customers c WHERE c.email IS NOT NULL)",
-        "(SELECT count(email) FROM sales.customers) > 0",
+        # REQ-2153: outside the clerk's domains, and described to it by nothing.
+        pytest.param(condition, said, id=condition)
+        for condition, said in (
+            ("EXISTS (SELECT 1 FROM crm.clients)", _NO_TABLE),
+            ("NOT EXISTS (SELECT 1 FROM crm.clients)", _NO_TABLE),
+            ("(SELECT count(*) FROM crm.clients) > 0", _NO_TABLE),
+            ("id IN (SELECT id FROM crm.clients)", _NO_TABLE),
+            ("EXISTS (SELECT 1 FROM sales.customers c WHERE c.email IS NOT NULL)", _NO_COLUMN),
+            ("(SELECT count(email) FROM sales.customers) > 0", _NO_COLUMN),
+        )
     ],
 )
-async def test_sql_refuses_a_condition_on_what_its_reader_is_not_served(surfaces, condition):
+async def test_sql_refuses_a_condition_on_what_its_reader_is_not_served(surfaces, condition, said):
+    """A table that does not exist for the reader is refused as a name nobody registered is, word
+    for word; a column of its own table it is not served, as one not visible to it."""
     from provisa.api.mcp import tools
 
-    with pytest.raises(PermissionError, match="visible to this role"):
-        await tools.run_sql(
-            surfaces, "clerk", f"SELECT name FROM sales.customers WHERE {condition}"
-        )
+    async def _refusal(where: str) -> str:
+        with pytest.raises(PermissionError) as refused:
+            await tools.run_sql(
+                surfaces, "clerk", f"SELECT name FROM sales.customers WHERE {where}"
+            )
+        return str(refused.value)
+
+    told = await _refusal(condition)
+    assert re.search(said, told), told
+    if said is _NO_TABLE:
+        made_up = await _refusal(condition.replace("clients", "nosuch"))
+        assert told.replace("clients", "nosuch") == made_up
 
 
 @pytest.mark.parametrize(

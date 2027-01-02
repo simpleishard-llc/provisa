@@ -27,12 +27,16 @@ governs a query among them itself. A metric is read by its own name whatever tab
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
 from provisa.compiler.view_expand import VIEW_MARK
 from provisa.core.domain_policy import trusted_mark
+
+if TYPE_CHECKING:
+    from provisa.compiler.stage2 import GovernanceContext
 
 _HIDDEN = trusted_mark("provisa_hidden_table")  # REQ-039: keyed, as every trusted mark is
 
@@ -49,29 +53,32 @@ def hides_untold(tree: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImport
 
 def hide_untold(
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    untold: Collection[int],
-    table_map: Mapping[str, int],
+    governance: Callable[[], GovernanceContext],
     database: str,
 ) -> None:
-    """Mark, in place, the schema of each relation of ``tree`` naming a table of ``untold``, and
-    of each column qualified by that schema. ``database``: the served database's name, which a
-    reference may be qualified by.
+    """Mark, in place, the schema of each relation of ``tree`` naming a table untold to the role
+    (``GovernanceContext.untold``), and of each column qualified by that schema. ``governance``
+    gives the role's governance, asked only where ``tree`` holds a name it may hide: a physical
+    name is refused before the role's governance is built (REQ-1386). ``database``: the served
+    database's name, which a reference may be qualified by.
 
     The schema and not the name: a column is qualified by its relation's bare name, which still
     names it. Only a qualified name reaches such a table: a bare one names a served table."""
     from provisa.compiler.name_binding import travels
     from provisa.compiler.naming import registered_name
 
-    if not untold:
+    named = [t for t in tree.find_all(exp.Table) if t.db and t.catalog in ("", database)]
+    if not named:
+        return
+    rights = governance()
+    if not rights.untold:
         return
     marked: set[tuple[str, str]] = set()
-    for table in tree.find_all(exp.Table):
-        if not table.db or table.catalog not in ("", database):
-            continue
+    for table in named:
         # A table read at a time is written as a call, whose name is the table's (REQ-1163).
         name = table.this.name if travels(table) else table.name
-        table_id = registered_name(f"{table.db}.{name}", table_map)
-        if table_id not in untold:
+        table_id = registered_name(f"{table.db}.{name}", rights.table_map)
+        if table_id not in rights.untold:
             continue
         marked.add((table.db.lower(), name.lower()))
         _mark(table.args["db"])

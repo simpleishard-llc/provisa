@@ -117,7 +117,11 @@ def _roles_in_force(runtime: Any, model: Any) -> dict:
     return model.roles if builds else runtime.served_model.roles
 
 
-def refused_role(state: Any, role_id: str, statement: str) -> PermissionError:
+class RoleNotServed(PermissionError):
+    """A request whose role is served no surface, or is no longer a role."""
+
+
+def refused_role(state: Any, role_id: str, statement: str) -> RoleNotServed:
     """The refusal of a request whose role is served no surface, or is no longer a role, recorded
     as the denial it is (REQ-1386: policy_denials reports on it)."""
     from provisa.audit.pipeline import write_denial
@@ -125,7 +129,7 @@ def refused_role(state: Any, role_id: str, statement: str) -> PermissionError:
 
     # The record is handed to the audit writer: nothing in it waits, on a loop or off one.
     now(write_denial(statement, role_id, None, None, state))
-    return PermissionError(f"No schema for role {role_id!r}")
+    return RoleNotServed(f"No schema for role {role_id!r}")
 
 
 def _anchors(state: Any, runtime: Any, role: Any, model: Any) -> tuple[Any, ...]:
