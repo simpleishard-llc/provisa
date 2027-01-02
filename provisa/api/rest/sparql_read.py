@@ -25,9 +25,12 @@ import asyncio
 import contextlib
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from provisa.gql.translator_types import CUT_COLUMN
+
+if TYPE_CHECKING:
+    from provisa.core.request_deadline import Deadline
 
 _T = TypeVar("_T")
 
@@ -40,11 +43,11 @@ _INLINE_ROWS = 64
 HELD_BYTES = 384 * 1024
 
 
-def _has_cursor(plan: Any, state: Any) -> bool:
+def _has_cursor(plan: Any, state: Any, request: Deadline | None) -> bool:
     """Whether ``plan``'s rows are read from their cursor (``_pipeline.open_plan_rows``): where
-    that terminal does all the buffered one does for the same plan."""
+    that terminal does all the buffered one does for the same plan. ``request``: the deadline its
+    rows are read under to the last."""
     from provisa.compiler.limits import role_max_query_time_ms
-    from provisa.core import request_deadline
     from provisa.federation.model_answers import answers_in_force
     from provisa.pgwire._pipeline import streams_from_terminal
     from provisa.transpiler.router import Route
@@ -61,9 +64,8 @@ def _has_cursor(plan: Any, state: Any) -> bool:
         return False  # rows fetched by key are the buffered terminal's
     # The deadline a role's own time limit sets is the buffered terminal's, when it is the
     # tighter one, and so is that of a statement of no request.
-    outer = request_deadline.current()
     role_ms = role_max_query_time_ms(state.roles[plan.role_id])
-    if outer is None or (role_ms is not None and role_ms / 1000.0 < outer.remaining()):
+    if request is None or (role_ms is not None and role_ms / 1000.0 < request.remaining()):
         return False
     if plan.route == Route.ENGINE:
         return True
@@ -138,13 +140,16 @@ class Read:
 
 
 async def _failed(plan: Any, exc: BaseException, state: Any) -> None:
-    """Record ``plan`` as ended by ``exc`` (once a plan: its terminal may have), and raise the
-    refusal ``exc`` is the engine's form of, when it is one (REQ-1965)."""
+    """Record ``plan`` as ended by ``exc``, as the buffered terminal does: a failure is the
+    statement's outcome, and one cut short is where the log holds that it started (REQ-2410). Once a
+    plan: the cursor may have. Raises the refusal ``exc`` is the engine's form of, when it is one
+    (REQ-1965)."""
     from provisa.audit.pipeline import failed_status
     from provisa.core.json_refusal import non_finite_refusal
     from provisa.pgwire._pipeline import finalize_audit
 
-    await finalize_audit(plan, failed_status(exc), state)
+    if isinstance(exc, Exception) or plan.audit.start is not None:
+        await finalize_audit(plan, failed_status(exc), state)
     refusal = non_finite_refusal(exc)
     if refusal is not None and refusal is not exc:
         raise refusal from exc
@@ -171,13 +176,14 @@ async def _held(result: Any) -> AsyncGenerator[Any, None]:
         yield batch
 
 
-async def open_read(plan: Any, state: Any) -> Read:
-    """``plan``'s rows, its statement begun."""
+async def open_read(plan: Any, state: Any, request: Deadline | None) -> Read:
+    """``plan``'s rows, its statement begun. ``request``: the deadline of the request they are
+    answered to, which holds until the last of them is sent, as one inside it does not."""
     from provisa.federation.model_answers import answers_in_force
     from provisa.pgwire._pipeline import _execute_plan, have_resident, open_plan_rows
     from provisa.transpiler.router import Route
 
-    if not _has_cursor(plan, state):
+    if not _has_cursor(plan, state, request):
         result = await _execute_plan(plan, state)
         return Read(plan, state, result, _sliced(_held(result)), live=False)
     try:
@@ -194,10 +200,8 @@ async def open_read(plan: Any, state: Any) -> Read:
     return Read(plan, state, rows, _sliced(rows.batches), live=True)
 
 
-async def begun(
-    chunks: AsyncGenerator[bytes, None], *, whole: Callable[[], bool] = lambda: False
-) -> tuple[bytes, bool]:
-    """The first of a document's ``chunks``, up to ``HELD_BYTES`` of them (all while ``whole``), and
+async def begun(chunks: AsyncGenerator[bytes, None], *, whole: bool = False) -> tuple[bytes, bool]:
+    """The first of a document's ``chunks``, up to ``HELD_BYTES`` of them (``whole``: all), and
     whether they are the whole document; the rest is left to be read. One that fails is closed."""
     held: list[bytes] = []
     size = 0
@@ -205,7 +209,7 @@ async def begun(
         async for chunk in chunks:
             held.append(chunk)
             size += len(chunk)
-            if size >= HELD_BYTES and not whole():
+            if size >= HELD_BYTES and not whole:
                 return b"".join(held), False
     except BaseException:
         await chunks.aclose()

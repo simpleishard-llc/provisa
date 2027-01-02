@@ -56,7 +56,7 @@ def _read(batches: Any, *, live: bool = False) -> Read:
     rows = SimpleNamespace(
         column_names=["s", "p", "o"], column_types=None, libpq_columns=None, cache_entry=None
     )
-    plan = SimpleNamespace(row_limit=None)
+    plan = SimpleNamespace(row_limit=None, audit=SimpleNamespace(start=None))
     return Read(plan, SimpleNamespace(), rows, batches, live=live)
 
 
@@ -134,9 +134,7 @@ async def test_an_answer_within_what_is_held_is_whole():
 
 async def test_an_answer_that_is_to_be_whole_is_held_to_its_end():
     source = _Source(20)
-    body, ended = await begun(
-        _document(_read(source.batches()), _writer("csv")), whole=lambda: True
-    )
+    body, ended = await begun(_document(_read(source.batches()), _writer("csv")), whole=True)
     assert ended and source.pulled == 20 and len(body) > HELD_BYTES
 
 
@@ -217,3 +215,84 @@ async def test_an_answer_is_never_landed_in_place_of_its_rows(monkeypatch):
         "ASK {}", statement, "analyst", None, cache_hint=None, serve_cached=True, as_of=None
     )
     assert asked["buffered"] is False
+
+
+@pytest.mark.parametrize(
+    ("role_ms", "cursor"), [(None, True), (20_000, False), (60_000, True)], ids=str
+)
+def test_a_roles_time_limit_tighter_than_the_requests_is_the_buffered_terminals(
+    monkeypatch, role_ms, cursor
+):
+    """The rows are read under the request's deadline to the last, and not under the shorter one of
+    the statement's start, which has ended by then: a role's limit between the two still holds."""
+    from provisa.core import request_deadline
+    from provisa.pgwire import _pipeline
+    from provisa.transpiler.router import Route
+    from tests.helpers import stand_in_plan
+
+    monkeypatch.setattr("provisa.compiler.limits.role_max_query_time_ms", lambda _role: role_ms)
+    monkeypatch.setattr(_pipeline, "streams_from_terminal", lambda _plan: True)
+    answers = SimpleNamespace(row_level=False)
+    monkeypatch.setattr("provisa.federation.model_answers.answers_in_force", lambda _state: answers)
+    plan = stand_in_plan(route=Route.ENGINE, role_id="analyst", audit=SimpleNamespace(start=None))
+    state = SimpleNamespace(roles={"analyst": {}})
+    with request_deadline.within(30) as request:
+        with request_deadline.within(10):
+            assert sparql_read._has_cursor(plan, state, request) is cursor
+
+
+async def test_the_engines_arrow_batches_are_written_past_the_deadline_they_were_begun_under(
+    monkeypatch,
+):
+    """DuckDB's own stream through the pipeline's cursor terminal: the encoder is given its record
+    batches, and the rest of them after the scope the statement was begun in has ended."""
+    import time
+    from unittest.mock import AsyncMock
+
+    import duckdb
+
+    from provisa.core import request_deadline
+    from provisa.executor.result import ArrowStreamResult
+    from provisa.pgwire import _pipeline
+    from provisa.transpiler.router import Route
+    from tests.unit.test_graphql_stream_rows import _Engine, _plan, _state
+
+    audits: list[int] = []
+
+    async def finalize_audit(plan, status, state=None, **_):
+        audits.append(status)
+
+    monkeypatch.setattr(_pipeline, "finalize_audit", finalize_audit)
+    monkeypatch.setattr("provisa.federation.engine_wake.ensure_engine_awake", AsyncMock())
+    monkeypatch.setattr("provisa.federation.query_residency.prepare_engine_residency", AsyncMock())
+    told: list[int] = []
+    monkeypatch.setattr(
+        "provisa.executor.plan_stats.record_plan_execution",
+        lambda _plan, _state, *, rows, elapsed_ms: told.append(rows),
+    )
+    con = duckdb.connect()
+    reader = con.sql(
+        'SELECT \'{"node": {"domain": "sales", "table": "orders", "key": [\' || i || \']}}\' AS s, '
+        "CASE WHEN i % 7 > 0 THEN '{\"literal\": ' || i || '}' END AS o FROM range(30000) t(i)"
+    ).to_arrow_reader(2000)
+    stream = ArrowStreamResult(reader.schema, reader, to_rows=lambda _batch: pytest.fail("a row"))
+    with request_deadline.within(0.5):
+        rows = await _pipeline.open_plan_rows(
+            _plan(Route.ENGINE), _state(_Engine(stream)), arrow=True
+        )
+        read = Read(_plan(Route.ENGINE), SimpleNamespace(), rows, rows.batches, live=True)
+        writer = open_results("SELECT", ["s", "o"], read.column_names, BASE, "json")
+        chunks = _document(read, writer)
+        head, ended = await begun(chunks)
+    assert not ended
+    time.sleep(0.6)
+    body = b"".join([chunk async for chunk in rest_of(head, chunks)])
+    solutions = [
+        {
+            "s": {"node": {"domain": "sales", "table": "orders", "key": [i]}},
+            "o": {"literal": i} if i % 7 else None,
+        }
+        for i in range(30000)
+    ]
+    assert body == rdflib_select(["s", "o"], solutions, BASE, "json")
+    assert (audits, told) == ([200], [30000])

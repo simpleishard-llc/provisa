@@ -44,6 +44,7 @@ from provisa.executor.result import ArrowStreamResult
 from tests import source_login
 from tests.embedded_pg import PASSWORD, ROLE
 from tests.integration.worker_boot_harness import WorkerBoot, _config, kept_reads_settled
+from tests.unit.rdflib_writers import rdflib_select
 from tests.unit.test_duckdb_arrow_rows import _SHAPES, _VALUES
 from tests.unit.test_http_graphql_adapter import (
     _PYTHONS,
@@ -58,6 +59,8 @@ from tests.unit.test_http_graphql_adapter import (
     made_hot,
     postgres,  # noqa: F401 -- the module's fixture
 )
+from tests.unit.test_http_sparql_adapter import _BASE
+from tests.unit.test_http_sparql_adapter import _ask as _ask_sparql
 
 _ROLES = ["org_admin", "analyst", "masked"]
 _BRIEF_TTL = 4
@@ -454,6 +457,31 @@ def test_an_answer_of_several_batches_is_sent_as_it_is_read(server, records):
         assert its == records.take(2)
     finally:
         _set(server, limits__default_row_limit=None)
+
+
+def test_a_sparql_answer_of_several_batches_is_streamed_as_rdflib_writes_it(server, records):
+    """REQ-2194: DuckDB's own batches, the rest of them read after the answer has begun, and one
+    record of the read."""
+    query = (
+        f"PREFIX m: <{_BASE}/vocab/sales/many#> "
+        f"SELECT ?m ?label WHERE {{ ?m m:id ?id ; m:label ?label }} ORDER BY ?id LIMIT {_ROWS}"
+    )
+    _query_log(server, True)
+    _set(server, limits__default_row_limit=2 * _ROWS, server__public_url=_BASE)
+    try:
+        records.settled()
+        answer = _ask_sparql(server, query, role="org_admin", accept="text/csv", **_PYTHONS)
+        [record] = records.take(1)
+    finally:
+        _set(server, limits__default_row_limit=None, server__public_url=None)
+    assert answer.status == 200, answer.body[:500]
+    assert ("transfer-encoding", "chunked") in answer.headers
+    assert (record["status_code"], record["route"], record["row_count"]) == (200, "engine", _ROWS)
+    solutions = [
+        {"m": {"iri": f"{_BASE}/id/sales/many/{i}"}, "label": {"literal": f"label {i}"}}
+        for i in range(1, _ROWS + 1)
+    ]
+    assert answer.body == rdflib_select(["m", "label"], solutions, _BASE, "csv")
 
 
 def test_a_row_limit_that_cuts_the_answer_is_told_as_python_tells_it(server):

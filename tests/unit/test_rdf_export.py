@@ -49,6 +49,7 @@ from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
 from provisa.mv.bitemporal import request_as_of
+from provisa.pgwire import governed_plan
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.sparql_query.compiler import compile_sparql
 from provisa.sparql_query.rdf_export import (
@@ -821,7 +822,7 @@ def routed(monkeypatch):
         sql = apply_graph_rewrites(sql, graph_vars, read.graph)
         return make_semantic_sql(sql, model.ctx).sql(dialect="postgres"), graph_vars
 
-    async def export_read(query, lowered, role_id, state, as_of, take, limited):
+    async def export_read(query, lowered, role_id, state, as_of, take):
         calls.append(as_of)
         rows = model.rows_of(lowered)
         if rows:
@@ -837,6 +838,7 @@ def routed(monkeypatch):
     monkeypatch.setattr(sparql_router, "vocabulary_for", vocabulary_for)
     monkeypatch.setattr(sparql_router, "semantic_statement", semantic_statement)
     monkeypatch.setattr(sparql_router, "export_read", export_read)
+    monkeypatch.setattr(governed_plan, "role_governance", lambda *_a: model.gov)
     # The ontology queries read ontology._axioms, a control-plane table this DuckDB model does
     # not hold: the route exports the instance queries here; the integration run reads the axioms.
     from provisa.sparql_query import rdf_export
@@ -894,9 +896,9 @@ def test_the_route_lowers_the_plans_domain_query_with_its_other_queries(routed, 
     ran: list[str] = []
     export_read = routed.router.export_read
 
-    def recording(query, lowered, role_id, state, as_of, take, limited):
+    def recording(query, lowered, role_id, state, as_of, take):
         ran.append(query)
-        return export_read(query, lowered, role_id, state, as_of, take, limited)
+        return export_read(query, lowered, role_id, state, as_of, take)
 
     monkeypatch.setattr(routed.router, "export_read", recording)
     monkeypatch.setattr(
@@ -909,3 +911,25 @@ def test_the_route_lowers_the_plans_domain_query_with_its_other_queries(routed, 
     response = _export(routed, {"scope": "class", "value": CUSTOMER})
     assert response.status_code == 200, bytes(response.body)
     assert stand_in in ran
+
+
+@pytest.mark.parametrize(
+    ("role_limit", "table_limits", "streamed"),
+    [(None, {}, True), (None, {ORDERS: 5}, False), (100_000, {}, False)],
+    ids=["no limit", "a later table's", "the role's"],
+)
+def test_a_long_export_is_streamed_only_where_no_row_limit_may_cut_it(
+    routed, role_limit, table_limits, streamed
+):
+    """REQ-1949: the headers say a query was cut, so a file one may cut is answered whole: also one
+    whose first classes, past what is held, have no limit and a later table has one."""
+    from fastapi.responses import StreamingResponse
+
+    routed.model.con.execute(
+        "INSERT INTO pg.public.customers SELECT i, 'name' || i, 'x' FROM range(10000, 16000) t(i)"
+    )
+    routed.model.gov.limit_ceiling = role_limit
+    routed.model.gov.table_ceilings = table_limits
+    answer = _export(routed, {"scope": "graph", "format": "ntriples"})
+    assert answer.status_code == 200
+    assert isinstance(answer, StreamingResponse) is streamed

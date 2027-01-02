@@ -285,13 +285,15 @@ def _send(
     first, *named = top.decode("latin-1").split("\r\n")
     fields = [(k.lower(), v.strip()) for k, _, v in (line.partition(":") for line in named)]
     if ("transfer-encoding", "chunked") in fields:
-        while not rest.endswith(b"0\r\n\r\n"):
-            rest += _more(sock, rest)
-        answer = b""
-        while rest:
-            size, _, rest = rest.partition(b"\r\n")
-            answer += rest[: int(size, 16)]
-            rest = rest[int(size, 16) + 2 :]
+        answer, size = b"", -1
+        while size:
+            while b"\r\n" not in rest:
+                rest += _more(sock, rest)
+            written, _, rest = rest.partition(b"\r\n")
+            size = int(written, 16)
+            while len(rest) < size + 2:
+                rest += _more(sock, rest)
+            answer, rest = answer + rest[:size], rest[size + 2 :]
     else:
         length = int(dict(fields)["content-length"])
         while len(rest) < length:

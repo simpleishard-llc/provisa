@@ -89,7 +89,7 @@ async def _sparql(monkeypatch, capabilities: list[str]):
     async def _planned(query, statement, role_id, state, **_asked):
         return stand_in_plan(role_id=role_id, physical_sql="SELECT 1", stamp=_mint_stamp())
 
-    async def _opened(plan, state):
+    async def _opened(plan, state, request):
         async def batches():
             yield [tuple(row.get(name) for name in _VARIABLES) for row in _SOLUTIONS]
 

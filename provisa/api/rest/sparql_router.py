@@ -50,6 +50,7 @@ from pydantic import BaseModel
 from provisa.api.rest.cypher_exec import _build_label_map, _resolve_role_id
 from provisa.api.rest.cypher_router import cypher_error
 from provisa.compiler.complexity import ComplexityLimitExceeded
+from provisa.core import request_deadline
 from provisa.core.parameter_binding import ParameterBindingRefused
 
 if TYPE_CHECKING:
@@ -673,11 +674,13 @@ async def _answered_query(  # REQ-2135, REQ-2194
         # The statistics are of the whole read, and a graph session is bound only until this returns.
         whole = stats_enabled or read.graph is not read.model
 
+        deadline = request_deadline.current()
+
         async def begin() -> tuple[Any, Any, Any, bytes, bool]:
-            reading = await open_read(plan, state)
+            reading = await open_read(plan, state, deadline)
             writer = open_writer(reading.column_names)
             chunks = _document(reading, writer)
-            head, ended = await begun(chunks, whole=lambda: whole or reading.says_at_its_end)
+            head, ended = await begun(chunks, whole=whole or reading.says_at_its_end)
             return reading, writer, chunks, head, ended
 
         ran = await run_answered(plan, state, begin, sql_shown=sql_shown_to(state, role_id))
@@ -985,14 +988,15 @@ class RdfLoadRequest(RdfExportRequest):
 
 
 async def _export_of(request: Request, body: RdfExportRequest) -> Any:
-    """``(plan, runner, vocabulary, limited)`` of an export for the caller's role, or the refusal.
+    """``(plan, runner, vocabulary, bounded)`` of an export for the caller's role, or the refusal.
     Every query is compiled and held to the role's rights before any is run, so a refusal is
-    answered before the first triple is written. ``limited`` gets each row limit that bounds a query
-    as it is run (REQ-1949)."""
+    answered before the first triple is written. ``bounded``: whether a row limit of the role, or
+    of a table it reads, may cut one (REQ-1949)."""
     from provisa.api.app import state
     from provisa.api.role_surface import role_surface
     from provisa.gql.translator_types import CypherTranslateError
     from provisa.mv.bitemporal import request_as_of
+    from provisa.pgwire.governed_plan import role_governance
     from provisa.sparql_query.rdf_export import ScopeRefused, plan_export
 
     try:
@@ -1030,32 +1034,25 @@ async def _export_of(request: Request, body: RdfExportRequest) -> Any:
             return statement
         lowered[query] = statement
 
-    limited: list[Any] = []
-
     async def run(query: str, take: Take) -> AsyncGenerator[Any, None]:
         held = lowered[query]
         if held is None:
             return
-        pieces = export_read(query, held, role_id, state, as_of, take, limited)
+        pieces = export_read(query, held, role_id, state, as_of, take)
         async with contextlib.aclosing(pieces):
             async for piece in pieces:
                 yield piece
 
-    return plan, run, vocab, limited
+    gov = role_governance(state, surface, role_id)
+    bounded = gov.limit_ceiling is not None or bool(gov.table_ceilings)
+    return plan, run, vocab, bounded
 
 
 async def export_read(  # REQ-2165, REQ-2194
-    query: str,
-    lowered: tuple[Any, Any],
-    role_id: str,
-    state: Any,
-    as_of: str | None,
-    take: Take,
-    limited: list[Any],
+    query: str, lowered: tuple[Any, Any], role_id: str, state: Any, as_of: str | None, take: Take
 ) -> AsyncGenerator[Any, None]:
     """What ``take`` makes of each batch of one of an export's queries, read through the one
-    pipeline at ``as_of``; :class:`RdfExportFailed` when it is refused or fails. ``limited`` gets
-    the row limit that bounds it, if one does."""
+    pipeline at ``as_of``; :class:`RdfExportFailed` when it is refused or fails."""
     from provisa.api.rest.cypher_router import run_answered, sql_shown_to
     from provisa.api.rest.sparql_read import open_read
     from provisa.compiler.directives import NO_CACHE_HINT
@@ -1071,10 +1068,10 @@ async def export_read(  # REQ-2165, REQ-2194
     )
     if isinstance(plan, Response):
         raise RdfExportFailed(plan)
-    if plan.row_limit is not None:
-        limited.append(plan.row_limit)
-    shown = sql_shown_to(state, role_id)
-    reading = await run_answered(plan, state, lambda: open_read(plan, state), sql_shown=shown)
+    shown, deadline = sql_shown_to(state, role_id), request_deadline.current()
+    reading = await run_answered(
+        plan, state, lambda: open_read(plan, state, deadline), sql_shown=shown
+    )
     if isinstance(reading, Response):
         raise RdfExportFailed(reading)
     pieces = reading.given_to(lambda batch: take(reading.column_names, batch))
@@ -1101,7 +1098,7 @@ class RdfExportFailed(Exception):
 async def sparql_export(request: Request, body: RdfFileRequest) -> Response:  # REQ-2165
     """The role's governed graph in ``scope`` as an RDF file, Turtle or N-Triples: one within
     ``sparql_read.HELD_BYTES`` answered whole, a longer one streamed as its queries are read, and
-    one whose queries a row limit bounds whole, since its headers say that one was cut. A
+    one a row limit may cut whole, since its headers say that one did. A
     query that fails once the stream has begun ends it short, so the client sees a broken transfer,
     never a whole-looking file."""
     from provisa.api.rest.sparql_read import begun, rest_of
@@ -1110,13 +1107,13 @@ async def sparql_export(request: Request, body: RdfFileRequest) -> Response:  # 
     made = await _export_of(request, body)
     if isinstance(made, Response):
         return made
-    plan, run, vocab, limited = made
+    plan, run, vocab, bounded = made
     turtle = body.format == "turtle"
     chunks = document(
         plan, run, vocab.base, "turtle" if turtle else "nt", vocab.prefixes if turtle else {}
     )
     try:
-        head, ended = await begun(chunks, whole=lambda: bool(limited))
+        head, ended = await begun(chunks, whole=bounded)
     except RdfExportFailed as exc:
         return exc.response
     media, name = ("text/turtle", "export.ttl") if turtle else (NTRIPLES, "export.nt")
@@ -1144,7 +1141,7 @@ async def sparql_export_load(request: Request, body: RdfLoadRequest) -> Response
     made = await _export_of(request, body)
     if isinstance(made, Response):
         return made
-    plan, run, vocab, _limited = made
+    plan, run, vocab, _bounded = made
     headers: dict[str, str] = {}
     if body.username is not None:
         token = base64.b64encode(f"{body.username}:{body.password or ''}".encode()).decode()
