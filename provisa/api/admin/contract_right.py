@@ -48,8 +48,9 @@ def request_contract_right(request: "Request") -> "ContractRight":
 @asynccontextmanager
 async def saving_a_command(request: "Request", conn: "Connection") -> AsyncGenerator[None]:
     """The block saves a command or a webhook for ``request``'s caller, in one transaction: a
-    trigger that calls it runs what is saved as the trigger's role, so the caller is asked for that
-    role as storing the trigger asks. Refused, nothing of the block is kept."""
+    trigger that calls it, itself or through the commands it calls, runs what is saved as the
+    trigger's role, so the caller is asked for that role as storing the trigger asks. Refused,
+    nothing of the block is kept."""
     from provisa.core.repositories import scheduled_trigger as trigger_repo
 
     async with conn.transaction():

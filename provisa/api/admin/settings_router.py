@@ -256,8 +256,8 @@ def _refuse_freshness_contracts(request: Request, uploaded: dict) -> None:
 
 
 async def _refuse_commands_of_triggers(request: Request, uploaded: dict) -> None:
-    """REQ-1003: each command the uploaded config brings or changes that an enabled trigger calls,
-    the config's own or one the store alone holds, runs as the trigger's role, so the caller is
+    """REQ-1003: each command the uploaded config brings or changes that an enabled trigger runs,
+    the config's own or one the store alone holds, is run as the trigger's role, so the caller is
     asked for it, before the file is written, as for the trigger (:func:`_require_trigger_roles`).
     One the file held as it is asks nothing here."""
     from provisa.api.admin.capabilities import require_trigger_role
@@ -274,19 +274,25 @@ async def _refuse_commands_of_triggers(request: Request, uploaded: dict) -> None
 
     standing, stated = _runs(read_config()), _runs(uploaded)
     parsed = parse_config_dict(copy.deepcopy(uploaded))
-    changed = [
-        command.model_dump()
+    declared = [
+        (section, command.model_dump())
         for section, commands in (("functions", parsed.functions), ("webhooks", parsed.webhooks))
         for command in commands
-        if standing.get((section, command.name)) != stated.get((section, command.name))
     ]
+    changed = {
+        trigger_repo.command_key(command)
+        for section, command in declared
+        if standing.get((section, command["name"])) != stated.get((section, command["name"]))
+    }
     if not changed:
         return
     assert state.model_db is not None, "a configuration is applied to the acting org's store"
     async with state.model_db.acquire() as conn:
         triggers = await trigger_repo.running_once_stored(conn, parsed.scheduled_triggers)
+        commands = await trigger_repo.commands_once_stored(conn, [c for _, c in declared])
     for trigger in triggers:
-        if trigger_repo.commands_run(trigger, changed):
+        runs = trigger_repo.commands_run(trigger, commands)
+        if any(trigger_repo.command_key(c) in changed for c in runs):
             require_trigger_role(request, trigger["role"])
 
 
