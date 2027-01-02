@@ -234,11 +234,13 @@ When the rows are themselves records of an entity, such as documents, each menti
 
 **Placement** says where the model runs. **Provisa server** runs it in the Provisa process. **Paired remote worker** places it on a worker.
 
-**Budget** is the number of texts the scanner reads afresh in one cycle, a whole number of at least 1. A cycle starts every 5 minutes and rotates through the tagged columns, so a large corpus is covered over several cycles. The budget starts at 200 for the server and 5000 for the remote worker.
+**Budget** is the number of texts the scanner reads afresh in one cycle, a whole number of at least 1. Each cycle rotates through the tagged columns, so a large corpus is covered over several cycles. The budget starts at 200 for the server and 5000 for the remote worker.
+
+**Minutes between scans** is how often a cycle starts, a whole number from 1 to 525600 (a year). It starts at 5. A new value takes effect when you save it, and changing it never causes text to be scanned again. The **Triggers** page lists the scan with its interval, when it last ran and how that ended, and when it runs next. It's read-only there: you change the interval here.
 
 **Scan now**, on the Entities page, scans every tagged item at once, outside the budget. The status line beside it reports the scanner's progress.
 
-A setting that names a value type, an unknown type, handling or placement, an entity that is not table-based, or a budget below 1 is refused with the reason.
+A setting that names a value type, an unknown type, handling or placement, an entity that is not table-based, a budget below 1, or an interval outside its range is refused with the reason.
 
 ### Relationship kinds
 

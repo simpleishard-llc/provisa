@@ -253,7 +253,7 @@ async def test_each_orgs_trigger_writes_only_its_own_orgs_table(two_orgs):
     # (REQ-2094), the one expiry run of role grants and their entitlement entries (REQ-2077,
     # REQ-2219), the access review schedule check (REQ-2266) and the retirement of deprecated
     # glossary terms and data products on their planned date (REQ-2144, REQ-1634), the
-    # relationship kind checks (REQ-2371), the rotating text scanner (REQ-2282) and the refresh of
+    # relationship kind checks (REQ-2371), the refresh of
     # the natural_language companion embeddings by text hash (REQ-427, REQ-2282), and the cleanup
     # of the embeddings of deleted rows (REQ-2282).
     per_org = (
@@ -264,14 +264,17 @@ async def test_each_orgs_trigger_writes_only_its_own_orgs_table(two_orgs):
         "access_review",
         "planned_retirement",
         "relationships:kind_checks",
-        "entities:text_scan",
         "text-embeddings",
         "text-embeddings-cleanup",
     )
     assert {j.id for j in scheduler.get_jobs()} == {
         job
         for org in _ORGS
-        for job in (f"nightly:org_{org}", *(f"{name}:org_{org}" for name in per_org))
+        for job in (
+            f"nightly:org_{org}",
+            f"entities:text_scan:org_{org}:env_prod",  # REQ-2282: each environment's own
+            *(f"{name}:org_{org}" for name in per_org),
+        )
     }
 
     # Fire org trga's job alone, with no org bound, as the scheduler fires it.
