@@ -12,10 +12,11 @@
 """The unit suite's shards (unit-tests.yml), and the check that they run every test once.
 
 A run's ``plan`` job takes the seconds each test file took in the newest finished runs, the median
-of them (unit_seconds.sh: ``timings OUT RUN...``, a directory per run holding its unit-junit-N
-artifacts), and hands them to every shard, so no branch edits a record. ``files K/N SECONDS`` prints the test files of shard K of N: the files are dealt out longest first, each to the
-shard with the least time so far. A file costs its tests' seconds plus FILE_SECONDS for collecting
-it; a file no run had counts as the mean file.
+of the runs that had the file as it is here (unit_seconds.sh: ``timings OUT RUN...``, a directory
+per run holding its unit-junit-N artifacts and tree.tsv, its commit's test files by git blob), and
+hands them to every shard, so no branch edits a record. ``files K/N SECONDS`` prints the test files
+of shard K of N: the files are dealt out longest first, each to the shard with the least time so
+far. A file costs its tests' seconds plus FILE_SECONDS for collecting it; a file no run had counts as the mean file.
 
 Loaded as a pytest plugin (``-p unit_shard``): with PROVISA_UNIT_SHARD (K/N) and
 PROVISA_UNIT_SECONDS set it leaves out of ``pytest tests/unit`` every test file of another shard.
@@ -32,6 +33,7 @@ by file and runs a file's tests together, so every test runs once exactly when e
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import statistics
@@ -39,6 +41,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 REPO = Path(__file__).resolve().parents[2]
 ROOT = "tests/unit"
@@ -116,19 +119,52 @@ def run_seconds(run: Path) -> tuple[dict[str, float], int]:
     return dict(seconds), absent
 
 
-def _by_file(runs: list[dict[str, float]]) -> dict[str, list[float]]:
+class Run(NamedTuple):
+    """One run's seconds per test file, and the git blob each test file was at its commit."""
+
+    seconds: dict[str, float]
+    blobs: dict[str, str]
+
+
+def run_blobs(run: Path) -> dict[str, str]:
+    lines = (run / "tree.tsv").read_text().splitlines()
+    return {path: blob for blob, path in (line.split("\t") for line in lines)}
+
+
+def blob_of(path: Path) -> str:
+    """The id git gives the file's content."""
+    data = path.read_bytes()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def _by_file(runs: list[Run]) -> dict[str, list[float]]:
     """Each file's seconds in every run that has it."""
     taken: dict[str, list[float]] = {}
     for run in runs:
-        for file, seconds in run.items():
+        for file, seconds in run.seconds.items():
             taken.setdefault(file, []).append(seconds)
     return taken
 
 
-def medians(runs: list[dict[str, float]]) -> dict[str, float]:
-    """Each file's median over the runs that have it. One run's time is one machine's: the same
-    files took a shard 10:26 in one run and 15:24 in another (51506489200, 51501351673)."""
-    return {f: round(statistics.median(t), 1) for f, t in sorted(_by_file(runs).items())}
+def _at_this_text(runs: list[Run], blobs: dict[str, str]) -> dict[str, list[float]]:
+    """Each file's seconds in the runs that had it as ``blobs`` has it."""
+    return _by_file(
+        [
+            Run({f: s for f, s in run.seconds.items() if run.blobs[f] == blobs[f]}, run.blobs)
+            for run in runs
+        ]
+    )
+
+
+def medians(runs: list[Run], blobs: dict[str, str]) -> dict[str, float]:
+    """Each file's median over the runs that had it as it is here (``blobs``). One run's time is one
+    machine's: the same files took a shard 10:26 in one run and 15:24 in another (51506489200,
+    51501351673). Another text's time is another file's: one that grew from 55 s to 1,011 was dealt
+    as 55 while most of the runs were from before, and its shard took 21:55 (53283399702)."""
+    # A text no run had yet has only the times of the file's other texts. They are used by design:
+    # most changes to a file leave its time as it was, and the mean file is a worse guess.
+    taken = _by_file(runs) | _at_this_text(runs, blobs)
+    return {f: round(statistics.median(t), 1) for f, t in sorted(taken.items())}
 
 
 _kept: tuple[frozenset[Path], frozenset[Path]] | None = None
@@ -151,6 +187,13 @@ def pytest_ignore_collect(collection_path: Path, config) -> bool | None:
     return True if path in every and path not in mine else None
 
 
+_WHY_LONG = (
+    "If the other shards are near it the suite has outgrown them: add one to the matrix in "
+    ".github/workflows/unit-tests.yml. If they are not, one of this shard's files took longer than "
+    "the plan job counted it as."
+)
+
+
 def budget(taken: int) -> tuple[bool, str]:
     """Whether a shard whose tests took ``taken`` seconds is within the budget, and the line that
     says so."""
@@ -158,15 +201,12 @@ def budget(taken: int) -> tuple[bool, str]:
     if taken > BUDGET_SECONDS:
         return False, (
             f"this shard's tests took {spent}, over the {BUDGET_SECONDS // 60}-minute budget; the "
-            "job is cancelled at its timeout-minutes. The split already follows the times of "
-            "the newest finished runs, so the suite has outgrown the shards: add one to the matrix "
-            "in .github/workflows/unit-tests.yml."
+            f"job is cancelled at its timeout-minutes. {_WHY_LONG}"
         )
     if taken > TARGET_SECONDS:
         return True, (
             f"this shard's tests took {spent}, over the {TARGET_SECONDS // 60}-minute target and "
-            f"failing above {BUDGET_SECONDS // 60}: add a shard to the matrix in "
-            ".github/workflows/unit-tests.yml."
+            f"failing above {BUDGET_SECONDS // 60}. {_WHY_LONG}"
         )
     return True, f"this shard's tests took {spent}; the target is {TARGET_SECONDS // 60}:00."
 
@@ -223,18 +263,23 @@ def main(argv: list[str]) -> int:
         )
         return 0
     if argv[:1] == ["timings"] and len(argv) >= 3:
-        read = [run_seconds(Path(p)) for p in argv[2:]]
-        runs, absent = [seconds for seconds, _ in read], sum(left for _, left in read)
-        result = medians(runs)
+        read = [(Path(p), *run_seconds(Path(p))) for p in argv[2:]]
+        runs = [Run(seconds, run_blobs(p)) for p, seconds, _ in read]
+        absent = sum(left for _, _, left in read)
+        every = _by_file(runs)
+        blobs = {f: blob_of(REPO / f) for f in every}
+        result = medians(runs, blobs)
         Path(argv[1]).write_text(json.dumps(result, indent=1) + "\n")
         print(
             f"{len(result)} files, {sum(result.values()):.0f} s; "
             f"{absent} tests of files not in this checkout"
         )
-        spread = {f: (min(t), max(t)) for f, t in _by_file(runs).items()}
+        spread = {f: (min(t), max(t)) for f, t in every.items()}
         for f in sorted(spread, key=lambda f: (spread[f][0] - spread[f][1], f))[:SPREAD_SHOWN]:
             low, high = spread[f]
             print(f"{low:.0f} to {high:.0f} s, taken as {result[f]:.0f}: {f}")
+        for f in sorted(every.keys() - _at_this_text(runs, blobs).keys()):
+            print(f"{result[f]:.0f} s, of another text of it: {f}")
         return 0
     if argv[:1] == ["budget"] and len(argv) == 2:
         ok, line = budget(int(argv[1]))
