@@ -29,7 +29,12 @@ import pytest
 import yaml
 from sqlalchemy import insert, select
 
-from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
+from provisa.core.config_loader import (
+    _operators_own,
+    apply_config,
+    parse_config_dict,
+    read_config_with_includes,
+)
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories.identity import identity_gap_ids
 from provisa.core.schema_org import glossary_terms, sources
@@ -89,7 +94,9 @@ async def test_a_demo_load_leaves_no_identity_gap(plane, monkeypatch, path):
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(config.parent))
     async with plane.acquire() as conn:
-        await apply_config(parse_config_dict(read_config_with_includes(config)), conn)
+        # The deployment's own file, loaded as its operator's (REQ-1003).
+        declared = parse_config_dict(read_config_with_includes(config))
+        await apply_config(declared, conn, contract_right=_operators_own)
     async with plane.acquire() as conn:
         gaps = await identity_gap_ids(conn)
         names = {
