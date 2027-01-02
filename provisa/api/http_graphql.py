@@ -217,6 +217,9 @@ class _Serving:
         # The access log lines and the spans of requests answered, not written yet (_write_held).
         self._unlogged: collections.deque[tuple[str, int, str, str, int]] = collections.deque()
         self._untraced: collections.deque[tuple[Any, ...]] = collections.deque()
+        self._untraced_runs: collections.deque[tuple[Any, str, int, int, int | None]] = (
+            collections.deque()
+        )
         self._cancelling: threading.Thread | None = None
         self._holding: threading.Thread | None = None
 
@@ -230,6 +233,8 @@ class _Serving:
         self._glossaries = {}
         self._open = True
         model_epochs.watch(self._moved, self._sources_moved, self._tables_moved)
+        with self._lock:
+            self.adapter.under(model_epochs.current())
         self._tending = spawn_long_lived(self._tend(state), name="http-graphql-adapter")
         self._cancelling = threading.Thread(
             target=self._cancel, name="http-graphql-cancels", daemon=True
@@ -245,6 +250,7 @@ class _Serving:
         with self._lock:
             self._open = False
             model_epochs.watch(None)
+            self.adapter.under(0)
             self.adapter.publish(None)
             self._front = None
             self._orgs.clear()
@@ -263,6 +269,9 @@ class _Serving:
     def _moved(self) -> None:
         """Something a read may have been decided under has changed."""
         with self._lock:
+            if self._open:
+                # Read here: of two changes at once, the last to come says the last number.
+                self.adapter.under(model_epochs.current())
             held = [org for org in self._orgs.values() if len(org)]
             if held:
                 epochs = kept_reads.epochs(model_epochs.current())
@@ -540,6 +549,7 @@ class _Serving:
     def _leave_to_python(self) -> None:
         with self._lock:
             self._open = False
+            self.adapter.under(0)
             self.adapter.publish(None)
             self._front = None
 
@@ -608,6 +618,9 @@ class _Serving:
         for name, why in self.adapter.take_cut():
             log.warning("GraphQL root %r failed part way: %s", name, why)
         self._untraced.extend(self.adapter.take_traces())
+        if last or not self._untraced_runs:
+            # The adapter bounds how many it holds: while these wait, the next stay there.
+            self._untraced_runs.extend(self.adapter.take_runs())
         self._write_held(everything=last)
 
     def _write_held(self, *, everything: bool) -> None:
@@ -620,9 +633,9 @@ class _Serving:
         it ends: a span with its request's own times, a log line stamped as it is written, up to a
         save late. ``everything``: the adapter has stopped, and nothing is held back."""
         from provisa.api.model_reload import model_changing
-        from provisa.api.otel_setup import record_served
+        from provisa.api.otel_setup import record_runs, record_served
 
-        while self._unlogged or self._untraced:
+        while self._unlogged or self._untraced or self._untraced_runs:
             if not everything and model_changing():
                 return
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._unlogged))):
@@ -632,6 +645,9 @@ class _Serving:
                 )
             for _ in range(min(_WRITTEN_AT_ONCE, len(self._untraced))):
                 record_served(*self._untraced.popleft())
+            runs = min(_WRITTEN_AT_ONCE, len(self._untraced_runs))
+            if runs:
+                record_runs([self._untraced_runs.popleft() for _ in range(runs)])
 
     async def _glossaries_moved(self, state: Any) -> bool:
         """Whether the glossary of an org whose SPARQL reads are kept is not what they were

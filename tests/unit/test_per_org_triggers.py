@@ -356,5 +356,5 @@ async def test_register_org_triggers_schedules_the_orgs_text_scan_cycle(orgs):
     scheduler = background_scheduler()
     await jobs.register_org_triggers(scheduler, "a", None)
     await jobs.register_org_triggers(scheduler, "b", None)
-    assert scheduler.get_job("entities:text_scan:org_a").args == ("a",)
-    assert scheduler.get_job("entities:text_scan:org_b").args == ("b",)
+    assert scheduler.get_job("entities:text_scan:org_a:env_prod").args == ("a", "prod")
+    assert scheduler.get_job("entities:text_scan:org_b:env_prod").args == ("b", "prod")

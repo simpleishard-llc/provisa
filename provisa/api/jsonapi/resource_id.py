@@ -14,35 +14,86 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Iterable
+from functools import cached_property
+from typing import TYPE_CHECKING, Any
 
+from provisa.api.governed_model import model_in_force
+from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.security.masking import columns_read_as_null
 
+if TYPE_CHECKING:
+    from provisa.compiler.sql_types import TableMeta
+    from provisa.vector.text_reader import TextReader
 
-def key_reads_null(ctx: Any, table_id: int, state: Any, role_id: str) -> bool:  # noqa: ANN401
-    """Whether ``role_id`` reads a column of the table's declared primary key as NULL (REQ-2131,
+
+class NullReads:
+    """What a role reads as NULL (REQ-742, REQ-2131), for one request: a column its own mask
+    makes NULL, and one computed from such a column -- a plain view's, which has no mask of its
+    own. Neither names a row to that role."""
+
+    def __init__(self, state: Any, surface: Any, role_id: str) -> None:  # noqa: ANN401
+        self._state = state
+        self._surface = surface
+        self._role_id = role_id
+
+    @cached_property
+    def _nulled(self) -> frozenset[tuple[int, str]]:
+        # What governs a surface is the model it was built for; one no build made is governed by
+        # the model in force (RoleSurface.model).
+        built_for = self._surface.model
+        model = model_in_force(self._state) if built_for is None else built_for
+        return columns_read_as_null(model.masking_rules, self._role_id)
+
+    @cached_property
+    def _reader(self) -> "TextReader":
+        from provisa.pgwire.governed_plan import role_governance  # noqa: PLC0415
+        from provisa.vector.text_reader import TextReader  # noqa: PLC0415
+
+        gov = role_governance(self._state, self._surface, self._role_id)
+        return TextReader(self._state, gov)
+
+    def any_of(self, table: "TableMeta", columns: Iterable[str]) -> bool:
+        """Whether the role reads one of ``columns`` (physical) of ``table`` as NULL."""
+        if not self._nulled:
+            return False
+        named = {(table.table_id, c) for c in columns}
+        if table.source_id == DERIVED_SOURCE_ID:
+            named = named.union(*(self._reader.computed_from(*c) for c in named))
+        return not self._nulled.isdisjoint(named)
+
+
+def key_reads_null(ctx: Any, table: "TableMeta", nulls: NullReads) -> bool:  # noqa: ANN401
+    """Whether the role reads a column of the table's declared primary key as NULL (REQ-2131,
     REQ-742): that key identifies no row to it, and is served as the nullable column it is."""
-    keys = ctx.pk_columns.get(table_id) or []
-    return bool(keys) and not columns_read_as_null(
-        state.masking_rules, table_id, role_id
-    ).isdisjoint(keys)
+    return nulls.any_of(table, ctx.pk_columns.get(table.table_id) or [])
 
 
 def resource_id_columns(
     ctx: Any,  # noqa: ANN401
-    table_id: int,
+    table: "TableMeta",
     physical_to_gql: dict[str, str],
-    state: Any,  # noqa: ANN401 — AppState
-    role_id: str,
+    nulls: NullReads,
 ) -> list[str]:
     """A root resource's id columns, physical, in key order: its declared primary key;
     otherwise the column an approved relationship points at; otherwise a column named id;
     otherwise none, and its id is its position in the response. No read is refused for want of
     a key. Only a type with id columns offers a single-resource lookup.
 
-    A resource whose key the role reads as NULL (:func:`key_reads_null`) has its position too."""
-    if key_reads_null(ctx, table_id, state, role_id):
+    A resource whose id columns the role reads as NULL (:class:`NullReads`), declared its key or
+    not, has its position too."""
+    if key_reads_null(ctx, table, nulls):
         return []
+    columns = _identifying_columns(ctx, table.table_id, physical_to_gql)
+    return [] if nulls.any_of(table, columns) else columns
+
+
+def _identifying_columns(
+    ctx: Any,  # noqa: ANN401
+    table_id: int,
+    physical_to_gql: dict[str, str],
+) -> list[str]:
+    """:func:`resource_id_columns`, whatever the role reads in them."""
     keys = ctx.pk_columns.get(table_id) or []
     if keys and all(k in physical_to_gql for k in keys):
         return list(keys)

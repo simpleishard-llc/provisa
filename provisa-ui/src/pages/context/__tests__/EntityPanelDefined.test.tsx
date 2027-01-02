@@ -65,6 +65,7 @@ const textApi = vi.hoisted(() => ({
     types: [{ type: "ORG", entity: null, handling: "ignore" }],
     placement: "server",
     budget: 200,
+    interval_minutes: 5,
     entities: ["party"],
     can_edit: false,
   })),

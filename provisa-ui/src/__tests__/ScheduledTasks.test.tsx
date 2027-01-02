@@ -73,6 +73,7 @@ function task(over: Record<string, unknown> = {}) {
     name: "Nightly Rollup",
     firesOn: "schedule",
     cronExpression: "0 2 * * *",
+    everyMinutes: null,
     onTable: null,
     onEvent: null,
     webhookUrl: null,
@@ -166,6 +167,40 @@ describe("ScheduledTasks — SQL trigger", () => {
       sql: "INSERT INTO audit.d SELECT '{{YYYY-MM-DD}}'",
       role: "ops",
     });
+  });
+
+  it("lists the text scan with its interval and last run, changed only in its own settings", () => {
+    mockTasks = [
+      task(),
+      task({
+        id: "entities:text_scan",
+        name: "Text scan for entities",
+        kind: "text_scan",
+        cronExpression: null,
+        everyMinutes: 45,
+        sql: null,
+        role: null,
+        lastRunAt: "2027-01-01T14:00:00+00:00",
+        lastOutcome: "succeeded",
+        nextRunAt: "2027-01-01T14:45:00+00:00",
+      }),
+    ];
+    render(<ScheduledTasks title="Admin — Triggers" />);
+    const row = screen.getByTestId("scheduled-task-row-entities:text_scan");
+    expect(within(row).getByText("Every 45 min")).toBeTruthy();
+    expect(within(row).getByText("Text scan")).toBeTruthy();
+    expect(within(row).getByText("succeeded")).toBeTruthy();
+    // Nobody deletes it, so its row has no box; the trigger beside it has one.
+    expect(within(row).queryByRole("checkbox")).toBeNull();
+    const own = screen.getByTestId("scheduled-task-row-nightly");
+    expect(within(own).getByRole("checkbox")).toBeTruthy();
+
+    openRow("entities:text_scan");
+    expect(screen.getByTestId("scheduled-task-set-in").getAttribute("href")).toBe(
+      "/context/entities?tab=settings",
+    );
+    for (const act of ["toggle", "edit", "duplicate", "delete"])
+      expect(screen.queryByTestId(`scheduled-task-${act}`)).toBeNull();
   });
 
   it("lists an existing SQL trigger and can delete it from its panel", async () => {

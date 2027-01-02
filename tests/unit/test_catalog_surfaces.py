@@ -25,6 +25,7 @@ from graphql import print_schema
 
 from provisa.api.jsonapi.spec import generate_jsonapi_openapi_spec
 from provisa.api.rest.openapi_spec import generate_rest_openapi_spec
+from provisa.api.role_surface import RoleSurface
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.parser import parse_query
@@ -135,7 +136,7 @@ def _input(role: dict = ROLE) -> SchemaInput:
 def _state(role: dict = ROLE) -> SimpleNamespace:
     si = _input(role)
     ctx = build_context(si)
-    surface = SimpleNamespace(
+    surface = RoleSurface(
         schema=generate_schema(si), context=ctx, table_path_map=build_table_path_map(si)
     )
     return SimpleNamespace(
@@ -143,6 +144,7 @@ def _state(role: dict = ROLE) -> SimpleNamespace:
         contexts={role["id"]: ctx},
         roles={role["id"]: role},
         schema_build_cache={"tables": _tables()},
+        masking_rules={},  # as the real state: always held, none until a column has one
     )
 
 
