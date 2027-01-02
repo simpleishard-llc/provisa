@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import ctypes
 import functools
 import gc
 import os
 import sys
 import threading
+import time
 import tracemalloc
 import weakref
 from pathlib import Path
@@ -59,8 +61,10 @@ def _limited(maxsize: Any = 128, typed: bool = False) -> Any:
 
 functools.lru_cache = _limited  # type: ignore[assignment]  # before the modules that use it
 
-from provisa.api import http_graphql  # noqa: E402
+from provisa.api import http_graphql, kept_reads  # noqa: E402
+from provisa.audit import writer  # noqa: E402
 from provisa.compiler import compiled_query_cache, prepared, walk_checks  # noqa: E402
+from provisa.core.database import bounded_connection  # noqa: E402
 from provisa.observability import redaction_otel  # noqa: E402
 from provisa.pgwire import _pipeline, client_statement  # noqa: E402
 from provisa.security import redaction  # noqa: E402
@@ -210,7 +214,44 @@ def _lines_grown() -> list[tuple[str, int]]:
     return [(at, n) for n, at in gained[:_TRACED] if n > 0] if was else []
 
 
+#: The longest a reading waits for what the requests before it left to be written.
+_CAUGHT_UP_S = 120.0
+#: Within this the adapter hands Python what it owes.
+_HANDED_S = 2 * kept_reads.TEND_S
+#: More than half of 8 MiB, as the largest audit batch is: libpq doubles a connection's send buffer
+#: until what is sent fits, and keeps it at that while the connection is open.
+_SENT = "x" * (5 * 2**20)
+
+
+def _caught_up() -> None:
+    """Wait until nothing of the requests answered is still to be written: their audit records,
+    access log lines and spans. Those in flight are not what the server keeps."""
+    serving = http_graphql._serving
+    assert serving is not None
+    ends = time.monotonic() + _CAUGHT_UP_S
+    empty = 0
+    while empty < 2:  # what the adapter still had at the first look is with Python at the second
+        time.sleep(_HANDED_S)
+        waiting = len(serving._unlogged) + len(serving._untraced)
+        empty = 0 if waiting else empty + 1
+        assert time.monotonic() < ends, f"{waiting} access log lines and spans still to be written"
+    assert writer.flush_audit(ends - time.monotonic()), writer.audit_writer_status()
+
+
+def _fill_send_buffers() -> None:
+    """Open every connection an audit batch may be sent on, and have each send as much as the
+    largest batch. Each would else take its 8 MiB whenever it first carried one, which is at no
+    step in particular. All are held at once: the pool lends the one given back last."""
+    for engine in {store.record_db.engine for store in writer.audit_writer()._all()}:
+        with contextlib.ExitStack() as held:
+            for _ in range(engine.pool.size()):
+                conn = held.enter_context(bounded_connection(engine))
+                conn.exec_driver_sql("SELECT length(%s::text)", (_SENT,))
+
+
 def _read(grown: bool, lines: bool) -> dict[str, Any]:
+    _caught_up()
+    _fill_send_buffers()
     gc.collect()
     traced, _peak = tracemalloc.get_traced_memory()
     native = _mallinfo2()
