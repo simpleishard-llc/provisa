@@ -2377,7 +2377,12 @@ class ProvisaFlightServer(
         # a Cypher CREATE INDEX …) is answered with the pipeline's one refusal — CREATE would
         # otherwise read as Cypher and DROP / ALTER as GraphQL, each with an error of its own.
         # A CREATE TABLE ... AS SELECT is SQL, and the pipeline's to do (REQ-1926).
-        from provisa.compiler.definitions import NotAvailableHere, refuse_definition_text
+        from provisa.compiler.definitions import (
+            CARRIED_OUT,
+            DefinitionNotAvailable,
+            NotAvailableHere,
+            refuse_definition_text,
+        )
         from provisa.compiler.table_from_query import table_from_query
 
         try:
@@ -2385,6 +2390,9 @@ class ProvisaFlightServer(
             if not creates:
                 refuse_definition_text(query_text)
         except NotAvailableHere as exc:
+            if isinstance(exc, DefinitionNotAvailable) and exc.kind in CARRIED_OUT:
+                # REQ-2515: SQL's own statement, in no other language
+                return self._do_get_sql_governed(request)
             raise _flight_error(str(exc), exc) from exc
         if creates:
             return self._do_get_sql_governed(request)

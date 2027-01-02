@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from provisa.core.listed_types import ColumnKey, Listed, differs, listed_of, states_types
+from provisa.core.org_ids import runs_jobs_of
 
 log = logging.getLogger(__name__)
 
@@ -320,15 +321,19 @@ async def _check_one_at_a_time(state: Any) -> None:
 
 
 def start(state: Any) -> None:
-    """Check the bound runtime's columns after a build of its model, detached: no one waits."""
+    """Check the bound runtime's columns after a build of its model, detached: no one waits.
+    REQ-2006: not the deployment's on the sandbox tier, which answers no read of it. A source with
+    no driver of its own is listed by the engine, and a type this tier's engine gives a column,
+    recorded in the shared model, would have the deployment's own check find it drifted."""
     from provisa.core.connection_loop import spawn_background
+    from provisa.core.request_context import require_current_org
 
-    if _asked(state):
+    if runs_jobs_of(require_current_org()) and _asked(state):
         spawn_background(_check_one_at_a_time(state), name="column-drift")
 
 
 async def check_every_runtime() -> None:
-    """Check the columns of each org environment this process serves."""
+    """Check the columns of each org environment whose jobs this process runs (:func:`start`)."""
     from provisa.api.app import state
     from provisa.core.environments import PROD
     from provisa.core.request_context import (
@@ -341,6 +346,8 @@ async def check_every_runtime() -> None:
     for runtime in state.org_registry.runtimes():
         if runtime.model_db is None:
             continue  # dropped since listed
+        if not runs_jobs_of(runtime.org_id):
+            continue
         org = set_current_org(runtime.org_id)
         env = set_current_env(None if runtime.env == PROD else runtime.env)
         try:

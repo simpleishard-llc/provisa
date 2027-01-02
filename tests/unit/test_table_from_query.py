@@ -126,6 +126,58 @@ def test_a_surface_that_does_not_say_so_creates_no_table(monkeypatch):
         )
 
 
+_TAKEN = [
+    ("CREATE TABLE sales.made AS SELECT id FROM sales.orders", "CREATE TABLE"),
+    ("CREATE PROPERTY GRAPH g VERTEX TABLES (sales.orders)", "CREATE PROPERTY GRAPH"),
+    ("DROP PROPERTY GRAPH g", "DROP PROPERTY GRAPH"),
+]
+
+
+@pytest.mark.parametrize("sql", [sql for sql, _ in _TAKEN])
+def test_flight_takes_each_definition_sql_carries_out_as_sql(monkeypatch, sql):
+    """A made table (REQ-1926) and a property graph (REQ-2515) are both handed to the governed SQL
+    path; neither opening is read as Cypher's or GraphQL's."""
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    server = ProvisaFlightServer.__new__(ProvisaFlightServer)
+    monkeypatch.setattr(server, "_do_get_sql_governed", lambda request: ("sql", request["query"]))
+    assert server._execute_query({"query": sql, "role": "analyst"}) == ("sql", sql)
+
+
+@pytest.mark.parametrize(
+    "sql,why",
+    [
+        ("CREATE TABLE sales.made (id INT)", "CREATE TABLE is not available here"),
+        ("CREATE TABLE made AS SELECT 1 AS n", "name the domain"),
+        ("DROP TABLE sales.made", "DROP TABLE is not available here"),
+    ],
+)
+def test_flight_refuses_every_other_definition(sql, why):
+    from provisa.api.flight.server import ProvisaFlightServer
+
+    server = ProvisaFlightServer.__new__(ProvisaFlightServer)
+    with pytest.raises(Exception, match=why):
+        server._execute_query({"query": sql, "role": "analyst"})
+
+
+@pytest.mark.parametrize("sql,tag", _TAKEN)
+def test_pgwire_answers_each_with_its_own_command_tag(sql, tag):
+    from provisa.pgwire.client_statement import ClientStatement
+    from provisa.pgwire.server import _status_of
+
+    plan = SimpleNamespace(makes=object()) if tag == "CREATE TABLE" else None
+    assert _status_of(ClientStatement(sql), QueryResult(rows=[], column_names=[]), plan) == tag
+
+
+@pytest.mark.parametrize("sql", [sql for sql, _ in _TAKEN])
+def test_pgwire_describes_each_as_answering_no_rows(pipeline, sql):  # noqa: F811
+    from provisa.pgwire import _pipeline
+    from provisa.pgwire.client_statement import ClientStatement
+
+    described = asyncio.run(_pipeline.describe_pgwire_statement(ClientStatement(sql), "analyst"))
+    assert (described.shape, described.governed) == ([], None)
+
+
 def test_no_kept_plan_answers_it_again():
     """A plan kept for its words would be run again with no right asked and no table made."""
     from provisa.api.kept_reads import MORE_THAN_A_READ

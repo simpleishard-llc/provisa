@@ -905,6 +905,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
           frames={frames}
           effective={effectiveDataRef.current}
           roleHeader={roleHeaderValue}
+          domains={viewDomains}
           prefixes={prefixes}
           onClose={() => setShowExportModal(false)}
         />

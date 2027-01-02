@@ -770,6 +770,12 @@ def _status_of(statement: ClientStatement, result: Any, plan: Any) -> str:
         return _TEMP_TAGS.get(temp.kind) or _write_tag(statement, result)
     if plan is not None and getattr(plan, "makes", None) is not None:
         return "CREATE TABLE"  # REQ-1926: CREATE TABLE ... AS SELECT
+    from provisa.api import property_graphs
+    from provisa.compiler.definitions import definition_kind
+
+    graph = property_graphs.statement_of(statement)
+    if graph is not None:  # REQ-2515
+        return str(definition_kind(graph))
     return _tag_from_sql(statement.text)
 
 
@@ -4781,7 +4787,12 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         """DECLARE name [...] CURSOR [...] FOR <select> — runs the SELECT through the normal
         governed pipeline (``ctx.execute_sql``, same as any SELECT), and stores its lazy row
         generator on the session for FETCH/MOVE/CLOSE to consume."""
-        from provisa.compiler.definitions import DefinitionNotAvailable, definition_refusal
+        from provisa.api import property_graphs
+        from provisa.compiler.definitions import (
+            DefinitionNotAvailable,
+            definition_kind,
+            definition_refusal,
+        )
 
         # REQ-913: client-utility -- a cursor command (DECLARE, FETCH, MOVE, CLOSE) read once as text
         m = _DECLARE_CURSOR_RE.match(stmt)
@@ -4802,6 +4813,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             r"NO\s+SCROLL", scroll_kw, re.IGNORECASE
         )
         try:
+            graph = property_graphs.statement_of(ClientStatement(inner_sql))
+            if graph is not None:  # REQ-2515: a change of the model is no query either
+                raise DefinitionNotAvailable(str(definition_kind(graph)))
             # ctx.execute_sql is typed to buenavista's base QueryResult, but every path through
             # ProvisaSession.execute_sql (the sole session implementation reachable here) returns
             # a ProvisaQueryResult — the only one that implements close().

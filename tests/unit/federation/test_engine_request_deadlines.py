@@ -316,7 +316,7 @@ def test_databricks_run_arrow_cancels_its_cursor() -> None:
             pass
 
     rt = DatabricksFederationRuntime.__new__(DatabricksFederationRuntime)
-    rt._conn = type("_Conn", (), {"cursor": lambda self: _Cur()})()  # type: ignore[attr-defined]
+    rt._pool = pool_over(type("_Conn", (), {"cursor": lambda self: _Cur()})())
     _expect_deadline_cancel(lambda: rt.run_arrow("SELECT 1"), b)
 
 

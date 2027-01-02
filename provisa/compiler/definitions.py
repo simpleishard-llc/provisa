@@ -15,7 +15,7 @@ config), or created in the data source and admitted into the model. A statement 
 alters or drops a relation — ``CREATE TABLE``, ``CREATE VIEW``, ``ALTER``, ``DROP``, an index, a
 sequence, a schema — is refused wherever a client can send a statement, with one message.
 
-One is taken (REQ-1926): a client's ``CREATE TABLE … AS SELECT`` over SQL over HTTP, pgwire or
+One of these is taken (REQ-1926): a client's ``CREATE TABLE … AS SELECT`` over SQL over HTTP, pgwire or
 Flight SQL, which creates the table and registers it in the model in one statement
 (``provisa.compiler.table_from_query``). Those surfaces read it before this check; anywhere else it
 is refused here as the rest are.
@@ -30,7 +30,11 @@ action) raises the same :class:`DefinitionNotAvailable` where it recognises it.
 Data writes are not definitions: ``INSERT`` / ``UPDATE`` / ``DELETE`` / ``MERGE`` / ``TRUNCATE``
 parse as their own statement kinds and are not touched here; they are mutations, admitted by
 ``provisa.compiler.write_admission`` (REQ-1942: a TRUNCATE runs as itself, for a role holding the
-write right with no row filter on the table)."""
+write right with no row filter on the table).
+
+A property graph is defined by a statement too (REQ-2515): ``CREATE PROPERTY GRAPH`` and
+``DROP PROPERTY GRAPH``, each sent alone, are taken by ``provisa.api.property_graphs`` before the
+pipeline. One that reaches it, inside an EXPLAIN or a view's definition, is refused as any is."""
 
 from __future__ import annotations
 
@@ -39,10 +43,16 @@ from typing import Any
 
 import sqlglot.expressions as exp
 
+from provisa.transpiler.sqlglot_nodes import CreatePropertyGraph, DropPropertyGraph
+
 _HOW = (
     "is not available here: create it in the model (admin pages, admin API or config), or "
     "create it in the data source and admit it into the model."
 )
+
+
+#: The definitions the SQL surfaces carry out (REQ-2515).
+CARRIED_OUT = frozenset({"CREATE PROPERTY GRAPH", "DROP PROPERTY GRAPH"})
 
 
 class NotAvailableHere(ValueError):
@@ -71,6 +81,10 @@ class DefinitionNotAvailable(NotAvailableHere):
 def definition_kind(tree: Any) -> str | None:
     """The statement kind of ``tree`` when it defines, alters or drops something — ``CREATE
     TABLE``, ``DROP VIEW``, ``ALTER TABLE`` … — else None."""
+    if isinstance(tree, CreatePropertyGraph):
+        return "CREATE PROPERTY GRAPH"
+    if isinstance(tree, DropPropertyGraph):
+        return "DROP PROPERTY GRAPH"
     if isinstance(tree, exp.Create):
         verb = "CREATE"
     elif isinstance(tree, exp.Drop):

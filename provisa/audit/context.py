@@ -38,7 +38,7 @@ import functools
 from collections.abc import Callable, Coroutine, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, ParamSpec, TypeVar
 
@@ -56,11 +56,14 @@ class AuditIdentity:
                ``grpc``, ``mcp``, ``bolt``)
     statement  the SQL text the client sent, where the surface governs a text it wrote from
                it; None where what is governed is what was sent
+    exported_to  where the rows read are sent on to, for a read made to be exported (an address
+               without its login): the row's ``enforced`` says it; None for every other read
     """
 
     user_id: str
     surface: str
     statement: str | None = None
+    exported_to: str | None = None
 
 
 # The principal an unauthenticated deployment's requests are attributed to — the ``anonymous``
@@ -154,6 +157,17 @@ def read_as(
         return run
 
     return wrap
+
+
+@contextmanager
+def exporting(surface: str, to: str) -> Iterator[None]:
+    """The block reads, as whoever is bound, what is then sent ``to``: its rows and its denials
+    are recorded under ``surface`` and name the destination."""
+    person = current_audit_identity()
+    if person is None:
+        raise ReaderNotNamed(f"an export to {to} is read for nobody (provisa.audit.context)")
+    with reader_scope(replace(person, surface=surface, exported_to=to)):
+        yield
 
 
 @contextmanager

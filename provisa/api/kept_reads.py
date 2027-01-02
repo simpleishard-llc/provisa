@@ -85,8 +85,9 @@ def check_deployment(state: Any) -> None:
         raise Pythons("the model is being rebuilt")
 
 
-def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> None:
-    """What decides a request of ``role`` in the org by more than the model."""
+def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str, *, began: float) -> None:
+    """What decides a request of ``role`` in the org by more than the model. ``began``: when the
+    request did (``time.monotonic``)."""
     from provisa.core import commerce
     from provisa.core.environments import PROD
     from provisa.core.org_ids import is_demo_sandbox
@@ -104,8 +105,9 @@ def check_org(state: Any, org_id: str, role: dict[str, Any], role_id: str) -> No
         raise Pythons("a sandbox's every request is recorded as its use")  # REQ-2006
     if names_anyone(state, role_id):
         raise Pythons("a person's own lists may narrow the role")  # REQ-2219
-    # REQ-1910: an open window traces whatever it covers; unread, it is not known to be closed.
-    if state.admin_db is not None and held_windows(state.admin_db) != ():
+    # REQ-1910: an open window traces whatever it covers; unread, it is not known to be closed. One
+    # opened elsewhere since ends the read: the adapter compares them as it tends (_Serving._look).
+    if state.admin_db is not None and held_windows(state.admin_db, began) != ():
         raise Pythons("a debug-trace window is open, or they were not read lately")
 
 

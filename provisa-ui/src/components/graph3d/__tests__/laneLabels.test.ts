@@ -52,6 +52,7 @@ function elementsAtCap() {
     laneDiagram(data, data, new Set()),
     (n) => `+${n} columns`,
     (k) => k,
+    (g) => g,
     (r) => r,
   );
   return graphElements(graph);

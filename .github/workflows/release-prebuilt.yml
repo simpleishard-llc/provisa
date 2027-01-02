@@ -48,6 +48,7 @@ jobs:
       core_images_amd64_manifest_name: ${{ steps.meta.outputs.core_images_amd64_manifest_name }}
       trino_image_name: ${{ steps.meta.outputs.trino_image_name }}
       trino_image_amd64_name: ${{ steps.meta.outputs.trino_image_amd64_name }}
+      trino_tier_images_name: ${{ steps.meta.outputs.trino_tier_images_name }}
       plugins_name: ${{ steps.meta.outputs.plugins_name }}
     steps:
       - uses: actions/checkout@v4
@@ -586,7 +587,6 @@ jobs:
           set -o pipefail
           mkdir -p images
           for img in \
-            "bitnamilegacy/minio:latest" \
             "ghcr.io/smithclay/otlp2parquet:0.12.0" \
             "otel/opentelemetry-collector-contrib:0.99.0" \
             "prom/prometheus:v2.51.2" \
@@ -675,6 +675,68 @@ jobs:
           retention-days: 1
 
   # ── Package extension image tarballs (Option A) ─────────────────────────────
+
+  # REQ-227: what docker-compose.core.yml runs beside the Trino engine and the core images, so a
+  # macOS deployment on Docker starts with no network. Pulled and saved only, never run: no
+  # emulation is needed.
+  package-trino-tier-images:
+    name: Package the Trino tier's other images for release (arm64)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # attaches what it builds to the draft release
+    needs: [metadata]
+    steps:
+      # The attach action and the tag's notes page (ensure-release's body), first: a checkout
+      # empties the workspace.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/actions
+            docs/releases
+
+      - name: Pull the images and package them as a single tarball
+        run: |
+          # pipefail: a failed `docker save` piped into gzip otherwise ships a truncated image.
+          # save --platform: see pull-images-core.
+          set -o pipefail
+          mkdir -p trino-tier-images
+          for img in \
+            "apache/hive:4.0.0" \
+            "bitnamilegacy/minio:latest" \
+            "bitnamilegacy/minio-client:latest"; do
+            tag="${img##*/}"
+            tag="${tag//:/-}"
+            docker pull --platform linux/arm64 "$img"
+            docker save --platform linux/arm64 "$img" | gzip -9 > "trino-tier-images/${tag}.tar.gz"
+          done
+          tar -czf "${{ needs.metadata.outputs.trino_tier_images_name }}" -C trino-tier-images/ .
+
+      # GitHub refuses a release asset of 2 GiB or more; a dry run fails here as a release would.
+      - name: Check the Trino tier images tarball is under 2 GiB
+        uses: ./.github/actions/check-release-asset-size
+        with:
+          files: "${{ needs.metadata.outputs.trino_tier_images_name }}"
+
+      # A dry run keeps it in the run (its only home: nothing is attached); a release attaches it
+      # to the draft directly, never through an artifact.
+      - name: Upload Trino tier images tarball
+        if: ${{ !inputs.publish }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: trino-tier-images-tarball
+          path: "${{ needs.metadata.outputs.trino_tier_images_name }}"
+          if-no-files-found: error
+          # A release publishes its dry run's: kept while it waits on its known issues.
+          retention-days: 5
+          compression-level: 0
+
+      - name: Attach the Trino tier images tarball to the draft release
+        if: inputs.publish
+        uses: ./.github/actions/attach-release-assets
+        with:
+          tag: ${{ inputs.version }}
+          files: "${{ needs.metadata.outputs.trino_tier_images_name }}"
 
   package-obs-images:
     name: Package obs image tarballs for release

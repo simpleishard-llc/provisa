@@ -66,6 +66,8 @@ import { allHopsCypher, drawnCypher, termsCypherGraph } from "../ontologyCypher"
 import WALKS from "./ontologyWalks.json";
 import type { QueryLanguage } from "../useOntology";
 
+/** What the compile answers for an API the read has no request on. */
+const NO_REQUEST = { query: null, clause: null, reason: "x" };
 const QUERY = "query Ontology {\n  _terms: on_terms { id: id }\n}";
 const WALK =
   "MATCH (t:Terms {id: 7})-[:KIND_OF*0..2]-(a:Terms) " +
@@ -106,7 +108,13 @@ beforeEach(() => {
   // The GraphQL compiles to no Cypher: the view's own is offered all the same.
   compiles.answer = {
     queries: [
-      { root_field: "_terms", semantic_sql: "SELECT 1", compiled_cypher: null, cypher_error: "x" },
+      {
+        root_field: "_terms",
+        semantic_sql: "SELECT 1",
+        compiled_cypher: null,
+        cypher_error: "x",
+        apis: { rest: NO_REQUEST, jsonapi: NO_REQUEST, grpc: NO_REQUEST, odata: NO_REQUEST },
+      },
     ],
   };
 });

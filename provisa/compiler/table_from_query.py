@@ -10,7 +10,7 @@
 
 """``CREATE TABLE target AS SELECT ...`` from a client (REQ-1926): read here.
 
-The one definition a client may send beside a session's temporary table. It is done in three
+A definition a client may send, as a temporary table's or a property graph's is. It is done in three
 steps: the query is governed, routed and run as any read of the person's, over any number of
 sources; the table is created in a source that takes writes and filled with the rows; and it is
 registered in the model as a table created by hand is. This module reads the statement.

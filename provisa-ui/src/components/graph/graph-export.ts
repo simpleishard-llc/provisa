@@ -8,7 +8,9 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { isRdfCell, refusalText } from "./sparql";
+import { cypherError } from "./frameStatements";
+import { isRdfCell } from "./sparql";
+import { selectedDomainsQuery } from "../../api/selectedDomains";
 import { INJECTED_PROPS, type GNode, type GEdge } from "./graph-model";
 
 function _exportableProps(props: Record<string, unknown>): Record<string, unknown> {
@@ -29,7 +31,22 @@ export interface KeptAsText {
   reason: string;
 }
 
-/** The graph as both exports send it; the server writes the Cypher of either (REQ-713). */
+/** What is exported: what is drawn, or what the server reads itself, whole (REQ-713): a query's
+ * answer, or the graph session. */
+export type Neo4jSource =
+  | { nodes: GNode[]; edges: GEdge[] }
+  | { read: "query"; query: string; variables: Record<string, unknown> }
+  | { read: "session" };
+
+/** Who asks for an export, and what stops it. */
+export interface Neo4jAsker {
+  roleHeader: string | undefined;
+  /** The domain filter's selection, which a query's wildcards reach, as when it was run. */
+  domains: ReadonlySet<string> | null;
+  signal?: AbortSignal;
+}
+
+/** What is drawn as both exports send it; the server writes the Cypher of either (REQ-713). */
 export function graphBody(nodes: GNode[], edges: GEdge[]) {
   return {
     nodes: nodes.map((n) => ({
@@ -52,29 +69,40 @@ export function graphBody(nodes: GNode[], edges: GEdge[]) {
   };
 }
 
-async function _post<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
+const _sourceBody = (source: Neo4jSource) =>
+  "read" in source ? source : graphBody(source.nodes, source.edges);
+
+async function _post<T>(path: string, body: unknown, asker: Neo4jAsker): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (asker.roleHeader) headers["X-Provisa-Role"] = asker.roleHeader;
+  const res = await fetch(`${path}${selectedDomainsQuery(asker.domains)}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
+    signal: asker.signal,
   });
-  if (!res.ok) throw new Error(await refusalText(res));
+  if (!res.ok) {
+    const text = await res.text();
+    if (!res.headers.get("content-type")?.includes("json")) throw new Error(text); // a proxy's page
+    const { error, violations = [] } = cypherError(JSON.parse(text), res.status);
+    throw new Error([error, ...violations].join("\n"));
+  }
   return res.json() as Promise<T>;
 }
 
 export function fetchCypherScript(
-  nodes: GNode[],
-  edges: GEdge[],
+  source: Neo4jSource,
+  asker: Neo4jAsker,
 ): Promise<{ script: string; kept_as_text: KeptAsText[] }> {
-  return _post("/data/neo4j-export/script", graphBody(nodes, edges));
+  return _post("/data/neo4j-export/script", _sourceBody(source), asker);
 }
 
 export function exportToNeo4j(
-  nodes: GNode[],
-  edges: GEdge[],
+  source: Neo4jSource,
   conn: Neo4jConnection,
+  asker: Neo4jAsker,
 ): Promise<{ imported: number; errors: string[]; kept_as_text: KeptAsText[] }> {
-  return _post("/data/neo4j-export", { ...conn, ...graphBody(nodes, edges) });
+  return _post("/data/neo4j-export", { ...conn, ..._sourceBody(source) }, asker);
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
