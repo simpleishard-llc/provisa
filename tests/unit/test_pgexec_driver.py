@@ -26,8 +26,10 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
 
 from provisa.core import request_deadline
+from provisa.core.pg_session import UNDO
 from provisa.executor.drivers.postgresql import PgRows, PostgreSQLDriver
 from tests.bound_statements import authored, bound
 from tests.embedded_pg import DATABASE, PASSWORD, ROLE
@@ -338,6 +340,43 @@ def test_the_connections_a_quiet_source_does_not_need_go_back_to_the_pool(embedd
             time.sleep(0.05)
         assert not drv._lender.above_min()
         assert _ask(drv, "SELECT 1").rows == [(1,)]
+    finally:
+        asyncio.run(drv.close())
+
+
+def test_steady_reads_keep_open_only_the_connections_they_use(embedded_postgres, monkeypatch):
+    """One read after another takes the last connection wiped, so the others of a burst stay idle
+    and are closed while the reads go on; the rest are once they end."""
+
+    class _ClosesSoon(ConnectionPool):
+        def __init__(self, **kw: Any) -> None:
+            super().__init__(max_idle=0.3, **kw)
+
+    monkeypatch.setattr("provisa.executor.drivers.postgresql.ConnectionPool", _ClosesSoon)
+    drv = PostgreSQLDriver(undo=UNDO)
+    pg = embedded_postgres
+    asyncio.run(drv.connect("127.0.0.1", pg.port, DATABASE, ROLE, PASSWORD, 1, 6))
+    try:
+        burst = [drv._lend() for _ in range(6)]
+        pids = [held.conn.info.backend_pid for held in burst]
+        for held in burst:
+            drv._release(held, None)
+        with psycopg.connect(pg.dsn(), autocommit=True) as conn:
+
+            def _open() -> int:
+                asked = "SELECT count(*) FROM pg_stat_activity WHERE pid = ANY(%s)"
+                return conn.execute(asked, (pids,)).fetchone()[0]
+
+            assert _open() == 6
+            until = time.monotonic() + 30
+            while _open() > 3 and time.monotonic() < until:
+                for _ in range(50):
+                    _pid(drv)
+            assert _open() <= 3
+            while _open() > 1 and time.monotonic() < until:
+                time.sleep(0.05)
+            assert _open() == 1
+        assert _pid(drv) in pids
     finally:
         asyncio.run(drv.close())
 
