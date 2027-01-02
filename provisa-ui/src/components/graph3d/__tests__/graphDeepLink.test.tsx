@@ -362,6 +362,8 @@ describe("a wrong value in the address", () => {
     const dialog = screen.getByTestId("graph3d-modal");
     expect(within(dialog).queryByTestId("scene")).toBeNull();
     expect(within(dialog).queryByTestId("lanes")).toBeNull();
+    // Nor does the panel beside it tell of another graph.
+    expect(within(dialog).queryByTestId("graph3d-side-panel")).toBeNull();
     expect(at.search).toBe(link);
   });
 
@@ -370,6 +372,26 @@ describe("a wrong value in the address", () => {
     expect(await screen.findByTestId("graph-link-refused")).toHaveTextContent(
       `graph cannot be “${named}”`,
     );
+  });
+
+  it("Layered is refused where the graph's links close a cycle", async () => {
+    DATA.edges.push({
+      id: "back",
+      a: "term:15",
+      b: "term:14",
+      kind: "term_edge",
+      label: "KIND_OF",
+    });
+    try {
+      const link = "?graph=p:c360&g.view=3d&g.hops=all&g.layout=layered";
+      page(link);
+      expect(await screen.findByTestId("graph3d-link-refused")).toHaveTextContent(
+        "g.layout cannot be “layered”",
+      );
+      expect(at.search).toBe(link);
+    } finally {
+      DATA.edges.pop();
+    }
   });
 
   it("a term that is not there is refused by its name", async () => {

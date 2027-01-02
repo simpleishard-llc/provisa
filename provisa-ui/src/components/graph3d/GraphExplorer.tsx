@@ -1130,30 +1130,33 @@ export function GraphExplorer({
         {stage}
         {/* REQ-2239: hidden, the canvas takes the full width and the graph is fitted to it again
          * (the lanes' graph follows its canvas's width itself). */}
-        <SidePanel
-          view={settingsKey.kind}
-          onToggle={() => setRefit((n) => n + 1)}
-          reveal={picks}
-          testId={`${testId}-side-panel`}
-        >
-          <GraphDetail
-            graph={drawn}
-            data={data}
-            sources={sources}
-            selected={selected}
-            setHover={setHover}
-            expanded={expanded}
-            // In 2D a table's unbound columns fold into one node, whatever the scope.
-            folds={scope.foldColumns || flat}
-            flat={flat}
-            toggleExpanded={toggleExpanded}
-            onFocus={(id) => {
-              setRotate(false);
-              move("focus", id);
-            }}
-            testId={testId}
-          />
-        </SidePanel>
+        {/* A refused link's graph is not told of either (REQ-2136). */}
+        {missing.length === 0 && (
+          <SidePanel
+            view={settingsKey.kind}
+            onToggle={() => setRefit((n) => n + 1)}
+            reveal={picks}
+            testId={`${testId}-side-panel`}
+          >
+            <GraphDetail
+              graph={drawn}
+              data={data}
+              sources={sources}
+              selected={selected}
+              setHover={setHover}
+              expanded={expanded}
+              // In 2D a table's unbound columns fold into one node, whatever the scope.
+              folds={scope.foldColumns || flat}
+              flat={flat}
+              toggleExpanded={toggleExpanded}
+              onFocus={(id) => {
+                setRotate(false);
+                move("focus", id);
+              }}
+              testId={testId}
+            />
+          </SidePanel>
+        )}
       </div>
     </div>
   );
