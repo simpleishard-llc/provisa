@@ -243,8 +243,8 @@ class _Requests:
 
 @pytest.fixture
 def pipeline(monkeypatch):
-    """The one pipeline over a stand-in state, its governing, lowering and routing counted and
-    each slow enough that requests which begin together are all there before it ends."""
+    """The one pipeline over a stand-in state, its judging, governing, lowering and routing counted
+    and each slow enough that requests which begin together are all there before it ends."""
     import provisa.api.app as app_mod
     from provisa.compiler import stage2
     from provisa.pgwire import _pipeline
@@ -254,7 +254,7 @@ def pipeline(monkeypatch):
     state.source_dialects = {"pg": "postgres"}
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     monkeypatch.setattr("provisa.audit.pipeline.write_audit", AsyncMock(return_value=None))
-    calls = {"govern": 0, "lower": 0, "context": 0}
+    calls = {"govern": 0, "judge": 0, "lower": 0, "context": 0}
     real_govern, real_build = stage2.govern, stage2.build_governance_context
     real_lower = _pipeline._off_loop
 
@@ -268,7 +268,10 @@ def pipeline(monkeypatch):
         return real_build(*args, **kwargs)
 
     async def off_loop(fn, *args, **kwargs):
-        if getattr(fn, "__name__", "") not in ("govern", "governed_tree"):
+        name = getattr(fn, "__name__", "")
+        if name == "validate_sql":  # the rules, checked off the loop as the statement is governed
+            calls["judge"] += 1
+        elif name not in ("govern", "governed_tree"):
             calls["lower"] += 1
         return await real_lower(fn, *args, **kwargs)
 
@@ -299,6 +302,7 @@ def _once(p, request) -> None:
     assert not [answer for answer in plans_given if isinstance(answer, BaseException)]
     assert p.calls["govern"] - before["govern"] == 1
     assert p.calls["context"] - before["context"] == 1
+    assert p.calls["judge"] - before["judge"] == 1
     assert p.calls["lower"] - before["lower"] == 1
     assert len({plan.sql for plan in plans_given}) == 1
     # REQ-1176: no two requests share a stamp, and each request's is valid.
