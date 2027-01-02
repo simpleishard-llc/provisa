@@ -635,6 +635,7 @@ _CREATE_ONLY = {
     "schema_layout": "id digest",
     "usage_row_key": "id key",
     "session_temp_schemas": "store_schema session_id beat_at",
+    "source_losses": "table_id column_name found_at",
     "source_watchers": "node_id confirmed checked_at",
     "sources": "id type host port database username dialect",
     "stores": "id url",

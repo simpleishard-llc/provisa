@@ -2080,6 +2080,23 @@ async def _load_and_build(
     _seed_file = config
     state.raw_config = raw_config
     state.seed_config = _seed_file
+    from provisa.api.sandbox_tier import own_org
+
+    if own_org() is not None:
+        # REQ-2006: a sandbox child serves its own org alone, so of the deployment org it takes
+        # what its own org's requests are decided by, and builds none of that org's model.
+        from provisa.core.org_settings import own_domain_policy
+
+        domain_policy.configure(*own_domain_policy(state._default_runtime().settings_overrides))
+        await _bind_region_stores(state.org_id, PROD, initialise=False)
+        from provisa.audit.writer import audit_writer
+
+        audit_writer().store(state.record_db)
+        await load_deployment_part(state._default_runtime())
+        await _init_hot_manager(raw_config)
+        _mark("deployment org's part")
+        return
+
     _seeded_now = False
     from provisa.core import config_stamp
     from provisa.core.secrets_store import bound_to_request_org
@@ -2292,9 +2309,14 @@ async def _load_and_build(
     # it is checked against (tables, API endpoints) is loaded by the build above.
     # Both spellings of a config view: a ``views:`` / ``materialized_views:`` / materialized
     # relationship entry, and a table entry carrying ``view_sql`` with ``materialize: true``.
-    from provisa.mv.readable_inputs import config_table_views, require_views_readable
+    from provisa.mv.readable_inputs import (
+        config_table_views,
+        report_unreadable_entity_views,
+        require_views_readable,
+    )
 
     await require_views_readable(state, _config_views + config_table_views(state, raw_config))
+    await report_unreadable_entity_views(state)
 
     _mark("rebuild_schemas")
 
@@ -2306,19 +2328,7 @@ async def _load_and_build(
         _mark("text embedding tables")
 
     # Initialize hot tables (Phase AD6)
-    from provisa.cache.hot_tables import init_hot_tables
-
-    async def _load_hot_tables() -> None:
-        hot_mgr = await init_hot_tables(
-            raw_config,
-            state.federation_engine,
-            state.tables,
-            state.api_endpoints,
-            state.api_sources,
-            state.source_catalogs,
-        )
-        if hot_mgr is not None:
-            state.hot_manager = hot_mgr
+    _load_hot_tables = functools.partial(_init_hot_manager, raw_config)
 
     # REQ-1619: a hot table is read through the engine, so a deferred boot loads them once it
     # serves; until then every read of one goes to its source.
@@ -3910,6 +3920,22 @@ async def _converge_after_seed(org_id: str, env: str) -> None:
     start_replica_convergence()
 
 
+async def _init_hot_manager(raw_config: dict) -> None:
+    """The process's hot tier, with the bound org's configured hot tables loaded."""
+    from provisa.cache.hot_tables import init_hot_tables
+
+    hot_mgr = await init_hot_tables(
+        raw_config,
+        state.federation_engine,
+        state.tables,
+        state.api_endpoints,
+        state.api_sources,
+        state.source_catalogs,
+    )
+    if hot_mgr is not None:
+        state.hot_manager = hot_mgr
+
+
 async def _load_configured_hot_tables() -> None:  # REQ-230, issue #436
     """The runtime took a model stamp, which empties its hot tier's place: the tables configured
     ``hot: true`` there are loaded again under it (``HotTableManager.load_configured``, which loads
@@ -4002,13 +4028,9 @@ async def _rebuild_schemas(
     return False
 
 
-async def _load_roles(conn: Any) -> list[dict[str, Any]]:
-    """The model's roles as the build reads them, each with its default lists as the entitlement
-    store holds them (REQ-2219): the build writes the role rows (``write_role_rows``) before it
-    reads them here, so a role's defaults are what the model states at this build."""
-    from provisa.entitlements.store import load_role_rows
-
-    roles = [
+async def _stored_roles(conn: Any) -> list[dict[str, Any]]:
+    """The model's roles as its store holds them."""
+    return [
         dict(r._mapping)
         for r in (
             await conn.execute_core(
@@ -4038,12 +4060,87 @@ async def _load_roles(conn: Any) -> list[dict[str, Any]]:
             )
         ).fetchall()
     ]
+
+
+async def _load_roles(conn: Any) -> list[dict[str, Any]]:
+    """The model's roles as the build reads them, each with its default lists as the entitlement
+    store holds them (REQ-2219): the build writes the role rows (``write_role_rows``) before it
+    reads them here, so a role's defaults are what the model states at this build."""
+    from provisa.entitlements.store import load_role_rows
+
+    roles = await _stored_roles(conn)
     role_rows = await load_role_rows(conn)
     for role in roles:
         role["default_entitlements"] = {
             kind: list(identifiers) for kind, identifiers in role_rows[role["id"]].defaults.items()
         }
     return roles
+
+
+async def _load_domain_parents(conn: Any) -> dict[str, str | None]:  # REQ-1363
+    """The model's domain tree, each domain with its parent. One that does not hold is refused by
+    name."""
+    from provisa.security import domain_tree
+
+    parents = domain_tree.parent_map(
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(select(_domains_t.c.id, _domains_t.c.parent_domain_id))
+        ).fetchall()
+    )
+    problem = domain_tree.tree_problem(parents)
+    if problem is not None:
+        raise ValueError(problem)
+    return parents
+
+
+def _roles_as_held(
+    roles: list[dict[str, Any]], domain_parents: dict[str, str | None]
+) -> list[dict[str, Any]]:
+    """``roles``, as the store holds them (:func:`_stored_roles`), each with everything it holds: what it inherits, and every
+    domain under one it reaches."""
+    from provisa.security.domain_tree import flatten_role_domains
+    from provisa.security.inheritance import flatten_role_dicts, with_own_domains
+    from provisa.security.row_filters import with_owner_grant
+
+    # REQ-2188, REQ-2219: a role holding data_product_owner holds RW on data products, with
+    # the generated rules (row_filters.with_owner_grant): a person acting as it edits the
+    # products their own data_product_owner rows name.
+    roles = with_owner_grant(roles)
+    # REQ-1363: down the domain tree before a role is narrowed -- a role that lists a domain
+    # reaches every domain under it, so a parent holds the subtree its child narrows
+    # (REQ-2155). state.roles carries the flattened list, so every reader of a role's
+    # domain_access (the data surfaces and the admin's domain gate) sees the subtree.
+    # REQ-2153: each role's own domain access is kept from before the tree, which an
+    # own-domain column's grant is narrowed by, once the grants are folded down the chains.
+    return flatten_role_dicts(flatten_role_domains(with_own_domains(roles), domain_parents))
+
+
+async def load_deployment_part(rt: "OrgRuntime") -> None:  # REQ-2006
+    """What a sandbox child holds of the deployment's org ``rt``, whose model it does not build:
+    its roles, which a caller's platform rights are read from (``AppState.platform_roles``), and
+    the process's configuration, whose model sections are that org's store's (REQ-1919). Both as
+    a build of that org's model gives them, but for the roles' default entitlement lists, which
+    only work in that org reads. At the stamps read before them, so the config watcher loads them
+    again when they change (model_reload.targets)."""
+    from provisa.core import config_stamp
+    from provisa.core.secrets_store import bound_to_request_org
+    from provisa.security.inheritance import role_chains
+
+    assert rt.model_db is not None and state.raw_config is not None  # bound earlier in the boot
+    stamps = await read_build_stamps(rt.model_db)
+    async with rt.model_db.acquire() as conn:
+        stored = await _stored_roles(conn)
+        roles = _roles_as_held(stored, await _load_domain_parents(conn))
+        async with bound_to_request_org():
+            state.config = await store_config(state.raw_config, conn)
+    chains = role_chains(stored)
+    for role in roles:
+        role["acting_chain"] = list(chains[role["id"]])  # REQ-2188
+    rt.roles = {role["id"]: role for role in roles}
+    rt.model_stamp = stamps[config_stamp.MODEL]
+    rt.build_stamp = stamps[config_stamp.BUILD]
+    model_epochs.moved()
 
 
 async def read_build_stamps(model_db: Database) -> dict[str, int]:  # REQ-1914, REQ-2403
@@ -4191,15 +4288,7 @@ async def _rebuild_schemas_impl(
         # further down. A tree that does not hold fails the build by name.
         from provisa.security import domain_tree as _domain_tree
 
-        _domain_parents = _domain_tree.parent_map(
-            dict(r._mapping)
-            for r in (
-                await conn.execute_core(select(_domains_t.c.id, _domains_t.c.parent_domain_id))
-            ).fetchall()
-        )
-        _tree_problem = _domain_tree.tree_problem(_domain_parents)
-        if _tree_problem is not None:
-            raise ValueError(_tree_problem)
+        _domain_parents = await _load_domain_parents(conn)
         tables = _filter_tables_by_schema_cfg(
             tables,
             _schema_cfg,
@@ -4366,31 +4455,15 @@ async def _rebuild_schemas_impl(
             expand_column_grants,
             expand_meta_grants,
             expand_write_grants,
-            flatten_role_dicts,
             narrow_own_domain_grants,
             parent_map,
             role_chains,
-            with_own_domains,
         )
 
         role_chains_by_id = role_chains(roles)
         # REQ-2155: each role's parents, which the row-rule and write-grant folds resolve over.
         role_parents_by_id = parent_map(roles)
-        # REQ-2188, REQ-2219: a role holding data_product_owner holds RW on data products, with
-        # the generated rules (row_filters.with_owner_grant): a person acting as it edits the
-        # products their own data_product_owner rows name.
-        from provisa.security.row_filters import with_owner_grant
-
-        roles = with_owner_grant(roles)
-        # REQ-1363: down the domain tree before a role is narrowed -- a role that lists a domain
-        # reaches every domain under it, so a parent holds the subtree its child narrows
-        # (REQ-2155). state.roles carries the flattened list, so every reader of a role's
-        # domain_access (the data surfaces and the admin's domain gate) sees the subtree.
-        # REQ-2153: each role's own domain access is kept from before the tree, which an
-        # own-domain column's grant is narrowed by, once the grants are folded down the chains.
-        roles = flatten_role_dicts(
-            _domain_tree.flatten_role_domains(with_own_domains(roles), _domain_parents)
-        )
+        roles = _roles_as_held(roles, _domain_parents)
         # REQ-1921: a withdrawn table's grants too, so its steward's preview reads it as the
         # role would once it is put back.
         expand_column_grants([*tables, *withdrawn_tables], role_chains_by_id)
@@ -5462,7 +5535,11 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     _start_scheduler(_log)
     # REQ-1003: the deployment org's scheduled triggers, from the model the boot just loaded (the
     # config file's among them, origin config). The boot runs bound to this org.
-    if state._scheduler is not None:
+    # Not in a sandbox child (REQ-2006), which holds none of that org's model: its own org's are
+    # wired when its runtime is built.
+    from provisa.api.sandbox_tier import own_org
+
+    if state._scheduler is not None and own_org() is None:
         from provisa.scheduler.jobs import register_org_triggers
 
         await register_org_triggers(state._scheduler, state.org_id, None)
@@ -5483,7 +5560,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
     # Snapshot the config AFTER all boot-time auto-derivation, so the admin config-diff baseline
     # excludes runtime-derived entities (REQ-164). Opt-in; best-effort (the helper degrades and the
     # diff falls back to the on-disk file).
-    await _capture_config_boot_snapshot(_log)
+    if own_org() is None:  # REQ-2006: a sandbox child holds no model of the deployment's org
+        await _capture_config_boot_snapshot(_log)
 
     # REQ-1900: when the launcher names the public HTTP address, this worker listens on it with a
     # socket of its own (SO_REUSEPORT) and serves this same app there, so the kernel spreads

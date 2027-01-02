@@ -21,7 +21,8 @@ import json
 import re
 import threading
 import time
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
+from types import MappingProxyType
 from typing import Any
 from unittest import mock
 
@@ -93,11 +94,12 @@ def _serving(
     pool_max: int = 1,
     setup: Collection[str] = (),
     also: Collection[dict[str, Any]] = (),
+    told: Mapping[str, str] = MappingProxyType({}),
     **more: Any,
 ) -> Iterator[WorkerBoot]:
     """``pool_max``: the source's connections. With one, a read that kept it would leave the next
     without. ``setup`` and ``also``: what is made in the source beside the tables here, and the
-    tables registered of it."""
+    tables registered of it. ``told``: the server's environment beside its engine's."""
     env = {"PROVISA_ENGINE": "duckdb"}
     if on == "engine":
         env = {
@@ -123,7 +125,7 @@ def _serving(
     with _launched(
         postgres,
         database,
-        env=env,
+        env={**env, **told},
         setup=";".join([_SETUP, graph.SETUP, _SPANS, *setup]),
         columns=({"name": "paid", "data_type": "money"},),
         tables=tuple(tables),
@@ -850,7 +852,7 @@ class _SignedIn(Client):
     """A connection of a person who signs in with a password."""
 
     def said(self, tag: int, *fields: Any) -> list[bytes]:
-        if tag == msg.LOGON:
+        if tag == msg.LOGON or tag == msg.HELLO and "principal" in fields[0]:  # before Bolt 5
             fields = ({**fields[0], "credentials": _PASSWORD},)
         return super().said(tag, *fields)
 

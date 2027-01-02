@@ -72,7 +72,8 @@ def template_org_id(demo: str) -> str:
 
 
 #: The demo a visitor sandbox's own process is started for, named by its supervisor: started ahead
-#: of its open, the sandbox has no record in the control plane yet.
+#: of its open, the sandbox has no record in the control plane yet. Empty: the process was started
+#: for whichever demo is opened next (sandbox_supervisor.Supervisor.keep_next), which its open names.
 SANDBOX_DEMO_ENV = "PROVISA_SANDBOX_DEMO"
 
 

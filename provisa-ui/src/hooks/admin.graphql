@@ -409,12 +409,6 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       dataType
       piiTerm
     }
-    copiedTags {
-      column
-      tagId
-      sources
-      hidden
-    }
   }
 }
 
@@ -1374,6 +1368,7 @@ query ScheduledTasks {
     name
     firesOn
     cronExpression
+    everyMinutes
     onTable
     onEvent
     webhookUrl

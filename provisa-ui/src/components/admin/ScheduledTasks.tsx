@@ -19,6 +19,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import {
   ActionIcon,
   Alert,
@@ -67,7 +68,8 @@ import { ListBulkBar } from "../list/ListBulkBar";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
 import { CreateButton } from "../CreateButton";
-type Kind = ScheduledTask["kind"];
+/** What a trigger a person makes runs: the text scan is Provisa's own, changed on its own page. */
+type Kind = Exclude<ScheduledTask["kind"], "text_scan">;
 type FiresOn = ScheduledTask["firesOn"];
 
 /** A trigger's definition as the form holds it. */
@@ -105,7 +107,7 @@ const EMPTY: TriggerForm = {
 };
 
 /** The form for a trigger that exists: its definition, as the list read it. */
-function formOf(task: ScheduledTask, webhooks: TrackedWebhook[]): TriggerForm {
+function formOf(task: ScheduledTask & { kind: Kind }, webhooks: TrackedWebhook[]): TriggerForm {
   return {
     ...EMPTY,
     id: task.id,
@@ -177,24 +179,33 @@ export function ScheduledTasks({ title }: { title: string }) {
   }, [t]);
 
   const [search, setSearch] = useUrlFilter();
-  const kindLabel = (kind: Kind) =>
-    kind === "webhook"
-      ? t("scheduledTasks.kindWebhook")
-      : kind === "sql"
-        ? t("scheduledTasks.kindSql")
-        : kind === "agent"
-          ? t("scheduledTasks.kindAgent")
-          : t("scheduledTasks.kindCommand");
+  const kindLabel = (kind: ScheduledTask["kind"]) =>
+    kind === "text_scan"
+      ? t("scheduledTasks.kindTextScan")
+      : kind === "webhook"
+        ? t("scheduledTasks.kindWebhook")
+        : kind === "sql"
+          ? t("scheduledTasks.kindSql")
+          : kind === "agent"
+            ? t("scheduledTasks.kindAgent")
+            : t("scheduledTasks.kindCommand");
   const eventLabel = (event: string | null) =>
     event === "quarantine"
       ? t("scheduledTasks.eventQuarantine")
       : event === "error"
         ? t("scheduledTasks.eventError")
         : t("scheduledTasks.eventChange");
+  const nameOf = (task: ScheduledTask) =>
+    task.kind === "text_scan" ? t("scheduledTasks.textScanName") : task.name;
   const firesLabel = (task: ScheduledTask) =>
-    task.firesOn === "schedule"
-      ? (task.cronExpression ?? "")
-      : t("scheduledTasks.firesOnTable", { table: task.onTable, event: eventLabel(task.onEvent) });
+    task.everyMinutes !== null
+      ? t("scheduledTasks.everyMinutes", { minutes: task.everyMinutes })
+      : task.firesOn === "schedule"
+        ? (task.cronExpression ?? "")
+        : t("scheduledTasks.firesOnTable", {
+            table: task.onTable,
+            event: eventLabel(task.onEvent),
+          });
   const targetOf = (task: ScheduledTask) =>
     task.kind === "sql"
       ? task.sql
@@ -202,7 +213,9 @@ export function ScheduledTasks({ title }: { title: string }) {
         ? task.command
         : task.kind === "agent"
           ? task.agent
-          : task.webhookUrl;
+          : task.kind === "text_scan"
+            ? null
+            : task.webhookUrl;
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
   const outcomeLabel = (outcome: string) =>
     outcome === "succeeded"
@@ -217,7 +230,7 @@ export function ScheduledTasks({ title }: { title: string }) {
     () => setSearch(""),
     // Every text a task's row shows, and its id.
     (task) => [
-      task.name,
+      nameOf(task),
       task.id,
       firesLabel(task),
       kindLabel(task.kind),
@@ -231,13 +244,7 @@ export function ScheduledTasks({ title }: { title: string }) {
   );
   const detail = useRememberedDetail(
     "triggers",
-    detailListOf(
-      t,
-      loading ? null : tasks,
-      (task) => task.id,
-      (task) => task.name,
-      [searchNarrowed],
-    ),
+    detailListOf(t, loading ? null : tasks, (task) => task.id, nameOf, [searchNarrowed]),
   );
   const selectedId = detail.id;
   // What the panel shows: the selected trigger, read or being edited, or a new one being made.
@@ -279,7 +286,7 @@ export function ScheduledTasks({ title }: { title: string }) {
     );
 
   const columns: ListColumn<ScheduledTask>[] = [
-    { key: "name", label: t("scheduledTasks.colName"), sortValue: (k) => k.name },
+    { key: "name", label: t("scheduledTasks.colName"), sortValue: nameOf },
     {
       key: "fires",
       label: t("scheduledTasks.colFires"),
@@ -315,7 +322,11 @@ export function ScheduledTasks({ title }: { title: string }) {
   const shownTasks = shownBy(tasks, [searchNarrowed]);
   const sortGroup = useListSortGroup(shownTasks, columns, "scheduled-tasks");
   // REQ-2240: scheduled tasks selected and deleted together, each named by its name.
-  const shownTaskIds = useMemo(() => shownTasks.map((task) => task.id), [shownTasks]);
+  // The text scan is nobody's to delete, so its row offers no box.
+  const shownTaskIds = useMemo(
+    () => shownTasks.filter((task) => task.kind !== "text_scan").map((task) => task.id),
+    [shownTasks],
+  );
   const selection = useListSelection(shownTaskIds);
   const deleteScheduledTasks = useDeleteScheduledTasks();
 
@@ -348,13 +359,13 @@ export function ScheduledTasks({ title }: { title: string }) {
   // event and what it runs, under "<id>-copy" (editable; an id that exists is refused on save by
   // the create). The list holds no webhook arguments and no credential, so none is copied (the
   // edit form starts them empty as well).
-  const openDuplicate = (task: ScheduledTask) => {
+  const openDuplicate = (task: ScheduledTask & { kind: Kind }) => {
     detail.close();
     setForm({ ...formOf(task, webhooks), id: `${task.id}-copy`, name: `${task.name}-copy` });
     setFormMsg("");
     setMode("create");
   };
-  const openEdit = (task: ScheduledTask) => {
+  const openEdit = (task: ScheduledTask & { kind: Kind }) => {
     setForm(formOf(task, webhooks));
     setFormMsg("");
     setMode("edit");
@@ -601,7 +612,7 @@ export function ScheduledTasks({ title }: { title: string }) {
 
   const readFields = (task: ScheduledTask): DetailField[] => [
     { label: t("scheduledTasks.idLabel"), value: task.id },
-    { label: t("scheduledTasks.nameLabel"), value: task.name },
+    { label: t("scheduledTasks.nameLabel"), value: nameOf(task) },
     {
       label: t("scheduledTasks.firesOnLabel"),
       value:
@@ -612,7 +623,11 @@ export function ScheduledTasks({ title }: { title: string }) {
             : t("scheduledTasks.firesEvent"),
     },
     ...(task.firesOn === "schedule"
-      ? [{ label: t("scheduledTasks.cronLabel"), value: task.cronExpression }]
+      ? [
+          task.everyMinutes !== null
+            ? { label: t("scheduledTasks.intervalLabel"), value: firesLabel(task) }
+            : { label: t("scheduledTasks.cronLabel"), value: task.cronExpression },
+        ]
       : [
           { label: t("scheduledTasks.tableLabel"), value: task.onTable },
           ...(task.firesOn === "event"
@@ -620,21 +635,30 @@ export function ScheduledTasks({ title }: { title: string }) {
             : []),
         ]),
     { label: t("scheduledTasks.kindLabel"), value: kindLabel(task.kind) },
-    {
-      label:
-        task.kind === "sql"
-          ? t("scheduledTasks.sqlLabel")
-          : task.kind === "command"
-            ? t("scheduledTasks.commandLabel")
-            : task.kind === "agent"
-              ? t("scheduledTasks.agentLabel")
-              : t("scheduledTasks.webhookLabel"),
-      value: targetOf(task) ? (
-        <Text ff="monospace" fz="sm" component="span">
-          {targetOf(task)}
-        </Text>
-      ) : null,
-    },
+    task.kind === "text_scan"
+      ? {
+          label: t("scheduledTasks.setInLabel"),
+          value: (
+            <Link to="/context/entities?tab=settings" data-testid="scheduled-task-set-in">
+              {t("scheduledTasks.setInEntities")}
+            </Link>
+          ),
+        }
+      : {
+          label:
+            task.kind === "sql"
+              ? t("scheduledTasks.sqlLabel")
+              : task.kind === "command"
+                ? t("scheduledTasks.commandLabel")
+                : task.kind === "agent"
+                  ? t("scheduledTasks.agentLabel")
+                  : t("scheduledTasks.webhookLabel"),
+          value: targetOf(task) ? (
+            <Text ff="monospace" fz="sm" component="span">
+              {targetOf(task)}
+            </Text>
+          ) : null,
+        },
     ...(task.kind === "agent"
       ? [{ label: t("scheduledTasks.personLabel"), value: task.person }]
       : []),
@@ -661,6 +685,8 @@ export function ScheduledTasks({ title }: { title: string }) {
       : []),
   ];
 
+  const editable =
+    selected && selected.kind !== "text_scan" ? { ...selected, kind: selected.kind } : null;
   const panel =
     mode === "create" || (mode === "edit" && selected) ? (
       <Stack component="form" id="scheduled-tasks-form" gap="sm" onSubmit={handleSave}>
@@ -677,61 +703,65 @@ export function ScheduledTasks({ title }: { title: string }) {
     ) : selected ? (
       <>
         <DetailFields fields={readFields(selected)} testId="scheduled-task-read" />
-        <PanelActions>
-          <Group gap="sm" wrap="nowrap">
-            <Tip
-              text={
-                selected.enabled
-                  ? t("scheduledTasks.disableAria", { name: selected.name })
-                  : t("scheduledTasks.enableAria", { name: selected.name })
-              }
-            >
-              <ActionIcon
-                data-changes="true"
-                aria-label={
+        {editable && (
+          <PanelActions>
+            <Group gap="sm" wrap="nowrap">
+              <Tip
+                text={
                   selected.enabled
                     ? t("scheduledTasks.disableAria", { name: selected.name })
                     : t("scheduledTasks.enableAria", { name: selected.name })
                 }
-                disabled={busy === selected.id}
-                onClick={() =>
-                  listAction(selected.id, () => toggleScheduledTask(selected.id, !selected.enabled))
-                }
-                data-testid="scheduled-task-toggle"
               >
-                {selected.enabled ? <PowerOff size={14} /> : <Power size={14} />}
-              </ActionIcon>
-            </Tip>
-            <Tip text={t("scheduledTasks.editAria", { name: selected.name })}>
-              <ActionIcon
-                aria-label={t("scheduledTasks.editAria", { name: selected.name })}
-                onClick={() => openEdit(selected)}
-                data-testid="scheduled-task-edit"
-              >
-                <Pencil size={14} />
-              </ActionIcon>
-            </Tip>
-            <PanelDuplicate
-              name={selected.name}
-              onDuplicate={() => openDuplicate(selected)}
-              testId="scheduled-task-duplicate"
-            />
-            {/* REQ-2198: resolves once the list is read again without the task; a refusal or
+                <ActionIcon
+                  data-changes="true"
+                  aria-label={
+                    selected.enabled
+                      ? t("scheduledTasks.disableAria", { name: selected.name })
+                      : t("scheduledTasks.enableAria", { name: selected.name })
+                  }
+                  disabled={busy === selected.id}
+                  onClick={() =>
+                    listAction(selected.id, () =>
+                      toggleScheduledTask(selected.id, !selected.enabled),
+                    )
+                  }
+                  data-testid="scheduled-task-toggle"
+                >
+                  {selected.enabled ? <PowerOff size={14} /> : <Power size={14} />}
+                </ActionIcon>
+              </Tip>
+              <Tip text={t("scheduledTasks.editAria", { name: selected.name })}>
+                <ActionIcon
+                  aria-label={t("scheduledTasks.editAria", { name: selected.name })}
+                  onClick={() => openEdit(editable)}
+                  data-testid="scheduled-task-edit"
+                >
+                  <Pencil size={14} />
+                </ActionIcon>
+              </Tip>
+              <PanelDuplicate
+                name={selected.name}
+                onDuplicate={() => openDuplicate(editable)}
+                testId="scheduled-task-duplicate"
+              />
+              {/* REQ-2198: resolves once the list is read again without the task; a refusal or
                 an error is said by the Delete itself, under the panel's head. */}
-            <PanelDelete
-              itemKey={selected.id}
-              title={t("scheduledTasks.deleteTitle", { name: selected.name })}
-              consequence={t("scheduledTasks.deleteConsequence")}
-              ariaLabel={t("scheduledTasks.deleteAria", { name: selected.name })}
-              testId="scheduled-task-delete"
-              onDelete={async () => {
-                const result = await deleteScheduledTask(selected.id);
-                if (!result.success) throw new Error(result.message);
-                await refetchTasks();
-              }}
-            />
-          </Group>
-        </PanelActions>
+              <PanelDelete
+                itemKey={selected.id}
+                title={t("scheduledTasks.deleteTitle", { name: selected.name })}
+                consequence={t("scheduledTasks.deleteConsequence")}
+                ariaLabel={t("scheduledTasks.deleteAria", { name: selected.name })}
+                testId="scheduled-task-delete"
+                onDelete={async () => {
+                  const result = await deleteScheduledTask(selected.id);
+                  if (!result.success) throw new Error(result.message);
+                  await refetchTasks();
+                }}
+              />
+            </Group>
+          </PanelActions>
+        )}
       </>
     ) : null;
 
@@ -779,7 +809,9 @@ export function ScheduledTasks({ title }: { title: string }) {
           outOfList={detail.outOfList}
           testId="scheduled-tasks-split"
           storageKey="provisa.triggers.detailWidth"
-          title={mode === "create" ? t("scheduledTasks.panelNew") : (selected?.name ?? "")}
+          title={
+            mode === "create" ? t("scheduledTasks.panelNew") : selected ? nameOf(selected) : ""
+          }
           onClose={closePanel}
           // Escape closes a trigger that is only being looked at; it never drops what is being typed.
           closeOnEscape={mode === "read"}
@@ -837,18 +869,20 @@ export function ScheduledTasks({ title }: { title: string }) {
                           else detail.open(task.id);
                         }}
                       >
-                        <Table.Td>{task.name}</Table.Td>
+                        <Table.Td>{nameOf(task)}</Table.Td>
                         <Table.Td>
-                          <Text ff={task.firesOn === "schedule" ? "monospace" : undefined} fz="sm">
+                          <Text ff={task.cronExpression !== null ? "monospace" : undefined} fz="sm">
                             {firesLabel(task)}
                           </Text>
                         </Table.Td>
                         <Table.Td>
                           <Stack gap={2}>
                             <Badge variant="light">{kindLabel(task.kind)}</Badge>
-                            <Text ff="monospace" fz="xs" c="dimmed" lineClamp={2}>
-                              {targetOf(task) || t("scheduledTasks.noTarget")}
-                            </Text>
+                            {task.kind !== "text_scan" && (
+                              <Text ff="monospace" fz="xs" c="dimmed" lineClamp={2}>
+                                {targetOf(task) || t("scheduledTasks.noTarget")}
+                              </Text>
+                            )}
                           </Stack>
                         </Table.Td>
                         <Table.Td>{task.role ?? t("scheduledTasks.noTarget")}</Table.Td>

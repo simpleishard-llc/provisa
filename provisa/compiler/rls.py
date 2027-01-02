@@ -807,10 +807,15 @@ def _refuse_held_twice(
         return
     if _may_read_an_output(column, columns_of):
         return
+    refuse_column_of_two(column, holders[0], beside[0])
+
+
+def refuse_column_of_two(column: exp.Column, one: exp.Expr, other: exp.Expr) -> NoReturn:
+    """Refuse the bare ``column``, which ``one`` and ``other`` of one FROM both hold."""
     raise RuleNameUnanswered(
-        f"Row rule: {_said(column)!r} is a column of {relation_said(holders[0])!r} and of "
-        f"{relation_said(beside[0])!r}, relations of the same FROM. Qualify it with the name of "
-        "the one it is read of"
+        f"Row rule: {_said(column)!r} is a column of {relation_said(one) or 'a derived table'!r} "
+        f"and of {relation_said(other) or 'a derived table'!r}, relations of the same FROM. "
+        "Qualify it with the name of the one it is read of"
     )
 
 

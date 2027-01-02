@@ -31,7 +31,14 @@ for (const width of [1280, 1900]) {
       (url) => url.pathname === "/admin/entity-text/settings",
       (route) =>
         route.fulfill({
-          json: { types: [], placement: "server", budget: 200, entities: [], can_edit: false },
+          json: {
+            types: [],
+            placement: "server",
+            budget: 200,
+            interval_minutes: 5,
+            entities: [],
+            can_edit: false,
+          },
         }),
     );
     await page.setViewportSize({ width, height: 1100 });
@@ -39,7 +46,9 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("entities-settings")).toBeVisible({ timeout: 90_000 });
     const tabs = page.getByTestId("entities-tabs").getByRole("tab");
     await expect(tabs).toHaveCount(4);
-    expect(await tabs.evaluateAll((els) => els.map((el) => el.getAttribute("data-testid")))).toEqual([
+    expect(
+      await tabs.evaluateAll((els) => els.map((el) => el.getAttribute("data-testid"))),
+    ).toEqual([
       "entities-tab-entities",
       "entities-tab-aliases",
       "entities-tab-names",

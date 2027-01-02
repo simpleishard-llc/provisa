@@ -259,6 +259,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "glossary_term_drafts",
         # REQ-2259, REQ-2145: the tag losses confirmed in this environment, evidence of its own moves.
         "glossary_tag_losses",
+        # REQ-1387: what this environment's own sources were found to be missing.
+        "source_losses",
         # REQ-2237: the ontologies imported into this environment's glossary and the alignments
         # proposed for them, until a steward decides on each and applies the import.
         "glossary_ontology_imports",

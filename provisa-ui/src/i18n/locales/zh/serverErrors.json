@@ -184,8 +184,8 @@
       "parameter_wrong_type": "参数 {{parameter}} 接受 {{type}} 类型的值；'{{value}}' 不是该类型。",
       "statement_failed": "语句在服务器内失败（{{kind}}）：{{error}}",
       "view_being_rebuilt": "视图 {{view}} 正在重新构建：自其行构建以来，该视图或其读取的视图已被重新定义。重新构建完成后即可读取。",
-      "statement_not_served": "不支持此语句：仅支持查询、数据写入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及会话自身的临时表。",
       "view_not_built": "视图 {{view}} 尚未构建。首次构建完成后即可读取。",
+      "statement_not_served": "不支持此语句：仅支持查询、数据写入（INSERT, UPDATE, DELETE, MERGE, TRUNCATE）以及会话自身的临时表。",
       "question_not_answered": "未能回答：{{reason}}",
       "invalid_field_args": "无效的字段参数：{{error}}",
       "not_an_object": "{{name}} 必须是对象"
@@ -227,18 +227,15 @@
       "defined_table_range_invalid": "时间范围 {{range}} 不是数字后接 s、m、h 或 d 的形式,例如 1h。",
       "defined_table_engine_reads_live": "此引擎通过自己的连接器读取 {{source_type}},不支持定义的表。请从列表中选择表。",
       "defined_table_registered": "此数据源的表 {{table}} 已注册。",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "请选择至少一个系统所映射到的表。",
       "mdm_rule_stale": "提出此建议后，表或其实体已更改：{{what}} 现已不存在。请重新运行发现。",
-      "mdm_sql_refused": "无法读取 SQL：{{reason}}"
+      "mdm_sql_refused": "无法读取 SQL：{{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "对模型的请求失败：{{reason}}",
       "no_answer_in_time": "模型未在 {{seconds}} 秒内作出回答。",
       "empty_answer": "模型未返回任何文本。"
-    },
-    "config": {
-      "materialize_view_required": "物化视图，或更改已物化视图的查询，需要在其所属或所读取的每个域中拥有 'materialize_view' 权限。视图：{{views}}。域：{{domains}}"
     },
     "environments": {
       "in_use": "仍有 {{count}} 项引用 {{env}}。请移除或更改每一项，然后再次删除。",
@@ -647,10 +644,10 @@
       "log_not_attached": "日志未附加到数据源 {{source}}：{{reason}}",
       "log_attached": "{{logs_source}} 的日志现在归数据源 {{source}} 所有",
       "table_is_a_sources_log": "表 '{{name}}' 是数据源 {{source}} 的日志：请在该数据源中关闭日志",
+      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}",
+      "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。",
       "trigger_agent_required": "触发器 {{trigger}}：代理触发器须指明它启动的代理",
       "trigger_table_unread": "触发器 {{trigger}}：它设在 {{table}} 上，而你的角色 {{role}} 不读取该表。代理触发器以你的身份运行，因此须设在你读取的表上",
-      "view_calls_agent": "未保存：视图 {{view}} 调用了代理 {{agent}}，而视图不能调用代理。请在读取该视图的语句中询问代理。",
-      "view_pivot_refused": "视图 '{{view}}' 未保存。{{reason}}",
       "materialize_view_required": "物化视图 {{view}} 需要在其所属或所读取的每个域中拥有 'materialize_view' 权限：{{domains}}",
       "metric_rewrites_materialized": "更改指标 {{metric}} 会改变物化视图 {{views}} 的查询，这需要在它们所属或所读取的每个域中拥有 'materialize_view' 权限。",
       "view_sql_from_entity": "视图 '{{view}}' 的 SQL 由实体 '{{entity}}' 生成：请更改该实体，或创建您自己的视图来读取它",
@@ -658,8 +655,8 @@
       "view_sql_from_library": "视图 '{{view}}' 的 SQL 由参考资料库生成：请更改其中的文档，或创建您自己的视图来读取它",
       "view_sql_from_metrics": "视图 '{{view}}' 的 SQL 由其指标生成：请更改这些指标，或更改组成它的指标和维度，或创建您自己的视图来读取它",
       "golden_record_materialized": "视图 '{{view}}' 保存实体 '{{entity}}' 的黄金记录，因此保持物化；要停止采用这些记录，请删除该视图",
-      "tag_bad_copy_rule": "“复制到派生列”不能为 {{rule}}",
       "freshness_command_refused": "{{reason}}",
+      "tag_bad_copy_rule": "“复制到派生列”不能为 {{rule}}",
       "table_name_is_model_graph": "表名 '{{table}}' 为保留名称：它是已注册模型自身的图，由 GRAPH_TABLE 读取。请使用其他名称或别名注册该表。"
     },
     "secrets": {
@@ -1256,27 +1253,27 @@
       "database_unavailable": "无法连接控制平面",
       "not_found": "没有名为 {{name}} 的代理",
       "no_chat_page": "代理 {{name}} 没有聊天页面",
+      "name_taken": "未保存：{{reason}}",
       "invalid": "代理无效：{{reason}}",
       "unknown_reference": "代理引用了不存在的对象（{{kind}}）：{{names}}",
       "change_not_permitted": "这会更改代理 {{name}}：需要在 {{domains}} 中拥有 {{right}}",
       "setting_refused": "设置 {{setting}} 未保存：{{reason}}",
-      "approval_empty": "请用您自己的话说明它无需询问即可做什么",
-      "no_question": "这里没有等待您处理的此类问题",
-      "question_names_no_change": "此问题不要求任何更改",
-      "question_withheld": "此问题的内容不会向您的角色显示，因此无法在此执行",
-      "site_not_listed": "代理 {{name}} 不能嵌入 {{site}}：可嵌入的网站由其所有者列出",
-      "name_taken": "未保存：{{reason}}",
+      "no_widget": "{{name}} 的页面没有区块 {{at}}",
+      "no_source": "{{name}} 页面的区块 {{at}} 不从自己的数据源读取行",
+      "value_refused": "页面值被拒绝：{{reason}}",
+      "widget_refused": "此小组件的数据被拒绝：{{reason}}",
       "no_page": "代理 {{name}} 没有页面：它作为命令被调用",
       "uses_itself": "未保存：该代理会使用它自己：{{circle}}",
       "in_use": "未删除：{{reason}}",
       "call_refused": "代理 {{name}}：{{reason}}",
       "call_failed": "代理 {{name}} 没有给出答案：{{reason}}",
       "called_per_row": "代理 {{name}} 只会被询问一次，绝不会每行一次：请单独调用或在 FROM 中调用，使用值而不是列",
-      "no_widget": "{{name}} 的页面没有区块 {{at}}",
-      "no_source": "{{name}} 页面的区块 {{at}} 不从自己的数据源读取行",
-      "value_refused": "页面值被拒绝：{{reason}}",
-      "widget_refused": "此小组件的数据被拒绝：{{reason}}",
+      "site_not_listed": "代理 {{name}} 不能嵌入 {{site}}：可嵌入的网站由其所有者列出",
       "plan_not_fixed": "无法固定计划：{{reason}}",
+      "approval_empty": "请用您自己的话说明它无需询问即可做什么",
+      "no_question": "这里没有等待您处理的此类问题",
+      "question_names_no_change": "此问题不要求任何更改",
+      "question_withheld": "此问题的内容不会向您的角色显示，因此无法在此执行",
       "command_outside_domains": "未保存：命令 {{command}} 位于域 {{domain}}，该域不属于该代理的域。请在“其他域”中添加 {{domain}}，或移除该命令。"
     },
     "improvement_request": {
@@ -1297,10 +1294,6 @@
     "nl": {
       "examples_not_written": "语言模型未能写出示例问题"
     },
-    "usage": {
-      "not_readable": "此角色无法读取 ops.usage_by_principal 的所有列",
-      "cut": "该时间段有 {{lines}} 行，而此角色最多获得 {{limit}} 行。请导出更短的时间段。"
-    },
     "dashboard": {
       "unknown_period": "不存在时间段 {{period}}：请选择 24h、7d 或 30d。"
     },
@@ -1316,6 +1309,16 @@
       "term_not_offered": "没有您可以选择的名为 {{type}} 的有效术语。",
       "separate_taken": "名为 {{name}} 的术语已存在。",
       "bad_choice": "请为文本中发现的名称类型选择现有术语或单独的术语。"
+    },
+    "config": {
+      "materialize_view_required": "物化视图，或更改已物化视图的查询，需要在其所属或所读取的每个域中拥有 'materialize_view' 权限。视图：{{views}}。域：{{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "扫描间隔是 1 到 {{most}} 之间的整数分钟。"
+    },
+    "usage": {
+      "not_readable": "此角色无法读取 ops.usage_by_principal 的所有列",
+      "cut": "该时间段有 {{lines}} 行，而此角色最多获得 {{limit}} 行。请导出更短的时间段。"
     }
   }
 }

@@ -30,7 +30,6 @@
     "queryLabel": "Consulta",
     "queryHint": "O servidor executa a consulta novamente e exporta toda a resposta, desenhada ou não.",
     "sessionHint": "Os nós e relações da sua sessão, e os nós do modelo que ela marca, altera ou liga.",
-    "cancel": "Cancelar",
     "cancelled": "Exportação cancelada.",
     "exportCancelled": "Exportação cancelada. Se o Neo4j já a estava gravando, os dados podem ter sido gravados nele."
   }

@@ -184,8 +184,8 @@
       "parameter_wrong_type": "Der Parameter {{parameter}} nimmt einen Wert vom Typ {{type}}; '{{value}}' ist keiner.",
       "statement_failed": "Die Anweisung ist im Server fehlgeschlagen ({{kind}}): {{error}}",
       "view_being_rebuilt": "Die Ansicht {{view}} wird neu erstellt: Sie oder eine Ansicht, die sie liest, wurde seit der Erstellung ihrer Zeilen neu definiert. Sie kann gelesen werden, sobald dieser Build abgeschlossen ist.",
-      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt.",
       "view_not_built": "Die Ansicht {{view}} wurde noch nicht erstellt. Sie kann gelesen werden, sobald ihr erster Build abgeschlossen ist.",
+      "statement_not_served": "Diese Anweisung wird nicht unterstützt: nur eine Abfrage, ein Datenschreibvorgang (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) und die eigenen temporären Tabellen einer Sitzung werden unterstützt.",
       "question_not_answered": "Nicht beantwortet: {{reason}}",
       "invalid_field_args": "ungültige Feldargumente: {{error}}",
       "not_an_object": "{{name}} muss ein Objekt sein"
@@ -227,18 +227,15 @@
       "defined_table_range_invalid": "Der Zeitraum {{range}} ist keine Zahl gefolgt von s, m, h oder d, zum Beispiel 1h.",
       "defined_table_engine_reads_live": "Diese Engine liest {{source_type}} über ihren eigenen Konnektor, der keine definierten Tabellen kennt. Wählen Sie die Tabelle aus der Liste.",
       "defined_table_registered": "Die Tabelle {{table}} dieser Quelle ist bereits registriert.",
-      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Wählen Sie die Tabelle, auf die mindestens ein System abgebildet wird.",
       "mdm_rule_stale": "Die Tabelle oder ihre Entität hat sich seit diesem Vorschlag geändert: {{what}} ist nicht mehr vorhanden. Führen Sie die Erkennung erneut aus.",
-      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}"
+      "mdm_sql_refused": "Das SQL kann nicht gelesen werden: {{reason}}",
+      "bi_refused": "{{reason}}"
     },
     "llm": {
       "request_failed": "Die Anfrage an das Modell ist fehlgeschlagen: {{reason}}",
       "no_answer_in_time": "Das Modell hat innerhalb von {{seconds}} Sekunden nicht geantwortet.",
       "empty_answer": "Das Modell hat keinen Text zurückgegeben."
-    },
-    "config": {
-      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
     },
     "environments": {
       "in_use": "Auf {{env}} verweisen noch {{count}} Element(e). Entfernen oder ändern Sie jedes davon und löschen Sie dann erneut.",
@@ -647,10 +644,10 @@
       "log_not_attached": "Das Log wurde nicht an die Quelle {{source}} angehängt: {{reason}}",
       "log_attached": "Das Log von {{logs_source}} gehört jetzt zur Quelle {{source}}",
       "table_is_a_sources_log": "Die Tabelle '{{name}}' ist das Log der Quelle {{source}}: Schalten Sie das Log an dieser Quelle aus",
+      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
+      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
       "trigger_agent_required": "Trigger {{trigger}}: Ein Agent-Trigger nennt den Agenten, den er startet",
       "trigger_table_unread": "Trigger {{trigger}}: Er liegt auf {{table}}, das Ihre Rolle {{role}} nicht liest. Ein Agent-Trigger handelt als Sie, daher liegt er auf einer Tabelle, die Sie lesen",
-      "view_calls_agent": "Nicht gespeichert: Die Sicht {{view}} ruft den Agenten {{agent}} auf, und eine Sicht ruft keinen Agenten auf. Fragen Sie den Agenten in der Anweisung, die die Sicht liest.",
-      "view_pivot_refused": "Die View '{{view}}' wurde nicht gespeichert. {{reason}}",
       "materialize_view_required": "Zum Materialisieren der Sicht {{view}} ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest: {{domains}}",
       "metric_rewrites_materialized": "Eine Änderung der Metrik {{metric}} würde die Abfrage der materialisierten Sichten {{views}} ändern; dafür ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehören oder aus der sie lesen.",
       "view_sql_from_entity": "Das SQL der Sicht '{{view}}' wird aus der Entität '{{entity}}' erzeugt: Ändern Sie die Entität, oder erstellen Sie eine eigene Sicht, die sie liest",
@@ -658,8 +655,8 @@
       "view_sql_from_library": "Das SQL der Sicht '{{view}}' wird aus der Referenzbibliothek erzeugt: Ändern Sie deren Dokumente, oder erstellen Sie eine eigene Sicht, die sie liest",
       "view_sql_from_metrics": "Das SQL der Sicht '{{view}}' wird aus ihren Metriken erzeugt: Ändern Sie diese oder die Auswahl der Metriken und Dimensionen, oder erstellen Sie eine eigene Sicht, die sie liest",
       "golden_record_materialized": "Die Sicht '{{view}}' enthält die Golden Records der Entität '{{entity}}' und bleibt daher materialisiert; entfernen Sie die Sicht, um sie nicht mehr zu übernehmen",
-      "tag_bad_copy_rule": "Auf abgeleitete Spalten kopieren kann nicht {{rule}} sein",
       "freshness_command_refused": "{{reason}}",
+      "tag_bad_copy_rule": "Auf abgeleitete Spalten kopieren kann nicht {{rule}} sein",
       "table_name_is_model_graph": "Der Tabellenname '{{table}}' ist reserviert: Er bezeichnet den eigenen Graphen des registrierten Modells, den GRAPH_TABLE liest. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias."
     },
     "secrets": {
@@ -1256,27 +1253,27 @@
       "database_unavailable": "Die Steuerungsebene ist nicht erreichbar",
       "not_found": "Kein Agent namens {{name}}",
       "no_chat_page": "Der Agent {{name}} hat keine Chatseite",
+      "name_taken": "Nicht gespeichert: {{reason}}",
       "invalid": "Der Agent ist ungültig: {{reason}}",
       "unknown_reference": "Der Agent nennt ein Objekt ({{kind}}), das nicht existiert: {{names}}",
       "change_not_permitted": "Dies würde den Agenten {{name}} ändern: Dafür ist {{right}} in {{domains}} erforderlich",
       "setting_refused": "Die Einstellung {{setting}} wurde nicht gespeichert: {{reason}}",
-      "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
-      "no_question": "Hier wartet keine solche Frage an Sie",
-      "question_names_no_change": "Diese Frage verlangt keine Änderung",
-      "question_withheld": "Worum es in dieser Frage geht, wird Ihrer Rolle nicht gezeigt, daher kann sie hier nicht ausgeführt werden",
-      "site_not_listed": "Der Agent {{name}} darf nicht in {{site}} eingebettet werden: Seine Verantwortlichen legen fest, in welche Websites er eingebettet werden darf",
-      "name_taken": "Nicht gespeichert: {{reason}}",
+      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
+      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
+      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
+      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
       "no_page": "Der Agent {{name}} hat keine Seite: Er wird als Befehl aufgerufen",
       "uses_itself": "Nicht gespeichert: Der Agent würde sich selbst verwenden: {{circle}}",
       "in_use": "Nicht gelöscht: {{reason}}",
       "call_refused": "Der Agent {{name}}: {{reason}}",
       "call_failed": "Der Agent {{name}} gab keine Antwort: {{reason}}",
       "called_per_row": "Der Agent {{name}} wird einmal gefragt, nie einmal pro Zeile: Rufen Sie ihn allein oder in FROM auf, mit Werten und ohne Spalte",
-      "no_widget": "Die Seite von {{name}} hat keinen Block {{at}}",
-      "no_source": "Block {{at}} der Seite von {{name}} liest keine Zeilen aus einer eigenen Quelle",
-      "value_refused": "Ein Seitenwert wurde abgelehnt: {{reason}}",
-      "widget_refused": "Die Daten dieses Widgets wurden verweigert: {{reason}}",
+      "site_not_listed": "Der Agent {{name}} darf nicht in {{site}} eingebettet werden: Seine Verantwortlichen legen fest, in welche Websites er eingebettet werden darf",
       "plan_not_fixed": "Der Plan lässt sich nicht festlegen: {{reason}}",
+      "approval_empty": "Sagen Sie in Ihren eigenen Worten, was er tun darf, ohne zu fragen",
+      "no_question": "Hier wartet keine solche Frage an Sie",
+      "question_names_no_change": "Diese Frage verlangt keine Änderung",
+      "question_withheld": "Worum es in dieser Frage geht, wird Ihrer Rolle nicht gezeigt, daher kann sie hier nicht ausgeführt werden",
       "command_outside_domains": "Nicht gespeichert: Der Befehl {{command}} liegt in der Domäne {{domain}}, die nicht zu den Domänen des Agenten gehört. Fügen Sie {{domain}} unter „Weitere Domänen“ hinzu oder entfernen Sie den Befehl."
     },
     "improvement_request": {
@@ -1297,10 +1294,6 @@
     "nl": {
       "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
     },
-    "usage": {
-      "not_readable": "Diese Rolle liest nicht jede Spalte von ops.usage_by_principal",
-      "cut": "Der Zeitraum hat {{lines}} Zeilen, und diese Rolle erhält höchstens {{limit}}. Exportieren Sie einen kürzeren Zeitraum."
-    },
     "dashboard": {
       "unknown_period": "Es gibt keinen Zeitraum {{period}}: Wählen Sie 24h, 7d oder 30d."
     },
@@ -1316,6 +1309,16 @@
       "term_not_offered": "Kein aktiver Begriff, den Sie wählen können, heißt {{type}}.",
       "separate_taken": "Ein Begriff namens {{name}} existiert bereits.",
       "bad_choice": "Wählen Sie für einen Typ von im Text gefundenen Namen einen vorhandenen oder einen eigenen Begriff."
+    },
+    "config": {
+      "materialize_view_required": "Um eine Sicht zu materialisieren oder die Abfrage einer materialisierten Sicht zu ändern, ist das Recht 'materialize_view' in jeder Domäne nötig, zu der sie gehört oder aus der sie liest. Sichten: {{views}}. Domänen: {{domains}}"
+    },
+    "text_scan": {
+      "bad_interval": "Die Zeit zwischen Scans ist eine ganze Zahl von Minuten von 1 bis {{most}}."
+    },
+    "usage": {
+      "not_readable": "Diese Rolle liest nicht jede Spalte von ops.usage_by_principal",
+      "cut": "Der Zeitraum hat {{lines}} Zeilen, und diese Rolle erhält höchstens {{limit}}. Exportieren Sie einen kürzeren Zeitraum."
     }
   }
 }

@@ -169,6 +169,7 @@ def test_a_column_registered_again_is_not_marked():
 async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch):
     from provisa.api import app
     from provisa.api.admin import schema_query
+    from provisa.core.repositories import source_loss
     from provisa.core.repositories import table as table_repo
     from provisa.synthetic import datasets
 
@@ -192,6 +193,12 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
     monkeypatch.setattr(schema_query, "resolve_available_columns_metadata", _lister(listings))
     monkeypatch.setattr(table_repo, "listed_types", held)
     monkeypatch.setattr(datasets, "synthetic_sources", bound)
+    lost = []
+
+    async def settle(_conn, found):
+        lost.append(found)
+
+    monkeypatch.setattr(source_loss, "settle", settle)
     state = SimpleNamespace(
         _active_runtime=lambda: runtime,
         source_types={"shop": "postgresql"},
@@ -203,6 +210,7 @@ async def test_the_model_is_built_again_once_with_the_column_marked(monkeypatch)
     assert runtime.tables[0]["columns"][0]["drifted_to"] == "integer[]"
     await column_drift.settle_column_drift(state)  # the check that build starts finds the same
     assert builds == [{"announce": False}]
+    assert lost == [{("shop", "public", "orders"): frozenset()}] * 2  # REQ-1387
 
     stored[0]["columns"][0] = _column("tags", "integer[]")  # registered again
     await build()
@@ -242,8 +250,8 @@ def test_a_statement_that_reads_the_tables_other_columns_is_answered():
     refuse_drifted_reads(sqlglot.parse_one(said, read="postgres"), _DRIFTED)
 
 
-def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
-    """The rows a build is made from, to the statement it lowers."""
+def _built(drifts: dict, **tags):
+    """The context of a build of ``orders``, its ``tags`` column as ``drifts`` and ``tags`` say."""
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_gen import SchemaInput
@@ -251,15 +259,15 @@ def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
     table = _table(
         "orders",
         _column("id", "integer", visible_to=["admin"]),
-        _column("tags", "text[]", visible_to=["admin"]),
+        _column("tags", "text[]", visible_to=["admin"], **tags),
         id=1,
         domain_id="shop",
         write_ops=[],
         write_returns_rows=False,
         write_refused_forms=[],
     )
-    column_drift.apply([table], {_TAGS: Drift("text[]", "integer[]")})
-    ctx = build_context(
+    column_drift.apply([table], drifts)
+    return build_context(
         SchemaInput(
             tables=[table],
             relationships=[],
@@ -275,5 +283,19 @@ def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
             source_types={"shop": "postgresql"},
         )
     )
+
+
+def test_a_build_of_the_marked_rows_refuses_the_columns_reads():
+    """The rows a build is made from, to the statement it lowers."""
+    ctx = _built({_TAGS: Drift("text[]", "integer[]")})
     with pytest.raises(JsonColumnDrift, match="orders.tags was registered as text"):
         lower_to_catalog_physical('SELECT o.tags FROM "public"."orders" AS o', ctx)
+
+
+def test_a_build_refuses_the_reads_of_a_column_missing_at_its_source_and_no_others():
+    """REQ-1387: a remote read leaves the column out, so it is never answered with nulls."""
+    ctx = _built({}, missing_at_source=True)
+    with pytest.raises(JsonColumnDrift) as refused:
+        lower_to_catalog_physical('SELECT o.tags FROM "public"."orders" AS o', ctx)
+    assert refused.value.code == "model.column_missing_at_source"
+    lower_to_catalog_physical('SELECT o.id FROM "public"."orders" AS o', ctx)

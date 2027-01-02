@@ -11,6 +11,7 @@
 // REQ-2239: where a graph's hover card goes: beside what is hovered, covering least of what is
 // drawn.
 
+import type { Core, EdgeSingular, NodeSingular } from "./core";
 import type { FloatingPosition } from "@mantine/core";
 
 /** A point on the page. */
@@ -31,6 +32,30 @@ export interface Box {
 export interface DrawnGraph {
   boxes: Box[];
   lines: [At, At][];
+}
+
+/** The nodes and lines drawn, on the page: what a card should stay off. */
+export function drawnGraph(cy: Core, stage: DOMRect): DrawnGraph {
+  const drawn: DrawnGraph = { boxes: [], lines: [] };
+  const at = (p: { x: number; y: number }) => ({ x: stage.left + p.x, y: stage.top + p.y });
+  cy.elements().forEach((e) => {
+    if (e.isNode()) {
+      const n = e as unknown as NodeSingular;
+      const kind = n.data("kind");
+      if (kind !== "node" && kind !== "more") return;
+      const b = n.renderedBoundingBox({});
+      drawn.boxes.push({
+        left: stage.left + b.x1,
+        top: stage.top + b.y1,
+        right: stage.left + b.x2,
+        bottom: stage.top + b.y2,
+      });
+    } else {
+      const k = e as unknown as EdgeSingular;
+      drawn.lines.push([at(k.source().renderedPosition()), at(k.target().renderedPosition())]);
+    }
+  });
+  return drawn;
 }
 
 const TIP_PLACES: FloatingPosition[] = [
