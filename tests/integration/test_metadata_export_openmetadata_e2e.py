@@ -26,6 +26,7 @@ import time
 import httpx
 import pytest
 
+from provisa.api.catalog_import.reader import BroaderTerm
 from provisa.api.metadata_export.openmetadata import CLASSIFICATION, OpenMetadataExport
 from provisa.core.models import MetadataExportTarget
 from tests.integration.metadata_export_server import (
@@ -272,7 +273,7 @@ async def test_each_term_sits_in_its_roles_group_and_carries_its_role(published,
 
 async def test_the_glossary_listing_reads_every_page_with_each_terms_parent(published, token):
     """REQ-2247: list_glossary reads the server's whole glossary, a page per term here, and gives
-    each term its parent term as its broader term."""
+    each term its parent term, by name and the server's id for it, as its broader term."""
     reader = OpenMetadataExport(
         MetadataExportTarget(
             id="om",
@@ -285,7 +286,7 @@ async def test_the_glossary_listing_reads_every_page_with_each_terms_parent(publ
     )
     reader.glossary_page_size = 1
     terms = {t.name: t for t in await reader.list_glossary()}
-    assert terms[CLASS_TERM].broader == ("Classes",)
+    assert terms[CLASS_TERM].broader == (BroaderTerm("Classes", terms["Classes"].ref),)
     assert terms["Classes"].broader == ()
     # REQ-2247: both are of the glossary Provisa publishes, so neither is new from the catalog.
     assert reader.publishes(ORG, terms[CLASS_TERM])
