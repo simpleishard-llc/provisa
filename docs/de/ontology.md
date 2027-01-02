@@ -137,6 +137,22 @@ Provisa liest Fließtext auf Entitäten hin. Ein statistisches Sprachmodell (spa
 
 Gelesen werden nur getaggte Spalten. Setzen Sie das Tag `natural_language` auf eine Textspalte, oder lassen Sie das System das für die Spalte `body` einer Tabelle mit Bibliotheksdokumenten tun. Ein bloßes Tag durchsucht die Spalte nach jeder Entität, jedem Glossarbegriff und jedem registrierten Tabellen- und Spaltennamen. `natural_language:customer,vendor` beschränkt es auf die Entitäten und Begriffe, die Sie nennen.
 
+#### Kennungen im Text {: #identifiers-in-text }
+
+Enthält ein Datensatz eine Kennung, etwa eine LEI, eine CIK, eine Steuernummer oder ein Börsenkürzel, verknüpft der Scan einen Text, in dem diese Kennung steht, mit dem Datensatz. Der Text muss den Datensatz nicht beim Namen nennen. Dafür ist kein Sprachmodell nötig. Gelesen werden die Spalten, die Sie als Kennungen einer Entität bestätigt haben.
+
+Groß- und Kleinschreibung, Leerzeichen und Satzzeichen werden ignoriert, `94-2404110` und `942404110` sind also dieselbe Kennung. Eine CIK wird auch ohne ihre führenden Nullen erkannt.
+
+| Kennung | Wird erkannt |
+| --- | --- |
+| Eine E-Mail-Adresse oder acht oder mehr Zeichen, die Buchstaben und Ziffern mischen, etwa eine LEI oder eine USt-IdNr. | Überall im Text |
+| Nur Ziffern oder ein kurzer Code | Direkt nach ihrer Art: `CIK 320193`, `EIN: 94-2404110`, `DUNS 060704780` |
+| Ein Börsenkürzel in Großbuchstaben | Direkt nach dem Wort „ticker“, einer Börse oder einem Dollarzeichen: `NASDAQ: AAPL`, `$AAPL` |
+
+Provisa kennt die üblichen Namen der gängigen Arten. Eine Art, die Sie selbst benennen, wird unter diesem Namen gefunden: Ein Wert von `supplier_code` wird nach „supplier code“ erkannt.
+
+Eine Kennung, die in keinem Datensatz steht, wird mit nichts verknüpft und legt keinen Datensatz an.
+
 #### Den Text durchsuchbar halten {: #keeping-the-text-searchable }
 
 Dasselbe Tag macht eine Spalte nach Bedeutung durchsuchbar. Provisa bettet ihren Text im Hintergrund ein, beginnend mit dem Setzen des Tags, und Sie können währenddessen weiterarbeiten. Die Tabelle braucht einen Primärschlüssel.
@@ -218,11 +234,13 @@ Sind die Zeilen selbst Datensätze einer Entität, etwa Dokumente, verknüpft je
 
 **Platzierung** gibt an, wo das Modell läuft. **Provisa-Server** führt es im Provisa-Prozess aus. **Gekoppelter Remote-Worker** legt es auf einen Worker.
 
-**Budget** ist die Anzahl der Texte, die der Scanner in einem Zyklus neu liest, eine ganze Zahl von mindestens 1. Ein Zyklus beginnt alle 5 Minuten und wechselt reihum durch die getaggten Spalten, sodass ein großer Korpus über mehrere Zyklen abgedeckt wird. Das Budget beginnt bei 200 für den Server und bei 5000 für den Remote-Worker.
+**Budget** ist die Anzahl der Texte, die der Scanner in einem Zyklus neu liest, eine ganze Zahl von mindestens 1. Jeder Zyklus wechselt reihum durch die getaggten Spalten, sodass ein großer Korpus über mehrere Zyklen abgedeckt wird. Das Budget beginnt bei 200 für den Server und bei 5000 für den Remote-Worker.
+
+**Minuten zwischen Scans** gibt an, wie oft ein Zyklus beginnt, eine ganze Zahl von 1 bis 525600 (ein Jahr). Der Anfangswert ist 5. Ein neuer Wert gilt, sobald Sie ihn speichern, und eine Änderung führt nie dazu, dass Text erneut gescannt wird. Die Seite **Trigger** führt den Scan mit seinem Intervall auf, wann er zuletzt lief und wie das ausging, und wann er das nächste Mal läuft. Dort ist er schreibgeschützt: Das Intervall ändern Sie hier.
 
 **Jetzt scannen** auf der Seite Entitäten scannt jedes getaggte Element auf einmal, außerhalb des Budgets. Die Statuszeile daneben meldet den Fortschritt des Scanners.
 
-Eine Einstellung, die einen Werttyp, einen unbekannten Typ, eine unbekannte Behandlung oder Platzierung, eine nicht tabellenbasierte Entität oder ein Budget unter 1 nennt, wird mit dem Grund abgelehnt.
+Eine Einstellung, die einen Werttyp, einen unbekannten Typ, eine unbekannte Behandlung oder Platzierung, eine nicht tabellenbasierte Entität, ein Budget unter 1 oder ein Intervall außerhalb seines Bereichs nennt, wird mit dem Grund abgelehnt.
 
 ### Beziehungsarten {: #relationship-kinds }
 
