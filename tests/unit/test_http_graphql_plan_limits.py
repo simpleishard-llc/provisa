@@ -61,7 +61,7 @@ def test_no_read_is_kept_while_the_commercial_plugin_is_loaded(plugin, plan):
     every request."""
     plugin.plan = plan
     with pytest.raises(kept_reads.Pythons, match="plan is asked for on every request"):
-        kept_reads.check_org(SimpleNamespace(), "an-org", {}, "analyst")
+        kept_reads.check_org(SimpleNamespace(), "an-org", {}, "analyst", began=0.0)
 
 
 def test_a_read_planned_under_an_orgs_plan_limits_stays_pythons():

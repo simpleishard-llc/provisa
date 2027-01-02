@@ -1422,10 +1422,12 @@ async def _upsert(
         # REQ-2282: and less those the configuration says were removed where it was written.
         if _supplied is not None:
             _supplied = _supplied.without(_removed)
+        # REQ-2281: an adopted golden record's columns are what its entity declares them to be, so
+        # none is told by its name (provisa.mv.source_tags tags its identifiers).
         await apply_first_registration(
             conn,
             table_id,
-            _registered,
+            _registered if table.golden_record is None else [],
             # A column whose technical was removed takes no model tag either: the store the
             # removal was made in, and one its configuration is loaded into, tag it alike.
             frozenset() if _offered is None else _offered.technical_columns(),

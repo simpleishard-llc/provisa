@@ -28,6 +28,7 @@ from provisa.compiler.naming import LabelClash, SqlAddressTaken
 from provisa.core.models import DERIVED_SOURCE_ID, SourceType
 from provisa.entities.model import EntityRefused
 from provisa.core.registration_tags import PROSE_TAG, TagNotSupplied
+from provisa.mv.source_tags import UNSAVED, TagNotCopied, declined_by_column
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories.integrity import ViewCallsAgent
 from provisa.core.schema_org import (
@@ -36,7 +37,7 @@ from provisa.core.schema_org import (
     sources,
     table_meta_links,
 )
-from provisa.api.admin.types import MutationResult, TableInput
+from provisa.api.admin.types import CopiedTagType, MutationResult, TableInput
 from provisa.api.admin.schema_helpers import (
     _domain_table_conflict,
     table_domain_refusal,
@@ -392,6 +393,102 @@ def default_mail_watermark(model: Any, source_type: str | None) -> None:
         and any(column.name == logs.LANDED_AT for column in model.columns)
     ):
         model.watermark_column = logs.LANDED_AT
+
+
+async def copied_tags(
+    info: StrawberryInfo, input: TableInput, *, golden_record: "GoldenRecord | None" = None
+) -> list[CopiedTagType]:
+    """REQ-1375 (amended 2026-12-30): the tags saving ``input`` would copy to its derived columns,
+    for the form that shows them before it is saved, asked in the domain the table is stored in
+    as the save asks it. A caller who may only ask for the view is answered by the columns it reads,
+    as if the others had no tag, and told of no others. ``golden_record``: the view adopts an
+    entity's records (REQ-2281), which its caller reads. Nothing is saved, and no source is
+    read."""
+    from provisa.api.admin import materialize_right
+    from provisa.api.admin._left_out import keep_left_out, register_left_out
+    from provisa.api.admin._table_ops import write_out_pivots
+    from provisa.api.admin.capabilities import (
+        holds_right_in_domains,
+        require_capability,
+        require_right_in_domains,
+    )
+    from provisa.api.admin.domain_guard import (
+        require_current_domain,
+        require_view_within_domains,
+    )
+    from provisa.api.admin.read_rights import reader_for
+    from provisa.core.models import Column, ViewMetricsSpec
+    from provisa.core.repositories import table as table_repo
+    from provisa.mv.source_tags import offered_by_save
+
+    pool = await _get_pool()
+    async with pool.acquire() as opened:
+        conn = cast("Connection", opened)
+        stored = await table_repo.get_by_name(
+            conn, input.source_id, input.schema_name, input.table_name
+        )
+        metrics = None
+        if stored is None:
+            register_left_out(input)
+        else:
+            metrics = keep_left_out(input, stored)
+        if materialize_right.is_view(input):
+            require_right_in_domains(info, materialize_right.MAY_ASK_FOR_A_VIEW, ())
+        else:
+            require_capability(info, "table_registration", domain_id=input.domain_id)
+        await require_current_domain(info, conn, input)  # REQ-1531
+        refused = await write_out_pivots(pool, input)  # REQ-2474
+        if refused is not None:
+            raise ValueError(refused.message)
+        named = [Column(name=c.name, alias=c.alias, visible_to=[]) for c in input.columns]
+        model = _table_model_from_input(input, named, input.alias)
+        if metrics is not None:
+            model.view_metrics = ViewMetricsSpec(**metrics)
+        elif model.view_metrics is not None:
+            from provisa.api.admin._metric_views import compile_view_metrics_sql
+
+            model.view_sql = await compile_view_metrics_sql(conn, model.view_metrics)
+        authors = True
+        if model.view_sql is not None:
+            authors = holds_right_in_domains(info, "create_view", {input.domain_id})
+        if golden_record is not None:
+            model = model.model_copy(update={"golden_record": golden_record})
+        elif model.view_sql is not None:
+            try:
+                await require_view_within_domains(info, conn, model.view_sql)
+            except PermissionError:
+                authors = False
+        reader = reader_for(info)
+        found = await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+            )
+        )
+        ids = {(r.source_id, r.schema_name, r.table_name): r.id for r in found.fetchall()}
+        ids.setdefault((model.source_id, model.schema_name, model.table_name), UNSAVED)
+        out: list[CopiedTagType] = []
+        of_its_own = None if authors else lambda of, name: of == UNSAVED or reader.column(of, name)
+        for tag in await offered_by_save(conn, model, reads=of_its_own):
+            told = [
+                ".".join(address)
+                for address in tag.sources
+                if (of := ids[(address[0], address[1], address[2])]) == UNSAVED
+                or reader.column(of, address[3])
+            ]
+            # One with no source at all is the entity's own to say, to whoever reads the entity.
+            if told or authors or not tag.sources:
+                out.append(
+                    CopiedTagType(
+                        column=tag.column,
+                        tag_id=tag.tag_id,
+                        sources=told,
+                        hidden=len(tag.sources) - len(told) if authors else 0,
+                    )
+                )
+        return out
 
 
 async def _embeddings_follow_registration(
@@ -982,10 +1079,11 @@ async def register_table(
                         model = model.model_copy(update={"golden_record": golden_record})
                     from provisa.api.admin._declared_keys import registration_keys
 
-                    from provisa.mv import source_rules
+                    from provisa.mv import source_rules, source_tags
 
                     # REQ-1922: read before a removed view is restored, whose columns start anew.
                     _rules_before = await source_rules.stored_rules(_conn)
+                    _tags_before = await source_tags.derived_columns(_conn)  # REQ-1375
                     # REQ-433: a removed source table registered again is that table restored.
                     await table_repo.restore_registered(_conn, model)
                     from provisa.api.admin._query_api_registration import registration_manifest
@@ -1007,7 +1105,13 @@ async def register_table(
                     # REQ-1922: a materialized view starts with its sources' masks and hidden columns.
                     if table_id is not None:
                         await source_rules.copy_source_rules(_conn, _rules_before, only=table_id)
-                except TagNotSupplied as _tag:
+                        await source_tags.copy_source_tags(
+                            _conn,
+                            _tags_before,
+                            only=table_id,
+                            declined=declined_by_column(input.declined_tags),
+                        )
+                except (TagNotSupplied, TagNotCopied) as _tag:
                     raise TableSaveRefused(
                         MutationResult(
                             success=False, message=str(_tag), code=_tag.code, params=_tag.params

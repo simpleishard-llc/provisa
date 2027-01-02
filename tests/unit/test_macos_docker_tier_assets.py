@@ -630,13 +630,13 @@ def test_both_answers_about_an_earlier_releases_config_run_the_script():
     prompt = _swift_block(text, "func promptStaleConfig(")
     overwrite, keep = prompt.split("} else {")
     assert "showSetupWizard()" in overwrite and "removeItem(at: Self.configFile)" in overwrite
-    assert "updateKeepingConfig()" in keep
+    assert "updateKeepingConfig(release: new)" in keep
     assert "removeItem" not in keep and "activateMenuBar" not in keep
     update = _swift_block(text, "final class KeepCurrentUpdate")
     assert "runner.run(config: config, state: script)" in update
     # The install being kept, wherever it is: another directory would get a new setup.
     assert "config.installDir = installDir" in update
-    assert "KeepCurrentUpdate(installDir: Self.installBase)" in text
+    assert "KeepCurrentUpdate(installDir: Self.installBase, release: release)" in text
     for changes_a_file in ("removeItem", "configFile", "config.yaml"):
         assert changes_a_file not in update
 
@@ -652,6 +652,53 @@ def test_the_app_shows_that_keep_current_is_working_and_why_it_stopped():
     update = _swift_block(text, "final class KeepCurrentUpdate")
     assert '["start"]' in update
     assert "try?" not in update
+
+
+def test_the_app_records_the_release_only_when_its_upgrade_succeeded():
+    """The release is kept in the sentinel: a new setup makes that file again, empty."""
+    text = _APP_DELEGATE.read_text()
+    update = _swift_block(text, "final class KeepCurrentUpdate")
+    assert update.count("InstalledRelease.record(") == 1
+    started = _swift_block(update, "func started(status: Int32, log: URL)")
+    succeeded = _swift_block(started, "if status == 0")
+    recorded = succeeded.index("try InstalledRelease.record(release, in: installDir)")
+    assert recorded < succeeded.index("phase = .done") < succeeded.index("onDone()")
+    # A release that could not be recorded would be asked about again with nothing said.
+    assert "phase = .failed(" in _swift_block(succeeded, "catch")
+
+
+def test_a_launch_that_asks_nothing_starts_nothing():
+    text = _APP_DELEGATE.read_text()
+    launched = _swift_block(text, "func applicationDidFinishLaunching(")
+    asks = "if let (old, new) = InstalledRelease.toUpgrade(in: Self.installBase, bundle: bundleVersion())"
+    assert "promptStaleConfig(old: old, new: new)" in _swift_block(launched, asks)
+    after = launched[launched.index(asks) :]
+    assert _swift_block(after, "} else").split() == ["{", "activateMenuBar()", "}"]
+    # The menu bar starts Provisa only when its Start is chosen.
+    menu = _swift_block(text, "private func activateMenuBar()")
+    assert re.findall(r".*\.start\(\).*", menu) == ["                onStart: { service.start() },"]
+
+
+def test_setting_up_again_forgets_the_release_the_install_was_upgraded_to(tmp_path):
+    """The new config names the release, and an older one left in the sentinel would be believed."""
+    mac = _Mac(tmp_path)
+    _native_runtime(mac)
+    assert mac.launch().returncode == 0
+    sentinel = mac.provisa / ".first-launch-complete"
+    assert sentinel.read_text() == ""
+    sentinel.write_text("v9.9.8")
+    # The script leaves the record to the app, which knows whether Provisa then started.
+    assert _keep_current(mac).returncode == 0
+    assert sentinel.read_text() == "v9.9.8"
+    prompt = _swift_block(_APP_DELEGATE.read_text(), "func promptStaleConfig(")
+    overwrite = prompt.split("} else {")[0]
+    assert "removeItem(at: Self.sentinel)" in overwrite
+    sentinel.unlink()
+    (mac.provisa / "config.yaml").unlink()
+    mac.version.write_text(_NEXT_TAG)
+    assert mac.launch().returncode == 0
+    assert sentinel.read_text() == ""
+    assert yaml.safe_load((mac.provisa / "config.yaml").read_text())["version"] == _NEXT_TAG
 
 
 def test_the_app_gives_the_script_a_path_that_holds_docker():

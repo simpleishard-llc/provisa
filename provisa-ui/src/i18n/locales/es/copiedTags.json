@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "Etiquetas copiadas a sus columnas",
+    "help": "Al guardar, cada una de estas columnas recibe las etiquetas de las columnas de las que procede. Desmarque una etiqueta para no copiarla. No se volverá a copiar.",
+    "from": "{{tag}} en {{column}}, de {{sources}}",
+    "ofEntity": "{{tag}} en {{column}}, según la define su entidad",
+    "hidden": "columnas que usted no puede leer",
+    "summary": "Etiquetas que se copian a sus columnas al guardar: {{n}}",
+    "review": "Revisar",
+    "failed": "Aún no se pueden mostrar las etiquetas que se copiarán: {{error}}",
+    "was": "{{tag}} se copió de {{sources}}"
+  }
+}

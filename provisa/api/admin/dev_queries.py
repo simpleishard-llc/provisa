@@ -408,6 +408,7 @@ async def _compile_on_surface(
 ) -> list[dict[str, Any]]:
     """:func:`compile_query` on ``surface``, the model it was built for being the one read."""
     from provisa.api.data.endpoint_convert import answer_of
+    from provisa.api.odata.request import odata_writer
     from provisa.compiler.graphql_to_api import api_requests
     from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
@@ -444,8 +445,16 @@ async def _compile_on_surface(
     if not compiled_queries:
         raise ValueError("No query fields found")
 
-    # REQ-062: the same read on gRPC, JSON:API and OpenAPI, for the plan panel's links.
-    requests = api_requests(document, effective_variables, schema, ctx, surface.table_path_map)
+    # REQ-062: the same read on gRPC, JSON:API and OpenAPI, for the plan panel's links. REQ-2136: and
+    # on OData, for a graph view's Open as query.
+    requests = api_requests(
+        document,
+        effective_variables,
+        schema,
+        ctx,
+        surface.table_path_map,
+        {"odata": odata_writer(surface)},
+    )
 
     fresh_mvs = state.mv_registry.get_fresh()
     results = []

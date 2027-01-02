@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "Tags copied to its columns",
+    "help": "Saving gives each of these columns the tags of the columns it is made from. Untick a tag to leave it off. It then stays off.",
+    "from": "{{tag}} on {{column}}, from {{sources}}",
+    "ofEntity": "{{tag}} on {{column}}, as its entity defines it",
+    "hidden": "columns you cannot read",
+    "summary": "Tags that saving copies to its columns: {{n}}",
+    "review": "Review",
+    "failed": "The tags to copy cannot be listed yet: {{error}}",
+    "was": "{{tag}} was copied from {{sources}}"
+  }
+}
