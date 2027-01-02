@@ -32,7 +32,7 @@ Os datasets de um produto são suas tabelas e views membros. Uma tabela verifica
 
 ### Lances {: #bids }
 
-Um solicitante autenticado faz um lance por uma oferta e declara um motivo. O Provisa não decide o lance: o lance aciona o hook de solicitação de saída, e quem o recebe decide. Se a oferta muda depois do lance, aceitá-lo é recusado e o solicitante faz outro lance. Recusar declara um motivo. Um solicitante pode retirar um lance pendente ou cancelar um aceito; ambos são um cancelamento, enviado pelo mesmo hook.
+Um solicitante autenticado faz um lance por uma oferta e declara uma finalidade. O Provisa não decide o lance: o lance aciona o hook de solicitação de saída, e quem o recebe decide. Se a oferta muda depois do lance, aceitá-lo é recusado e o solicitante faz outro lance. Recusar declara um motivo. Um solicitante pode retirar um lance pendente ou cancelar um aceito; ambos são um cancelamento, enviado pelo mesmo hook.
 
 ### Hooks de solicitação {: #request-hooks }
 
@@ -45,7 +45,7 @@ O hook de solicitação da organização é uma URL e um segredo, definidos em `
  "contracts": {"sales.orders": "1.0.0"}, "purpose": "churn study"}
 ```
 
-Um cancelamento traz os termos do lance, `"kind": "cancel"` e o id da solicitação que ele cancela em `cancels`.
+Um cancelamento traz os termos e o `purpose` do lance, `"kind": "cancel"`, o seu próprio `reason` e o id da solicitação que ele cancela em `cancels`.
 
 Sem hook configurado e sem provedor de identidade que detenha o acesso, uma solicitação cai na fila do próprio produto: a função dona a aceita ou recusa ali, e um cancelamento é aplicado na hora. Onde o provedor de identidade detém o acesso (`auth.assignments_source: claims`), uma solicitação sem hook configurado é recusada.
 
@@ -83,7 +83,7 @@ Os contratos são derivados das ofertas. Para cada oferta, cada dataset tem um c
 
 O que todos os contratos de um produto compartilham é escrito uma vez no produto: o seu dono, a descrição (`purpose`, `usage`, `limitations`), `freshness` (segundos que uma leitura pode ficar atrás da sua fonte; sem ele, vale a atualidade de cache de cada dataset) e o suporte.
 
-Os contratos de uma oferta são derivados de novo sempre que a oferta é salva. Um contrato cujos termos mudaram recebe a sua próxima versão: uma mudança que quebra (uma coluna removida ou mascarada, uma regra de linha acrescentada, menos dados, resultados de qualidade de dados ou perfis retirados, uma duração mais curta) recebe a próxima versão principal, e qualquer outra mudança a próxima secundária. Cada versão é mantida com as suas diferenças em relação à anterior.
+Os contratos de uma oferta são derivados de novo sempre que a oferta é salva. Um contrato cujos termos mudaram recebe a sua próxima versão: uma mudança que quebra (uma coluna removida ou mascarada, uma regra de linha acrescentada, menos dados, resultados de qualidade de dados ou perfis retirados, uma duração mais curta, uma limitação alterada) recebe a próxima versão principal, e qualquer outra mudança a próxima secundária. Cada versão é mantida com as suas diferenças em relação à anterior.
 
 Os contratos de oferta substituem os contratos por tabela escritos à mão.
 

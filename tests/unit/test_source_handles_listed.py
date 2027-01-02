@@ -75,6 +75,8 @@ _AS_IT_STANDS = {
         "_as_stored_procedure",
         "registration reads a procedure's parameters",
     ),
+    ("core/config_loader.py", "_check_procedures", "a load checks its procedures"),
+    ("core/env_deploy.py", "_check_procedures", "a load checks its procedures"),
     ("api/admin/introspect.py", "spark_table_format", "registration reads the table's format"),
     ("api/admin/schema_common.py", "_fire_catalog_indexing", "the catalog index"),
     ("api/admin/schema_mutation.py", "_reindex", "the catalog index"),
