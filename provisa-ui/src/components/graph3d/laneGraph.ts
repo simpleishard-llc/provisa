@@ -12,7 +12,7 @@
 // its type and lane, the lines between them, and the term links laid over the placed term lane.
 
 import type { EntityKind } from "../../api/entities";
-import type { TermRole } from "../../api/glossary";
+import type { GroundingEdge, TermRole } from "../../api/glossary";
 import type { GraphNode } from "./graphModel";
 import type { Lane, LaneDiagram } from "./laneDiagram";
 import type { GraphEdgeSpec, GraphNodeSpec, GraphSpec } from "../provisa-graph/model";
@@ -36,6 +36,7 @@ export function laneGraph(
   d: LaneDiagram,
   moreLabel: (count: number) => string,
   entityLabel: (kind: EntityKind) => string,
+  groundingName: (grounding: GroundingEdge) => string,
   roleLabel: (role: TermRole) => string,
 ): GraphSpec {
   const g = d.graph;
@@ -86,6 +87,10 @@ export function laneGraph(
             id: k.id,
             source: k.to,
             target: k.from,
+            // REQ-2141: a grounding is named class, own or ref.
+            ...(k.grounding
+              ? { label: groundingName(k.grounding), nameAt: "source" as const }
+              : {}),
             ...(more.has(k.from) || more.has(k.to) || d.refers.has(k.id) ? { dashed: true } : {}),
           };
     }),

@@ -306,7 +306,7 @@ locals {
     # REQ-1330: SaaS is the only deployment mode that sends mail, and it sends through
     # the transactional-provider adapter — never SMTP into a mailbox host or a local relay.
     export PROVISA_MAIL_PROVIDER="resend"
-    export PROVISA_EMAIL_API_KEY='${var.email_api_key}'
+    export PROVISA_EMAIL_API_KEY='${local.slot_email_api_key[k]}'
     export PROVISA_MAIL_FROM="${var.mail_from_address}"
     export PROVISA_MAIL_BASE_URL="${local.mail_base_url}"
     # REQ-125: break-glass superuser. first-launch persists these into the systemd
@@ -399,7 +399,7 @@ locals {
     cid=$(docker ps -q --filter label=com.docker.compose.service=control-db)
     [ -n "$cid" ] || { echo "control-db is not running" >&2; exit 1; }
     docker exec "$cid" pg_dump -U ${local.control_db_user} -Fc ${local.control_db_name} \
-      | gsutil -q cp - "gs://${google_storage_bucket.control_db_backups.name}/nightly/provisa-$(date -u +%Y%m%dT%H%M%SZ).dump"
+      | gsutil -q cp - "gs://${google_storage_bucket.control_db_backups.name}/nightly/${k}/provisa-$(date -u +%Y%m%dT%H%M%SZ).dump"
     BACKUP
     chmod 755 /usr/local/bin/provisa-control-db-backup
     cat > /etc/systemd/system/provisa-control-db-backup.service <<'UNIT'
@@ -441,7 +441,7 @@ locals {
     # without this a pod can come up in a zone the control-plane VM is not in and
     # every byte between them is billed as cross-zone egress (REQ-1465).
     export PROVISA_ENGINE_CLUSTER_ZONE="${var.zone}"
-    export PROVISA_ENGINE_NAMESPACE="${kubernetes_namespace.engines.metadata[0].name}"
+    export PROVISA_ENGINE_NAMESPACE="${kubernetes_namespace.engines[local.slot_engine_namespace[k]].metadata[0].name}"
     export PROVISA_ENGINE_IMAGE="${local.slot_engine_image[k]}"
     # The Arrow Flight SQL proxy, which rides in the shard pod beside the coordinator
     # rather than on this VM: it holds a JDBC connection to Trino, so it must live and
@@ -577,7 +577,8 @@ resource "google_compute_disk" "control_db" {
   }
 }
 
-# The control-plane DB's nightly dumps (control_db_setup), kept 30 days. A dump outside
+# The control-plane DB's nightly dumps (control_db_setup), each slot's under its own name (a slot under
+# test dumps its copy), kept 30 days. A dump outside
 # nightly/ (the move's, under move/: scripts/move-control-db.sh) is kept until it is removed by hand.
 resource "google_storage_bucket" "control_db_backups" {
   name                        = "${var.project}-control-db-backups"
@@ -657,8 +658,9 @@ resource "google_compute_instance" "coordinator" {
   }
 
   # Its certificate and the deployment's encryption key are read from Secret Manager at boot
-  # (secrets.tf).
+  # (secrets.tf), and its first start brings up its engine, in its slot's namespace (gke.tf).
   depends_on = [
+    kubernetes_role_binding.engine_operator,
     google_secret_manager_secret_iam_member.tls_reader,
     google_secret_manager_secret_iam_member.encryption_key_reader,
     google_secret_manager_secret_version.encryption_key,
@@ -804,7 +806,7 @@ locals {
     coordinator      = local.active_coordinator_name
     engine_endpoint  = local.engine_cluster_endpoint
     engine_ca        = base64decode(local.engine_cluster_ca)
-    engine_namespace = kubernetes_namespace.engines.metadata[0].name
+    engine_namespace = kubernetes_namespace.engines[local.slot_engine_namespace[var.active_slot]].metadata[0].name
     daily_max_hours = merge(
       { (local.active_coordinator_name) = var.coordinator_daily_max_hours },
       var.sandbox_vm ? { (local.sandbox_name[var.active_slot]) = var.sandbox_daily_max_hours } : {},

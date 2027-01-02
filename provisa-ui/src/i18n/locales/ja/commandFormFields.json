@@ -58,6 +58,7 @@
     "routinesOffered_one": "このスキーマで {{count}} 件のルーチンを選択できます",
     "routinesOffered_other": "このスキーマで {{count}} 件のルーチンを選択できます",
     "outputColumnsTitle": "出力データセットの列",
+    "answersNothing": "{{name}} は値を返しますが、このコマンドには出力列がありません。このまま保存すると、何も返しません。",
     "addOutputColumn": "+ 出力列を追加",
     "removeOutputColumn": "出力列 {{name}} を削除",
     "inputColumnsTitle": "入力データセットの列",

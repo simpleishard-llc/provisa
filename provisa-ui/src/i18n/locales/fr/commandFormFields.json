@@ -59,6 +59,7 @@
     "routinesOffered_many": "{{count}} de routines de ce schéma sont proposées",
     "routinesOffered_other": "{{count}} routines de ce schéma sont proposées",
     "outputColumnsTitle": "Colonnes du jeu de données de sortie",
+    "answersNothing": "{{name}} renvoie des valeurs, mais cette commande n’a aucune colonne de sortie. Enregistrée ainsi, elle ne répondra rien.",
     "addOutputColumn": "+ Ajouter une colonne de sortie",
     "removeOutputColumn": "retirer la colonne de sortie {{name}}",
     "inputColumnsTitle": "Colonnes du jeu de données d'entrée",

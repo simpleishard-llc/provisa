@@ -1223,6 +1223,7 @@ dependencies = [
  "aws-lc-rs",
  "pyo3",
  "rustls",
+ "socket2",
 ]
 
 [[package]]

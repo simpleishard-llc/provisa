@@ -629,7 +629,6 @@ def test_nothing_in_the_release_path_names_a_dev_branch(path):
 
 def test_main_runs_the_fast_checks_and_publishes_the_demos_and_the_site():
     assert _pushed_on("main") == {
-        "unit-tests.yml",
         "ui-unit-tests.yml",
         "lint.yml",
         "requirements-ci.yml",

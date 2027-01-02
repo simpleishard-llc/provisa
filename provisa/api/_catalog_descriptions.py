@@ -975,6 +975,9 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "table_alias": "Name the bound column's table is exposed under, when it differs from the "
         "source name",
         "column_alias": "Name the bound column is exposed under, when it differs from the source name",
+        # REQ-2141
+        "edge_kind": "Derived: own when the column belongs to a table the term is the class of, ref "
+        "when it belongs to any other table",
     },
     "_term_edges": {
         "id": "Edge identifier",
@@ -1380,7 +1383,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
     },
     "requests": {
         "id": "The request's number",
-        "request_type": "What is asked for: view, relationship, webhook, source or table",
+        "request_type": "What is asked for: view, property_graph, relationship, webhook, source or table",
         "capability": "The right that decides it",
         "payload": "What was asked, as submitted",
         "requested_by": "User id of the person who asked",

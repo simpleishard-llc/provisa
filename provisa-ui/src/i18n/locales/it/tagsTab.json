@@ -36,6 +36,11 @@
     "paramPolicyDesc": "Se un'assegnazione indica un valore, come in entity:customer",
     "paramPolicy_none": "Nessuno",
     "paramPolicy_required": "Obbligatorio",
+    "copyToDerivedLabel": "Copia nelle colonne derivate",
+    "copyToDerivedDesc": "Indica se una colonna di vista o calcolata, creata da una colonna con questo tag, riceve anch'essa il tag. Stessi valori: solo se contiene i valori dell'origine senza modifiche. Qualsiasi uso: ogni volta che è calcolata dall'origine. Chi la crea può togliere il tag.",
+    "copyToDerived_never": "Mai",
+    "copyToDerived_same_values": "Stessi valori",
+    "copyToDerived_any_use": "Qualsiasi uso",
     "editValues": "Modifica i valori accettati da {{id}}",
     "deleteValue": "Rimuovi {{value}}",
     "noValues": "Ancora nessun valore. Aggiungerne uno prima di effettuare un'assegnazione.",
@@ -45,8 +50,6 @@
     "policy_hidden": "Nascosto",
     "policy_optional": "Facoltativo",
     "policy_required": "Obbligatorio",
-    "sensitiveLabel": "Dati sensibili",
-    "sensitiveDesc": "Una colonna con questo tag è una colonna sensibile. Per cambiare il modo in cui è nascosta serve il diritto sensitive_data. Per attivare o disattivare l'opzione serve quel diritto in ogni dominio.",
     "requiredLabel": "Obbligatorio",
     "requiredDesc": "Ogni oggetto dei tipi indicati in «Si applica a» deve avere questo tag. Un oggetto senza il tag risulta mancante nel report dei tag.",
     "createButton": "Crea tag",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Modello",
     "noMatch": "Nessun tag corrisponde al filtro",
-    "scope_domain": "Dominio"
+    "scope_domain": "Dominio",
+    "sensitiveLabel": "Dati sensibili",
+    "sensitiveDesc": "Una colonna con questo tag è una colonna sensibile. Per cambiare il modo in cui è nascosta serve il diritto sensitive_data. Per attivare o disattivare l'opzione serve quel diritto in ogni dominio."
   }
 }

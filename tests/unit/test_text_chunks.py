@@ -45,6 +45,7 @@ from provisa.vector.text_embedding import (
 )
 from provisa.vector.text_refresh import Asking, RefreshOutcome, clean_up, refresh
 from provisa.vector.text_search import SearchColumn, search
+from tests.frozen_heap import heap_frozen_as_a_ready_worker_freezes_it
 from tests.unit.text_refresh_double import DuckStore, listed
 
 NOTES = Companion(table_id=7, domain_id="sales", table_name="notes", column_name="body")
@@ -238,9 +239,13 @@ class TestChunks:
     def test_a_long_run_takes_time_in_step_with_its_length(self, run, before):
         """A search cuts a text on the event loop: no text may hold it up."""
         text = before + run * (30_000 // len(run)) + "x" + " word" * 300
-        began = time.process_time()
-        found = chunks(text)
-        assert time.process_time() - began < 1.0
+        # Cutting it takes milliseconds: a full collection of what a shard's earlier tests left alive
+        # was counted as the cut's time (Unit run 53221421110).
+        with heap_frozen_as_a_ready_worker_freezes_it():
+            began = time.process_time()
+            found = chunks(text)
+            took = time.process_time() - began
+        assert took < 1.0
         assert found[0].start == 0 and found[-1].stop == len(text)
 
     def test_a_run_of_marks_ends_one_sentence(self):
@@ -465,6 +470,45 @@ class TestSearch:
         mine = {"a": LONG, "b": "weather", "c": "other"}
         hits = await _search(await _held({**hidden, **mine}), mine)
         assert [h["row_key"] for h in hits] == ["a", "b", "c"]
+
+
+class TestHowARowMatched:
+    """REQ-2282: each hit says what matched it, which its snippet may not show."""
+
+    async def test_a_word_outside_the_quoted_chunk_is_a_keyword_match(self):
+        rows = {"1": "Gadget. " + LONG}
+        (hit,) = await _search(await _held(rows), rows, question="gadget")
+        assert "gadget" not in hit["snippet"].lower()
+        assert hit["ranked_by"] == ["meaning", "keyword"]
+
+    async def test_a_row_holding_no_word_of_the_question_is_matched_by_meaning_alone(self):
+        rows = {"1": LONG, "2": "Gadget weather"}
+        hits = await _search(await _held(rows), rows, question="gadget")
+        assert {h["row_key"]: h["ranked_by"] for h in hits} == {
+            "1": ["meaning"],
+            "2": ["meaning", "keyword"],
+        }
+
+    async def test_a_row_not_embedded_yet_is_matched_by_keyword_alone(self):
+        rows = {"1": "weather", "2": "Gadget"}
+        hits = await _search(await _held({"1": "weather"}), rows, question="gadget")
+        assert {h["row_key"]: h["ranked_by"] for h in hits} == {
+            "1": ["meaning"],
+            "2": ["keyword"],
+        }
+
+    @pytest.mark.parametrize("state", ["plain", "faked"])
+    async def test_a_row_only_the_keyword_read_found_says_so_though_it_scores_no_word(self, state):
+        """The read finds pay inside payroll, which the score does not count as the word."""
+        rows = {"1": "The payroll office"}
+        (hit,) = await _search(await _held({}), rows, question="pay", state=state)
+        assert hit["score"] == 0 and hit["ranked_by"] == ["keyword"]
+
+    async def test_a_word_the_caller_does_not_read_is_not_told(self):
+        """The embedded text holds the word; the text the caller reads does not."""
+        store = await _held({"1": "Gadget. " + LONG})
+        (hit,) = await _search(store, {"1": "Xxxxxx. " + LONG}, question="gadget")
+        assert hit["ranked_by"] == ["meaning"]
 
 
 def _as_main_quotes(text: str, *words: str) -> str:

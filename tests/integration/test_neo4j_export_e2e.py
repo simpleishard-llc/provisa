@@ -377,3 +377,72 @@ async def test_the_literals_neo4j_reads(server):
         assert resp["errors"] == [], (text, resp)
         assert resp["results"][0]["data"][0]["row"] == [True], (text, resp)
     _clear()
+
+
+# --- what the server reads itself: a query, whole, and the graph session -------------------------
+
+_SOLD = "MATCH (:ExportShops)-[r:EXPORT_SOLD]->(:ExportGoods) RETURN r"
+_LEGS = "MATCH (:ExportStop)-[r:EXPORT_LEG]->(:ExportStop) RETURN r"
+
+
+def _query(query: str) -> dict:
+    return {"read": "query", "query": query}
+
+
+async def test_a_query_read_by_the_server_holds_what_the_drawn_graph_holds(server, graph):
+    _clear()
+    drawn = _export(server, graph)
+    expected = _held()
+    _clear()
+    answers = [_export(server, _query(query)) for query in (_SOLD, _LEGS)]
+    assert [a["errors"] for a in answers] == [[], []]
+    assert [k for a in answers for k in a["kept_as_text"]] == drawn["kept_as_text"]
+    assert _held() == expected
+    # Its script writes the same, and a graph exported both ways is one graph.
+    for query in (_SOLD, _LEGS):
+        script = _post(server, "/data/neo4j-export/script", _query(query))["script"]
+        _neo4j(*(ln[:-1] for ln in script.splitlines() if ln and ln[:2] != "//"))
+    assert _held() == expected
+
+
+async def test_an_export_neo4j_refuses_leaves_nothing_of_it(server, graph):
+    _clear()
+    _neo4j(
+        "CREATE CONSTRAINT export_goods_name FOR (g:ExportGoods) REQUIRE g.name IS UNIQUE",
+        "CREATE (:ExportGoods {name: 'Jam'})",
+    )
+    try:
+        login = {"url": _neo4j_url(), "username": "neo4j", "password": "neo4j"}
+        resp = httpx.post(
+            f"{server.base_url}/data/neo4j-export",
+            json={**login, **_query(_SOLD)},
+            headers={"X-Provisa-Role": _ROLE},
+            timeout=120,
+        )
+        assert (resp.status_code, resp.json()["code"]) == (502, "cypher.neo4j_rejected"), resp.text
+        held = _held()
+        assert (len(held["nodes"]), held["rels"]) == (1, []), held
+    finally:
+        _neo4j("DROP CONSTRAINT export_goods_name")
+        _clear()
+
+
+async def test_the_session_and_the_model_node_it_labels_are_exported(server, graph):
+    _clear()
+    _post(server, "/data/cypher", {"query": "MATCH (s:ExportShops) SET s:ExportFlagged"})
+    try:
+        _export(server, _query(_LEGS))
+        legs = _held()
+        assert _export(server, {"read": "session"})["errors"] == []
+        once = _held()
+        _export(server, {"read": "session"})
+        assert _held() == once
+    finally:
+        _post(server, "/data/cypher", {"query": "MATCH (s:ExportFlagged) REMOVE s:ExportFlagged"})
+    assert once["rels"] == legs["rels"]
+    (shop,) = [node for node in once["nodes"] if node not in legs["nodes"]]
+    assert {"ExportShops", "ExportFlagged"} <= set(shop[0])
+    assert len(once["nodes"]) == len(legs["nodes"]) + 1
+    # The node is the one an export of the model writes.
+    _export(server, _query("MATCH (s:ExportShops) RETURN s"))
+    assert len(_held()["nodes"]) == len(once["nodes"])

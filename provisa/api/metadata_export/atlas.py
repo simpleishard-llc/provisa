@@ -1317,7 +1317,8 @@ class AtlasExport(MetadataExport):  # REQ-1069
         term_qn = _term_qn(glossary_qn, term.name)
         # REQ-1387: ``definition`` is Optional in the model; an undefined term publishes with
         # an empty longDescription rather than the string "None".
-        definition = term.definition or ""
+        # A retired one opens with the note of its ending: Atlas has no deprecation for a term.
+        definition = term.described
         stored = self._bindings.get(term.semantic_uri)
         if stored is None:
             if live_terms is None:

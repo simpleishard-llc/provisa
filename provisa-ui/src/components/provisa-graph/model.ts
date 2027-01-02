@@ -53,6 +53,9 @@ export interface GraphEdgeSpec {
   source: string;
   target: string;
   label?: string;
+  /** Its name stands beside its source, where lines meeting at one target are still apart; at its
+   * middle when not given. */
+  nameAt?: "source";
   /** Where its arrowheads are; only where direction means something. */
   arrow?: "none" | "target" | "source" | "both";
   /** Pending or indirect. */
@@ -265,6 +268,7 @@ export function edgeElement(e: GraphEdgeSpec, pathIndex = 0): Element {
       label: e.label ?? "",
       arrow: e.arrow ?? "none",
       pathIndex,
+      ...(e.nameAt ? { nameAt: e.nameAt } : {}),
       ...(e.dashed ? { dashed: true } : {}),
       ...(e.overlay ? { overlay: true } : {}),
     },

@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "Tags die naar de kolommen worden gekopieerd",
+    "help": "Bij het opslaan krijgt elk van deze kolommen de tags van de kolommen waaruit die is gemaakt. Vink een tag uit om die weg te laten. De tag blijft dan weg.",
+    "from": "{{tag}} op {{column}}, van {{sources}}",
+    "ofEntity": "{{tag}} op {{column}}, zoals de entiteit bepaalt",
+    "hidden": "kolommen die u niet kunt lezen",
+    "summary": "Tags die bij het opslaan naar de kolommen worden gekopieerd: {{n}}",
+    "review": "Bekijken",
+    "failed": "De te kopiëren tags kunnen nog niet worden getoond: {{error}}",
+    "was": "{{tag}} is gekopieerd van {{sources}}"
+  }
+}

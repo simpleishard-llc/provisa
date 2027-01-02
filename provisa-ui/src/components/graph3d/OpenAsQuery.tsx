@@ -10,9 +10,11 @@
 
 // REQ-2136: a graph view's "Open as query" (→): the query the view runs, its filters inside it,
 // opened ready to edit in the surface chosen -- GraphQL (the query itself), SQL (its compiled
-// semantic SQL), Cypher or SPARQL (where its one root maps). A focus (the page's search, or a node
+// semantic SQL), Cypher or SPARQL (where its one root maps), and the same read on the OpenAPI (REST),
+// JSON:API, gRPC and OData pages, each root field its own request, as the server writes it from the
+// compiled read (CompileResult.apis). A focus (the page's search, or a node
 // focused) is drawn as a neighbourhood the query does not state, so with one set the view does not
-// open as its GraphQL. A view that says its own Cypher (the ontology's: its terms and their links,
+// open as its GraphQL, nor on those APIs. A view that says its own Cypher (the ontology's: its terms and their links,
 // REQ-2174, and the meta elements its layers draw a single hop from each term, REQ-2136) opens as
 // it in every state, focused or not, and as the SPARQL the server writes from that Cypher (its
 // Cypher export, the one a GraphQL read's SPARQL is written by).
@@ -24,7 +26,8 @@ import { ActionIcon, Menu } from "@mantine/core";
 import { ArrowRight } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { useCompileQuery } from "../../hooks/useAdminQueries";
-import type { CompileResult } from "../../api/admin";
+import type { CompileResult, ServedRequests } from "../../api/admin";
+import { firstPageSaid, servedLink, type ServedSurface } from "../../pages/sql/convertLinks";
 import { Tip } from "../Tip";
 import type { QueryLanguage } from "./useOntology";
 import { cypherAsSparql } from "./ontologyCypher";
@@ -38,7 +41,12 @@ interface Compiled {
   sparql: string | null;
   /** Why there is no SPARQL: the root's own reason, or that the query has several roots. */
   sparqlWhy: "roots" | string | null;
+  /** Each root field as the same read on each API. */
+  roots: { field: string; apis: ServedRequests }[];
 }
+
+/** The APIs a GraphQL read opens on, in the order they are offered. */
+const APIS: readonly ServedSurface[] = ["rest", "jsonapi", "grpc", "odata"];
 
 function compiledOf(raw: CompileResult | { queries: CompileResult[] }): Compiled {
   const results = "queries" in raw ? raw.queries : [raw];
@@ -63,6 +71,7 @@ function compiledOf(raw: CompileResult | { queries: CompileResult[] }): Compiled
         : results[0].compiled_sparql
           ? null
           : (results[0].sparql_error ?? null),
+    roots: results.map((r) => ({ field: r.root_field, apis: r.apis })),
   };
 }
 
@@ -92,7 +101,7 @@ export function OpenAsQuery({
   cypher?: CypherOf | null;
   testId: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const { actingRoles } = useAuth();
   const { compileQuery } = useCompileQuery();
@@ -210,19 +219,54 @@ export function OpenAsQuery({
             : (current.result?.sparqlWhy ?? t("graph3d.openAsQueryNoSparql"))
         : t("graph3d.openAsQueryCompiling")));
 
-  const item = (target: string, why: string | null, open: () => void) => {
+  // ``note``: what an entry that opens says of what it opens as; ``root``: the one root field it
+  // opens, where the query has several.
+  const item = (
+    target: string,
+    why: string | null,
+    open: () => void,
+    { note = null, root = null }: { note?: string | null; root?: string | null } = {},
+  ) => {
+    const key = root === null ? target : `${target}-${root}`;
+    const name = t(`graph3d.openAs_${target}`);
     const entry = (
-      <Menu.Item disabled={why !== null} onClick={open} data-testid={`${testId}-open-as-${target}`}>
-        {t(`graph3d.openAs_${target}`)}
+      <Menu.Item
+        key={key}
+        disabled={why !== null}
+        onClick={open}
+        data-testid={`${testId}-open-as-${key}`}
+      >
+        {root === null ? name : t("graph3d.openAsRoot", { surface: name, root })}
       </Menu.Item>
     );
-    return why === null ? (
+    const said = why ?? note;
+    return said === null ? (
       entry
     ) : (
-      <Tip key={target} text={why}>
+      <Tip key={key} text={said}>
         <div>{entry}</div>
       </Tip>
     );
+  };
+
+  // The read on ``surface``: one entry, or one for each root field of a query of several, since a
+  // request on these APIs reads one.
+  const apiItems = (surface: ServedSurface) => {
+    const roots = current?.result?.roots;
+    if (sqlWhy !== null || !roots) return item(surface, sqlWhy, () => {});
+    return roots.map(({ field, apis }) => {
+      const root = roots.length > 1 ? field : null;
+      const served = servedLink(surface, apis);
+      if (!("link" in served)) {
+        const why = served.clause === null ? served.reason : `${served.clause}: ${served.reason}`;
+        return item(surface, why, () => {}, { root });
+      }
+      const { link, firstPage } = served;
+      return item(surface, null, () => navigate(link.to, { state: link.state }), {
+        note: firstPage ? firstPageSaid(firstPage, t, i18n.language) : null,
+        root,
+      });
+    });
   };
 
   return (
@@ -266,6 +310,7 @@ export function OpenAsQuery({
             state: { query: saysCypher ? ownSparql?.sparql : current?.result?.sparql },
           }),
         )}
+        {APIS.map(apiItems)}
       </Menu.Dropdown>
     </Menu>
   );

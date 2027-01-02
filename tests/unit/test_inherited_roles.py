@@ -76,7 +76,9 @@ def _inherited_rls(rules: list[dict], chains: dict[str, list[str]], role_id: str
     role chain (security/inheritance.materialize_rls), folded per table (row_filters)."""
     tables = [{"id": ORDERS_TABLE_ID, "domain_id": ""}]
     parents = {role: chain[1:2] for role, chain in chains.items()}  # each chain is one parent deep
-    resolved = resolve_table_rules(materialize_rls(rules, tables, parents), tables, chains, [], {})
+    resolved = resolve_table_rules(
+        materialize_rls(rules, tables, parents, domain_parents={}), tables, chains, [], {}
+    )
     return build_rls_context(resolved, role_id)
 
 

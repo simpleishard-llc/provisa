@@ -9,10 +9,10 @@
 # permission from the copyright holder.
 
 """REQ-1922, REQ-2281 (amended 2026-12-29): a load that writes a materialized view's definition again
-from its metrics gives each column the rules of the source columns it gains, as a save of the metric
-does. Two environments in a real control plane, read through the governed statement."""
+from its metrics gives each column the rules and the copied tags of the source columns it gains, as a
+save of the metric does. Two environments in a real control plane, read through the governed statement."""
 
-# Requirements: REQ-1922, REQ-2281, REQ-1318
+# Requirements: REQ-1375, REQ-1922, REQ-2281, REQ-1318
 
 from __future__ import annotations
 
@@ -33,6 +33,7 @@ from provisa.core.schema_org import metadata, registered_tables
 from provisa.mv.source_rules import copy_source_rules, stored_rules
 from tests.unit.test_rebuild_overtaken import _ask, state  # noqa: F401
 from tests.unit.test_source_setup_outcomes import DEV, ORG
+from tests.unit.test_source_tags import PII, _tag, _tags
 from tests.unit.test_view_rules_through_sql import org  # noqa: F401
 from tests.unit.test_view_source_rules import (
     BOTH,
@@ -70,6 +71,7 @@ async def _made(org):  # noqa: F811
     await _metric(db, OPEN)
     spec = ViewMetricsSpec(metrics=["last_one"], dimensions=["region"])
     async with db.acquire() as conn, model_change.scope("test"):
+        await _tag(conn, "customers", "email", PII)
         before = await stored_rules(conn)
         view = await table_repo.upsert(
             conn,
@@ -177,11 +179,13 @@ async def test_a_view_written_again_has_the_rules_of_what_it_gains(
             )
         ).scalar_one()
         held = await _held(conn, "tops")
+        tags = await _tags(conn, "tops")
     assert "email" in sql
     assert [(m["to"], m["mask"] and m["mask"]["value"]) for m in held["last_one"][0]] == [
         (["reader"], "****"),
         (None, None),
     ]
     assert held["region"][0] == []
+    assert tags == {"last_one": {PII}}  # REQ-1375
     assert "'****' AS \"last_one\"" in await _ask("reader", READ)
     assert "'****'" not in await _ask("steward", READ)

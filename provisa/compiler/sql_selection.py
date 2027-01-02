@@ -43,6 +43,7 @@ from provisa.compiler.sql_types import (
     WhereValues,
     registered_type,
 )
+from provisa.compiler.conditional_selection import is_emptied
 from provisa.compiler.sql_rewrite import (
     travel_arguments,
 )
@@ -189,6 +190,8 @@ def without_row_ids(tree: exp.Expr) -> exp.Expr:
 
     for read in tree.find_all(exp.Select):
         kept = [e for e in read.expressions if stays(e, e.alias_or_name)]
+        if not kept:
+            continue  # every field was left out (conditional_selection): a read selects something
         if len(kept) != len(read.expressions):
             read.set("expressions", kept)
         order = read.args.get("order")
@@ -749,6 +752,36 @@ def when_joined(node: exp.Expr, joined: exp.Expr | None) -> exp.Expr:
     return exp.Case(ifs=[exp.If(this=joined.copy(), true=node)])
 
 
+#: A JSON object with no member: the answer of a field whose every selection was left out
+#: (``conditional_selection``).
+EMPTY_OBJECT = "{}"
+
+
+def emptied_field(
+    key: str,
+    nested_in: str | None,
+    cardinality: str | None,
+    present: exp.Expr | None,
+    select_parts: list[exp.Expr],
+    columns: list[ColumnRef],
+) -> None:
+    """The column of a field whose every selection was left out: ``{}`` under ``key`` of the object
+    at ``nested_in`` (of ``cardinality``), null where ``present`` does not hold (``when_joined``)."""
+    path = key if nested_in is None else f"{nested_in}.{key}"
+    name = path.replace(".", "__")
+    select_parts.append(as_(when_joined(str_value(EMPTY_OBJECT), present), name))
+    columns.append(
+        ColumnRef(
+            alias=None,
+            column=name,
+            field_name=key,
+            nested_in=nested_in,
+            cardinality=cardinality,
+            json=True,
+        )
+    )
+
+
 def _distinct_columns(
     args: dict, join_meta: JoinMeta, alias: str, ctx: CompilationContext
 ) -> list[exp.Expr]:
@@ -1113,7 +1146,8 @@ def _build_gql_selection(field_name: str, selection_set) -> str:
                 parts.append(f"{sn} {{ {_sels(sel.selection_set)} }}")
             else:
                 parts.append(sn)
-        return " ".join(parts)
+        # A selection left empty is written as the one every object answers: GraphQL writes none.
+        return " ".join(parts) if ss.selections else "__typename"
 
     return f"{field_name} {{ {_sels(selection_set)} }}"
 
@@ -1130,6 +1164,11 @@ def emit_json_columns(
 ) -> None:
     """A GraphQL OBJECT column stored as JSON, its sub-selections expanded recursively via
     ``->`` / ``->>``: one select column per leaf, named by its path."""
+    if not sels:
+        above, _, key = nesting.rpartition(".")
+        held = exp.Not(this=exp.Is(this=json_base.copy(), expression=exp.Null()))
+        emptied_field(key, above or None, cardinality, held, select_parts, columns)
+        return
     for ss in sels:
         if not isinstance(ss, FieldNode):
             continue
@@ -1309,6 +1348,15 @@ def _collect_nested_columns(
                         ),
                     )
                 )
+                if is_emptied(nested_sel):
+                    emptied_field(
+                        nested_key,
+                        nesting_path,
+                        cardinality,
+                        nested_joined,
+                        select_parts,
+                        columns,
+                    )
                 alias_counter, _child_lateral = _collect_nested_columns(
                     nested_sel.selection_set.selections,
                     nested_alias,

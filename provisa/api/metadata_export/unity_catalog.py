@@ -258,6 +258,7 @@ class UnityCatalogExport(MetadataExport):  # REQ-2117
     """Publishes each data product as a Unity Catalog schema of views over its members."""
 
     provider_name = "unity_catalog"
+    serves_data = True
     # REQ-1912: which members the engine serves from a replica, as the reconcile decided it.
     needs_export_views = True
 

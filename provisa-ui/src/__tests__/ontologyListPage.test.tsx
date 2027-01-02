@@ -113,12 +113,12 @@ const PROPERTY = term(1, {
   grounding: "grounded",
   relationships: 4,
   status: "draft",
-  grounded_to: { ...ORDERS, column_name: "total", column_alias: null },
+  grounded_to: { ...ORDERS, column_name: "total", column_alias: null, edge_kind: "ref" },
 });
 const CLASS = term(2, {
   table_count: 1,
   grounding: "grounded",
-  grounded_to: { ...ORDERS, column_name: null, column_alias: null },
+  grounded_to: { ...ORDERS, column_name: null, column_alias: null, edge_kind: "class" },
 });
 const LOOSE = term(3);
 
@@ -184,9 +184,9 @@ describe("the Ontology page with no term open", () => {
     expect(row.getByText("Line one of 1.")).toBeInTheDocument();
     expect(row.queryByText(/Line two/)).toBeNull();
     expect(row.getByTestId("glossary-status-1")).toHaveTextContent("Draft");
-    expect(row.getByTestId("glossary-grounded-to-1")).toHaveTextContent("orders.total+2");
+    expect(row.getByTestId("glossary-grounded-to-1")).toHaveTextContent("orders.totalref+2");
     expect(row.getByTestId("glossary-relationships-1")).toHaveTextContent("4");
-    expect(screen.getByTestId("glossary-grounded-to-2")).toHaveTextContent(/^orders$/);
+    expect(screen.getByTestId("glossary-grounded-to-2")).toHaveTextContent(/^ordersclass$/);
     expect(screen.getByTestId("glossary-grounded-to-3")).toHaveTextContent("Not grounded");
     expect(screen.queryByTestId("glossary-panel-panel")).toBeNull();
     expect(screen.queryByText("Select a term.")).toBeNull();
