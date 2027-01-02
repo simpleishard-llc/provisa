@@ -102,6 +102,25 @@ async def test_a_demo_template_has_no_scan(state):
     assert _scans(scheduler) == []
 
 
+@pytest.mark.parametrize("env", ["prod", "draft"])
+@pytest.mark.parametrize(("tier", "scans"), [("true", 0), ("false", 1)])
+async def test_the_sandbox_tier_schedules_no_scan_of_the_deployments_org(
+    state, monkeypatch, tier, scans, env
+):
+    """REQ-2006: its scheduler holds a claim of its own, so the scan would run a second time, on
+    the tier's engine. Neither a build of the org there nor its settings read again schedules one."""
+    from provisa.api import model_reload
+
+    monkeypatch.setenv("PROVISA_SANDBOX_TIER", tier)
+    for register in (
+        lambda scheduler: text_scan.register(scheduler, "a", env),
+        lambda _scheduler: model_reload.reschedule_text_scan("a", env),
+    ):
+        state._scheduler = background_scheduler()
+        await register(state._scheduler)
+        assert len(_scans(state._scheduler)) == scans
+
+
 async def test_registering_again_neither_adds_a_scan_nor_puts_the_next_one_off(state):
     """Every change of the model registers the org's jobs again. Every worker names one next
     scan, so the one the Triggers page shows is the one that runs."""

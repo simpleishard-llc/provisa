@@ -16,7 +16,7 @@ org's triggers (REQ-2054, TRIGGER OWNERS: shown there, changed on its owner's pa
 settings), so each run is kept as a trigger's last run is, under :data:`SCAN_TRIGGER_ID`.
 """
 
-# Requirements: REQ-2282, REQ-2054
+# Requirements: REQ-2282, REQ-2054, REQ-2006
 
 from __future__ import annotations
 
@@ -66,15 +66,17 @@ async def run(org_id: str, env: str) -> None:
 async def register(scheduler: Any, org_id: str, env: str) -> None:
     """Schedule the scan of ``org_id``'s environment ``env`` at the interval its setting holds. One
     run at a time: a cycle still running when the next is due makes it skip, never overlap. A demo
-    template has none: each sandbox copied from it schedules its own (REQ-2006)."""
+    template has none: each sandbox copied from it schedules its own (REQ-2006). Nor has the
+    deployment's org on the sandbox tier, whose scheduler holds a claim of its own: the scan would
+    run there a second time."""
     from apscheduler.triggers.interval import IntervalTrigger
 
     from provisa.api._entity_text import scan_interval
     from provisa.api.app import state
-    from provisa.core.org_ids import is_template_org
+    from provisa.core.org_ids import is_template_org, runs_jobs_of
     from provisa.events.app_wiring import bound_to
 
-    if is_template_org(org_id):
+    if not runs_jobs_of(org_id) or is_template_org(org_id):
         return
     with bound_to((org_id, env)):
         assert state.model_db is not None, "the org's model store is bound with its runtime"
