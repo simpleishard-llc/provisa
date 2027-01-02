@@ -16,6 +16,7 @@ whole row. Each case runs on DuckDB."""
 
 import duckdb
 import pytest
+import sqlglot.expressions as exp
 
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -63,3 +64,20 @@ def rows():
 )
 def test_an_unwind_variable_is_each_element(rows, cypher, expected):
     assert rows(cypher) == expected
+
+
+@pytest.mark.parametrize(
+    "cypher",
+    [
+        "UNWIND [{k: 1}, {k: 2}] AS m RETURN m ORDER BY m.k",
+        "UNWIND [{k: 1}, {k: 2}] AS m WITH m RETURN m ORDER BY m.k",
+    ],
+)
+def test_a_row_of_a_map_is_read_of_its_source_where_it_is_returned_too(cypher):
+    """Trino reads a bare name in an ORDER BY as the select list's: the map as its JSON, which
+    has no element_at ("Unexpected parameters (json, varchar(1)) for function element_at")."""
+    sql_ast, _, _ = cypher_to_sql(
+        parse_cypher(cypher), CypherLabelMap(nodes={}, relationships={}), {}
+    )
+    read = [c for c in sql_ast.find(exp.Order).find_all(exp.Column) if c.name == "m"]
+    assert read and all(c.table for c in read), sql_ast.sql(dialect="trino")

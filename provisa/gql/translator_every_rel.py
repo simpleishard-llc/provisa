@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.row_pairs import held_apart
+from provisa.compiler.walk_checks import as_key
 from provisa.gql.label_map import is_session_node
 from provisa.gql.select_builder import node_identity
 from provisa.gql.translator_helpers import (
@@ -685,7 +686,8 @@ class _EveryRelMixin:  # mixin for _Translator
                 )
                 if held_row is not None:
                     # A node of one table the statement holds: joined on that table's key, as a
-                    # second read of its row (REQ-603), never on a value built from it.
+                    # second read of its row (REQ-603), never on a value built from it: by the
+                    # key's real value, which a role may read masked (walk_checks.as_key).
                     held_alias, held_nm = held_row
                     keyed[-1] = True
                     of_union = var in self._union_types
@@ -697,7 +699,7 @@ class _EveryRelMixin:  # mixin for _Translator
                             ),
                             expression=exp.column(f"__key{i}", table=held_alias)
                             if of_union
-                            else exp.column(k, table=held_alias, quoted=True),
+                            else as_key(exp.column(k, table=held_alias, quoted=True)),
                         )
                         for i, k in enumerate(key_names(held_nm))
                     ]

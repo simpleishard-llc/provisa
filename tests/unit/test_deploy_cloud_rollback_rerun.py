@@ -83,6 +83,7 @@ def _deployment(tmp_path: Path, phase: str) -> None:
                 f"TAG={_TAG}",
                 f"SLOT={_SLOT}",
                 "OLD_SLOT=base",
+                "OLD_NAMESPACE=provisa-engines",
                 f"CTL_COPY={_CTL_COPY}",
                 f"OBJ_COPY={_OBJ_COPY}",
                 "HAS_SANDBOX=1",
@@ -96,7 +97,13 @@ def _deployment(tmp_path: Path, phase: str) -> None:
     (tmp_path / "slots.json").write_text(
         json.dumps(
             {
-                "coordinator_slots": {"base": {}, _SLOT: {"provisa_version": _TAG}},
+                "coordinator_slots": {
+                    "base": {},
+                    _SLOT: {
+                        "provisa_version": _TAG,
+                        "engine_namespace": f"provisa-engines-{_SLOT}",
+                    },
+                },
                 "active_slot": _SLOT if phase == "recorded" else "base",
             }
         )
@@ -114,7 +121,7 @@ def _preamble(tmp_path: Path) -> list[str]:
         _assignment("RELEASE_PHASES"),
         _assignment("ROLLBACK_PHASES"),
         f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
-        "TAG='' SLOT='' OLD_SLOT='' CTL_COPY='' OBJ_COPY='' HAS_SANDBOX='' PHASE='' CUTOVER_AT='' TIER_RESET=''",
+        "TAG='' SLOT='' OLD_SLOT='' OLD_NAMESPACE='' CTL_COPY='' OBJ_COPY='' HAS_SANDBOX='' PHASE='' CUTOVER_AT='' TIER_RESET=''",
         _function("clock_time"),
         _function("release_load"),
         _function("release_set"),
@@ -127,6 +134,9 @@ def _preamble(tmp_path: Path) -> list[str]:
         _function("slot_coordinator_address"),
         _function("slot_sandbox_address"),
         _function("slot_actions"),
+        _function("slot_namespace"),
+        _function("engine_actions"),
+        _function("old_namespace_recorded"),
     ]
 
 
@@ -147,6 +157,7 @@ _ROLLBACK_STAND_INS = (
     "verify",
     "release_apply",
     "front_door_refresh",
+    "stop_slot_engines",
 )
 
 
@@ -196,6 +207,7 @@ def _finish(tmp_path: Path) -> tuple[subprocess.CompletedProcess, list[str]]:
             "release_variables_set() { :; }",
             'release_apply() { echo "tf_apply $*" >> "$LOG"; }',
             'require_gone() { echo "require_gone $*" >> "$LOG"; }',
+            'require_namespace_gone() { echo "namespace_gone $*" >> "$LOG"; }',
             'delete_test_copy() { echo "delete_test_copy $*" >> "$LOG"; }',
             _function("release_finish"),
             "release_load",
@@ -260,6 +272,7 @@ def test_a_rollback_stopped_at_any_step_runs_again_and_release_finish_takes_what
     apply = next(line for line in log if line.startswith("tf_apply "))
     assert f'\\["{_SLOT}"\\] delete$' in apply
     assert f"require_gone instances {_NEW_C} --zone us-central1-a" in log
+    assert f"namespace_gone provisa-engines-{_SLOT}" in log
     assert _state(tmp_path)["PHASE"] == "finished"
 
 

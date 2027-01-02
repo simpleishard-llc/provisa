@@ -1019,6 +1019,10 @@ def _lower_root(
 ) -> LoweredRoot:
     lowering = _Lowering(ctx, label_map, variables, projection)
     from provisa.compiler import names_table
+    from provisa.compiler.conditional_selection import holds_emptied
+
+    if holds_emptied(sel):
+        raise GraphQLLoweringRefused("a field whose every selection @skip or @include leaves out")
 
     name = sel.name.value
     # REQ-467: the root field resolves through the names table (REQ-194); its surface says which

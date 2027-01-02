@@ -72,7 +72,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from provisa.api.catalog_import.reader import CatalogReader, CatalogTerm
+from provisa.api.catalog_import.reader import BroaderTerm, CatalogReader, CatalogTerm
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.metadata_export.provider import (
     AssetError,
@@ -998,7 +998,8 @@ def to_entities(snapshot: MetadataSnapshot) -> list[Entity]:
         }
         # REQ-609: an unstewarded domain publishes with no owner and a description that says
         # so. Assigning a placeholder owner would report accountability nobody holds.
-        if domain.steward is None:
+        # A retired one is out of service, so its governance is not pending (REQ-1387).
+        if domain.steward is None and not domain.retired:
             body["description"] = (
                 f"{domain.description}\n\n(No designated steward — governance pending.)"
             )
@@ -2092,7 +2093,7 @@ class OpenMetadataExport(MetadataExport, CatalogReader):  # REQ-1069
                         CatalogTerm(
                             name=row["name"],
                             definition=(row.get("description") or "").strip() or None,
-                            broader=(parent["name"],) if parent else (),
+                            broader=(BroaderTerm(parent["name"], parent["id"]),) if parent else (),
                             ref=row["id"],
                             glossary=row["glossary"]["name"],
                         )

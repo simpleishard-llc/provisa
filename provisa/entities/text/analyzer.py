@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from provisa.entities.text.identifiers import IdentifierMatcher
 from provisa.entities.text.matcher import Detector, PhraseMatcher, dedupe
 from provisa.entities.text.ner import TextScanSettings, handle
 from provisa.entities.text.patterns import ENTITY, PatternList
@@ -43,14 +44,18 @@ class Analyzer:
         self._patterns = patterns
         self._detector = detector
         self._settings = settings
-        self._matchers: dict[frozenset[str] | None, tuple[PhraseMatcher, PhraseMatcher]] = {}
+        self._matchers: dict[
+            frozenset[str] | None, tuple[PhraseMatcher, PhraseMatcher, IdentifierMatcher]
+        ] = {}
         self._values = {
             (p.key.entity, p.phrase): p.key.key for p in patterns.patterns if p.key.kind == ENTITY
         }
 
-    def _matcher(self, names: frozenset[str] | None) -> tuple[PhraseMatcher, PhraseMatcher]:
-        """The matcher of the known things ``names`` searches, and that of the names the model
-        found before."""
+    def _matcher(
+        self, names: frozenset[str] | None
+    ) -> tuple[PhraseMatcher, PhraseMatcher, IdentifierMatcher]:
+        """The matcher of the known things ``names`` searches, that of the names the model found
+        before, and that of the known records' identifiers."""
         held = self._matchers.get(names)
         if held is None:
             listed = self._patterns.narrowed(self._settings.widened(names))
@@ -59,6 +64,7 @@ class Analyzer:
             held = (
                 PhraseMatcher(replace(listed, patterns=known)),
                 PhraseMatcher(replace(listed, patterns=guessed)),
+                IdentifierMatcher(listed.identifiers),
             )
             self._matchers[names] = held
         return held
@@ -67,8 +73,8 @@ class Analyzer:
         return self._values.get((entity, phrase))
 
     def __call__(self, text: str, names: frozenset[str] | None) -> Scanned:
-        known, guessed = self._matcher(names)
-        mentions = known.found(text)
+        known, guessed, identifiers = self._matcher(names)
+        mentions = [*known.found(text), *identifiers.found(text)]
         taken = [m.span for m in mentions if m.key.kind == ENTITY]
 
         def free(span: tuple[int, int]) -> bool:

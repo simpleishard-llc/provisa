@@ -41,6 +41,7 @@ from provisa.core.ir_types import (
     temporal_text,
 )
 from provisa.core.numeric_type import decimal_text
+from provisa.core.session_terms import string_literal
 
 #: Dialects whose SQL strings follow the standard rule but which sqlglot does not name.
 _STANDARD_STRING_DIALECTS = {"pinot": "trino"}
@@ -233,7 +234,7 @@ def literal_expr(value: Any) -> Any:  # noqa: PLR0911 -- one return per value ki
     def string(text: str) -> exp.Expression:
         if "\x00" in text:
             raise UnencodableLiteral(text, "postgres", "it holds a NUL character")
-        return exp.Literal.string(text)
+        return string_literal(text, text)  # REQ-2086
 
     def typed(text: str, sql_type: exp.DType) -> exp.Expression:
         # The type as its node, not a spelling: a spelling is read by the SQLGlot parser.

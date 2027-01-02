@@ -280,15 +280,17 @@ def invalidate() -> None:
     model_epochs.moved()  # REQ-2404
 
 
-def held_windows(db: Database) -> tuple[DebugWindow, ...] | None:
+def held_windows(db: Database, began: float | None = None) -> tuple[DebugWindow, ...] | None:
     """The open windows as this process read them within the last ``SNAPSHOT_TTL_SECONDS``, or
     earlier while another thread reads them again: the snapshot :func:`current_snapshot` serves
     every request meanwhile (REQ-2404). None when it has not read them, or they are older and no
-    read of them is under way."""
+    read of them is under way. ``began``: when the request that asks began (``time.monotonic``); it
+    was served under those that were fresh then, whatever time it has taken since. None: now."""
     held = _held
     if held is None or held[0] is not db:
         return None
-    if _monotonic() - held[1] >= SNAPSHOT_TTL_SECONDS and not _refreshing.locked():
+    at = _monotonic() if began is None else began
+    if at - held[1] >= SNAPSHOT_TTL_SECONDS and not _refreshing.locked():
         return None
     return held[2].windows
 

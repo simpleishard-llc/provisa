@@ -1,15 +1,17 @@
 name: Unit Tests
 
-# Runs on main, and on dispatch for a release (release-cut.yml reads the result); a push to release/**
-# does not start it, the lander having run it on the merged sha before the push.
+# Runs on main every three hours, not on each push (REQ-1989, REQ-1759: a change had its full unit
+# run before it landed), and only when something other than documentation changed since the newest
+# finished run there (the due job); on every pull request; and on dispatch, for a release too
+# (release-cut.yml reads the result). A push to release/** does not start it, the lander having run
+# it on the merged sha before the push.
 # tests/unit/ — pure, no Docker/live-service dependency (verified: no test in this directory
-# carries an integration/e2e/requires_* marker). Runs on every push/PR so a regression is caught
-# in minutes, not only when the (much more expensive) e2e lanes happen to run — see
+# carries an integration/e2e/requires_* marker). The much more expensive e2e lanes are
 # ui-e2e-core.yml/ui-e2e-trino.yml, which are workflow_dispatch only.
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "23 */3 * * *" # off the hour, when GitHub starts schedules late or drops them
   pull_request:
   workflow_dispatch:
 
@@ -18,9 +20,9 @@ permissions:
   contents: read
   actions: read
 
-# A newer push to the same ref supersedes the run before it: without this every push kept its own
-# runner until it finished, and the runs queued behind them (integration-suite.yml's lanes).
-# Except on main and release/*: every landing pushes main, so cancelling there left no finished
+# A newer run on the same ref supersedes the run before it: without this every push to a pull
+# request kept its own runners until it finished, and the runs queued behind them
+# (integration-suite.yml's lanes). Except on main and release/*: cancelling there left no finished
 # main run for the lander's ratchet to compare against. There a running run finishes and GitHub
 # keeps only the newest waiting one.
 concurrency:
@@ -28,11 +30,34 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
 
 jobs:
+  # Whether this run has anything to test (unit_due.sh). One that has not cancels itself here, so it
+  # ends as cancelled: with its other jobs only skipped it would end as a success, and everything
+  # that looks for a green run on main would take it for one.
+  due:
+    name: anything to test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # cancelling this run
+    outputs:
+      run: ${{ steps.due.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compare with the newest finished run on main
+        id: due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/unit_due.sh >> "$GITHUB_OUTPUT"
+
   # The seconds each test file took in the newest finished runs, for the shards to split by: their
   # unit-junit-N artifacts, summed by file, the median (unit_seconds.sh says which runs and why). The
   # times are read per run instead of kept in the repo, so no branch edits a record of them.
   plan:
     name: plan the shards
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -52,6 +77,8 @@ jobs:
   # The Rust toolchain the code source tests build with, fetched once per pin and not by each shard.
   rust-toolchain:
     name: the pinned Rust toolchain
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -165,6 +192,8 @@ jobs:
   # The full collection of tests/unit the check compares the shards with, beside the shards.
   collect:
     name: collect tests/unit
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -191,7 +220,7 @@ jobs:
   check:
     name: every unit test in one shard
     needs: [shard, collect]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -211,7 +240,7 @@ jobs:
   unit:
     name: pytest tests/unit
     needs: [shard, check]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Every shard passed and ran every test once
@@ -224,6 +253,8 @@ jobs:
 
   rust-changed:
     name: Rust files changed
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -281,6 +312,8 @@ jobs:
     # classes need a live server and run in the integration suite's core lane
     # (tests/integration/test_jdbc_driver_e2e.py).
     name: mvn test jdbc-driver
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

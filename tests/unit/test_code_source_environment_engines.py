@@ -28,6 +28,7 @@ from provisa.codesource import source as code_source
 from provisa.codesource.worker import pool
 from provisa.core import env_retire, org_files
 from provisa.core.request_context import serving
+from provisa.core.runtime_gone import RuntimeNotBuilt
 from provisa.federation import codehost_connectors, pgwire_replica
 from provisa.federation import engine as engines
 from tests.bound_statements import ch_authored, duck, pg
@@ -249,4 +250,25 @@ async def test_a_retirement_ends_while_the_engine_is_not_reached(server, monkeyp
     server.apis["dev"] = _Api(server.root, "dev-again", 3)
     await server.save("dev")
     assert server.read("dev") == [(3,)]
+    assert server.read("prod") == [(1,)]
+
+
+class _LetGo:
+    """An environment whose runtime the process let go of (``app.AppState._active_runtime``)."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise RuntimeNotBuilt(_ORG, "dev", f"no runtime built for environment 'dev': {name}")
+
+
+async def test_an_environment_made_again_after_its_runtime_was_let_go_reads(server, caplog):
+    """The same name, address and code: nothing of the remade environment says it is another."""
+    await server.save("prod")
+    await server.save("dev")
+    assert server.read("prod") == [(1,)] and server.read("dev") == [(2,)]
+    server.state.environments["dev"] = _LetGo()
+    await env_retire._stop_code_sources(_ORG, "dev")
+    assert "was not dropped" not in caplog.text
+    assert server.read("prod") == [(1,)]
+    await server.save("dev")
+    assert server.read("dev") == [(2,)]
     assert server.read("prod") == [(1,)]

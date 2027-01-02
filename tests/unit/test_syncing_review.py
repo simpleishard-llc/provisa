@@ -286,6 +286,23 @@ async def test_the_review_lists_differences_grouped_with_counts_and_last_exchang
 
 
 @pytest.mark.asyncio
+async def test_the_note_of_an_ending_is_provisas_own_and_never_a_difference(entry):
+    """REQ-1387: a table back in service still shows the note in the catalog until the next
+    publish. Listed as the catalog's edit, Import would take it for the table's description."""
+    from provisa.api.metadata_export.model import ending_note, noted
+
+    note = ending_note("Moved.\n\nSee crm.")
+    entry.catalog.values = _catalog_values(
+        description__wh_public_orders=noted(note, "Orders placed"),
+        column_description__wh_public_orders_total=noted(note, "Sum"),
+    )
+    (kind,) = (await _review())["kinds"]
+    (row,) = kind["groups"][0]["rows"]
+    # A person's own edit is still one, and is taken without the note.
+    assert (kind["kind"], row["catalog"]) == (sv.COLUMN_DESCRIPTION, "Sum")
+
+
+@pytest.mark.asyncio
 async def test_values_the_catalog_does_not_hold_are_not_differences(entry):
     entry.catalog.values = {}
     assert (await _review())["total"] == 0

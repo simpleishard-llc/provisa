@@ -184,8 +184,8 @@
       "parameter_wrong_type": "De parameter {{parameter}} neemt een waarde van type {{type}}; '{{value}}' is dat niet.",
       "statement_failed": "De instructie is mislukt binnen de server ({{kind}}): {{error}}",
       "view_being_rebuilt": "De view {{view}} wordt opnieuw opgebouwd: deze, of een view die hij leest, is opnieuw gedefinieerd sinds de rijen zijn gebouwd. Hij kan worden gelezen zodra die build klaar is.",
-      "view_not_built": "De view {{view}} is nog niet opgebouwd. Hij kan worden gelezen zodra de eerste build klaar is.",
       "statement_not_served": "Deze instructie wordt niet ondersteund: alleen een query, een gegevensschrijfbewerking (INSERT, UPDATE, DELETE, MERGE, TRUNCATE) en de eigen tijdelijke tabellen van een sessie worden ondersteund.",
+      "view_not_built": "De view {{view}} is nog niet opgebouwd. Hij kan worden gelezen zodra de eerste build klaar is.",
       "question_not_answered": "Niet beantwoord: {{reason}}",
       "invalid_field_args": "ongeldige veldargumenten: {{error}}",
       "not_an_object": "{{name}} moet een object zijn"
@@ -227,15 +227,18 @@
       "defined_table_range_invalid": "Het tijdsbereik {{range}} is geen getal gevolgd door s, m, h of d, zoals 1h.",
       "defined_table_engine_reads_live": "Deze engine leest {{source_type}} via een eigen connector, die geen gedefinieerde tabellen kent. Kies de tabel uit de lijst.",
       "defined_table_registered": "De tabel {{table}} van deze bron is al geregistreerd.",
+      "bi_refused": "{{reason}}",
       "mdm_no_rule": "Kies de tabel waaraan ten minste één systeem wordt gekoppeld.",
       "mdm_rule_stale": "De tabel of de entiteit is gewijzigd sinds dit voorstel: {{what}} is er niet meer. Voer de detectie opnieuw uit.",
-      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}",
-      "bi_refused": "{{reason}}"
+      "mdm_sql_refused": "De SQL kan niet worden gelezen: {{reason}}"
     },
     "llm": {
       "request_failed": "Het verzoek aan het model is mislukt: {{reason}}",
       "no_answer_in_time": "Het model gaf binnen {{seconds}} seconden geen antwoord.",
       "empty_answer": "Het model gaf geen tekst terug."
+    },
+    "config": {
+      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
     },
     "environments": {
       "in_use": "Naar {{env}} wordt nog verwezen door {{count}} item(s). Verwijder of wijzig elk daarvan en verwijder daarna opnieuw.",
@@ -644,10 +647,10 @@
       "log_not_attached": "Het logboek is niet aan bron {{source}} gekoppeld: {{reason}}",
       "log_attached": "Het logboek van {{logs_source}} hoort nu bij bron {{source}}",
       "table_is_a_sources_log": "Tabel '{{name}}' is het logboek van bron {{source}}: schakel het logboek bij die bron uit",
-      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
-      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
       "trigger_agent_required": "Trigger {{trigger}}: een agenttrigger noemt de agent die hij start",
       "trigger_table_unread": "Trigger {{trigger}}: hij staat op {{table}}, die uw rol {{role}} niet leest. Een agenttrigger handelt als u, dus staat hij op een tabel die u leest",
+      "view_calls_agent": "Niet opgeslagen: de view {{view}} roept de agent {{agent}} aan, en een view roept geen agent aan. Vraag de agent in de instructie die de view leest.",
+      "view_pivot_refused": "View '{{view}}' is niet opgeslagen. {{reason}}",
       "materialize_view_required": "Voor het materialiseren van de view {{view}} is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest: {{domains}}",
       "metric_rewrites_materialized": "Het wijzigen van de metriek {{metric}} zou de query van de gematerialiseerde views {{views}} wijzigen; daarvoor is het recht 'materialize_view' nodig in elk domein waartoe ze behoren of waaruit ze lezen.",
       "view_sql_from_entity": "De SQL van view '{{view}}' wordt gegenereerd uit de entiteit '{{entity}}': wijzig de entiteit of maak een eigen view die deze leest",
@@ -655,7 +658,9 @@
       "view_sql_from_library": "De SQL van view '{{view}}' wordt gegenereerd uit de referentiebibliotheek: wijzig de documenten daarvan of maak een eigen view die deze leest",
       "view_sql_from_metrics": "De SQL van view '{{view}}' wordt gegenereerd uit de metrieken: wijzig die, of kies andere metrieken en dimensies, of maak een eigen view die deze leest",
       "golden_record_materialized": "View '{{view}}' bevat de golden records van de entiteit '{{entity}}' en blijft daarom gematerialiseerd; verwijder de view om ze niet langer over te nemen",
-      "freshness_command_refused": "{{reason}}"
+      "tag_bad_copy_rule": "Kopiëren naar afgeleide kolommen kan niet {{rule}} zijn",
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "De tabelnaam '{{table}}' is gereserveerd: het is de eigen graaf van het geregistreerde model, die GRAPH_TABLE leest. Registreer de tabel onder een andere naam of alias."
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -787,7 +792,20 @@
       "_modelPartKept": "De modelgegevens die deze instructie vóór de fout heeft geschreven, blijven behouden; wat ze in de grafsessie heeft geschreven, is ongedaan gemaakt.",
       "nested_too_deep": "De query is te diep genest om door deze engine te worden gepland. Elke hop van een pad voegt een niveau toe: geef het pad een hoplimiet, of een lagere.",
       "too_many_stages": "De query heeft meer fasen dan deze engine in één query uitvoert. Elke hop van een pad voegt fasen toe: geef het pad een lagere hoplimiet of noem minder relatietypen.",
-      "relationship_kept_in_session": "De relatie {{type}} is alleen in de sessie bewaard: {{reason}}"
+      "relationship_kept_in_session": "De relatie {{type}} is alleen in de sessie bewaard: {{reason}}",
+      "export_over_limit": "Een export bevat hoogstens {{limit}} knooppunten en relaties, en deze heeft er meer. Er is niets geëxporteerd. Beperk wat wordt geëxporteerd.",
+      "export_cut": "Een export is volledig of gebeurt niet, en dit antwoord is niet volledig: {{reason}} Er is niets geëxporteerd.",
+      "export_empty": "Er is niets te exporteren: er is geen knooppunt of relatie gevonden.",
+      "export_no_graph": "Deze query geeft geen knooppunt, relatie of pad terug, dus er is niets te exporteren. Geef er een terug in een eigen kolom.",
+      "export_writes": "Deze instructie wijzigt gegevens, en een export leest alleen. Exporteer een query die leest wat ze heeft geschreven.",
+      "export_runs_command": "Deze query roept een opdracht aan die geen query is, en een export leest alleen. Er is niets uitgevoerd. Exporteer een query die geen dergelijke opdracht aanroept.",
+      "export_call_blocks": "Onafhankelijke CALL-blokken voeren elk één instructie uit: exporteer elk afzonderlijk.",
+      "neo4j_unreachable": "Kan geen verbinding maken met Neo4j: {{error}}",
+      "neo4j_timed_out": "Het verzoek aan Neo4j duurde te lang",
+      "neo4j_commit_unanswered": "De export eindigde terwijl Neo4j hem opsloeg, dus de gegevens zijn mogelijk opgeslagen. Kijk in Neo4j voordat u opnieuw exporteert.",
+      "neo4j_auth_failed": "Aanmelding bij Neo4j mislukt",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j heeft de export geweigerd en er is niets geschreven: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Uw recht om relaties goed te keuren reikt niet tot een domein dat dit verzoek raakt ({{domains}})",
@@ -966,7 +984,8 @@
       "column_has_no_term": "Kolom {{column}} heeft geen term om te taggen.",
       "also_term_needs_column": "In plaats daarvan de term taggen vraagt een kolom.",
       "inherited_from_term": "Deze kolom is PII omdat hij {{term}} betekent. Haal de markering van die betekenis weg, of verplaats de kolom als hij iets anders betekent.",
-      "move_loses": "Deze verplaatsing haalt tags weg van kolommen die ze daarna niet meer dragen. Bevestig het verlies van elke tag, of neem de tags mee naar de term waar de kolommen naartoe gaan."
+      "move_loses": "Deze verplaatsing haalt tags weg van kolommen die ze daarna niet meer dragen. Bevestig het verlies van elke tag, of neem de tags mee naar de term waar de kolommen naartoe gaan.",
+      "not_copied": "Kolom {{column}} had de tag {{tag}} al vóór dit opslaan, dus die kan hier niet worden weggelaten. Verwijder de tag bij de tags van de kolom."
     },
     "data_product": {
       "status": {
@@ -1192,7 +1211,8 @@
       "text_type_taken": "In tekst gevonden namen van type {{type}} zijn al records van entiteit {{entity}}.",
       "bad_hub_size_limit": "Een limiet voor samenvoegen is een geheel getal van minstens 2 rijen, niet {{limit}}.",
       "bad_held_decision": "Een vastgehouden samenvoeging wordt vrijgegeven of gescheiden gehouden, niet {{decision}}.",
-      "held_not_found": "{{entity}} heeft geen vastgehouden samenvoeging {{key}} waarover u mag beslissen."
+      "held_not_found": "{{entity}} heeft geen vastgehouden samenvoeging {{key}} waarover u mag beslissen.",
+      "bad_golden_tags": "De lijst met weg te laten tags is niet geldig. Elk item heeft een kolom en een tag nodig."
     },
     "channel": {
       "already_invited": "{{invitee}} heeft al een uitnodiging voor #{{channel}}",
@@ -1236,27 +1256,27 @@
       "database_unavailable": "Het control plane is niet bereikbaar",
       "not_found": "Geen agent met de naam {{name}}",
       "no_chat_page": "De agent {{name}} heeft geen chatpagina",
-      "name_taken": "Niet opgeslagen: {{reason}}",
       "invalid": "De agent is ongeldig: {{reason}}",
       "unknown_reference": "De agent noemt een onderdeel ({{kind}}) dat niet bestaat: {{names}}",
       "change_not_permitted": "Dit zou de agent {{name}} wijzigen: daarvoor is {{right}} in {{domains}} nodig",
       "setting_refused": "De instelling {{setting}} is niet opgeslagen: {{reason}}",
-      "no_widget": "De pagina van {{name}} heeft geen blok {{at}}",
-      "no_source": "Blok {{at}} van de pagina van {{name}} leest geen rijen uit een eigen bron",
-      "value_refused": "Een paginawaarde is geweigerd: {{reason}}",
-      "widget_refused": "De gegevens van deze widget zijn geweigerd: {{reason}}",
+      "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
+      "no_question": "Hier wacht geen vraag van dien aard op u",
+      "question_names_no_change": "Deze vraag vraagt om geen wijziging",
+      "question_withheld": "Waar deze vraag over gaat wordt niet aan uw rol getoond, dus kan hij hier niet worden uitgevoerd",
+      "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten",
+      "name_taken": "Niet opgeslagen: {{reason}}",
       "no_page": "De agent {{name}} heeft geen pagina: hij wordt als commando aangeroepen",
       "uses_itself": "Niet opgeslagen: de agent zou zichzelf gebruiken: {{circle}}",
       "in_use": "Niet verwijderd: {{reason}}",
       "call_refused": "De agent {{name}}: {{reason}}",
       "call_failed": "De agent {{name}} gaf geen antwoord: {{reason}}",
       "called_per_row": "De agent {{name}} wordt één keer gevraagd, nooit één keer per rij: roep hem op zichzelf of in FROM aan, met waarden en zonder kolom",
-      "site_not_listed": "De agent {{name}} mag niet worden ingesloten in {{site}}: de eigenaren bepalen in welke sites hij mag worden ingesloten",
+      "no_widget": "De pagina van {{name}} heeft geen blok {{at}}",
+      "no_source": "Blok {{at}} van de pagina van {{name}} leest geen rijen uit een eigen bron",
+      "value_refused": "Een paginawaarde is geweigerd: {{reason}}",
+      "widget_refused": "De gegevens van deze widget zijn geweigerd: {{reason}}",
       "plan_not_fixed": "Het plan kan niet worden vastgelegd: {{reason}}",
-      "approval_empty": "Zeg in uw eigen woorden wat hij mag doen zonder te vragen",
-      "no_question": "Hier wacht geen vraag van dien aard op u",
-      "question_names_no_change": "Deze vraag vraagt om geen wijziging",
-      "question_withheld": "Waar deze vraag over gaat wordt niet aan uw rol getoond, dus kan hij hier niet worden uitgevoerd",
       "command_outside_domains": "Niet opgeslagen: het commando {{command}} ligt in het domein {{domain}}, dat geen domein van de agent is. Voeg {{domain}} toe onder Andere domeinen of verwijder het commando."
     },
     "improvement_request": {
@@ -1292,9 +1312,6 @@
       "term_not_offered": "Geen actieve term die u kunt kiezen heet {{type}}.",
       "separate_taken": "Er bestaat al een term met de naam {{name}}.",
       "bad_choice": "Kies een bestaande term, of een aparte, voor een type naam dat in tekst is gevonden."
-    },
-    "config": {
-      "materialize_view_required": "Voor het materialiseren van een view, of het wijzigen van de query van een gematerialiseerde view, is het recht 'materialize_view' nodig in elk domein waartoe ze behoort of waaruit ze leest. Views: {{views}}. Domeinen: {{domains}}"
     }
   }
 }

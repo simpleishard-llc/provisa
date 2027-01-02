@@ -58,6 +58,12 @@ _REJECTION_REASONS: dict[str, list[str]] = {
         "out_of_scope",
         "insufficient_detail",
     ],
+    "property_graph": [  # REQ-2515
+        "duplicate",
+        "governance_violation",
+        "out_of_scope",
+        "insufficient_detail",
+    ],
     # REQ-2516: a view created materialized, made materialized, or its query changed.
     "materialized_view": [
         "duplicate",

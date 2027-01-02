@@ -18,6 +18,15 @@
     "statementsImported_other": "已匯入 {{count}} 個陳述式。",
     "errorsSuffix_one": "（{{count}} 個錯誤：{{first}}）",
     "errorsSuffix_other": "（{{count}} 個錯誤：{{first}}）",
-    "keptAsText": "已儲存為文字，因為 Neo4j 沒有對應的類型：{{names}}"
+    "keptAsText": "已儲存為文字，因為 Neo4j 沒有對應的類型：{{names}}",
+    "what": "要匯出的內容",
+    "drawn": "已繪製的內容",
+    "query": "此查詢",
+    "session": "我的工作階段",
+    "queryLabel": "查詢",
+    "queryHint": "伺服器會重新執行查詢，並匯出其完整結果，無論是否已繪製。",
+    "sessionHint": "您的工作階段中的節點和關係，以及工作階段標記、變更或關聯的模型節點。",
+    "cancelled": "匯出已取消。",
+    "exportCancelled": "匯出已取消。如果 Neo4j 當時已在儲存，資料可能已儲存在其中。"
   }
 }

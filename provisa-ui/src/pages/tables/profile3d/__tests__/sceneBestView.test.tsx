@@ -113,6 +113,7 @@ async function stage(width = 800, height = 500) {
     labels,
     { onHover: () => {}, onSelect: () => {}, onUserMove: () => {} },
     THEME,
+    (g) => g,
   );
   const inside = scene as unknown as Inside;
   const looking = () => inside.camera.position.clone().sub(inside.controls.target).normalize();

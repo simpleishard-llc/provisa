@@ -18,6 +18,7 @@ RETURN. Kept out of cypher_router so that surface stays within its size/complexi
 from __future__ import annotations
 
 import re as _re
+from typing import Any
 
 from fastapi.responses import JSONResponse
 
@@ -61,6 +62,20 @@ def _handle_procedure(proc: str, label_map) -> JSONResponse:
         keys.update(nm.properties.keys())
     rows = [{"propertyKey": k} for k in sorted(keys)]
     return JSONResponse(content={"columns": ["propertyKey"], "rows": rows})
+
+
+def is_call(query: str, params: dict[str, Any]) -> bool:
+    """Whether :func:`intercept_precompile` would answer ``query``: a schema procedure's or a
+    registered command's CALL, which answers rows and is never compiled as a read."""
+    from provisa.api.errors import ApiError
+    from provisa.cypher.command_call import CommandCallRefused, parse_command_call
+
+    if _COMMANDS_PROC_RE.match(query.strip()) or _detect_procedure(query) is not None:
+        return True
+    try:
+        return parse_command_call(query, params) is not None
+    except CommandCallRefused as exc:
+        raise ApiError(400, "cypher.command_call_refused", str(exc), reason=str(exc)) from exc
 
 
 async def intercept_precompile(body, state, role_id, label_map) -> JSONResponse | None:

@@ -710,6 +710,16 @@ async def _together(work: Iterable[Coroutine[Any, Any, Any]]) -> list[Any]:
         raise
 
 
+def _matched_by(meaning: bool, kw: float) -> list[str]:  # REQ-2282
+    """What matched a row: ``meaning`` where it has a vector it was ranked by, ``keyword`` where
+    the text, as the caller reads it, holds a word of the question (``kw``, its keyword score)."""
+    if not meaning:
+        # Only the keyword read finds a row with no vector, even one whose words score nothing:
+        # the read finds a form inside a longer word (:func:`_words_held`).
+        return ["keyword"]
+    return ["meaning", "keyword"] if kw > 0 else ["meaning"]
+
+
 async def _column_hits(
     col: SearchColumn, question: _Question, store: Store, read: ReadAsCaller
 ) -> list[dict]:
@@ -760,7 +770,8 @@ async def _column_hits(
                 "column": col.column,
                 "snippet": snippet(text, terms, _quoted(col, text, best)),
                 "score": round(score, 4),
-                "ranked_by": ["meaning", "keyword"] if by_meaning else ["keyword"],
+                # ``near`` is empty for a column not ranked by meaning.
+                "ranked_by": _matched_by(best is not None, kw),
                 "_score": score,
                 "_text": text,
                 "_col": col,

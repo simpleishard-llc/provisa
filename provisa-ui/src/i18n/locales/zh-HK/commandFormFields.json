@@ -58,6 +58,7 @@
     "routinesOffered_one": "此綱要中有 {{count}} 個常式可供選擇",
     "routinesOffered_other": "此綱要中有 {{count}} 個常式可供選擇",
     "outputColumnsTitle": "輸出數據集的欄",
+    "answersNothing": "{{name}} 會傳回值，但此命令沒有輸出欄。這樣儲存後，它不會傳回任何內容。",
     "addOutputColumn": "+ 新增輸出欄",
     "removeOutputColumn": "移除輸出欄 {{name}}",
     "inputColumnsTitle": "輸入數據集的欄",

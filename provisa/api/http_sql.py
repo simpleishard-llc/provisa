@@ -142,7 +142,7 @@ class ObservedStatement(Begun):
         kept_reads.check_deployment(state)
         org_id = require_current_org()
         role = state.roles[role_id]
-        kept_reads.check_org(state, org_id, role, role_id)
+        kept_reads.check_org(state, org_id, role, role_id, began=self.began)
         if has_windowed_views(state):
             raise kept_reads.Pythons("a view is read only within its window")  # REQ-2066
         if self.hit is None:

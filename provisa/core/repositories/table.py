@@ -429,6 +429,21 @@ async def retired_columns(conn: "Connection", table_id: int) -> list[dict]:
     return [dict(r._mapping) for r in result.fetchall()]
 
 
+async def retired_columns_by_table(conn: "Connection") -> dict[int, list[dict]]:
+    """REQ-2248, REQ-1387: every table's retired columns (:func:`retired_columns`) in one read, by
+    the table's id; a table with none has no entry."""
+    result = await conn.execute_core(
+        select(table_columns.c.table_id, *_COLUMN_PROJECTION, *retirement.stamp_of(table_columns))
+        .where(table_columns.c.retired.is_(True))
+        .order_by(table_columns.c.table_id, table_columns.c.id)
+    )
+    by_table: dict[int, list[dict]] = {}
+    for row in result.fetchall():
+        column = dict(row._mapping)
+        by_table.setdefault(column.pop("table_id"), []).append(column)
+    return by_table
+
+
 async def load_columns(conn: "Connection", table_id: int) -> list[dict]:
     """A registered table's columns as stored, in registration order."""
     return await _load_columns(conn, table_id)
@@ -1422,10 +1437,12 @@ async def _upsert(
         # REQ-2282: and less those the configuration says were removed where it was written.
         if _supplied is not None:
             _supplied = _supplied.without(_removed)
+        # REQ-2281: an adopted golden record's columns are what its entity declares them to be, so
+        # none is told by its name (provisa.mv.source_tags tags its identifiers).
         await apply_first_registration(
             conn,
             table_id,
-            _registered,
+            _registered if table.golden_record is None else [],
             # A column whose technical was removed takes no model tag either: the store the
             # removal was made in, and one its configuration is loaded into, tag it alike.
             frozenset() if _offered is None else _offered.technical_columns(),
