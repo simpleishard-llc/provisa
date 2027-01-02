@@ -59,6 +59,7 @@ from provisa.compiler.rls import (
     RuleNameUnanswered,
     _resolves_under,
     _said,
+    refuse_column_of_two,
     relation_of,
     relation_said,
 )
@@ -992,10 +993,7 @@ class _Reading:
             if given:
                 found.append(relation)
         if len(found) > 1 and not _merged(folded_identifier(column.this), found):
-            _refuse(
-                f"{_said(column)!r} is a column of more than one relation the rule "
-                "reads. Qualify it with the alias of the one it is read of"
-            )
+            refuse_column_of_two(column, found[0], found[1])
         if found and _name(found[0]) is None:
             _refuse(
                 f"{_said(column)!r} is read of a derived table with no alias. Give the derived "
