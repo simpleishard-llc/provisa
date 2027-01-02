@@ -210,8 +210,12 @@ CREATE TABLE IF NOT EXISTS data_products (
     created_by    TEXT,
     -- REQ-2180: how fresh every contract of the product promises its data, written once on the
     -- product: a read trails its source by at most this many seconds; NULL: each dataset's own.
-    freshness     INTEGER
+    freshness     INTEGER,
+    -- REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    -- wrote on it, in order, each {question, query}.
+    questions     JSONB NOT NULL DEFAULT '[]'
 );
+ALTER TABLE data_products ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS freshness INTEGER;
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
