@@ -1758,7 +1758,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 known = not labels or self._resolve_node_type(labels)[0] == nm.type_name
                 if known and not (walk or any_end):
                     return node
-                labels = labels or [next(k for k, m in self._lm.nodes.items() if m is nm)]
+                if not labels:
+                    label = node_keys.label_of(self._lm.nodes, nm)
+                    assert label is not None  # a WITH holds a node by one of the map's labels
+                    labels = [label]
                 if any_end and not walk and held not in tied:
                     row = NodePattern(variable=f"__at_{held}", labels=labels, properties={})
                     matches.append(MatchClause(PathPattern(nodes=[row], rels=[]), variable=None))

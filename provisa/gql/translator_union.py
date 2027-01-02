@@ -32,7 +32,7 @@ from provisa.gql.label_map import (
     SESSION_LABELS_RELATION,
     is_session_node,
 )
-from provisa.gql.node_keys import as_told, told
+from provisa.gql.node_keys import as_told, names_carried_key, told
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import (
     ELEMENTS_BUILT,
@@ -54,7 +54,7 @@ from provisa.gql.translator_helpers import (
     via_column,
 )
 
-from provisa.gql.translator_types import NODE_COLUMN, CypherTranslateError
+from provisa.gql.translator_types import NODE_COLUMN, CypherTranslateError, of_union_row
 from provisa.gql.walks_apart import edge_name, edge_name_column
 
 if TYPE_CHECKING:
@@ -313,6 +313,14 @@ def not_a_joined_key(name: str) -> str:
     if names_joined_key(name):
         raise CypherTranslateError(f"{name} names the key a node is joined on, not a property")
     return name
+
+
+def property_read(name: str) -> str:
+    """``name``, which a statement reads as a property of what no label's columns answer for;
+    refused where it names a column a node is carried in beside its properties (REQ-039)."""
+    if not names_joined_key(name) and (of_union_row(name) or names_carried_key(name)):
+        raise CypherTranslateError(f"{name} names a column a node is held in, not a property")
+    return not_a_joined_key(name)
 
 
 def _arm_keys(arm: exp.Select, nm: "NodeMapping") -> list[exp.Expr]:

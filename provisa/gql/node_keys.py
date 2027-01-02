@@ -23,6 +23,7 @@ which no property is, so nothing a later clause answers can read it."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -92,6 +93,12 @@ def refused(labels: list[str]) -> GovernanceRefused:
     )
 
 
+def names_carried_key(name: str) -> bool:
+    """Whether ``name`` is one a WITH carries a key under (:func:`row_columns`), however an engine
+    reads a name's case."""
+    return name.lower().startswith(_APART)
+
+
 def whole_row(row: Any, nm: "NodeMapping", columns: list[str]) -> Any:
     """``row``, the name of a WITH's row that holds ``nm`` in ``columns`` (:func:`row_columns`),
     marked as it is to be read where it is read whole (:func:`served_rows`)."""
@@ -139,3 +146,11 @@ def held(alias: str, nm: "NodeMapping | None", column: str) -> Any:
 def carried(nm: "NodeMapping") -> "NodeMapping":
     """``nm`` as it is read from a WITH's rows."""
     return replace(nm, key_carried=True) if nm.key_apart and not nm.key_carried else nm
+
+
+def label_of(nodes: "Mapping[str, NodeMapping]", nm: "NodeMapping") -> str | None:
+    """The label ``nodes``, a label map's, hold ``nm`` by, as its table's or a WITH's rows are read
+    (:func:`carried`); None where it is none of them."""
+    return next(
+        (k for k, m in nodes.items() if m is nm or (nm.key_carried and carried(m) == nm)), None
+    )

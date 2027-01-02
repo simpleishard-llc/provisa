@@ -186,7 +186,9 @@ NODE_COLUMN = "__node"
 
 def of_union_row(name: str) -> bool:
     """Whether ``name`` is a column a union of labels has beside its nodes' properties (its nodes'
-    identities, labels, values and keys): no property a statement reads is one."""
+    identities, labels, values and keys), however an engine reads a name's case: no property a
+    statement reads is one."""
+    name = name.lower()
     return name in ("__id", "__label", NODE_COLUMN) or name.startswith("__key")
 
 

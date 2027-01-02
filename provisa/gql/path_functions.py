@@ -47,7 +47,7 @@ from provisa.gql.expr_ast import (
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
-from provisa.gql.node_keys import as_told
+from provisa.gql.node_keys import as_told, label_of
 from provisa.gql.path_walk import (
     UNLABELLED_ENDS,
     _json_list,
@@ -1370,7 +1370,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             # A session's label's part (_hold_part): the label the statement matched it by.
             key = self._lm.parts[nm.table_name][0].label
         else:
-            key = next((k for k, m in self._lm.nodes.items() if m is nm), None)
+            key = None if nm is None else label_of(self._lm.nodes, nm)
         return node if key is None else dataclasses.replace(node, labels=[key])
 
     def _translate_free_end_walk(

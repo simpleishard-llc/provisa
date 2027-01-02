@@ -27,6 +27,7 @@ from hashlib import md5
 from types import SimpleNamespace
 from typing import Any
 
+import duckdb
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
@@ -45,10 +46,10 @@ from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.node_keys import key_columns
 from provisa.gql.translator import cypher_to_sql
-from provisa.gql.translator_types import NODE_NUMBER
+from provisa.gql.translator_types import NODE_NUMBER, CypherTranslateError
 from provisa.graphql_front.lower import lower_root
 from provisa.security.masking import MaskingRule, MaskType
-from tests.governed_pg import governed_database
+from tests.governed_pg import Refused, governed_database
 from tests.role_state import RoleState
 from tests.unit.test_cypher_relationship_compared_directly import (
     _in_one_database,
@@ -181,10 +182,10 @@ def pg(embedded_postgres):
 
 
 @pytest.fixture
-def answers(governed_in, pg):  # noqa: F811  # the imported fixture
-    """What the role reads by a statement: its rows, the same on PostgreSQL and on DuckDB."""
+def governed(governed_in):  # noqa: F811  # the imported fixture
+    """A statement as it is governed for the role, over the rows held here."""
 
-    async def _answers(query: str, served: str, keyed_by: str, *, registry: bool = True) -> Counter:
+    async def _governed(query: str, served: str, keyed_by: str, registry: bool = True) -> str:
         context, tables = _model(served, keyed_by)
         masks, masked = {}, {}
         if served.startswith("masked"):
@@ -209,7 +210,17 @@ def answers(governed_in, pg):  # noqa: F811  # the imported fixture
             masks=masks,
             views=None,
         )
-        text = re.sub(NODE_NUMBER, "md5", _in_one_database(ran), flags=re.IGNORECASE)
+        return re.sub(NODE_NUMBER, "md5", _in_one_database(ran), flags=re.IGNORECASE)
+
+    return _governed
+
+
+@pytest.fixture
+def answers(governed, pg):
+    """What the role reads by a statement: its rows, the same on PostgreSQL and on DuckDB."""
+
+    async def _answers(query: str, served: str, keyed_by: str, *, registry: bool = True) -> Counter:
+        text = await governed(query, served, keyed_by, registry)
         found = Counter(map(_compared, _on_duckdb(text, _HELD)))
         if query not in _ON_DUCKDB_ALONE:
             assert Counter(map(_compared, pg.answer(text, _HELD))) == found
@@ -304,6 +315,8 @@ _ALONG_THE_KEY = [
     "MATCH (b:People) WITH b MATCH (a:People)-[:REPORTS_TO]->(b) RETURN a.name, b.name",
     "MATCH (b:People) WITH b WITH b AS c MATCH (a:People)-[:REPORTS_TO]->(c) "
     "RETURN a.name, count(DISTINCT c)",
+    "MATCH (a:People) WITH a MATCH (a)-->(b) RETURN a.name, b.name",
+    "MATCH (a:People) WITH a MATCH (a)--(b) RETURN a.name, b.name",
 ]
 
 #: Statements that answer a person's key, or tell it by what they keep or how they order.
@@ -488,6 +501,49 @@ def test_rows_are_ordered_by_no_key_the_role_reads_masked(query):
 @pytest.mark.parametrize("query", _BY_A_RESERVED_NAME)
 async def test_no_name_reads_the_key_a_with_carries(answers, query):
     assert not _holds_the_key(await answers(query, "hidden", "name"))
+
+
+@pytest.mark.parametrize("served", ["hidden", "masked"])
+@pytest.mark.parametrize("keyed_by", ["name", "compound"])
+@pytest.mark.parametrize(
+    "column", ["__told_by_id", "__TOLD_BY_ID", "__id", "__ID", "__node", "__NODE", "__KEY0"]
+)
+@pytest.mark.parametrize(
+    "read",
+    [
+        "n.`{}`",
+        "n['{}']",
+        "(n).`{}`",
+        "(n)['{}']",
+        "n {{.`{}`}}",
+        "properties(n).`{}`",
+    ],
+)
+@pytest.mark.parametrize(
+    "match",
+    [
+        "MATCH (n:People) WITH n",
+        "MATCH (n:People) WITH n MATCH (n)-[:IN]->(t)",
+        "MATCH (n)",
+        "MATCH (n) WITH n",
+        "MATCH (n) MATCH (n)-->(t)",
+    ],
+)
+async def test_no_way_to_write_a_name_reads_the_column_a_key_is_in(
+    governed, pg, match, read, column, keyed_by, served
+):
+    """However the name is written and in whatever case: refused, here or by the engine, or no key
+    answered."""
+    try:
+        text = await governed(f"{match} RETURN {read.format(column)} AS x", served, keyed_by)
+    except (CypherTranslateError, GovernanceRefused):
+        return
+    for answer, refused in ((pg.answer, Refused), (_on_duckdb, duckdb.Error)):
+        try:
+            rows = answer(text, _HELD)
+        except refused:
+            continue
+        assert not _holds_the_key(Counter(map(str, rows))), text
 
 
 @pytest.mark.parametrize("keyed_by", _KEYED_BY)
