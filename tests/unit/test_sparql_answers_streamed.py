@@ -26,7 +26,7 @@ import pytest
 from provisa.api.rest import sparql_read
 from provisa.api.rest.sparql_read import HELD_BYTES, Read, begun, rest_of
 from provisa.api.rest.sparql_router import _document
-from provisa.sparql_query.results import open_graph, open_results
+from provisa.sparql_query.results import RESULT_FORMATS, open_graph, open_results
 from tests.unit.rdflib_writers import rdflib_graph, rdflib_select
 
 BASE = "https://data.example"
@@ -296,3 +296,78 @@ async def test_the_engines_arrow_batches_are_written_past_the_deadline_they_were
     ]
     assert body == rdflib_select(["s", "o"], solutions, BASE, "json")
     assert (audits, told) == ([200], [30000])
+
+
+async def _asked(query: str, media: str, monkeypatch) -> Any:
+    """What the endpoint answers ``query`` in ``media`` over a model that holds nothing it asks for."""
+    from provisa.api.rest import sparql_router
+    from provisa.sparql_query.compiler import compile_sparql
+    from provisa.sparql_query.vocabulary import build_vocabulary
+    from tests.unit.test_sparql_compiler import _COLUMNS, _TYPES, _model
+
+    model = _model()
+    vocab = build_vocabulary(model, BASE, _TYPES, _COLUMNS)
+    compiled = compile_sparql(query, vocab, model)
+    assert compiled.empty
+
+    async def compiled_query(*_):
+        return compiled, SimpleNamespace(vocab=vocab, terms=None, graph=model, model=model)
+
+    monkeypatch.setattr(sparql_router, "compiled_query", compiled_query)
+    request: Any = SimpleNamespace(headers={"accept": media})
+    return await sparql_router._answered_query(query, request, None, "analyst", None, None)
+
+
+@pytest.mark.parametrize(
+    ("projected", "variables", "row"),
+    [
+        ("(MAX(?v) AS ?max)", ["max"], {}),
+        ("(MAX(?v) AS ?max) (MIN(?v) AS ?min)", ["max", "min"], {}),
+        (
+            "(MAX(?v) AS ?max) (COUNT(?v) AS ?n)",
+            ["max", "n"],
+            {"n": {"literal": 0, "datatype": "http://www.w3.org/2001/XMLSchema#integer"}},
+        ),
+    ],
+    ids=["none-bound", "two-none-bound", "one-bound"],
+)
+@pytest.mark.parametrize(("media", "fmt"), RESULT_FORMATS)
+async def test_the_one_solution_of_an_empty_group_is_answered_whatever_it_binds(
+    monkeypatch, media, fmt, projected, variables, row
+):
+    """SPARQL 1.1's agg-empty-group-max-2: an aggregate over no solution is one solution, which a MAX
+    leaves unbound. It was answered as no solution at all where none of its variables is bound."""
+    query = f"SELECT {projected} {{ ?s <http://example.com/held-by-nothing> ?v }}"
+    response = await _asked(query, media, monkeypatch)
+    assert response.media_type == media
+    assert response.body == rdflib_select(variables, [row], BASE, fmt)
+
+
+@pytest.mark.parametrize(("media", "fmt"), RESULT_FORMATS)
+async def test_a_group_of_no_solution_is_answered_as_none(monkeypatch, media, fmt):
+    """agg-empty-group-max-1: a GROUP BY of no solution has no group, and answers none."""
+    query = "SELECT ?s (MAX(?v) AS ?max) { ?s <http://example.com/held-by-nothing> ?v } GROUP BY ?s"
+    response = await _asked(query, media, monkeypatch)
+    assert response.body == rdflib_select(["s", "max"], [], BASE, fmt)
+
+
+@pytest.mark.parametrize("held", [1, HELD_BYTES], ids=["streamed", "whole"])
+@pytest.mark.parametrize("form", ["rows", "arrow"])
+@pytest.mark.parametrize("fmt", ["json", "xml", "csv", "tsv"])
+async def test_a_solution_a_statement_leaves_unbound_is_answered(monkeypatch, fmt, form, held):
+    """One solution of no bound variable a batch, as a source's rows or the engine's Arrow gives it,
+    in an answer held whole and in one past what is held."""
+    monkeypatch.setattr(sparql_read, "HELD_BYTES", held)
+    one = pa.record_batch({"max": pa.array([None], pa.string())}) if form == "arrow" else [(None,)]
+
+    async def batches():
+        for _ in range(3):
+            yield one
+
+    reading = _read(batches())
+    reading.column_names = ["max"]
+    chunks = _document(reading, open_results("SELECT", ["max"], ["max"], BASE, fmt))
+    head, ended = await begun(chunks)
+    assert ended is (held == HELD_BYTES)
+    body = head if ended else b"".join([chunk async for chunk in rest_of(head, chunks)])
+    assert body == rdflib_select(["max"], [{}] * 3, BASE, fmt)

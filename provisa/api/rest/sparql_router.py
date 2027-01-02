@@ -587,14 +587,18 @@ def _writer_of(compiled: Any, read: Any, fmt: str) -> Callable[[list[str]], Any]
 
 def _of_no_statement(compiled: Any, open_writer: Callable[[list[str]], Any]) -> tuple[bytes, Any]:
     """The answer of a query no statement answers, and its writer: of no solution, or of the one
-    the query states itself."""
+    the query states itself: a SELECT's one empty group. It is a row of every variable projected, one
+    it does not bind null, as a statement's is: the encoder reads a row by its columns, so one of the
+    bound alone was no row to it where none is."""
     from provisa.executor.json_encoders import _encoded, row_batches
 
     row = compiled.empty_row
-    writer = open_writer([] if row is None else list(row))
-    body = b""
-    if row is not None:
-        body = _encoded(lambda: writer.push(row_batches([[tuple(row.values())]], None)))
+    if row is None:
+        writer = open_writer([])
+        return _encoded(writer.finish), writer
+    writer = open_writer(list(compiled.variables))
+    cells = tuple(row.get(v) for v in compiled.variables)
+    body = _encoded(lambda: writer.push(row_batches([[cells]], None)))
     return body + _encoded(writer.finish), writer
 
 
