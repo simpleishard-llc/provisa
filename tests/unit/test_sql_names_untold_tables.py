@@ -96,10 +96,27 @@ def _renamed(text: str) -> str:
     return text.replace(_TOLD_OF, _MADE_UP).replace(_TOLD_OF.upper(), _MADE_UP.upper())
 
 
+@pytest.fixture(autouse=True)
+def _logs_name_what_the_caller_wrote(caplog) -> Any:
+    """No line a test logs, at any level, holds the mark of a hidden name."""
+    caplog.set_level(logging.DEBUG)
+    yield
+    for phase in ("setup", "call"):
+        assert not [r for r in caplog.get_records(phase) if VIEW_MARK in caplog.handler.format(r)]
+
+
+@contextmanager
+def _audited(surfaces: _Surfaces, monkeypatch: Any) -> Any:
+    """:func:`recorded`, no audit row of which holds the mark of a hidden name."""
+    with recorded(surfaces, monkeypatch) as held:
+        yield held
+        assert VIEW_MARK not in repr(held.records)
+
+
 @pytest.fixture
 def role(monkeypatch, bind_org) -> Any:
     bind_org("org_a")
-    with recorded(_surfaces(), monkeypatch) as held:
+    with _audited(_surfaces(), monkeypatch) as held:
         yield held
 
 
@@ -209,7 +226,7 @@ def _served(surfaces: _Surfaces, monkeypatch: Any, metrics: bool = True) -> Any:
     from provisa.pgwire import _pipeline
 
     prepared.clear()  # kept by the model's generation, which these models share
-    with recorded(surfaces, monkeypatch) as held:
+    with _audited(surfaces, monkeypatch) as held:
         state = held.state
         state.role_build_inputs = {
             "withdrawn_tables": [],
@@ -369,8 +386,7 @@ def commands(served, monkeypatch) -> Any:
         "SELECT o.id FROM sales.orders o JOIN enrich((SELECT id FROM catalog.depots)) e ON e.id = o.id",
     ],
 )
-async def test_a_commands_relation_is_refused_as_the_same_read_is(commands, statement, caplog):
-    caplog.set_level(logging.DEBUG)
+async def test_a_commands_relation_is_refused_as_the_same_read_is(commands, statement):
     named = await _answer(statement)
     (record,) = commands.records
     assert record[0] == 403
@@ -379,24 +395,22 @@ async def test_a_commands_relation_is_refused_as_the_same_read_is(commands, stat
     assert "V006" in named
     assert _renamed(named) == await _answer(_renamed(statement))
     assert commands.sent == []
-    assert VIEW_MARK not in repr(commands.records) + repr(commands.calls) + caplog.text
+    assert VIEW_MARK not in repr(commands.calls)
 
 
-async def test_a_commands_service_is_sent_the_text_its_caller_wrote(commands, caplog, monkeypatch):
+async def test_a_commands_service_is_sent_the_text_its_caller_wrote(commands, monkeypatch):
     async def _as_answered(rows: list[dict], *_a: Any, **_k: Any) -> tuple[list[dict], Any]:
         return rows, None
 
     # The engine governs the rows a service answers, and none runs here.
     monkeypatch.setattr("provisa.api.data.action_exec._answered", _as_answered)
-    caplog.set_level(logging.DEBUG)
     statement = """SELECT id FROM echo('[{"id": 1}]', (SELECT id FROM catalog.depots)) e"""
     assert (await _answer(statement)).startswith("_Routed")
     assert (await _answer(_renamed(statement))).startswith("_Routed")
     named, made_up = (payload["args"] for payload in commands.sent)
     assert named["label"] == "(SELECT id FROM catalog.depots)"
     assert _renamed(repr(named)) == repr(made_up)
-    everything = repr(commands.sent) + repr(commands.records) + repr(commands.calls)
-    assert VIEW_MARK not in everything + caplog.text
+    assert VIEW_MARK not in repr(commands.sent) + repr(commands.calls)
 
 
 async def test_a_trace_of_a_metrics_statement_names_what_its_caller_wrote(served, monkeypatch):
