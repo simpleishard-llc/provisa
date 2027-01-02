@@ -414,6 +414,8 @@ def _with_class_refusal(term: dict) -> dict:
 
 @router.get("/terms/{term_id}")
 async def get_term(request: Request, term_id: int) -> dict:
+    from provisa.api.admin.read_rights import reader_for_request
+
     _require_glossary_read(request)
     require_active_org_id(request)
     pool = await _pool()
@@ -429,7 +431,6 @@ async def get_term(request: Request, term_id: int) -> dict:
         if term is None:
             raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
         await _require_term_readable(_conn, term_id, request)
-        grounds = await glossary_repo.term_tables(_conn, term_id)
         # REQ-2281 (THE TABLES SAY HOW THEY CONNECT): what its tables' relationships say.
         table_relationships = await glossary_repo.table_relationships(_conn, term_id)
         scopes = await glossary_repo.term_domains(_conn)
@@ -448,13 +449,8 @@ async def get_term(request: Request, term_id: int) -> dict:
         )
         term["can_make_entity"] = _is_entity_steward(request)
         metrics = await metric_repo.list_all(_conn)
-        # REQ-1387 (amended 2026-12-19): the metrics grounding the term, read for their rights.
-        grounding_names = set(term["grounding_metrics"])
-        grounding_metrics = [m for m in metrics if m["name"] in grounding_names]
-    from provisa.api.admin.read_rights import reader_for_request
-
-    # REQ-2152: the refs, and the counts, of the columns and tables its caller is served.
-    reader = reader_for_request(request)
+        reader = reader_for_request(request)
+        term = await _term_as_served(_conn, term, metrics, reader)
     # REQ-2243 (amended 2026-12-19, MEASURED BY): the metrics that name the term, as its caller
     # may read metrics. The link is the metric's own; the term holds no metric field.
     term["measured_by"] = [
@@ -462,21 +458,28 @@ async def get_term(request: Request, term_id: int) -> dict:
         for m in metrics
         if m["term_id"] == term_id and reader.metric(m)
     ]
-    term["refs"] = [r for r in term["refs"] if reader.column(r["table_id"], r["column_name"])]
-    term["ref_count"] = len(term["refs"])
-    term |= _callable_commands(term, reader)
-    term["table_count"] = sum(1 for t in grounds if reader.column(t["table_id"], None))
-    # REQ-1387 (amended 2026-12-19): and the metrics grounding it that its caller may read.
-    term["grounding_metrics"] = [m["name"] for m in grounding_metrics if reader.metric(m)]
     term["uncovered"] = _uncovered_rows(term_id, model, names, reader)
     term["table_relationships"] = _table_relationships_read(table_relationships, scopes, reader)
     return _with_class_refusal(term)
 
 
-def _callable_commands(term: dict, reader: "DependentsReader") -> dict:
-    """What ``term`` names of commands, only of those its caller's role may call: the output
-    columns it is the meaning of (REQ-1159) and the commands that carry it out (REQ-2178)."""
-    return {
+async def _term_as_served(
+    conn: "Connection", term: dict, metrics: list[dict], reader: "DependentsReader"
+) -> dict:
+    """``term`` (``glossary_repo.get_term``) naming and counting only what its caller is told of
+    (REQ-2152): the columns it is bound to and the tables it grounds, as the caller is served
+    them; of ``metrics``, those grounding it that the caller may read (REQ-1387, amended
+    2026-12-19); and, of the commands its role may call, the output columns it is the meaning of
+    (REQ-1159) and the ones that carry it out (REQ-2178). One step for the term's detail and a
+    column's term, so the two tell the same."""
+    refs = [r for r in term["refs"] if reader.column(r["table_id"], r["column_name"])]
+    grounds = await glossary_repo.term_tables(conn, term["id"])
+    readable = {m["name"] for m in metrics if reader.metric(m)}
+    return term | {
+        "refs": refs,
+        "ref_count": len(refs),
+        "table_count": sum(1 for t in grounds if reader.column(t["table_id"], None)),
+        "grounding_metrics": [name for name in term["grounding_metrics"] if name in readable],
         "command_refs": [r for r in term["command_refs"] if reader.command(r["command_name"])],
         "commands": [name for name in term["commands"] if reader.command(name)],
     }
@@ -675,8 +678,11 @@ async def term_for_ref(
     consumer view, REQ-2158 amended 2026-11-25). Exactly one is given.
 
     Gated on table_registration rather than org_settings: it serves the Tables surface
-    read-only, and a term summary reveals nothing the column list doesn't already.
+    read-only. What the term names beyond that column is narrowed to what the caller is served, as
+    the term's detail is (REQ-2152).
     """
+    from provisa.api.admin.read_rights import reader_for_request
+
     if (column_name is None) == (query_name is None):
         raise ApiError(400, "glossary.invalid", "give exactly one of column_name and query_name")
     _require_table_registration(request)
@@ -699,13 +705,11 @@ async def term_for_ref(
             if physical is None
             else await glossary_repo.get_term_by_ref(_conn, table_id, physical)
         )
-    from provisa.api.admin.read_rights import reader_for_request
-
-    # REQ-2152: a column the caller is not served is answered as one no term is bound to.
-    reader = reader_for_request(request)
-    if term is None or not reader.column(table_id, physical):
-        raise ApiError(404, "glossary.ref_not_found", "no term for that column")
-    return term | _callable_commands(term, reader)
+        # REQ-2152: a column the caller is not served is answered as one no term is bound to.
+        reader = reader_for_request(request)
+        if term is None or not reader.column(table_id, physical):
+            raise ApiError(404, "glossary.ref_not_found", "no term for that column")
+        return await _term_as_served(_conn, term, await metric_repo.list_all(_conn), reader)
 
 
 @router.get("/related-to-tables")
