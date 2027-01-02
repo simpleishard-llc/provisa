@@ -35,6 +35,7 @@ from provisa.core.domain_policy import trusted_mark
 
 #: On a column: a walk reads it as a key. On a condition: it is a check the compiler recorded.
 _KEY = trusted_mark("provisa_walk_key")  # REQ-039: keyed, as every trusted mark is
+_WITHHELD = trusted_mark("provisa_withheld_key")
 _CHECK = trusted_mark("provisa_walk_check")  # REQ-039: keyed
 
 #: How many distinct checks are kept: one per walk shape a model's relationships give, and one per
@@ -94,6 +95,23 @@ def as_key(column: exp.Column) -> exp.Column:
 def is_key(column: exp.Expr) -> bool:
     """Whether ``column`` is marked as one a walk reads as a key (:func:`as_key`)."""
     return bool(column.meta.get(_KEY))
+
+
+def withheld(column: exp.Column) -> exp.Column:
+    """``column``, marked in place as a key column the role is not served, read of a derived
+    relation that carries none: governance refuses it as the table's own (V003)."""
+    column.meta[_WITHHELD] = True
+    return column
+
+
+def not_withheld(column: exp.Column) -> None:
+    """Take the mark of :func:`withheld` off ``column``, which no answer holds after all."""
+    column.meta.pop(_WITHHELD, None)
+
+
+def is_withheld(column: exp.Expr) -> bool:
+    """Whether ``column`` is marked as a key the role is not served (:func:`withheld`)."""
+    return bool(column.meta.get(_WITHHELD))
 
 
 def keys_marked(tree: exp.Expr) -> list[str]:

@@ -59,7 +59,6 @@ def apply_graph_rewrites(  # REQ-349, REQ-350
         else:
             select.replace(compared)
     node_keys.served_rows(rewritten)
-    node_keys.refuse_answered(rewritten)
     return rewritten
 
 

@@ -170,6 +170,17 @@ async def test_cypher_a_calls_body_is_held_to_the_columns_the_role_sees(served, 
     _assert_denied(served, statement, _BOTH)
 
 
+@pytest.mark.parametrize("read", ["p", "id(p)", "max(p)"])
+async def test_cypher_a_key_read_of_a_withs_rows_is_refused_as_of_the_tables(served, read):
+    """REQ-394: the rows a WITH carries hold no hidden key, so governance is told of the read."""
+    statement = f"MATCH (p:Products) WITH p RETURN {read} AS x"
+    status, body = await _http(statement)
+    assert (status, body["code"]) == (403, "cypher.access_violations")
+    assert {v["code"] for v in body["violations"]} == {"V003"}
+    assert all(v["message"].endswith(".id is not visible to this role") for v in body["violations"])
+    _assert_denied(served, statement, [_PRODUCTS])
+
+
 async def test_cypher_refused_again_is_recorded_again(served):
     await _http(_HIDDEN)
     await _http(_HIDDEN)

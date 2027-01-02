@@ -83,6 +83,7 @@ from provisa.compiler.row_types import row_types_named
 from provisa.compiler.sql_rewrite import context_derived
 from provisa.compiler.sql_selection import MOST_TAKEN, MOST_WAYS, recursing_walk
 from provisa.compiler.sql_types import key_list
+from provisa.compiler.walk_checks import is_withheld
 from provisa.core.domain_policy import reserved_name_message
 from provisa.core.source_type_descriptor import types_with
 from provisa.compiler.stage2 import (
@@ -1548,6 +1549,12 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                     )
                 )
         violations += _hidden_join_keys(select, am, gov_ctx)
+    # REQ-394: a graph node's hidden key, read of a derived relation that carries none.
+    violations += [
+        ValidationViolation("V003", f"Column {c.table}.{c.name} is not visible to this role")
+        for c in tree.find_all(exp.Column)
+        if is_withheld(c)
+    ]
     return violations
 
 

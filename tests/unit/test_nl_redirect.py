@@ -213,7 +213,8 @@ def _stub_cypher(monkeypatch, plan, result):
         executor, "_get_ctx", lambda state, role: SimpleNamespace(number_columns=set())
     )
     monkeypatch.setattr(
-        "provisa.security.rights.require_role", lambda roles, role: {"domain_access": []}
+        "provisa.api.rest.cypher_plan.GraphModel",
+        lambda *a, **k: SimpleNamespace(role={"domain_access": []}, masked=dict),
     )
     monkeypatch.setattr(
         "provisa.gql.label_map.CypherLabelMap.from_schema",
