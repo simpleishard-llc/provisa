@@ -98,7 +98,7 @@ describe("a product's questions, as a reader", () => {
     render(section());
     fireEvent.click(await screen.findByTestId("data-product-question-0-run"));
     const refused = await screen.findByTestId("data-product-question-0-refused");
-    expect(refused).toHaveTextContent("analyst may not run this question's query");
+    expect(refused).toHaveTextContent("Your role may not run this question's query");
     expect(refused).toHaveTextContent("orders is not visible to analyst");
     expect(screen.queryByTestId("data-product-question-rows")).toBeNull();
   });

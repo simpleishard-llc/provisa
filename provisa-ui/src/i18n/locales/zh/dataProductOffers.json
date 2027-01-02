@@ -170,7 +170,7 @@
     "askFromFavorites": "从您的收藏复制",
     "askRun": "运行",
     "askInChat": "在聊天中提问",
-    "askRefused": "{{role}} 无权运行此问题的查询，因此没有可显示的行。",
+    "askRefused": "您的角色无权运行此问题的查询，因此没有可显示的行。",
     "askNoRows": "查询已运行，未返回任何行。",
     "qualityNone": "未承诺任何检查",
     "qualityChecks_one": "{{count}} 项检查",

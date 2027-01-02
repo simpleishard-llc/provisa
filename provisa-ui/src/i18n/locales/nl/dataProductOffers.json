@@ -170,7 +170,7 @@
     "askFromFavorites": "Kopiëren uit uw favorieten",
     "askRun": "Uitvoeren",
     "askInChat": "Vragen in chat",
-    "askRefused": "{{role}} mag de query van deze vraag niet uitvoeren, dus er zijn geen rijen om te tonen.",
+    "askRefused": "Uw rol mag de query van deze vraag niet uitvoeren, dus er zijn geen rijen om te tonen.",
     "askNoRows": "De query is uitgevoerd en gaf geen rijen terug.",
     "qualityNone": "Geen controles beloofd",
     "qualityChecks_one": "{{count}} controle",

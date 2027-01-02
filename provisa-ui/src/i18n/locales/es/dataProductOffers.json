@@ -188,7 +188,7 @@
     "askFromFavorites": "Copiar de sus favoritos",
     "askRun": "Ejecutar",
     "askInChat": "Preguntar en el chat",
-    "askRefused": "{{role}} no puede ejecutar la consulta de esta pregunta, así que no hay filas que mostrar.",
+    "askRefused": "Su rol no puede ejecutar la consulta de esta pregunta, así que no hay filas que mostrar.",
     "askNoRows": "La consulta se ejecutó y no devolvió filas.",
     "qualityNone": "No se prometen comprobaciones",
     "qualityChecks_one": "{{count}} comprobación",

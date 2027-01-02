@@ -20,7 +20,7 @@ from sqlalchemy import delete as _delete, func, insert, select, update
 
 from provisa.core import model_change, model_uri
 from provisa.core.models import ContractCheck, DataProduct, ProductQuestion
-from provisa.core.repositories.consequences import admit_delete
+from provisa.core.repositories.consequences import Change, admit_delete, assess
 from provisa.core.repositories.integrity import Dependent, ObjectRef, remove_parts
 from provisa.core.schema_org import (
     data_product_commands,
@@ -113,7 +113,15 @@ def _question_rows(questions: list[ProductQuestion]) -> list[dict]:
 async def set_questions(  # REQ-2180
     conn: "Connection", product_id: str, questions: list[ProductQuestion]
 ) -> None:
-    """Replace the questions of a product that exists with ``questions``, in their order."""
+    """Replace the questions of a product that exists with ``questions``, in their order. The save
+    passes the consequences gate (REQ-1969); it takes nothing out of the product that another
+    object refers to."""
+    assessment = await assess(conn, Change(ObjectRef("data_product", product_id)))
+    if not assessment.passes(None):
+        raise RuntimeError(
+            f"data product {product_id}: the consequences gate did not pass setting its questions "
+            f"({assessment.verdict.value})"
+        )
     async with conn.transaction():
         await conn.execute_core(
             update(data_products)

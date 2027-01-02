@@ -2263,7 +2263,7 @@
   "ja/dataProductOffers.json::dataProductOffers.askQueryHint": "Optional SQL that answers the question. It runs as the reader's role.",
   "ja/dataProductOffers.json::dataProductOffers.askQuestion": "Question",
   "ja/dataProductOffers.json::dataProductOffers.askReadOnly": "Whoever may edit this product writes its questions.",
-  "ja/dataProductOffers.json::dataProductOffers.askRefused": "{{role}} may not run this question's query, so there are no rows to show.",
+  "ja/dataProductOffers.json::dataProductOffers.askRefused": "Your role may not run this question's query, so there are no rows to show.",
   "ja/dataProductOffers.json::dataProductOffers.askRemove": "Remove question {{number}}",
   "ja/dataProductOffers.json::dataProductOffers.askRun": "Run",
   "ja/dataProductOffers.json::dataProductOffers.askWrite": "Write a question",

@@ -14,7 +14,7 @@
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Alert, Textarea, TextInput } from "@mantine/core";
+import { ActionIcon, Alert, Group, Textarea, TextInput } from "@mantine/core";
 import { Trash2 } from "lucide-react";
 import { saveQuestions, type ProductQuestion } from "../../../api/dataProductQuestions";
 import { CreateButton } from "../../../components/CreateButton";
@@ -88,19 +88,34 @@ export function QuestionsForm({
       )}
       {drafts.map((d, i) => (
         <FieldGroup row key={d.key} data-testid={`data-product-question-edit-${i}`}>
-          <FormField size="long">
-            <TextInput
-              label={t("dataProductOffers.askQuestion")}
-              required
-              value={d.question}
-              error={
-                submitted && d.question.trim() === ""
-                  ? t("dataProductsTab.fieldRequired")
-                  : undefined
-              }
-              onChange={(e) => set(d.key, { question: e.currentTarget.value })}
-              data-testid={`data-product-question-text-${i}`}
-            />
+          <FormField size="full">
+            <Group align="flex-end" gap="xs" wrap="nowrap">
+              <TextInput
+                style={{ flex: 1 }}
+                label={t("dataProductOffers.askQuestion")}
+                required
+                value={d.question}
+                error={
+                  submitted && d.question.trim() === ""
+                    ? t("dataProductsTab.fieldRequired")
+                    : undefined
+                }
+                onChange={(e) => set(d.key, { question: e.currentTarget.value })}
+                data-testid={`data-product-question-text-${i}`}
+              />
+              <Tip text={t("dataProductOffers.askRemove", { number: i + 1 })} named>
+                <ActionIcon
+                  variant="subtle"
+                  color="red"
+                  size="input-sm"
+                  aria-label={t("dataProductOffers.askRemove", { number: i + 1 })}
+                  onClick={() => setDrafts((held) => held.filter((x) => x.key !== d.key))}
+                  data-testid={`data-product-question-remove-${i}`}
+                >
+                  <Trash2 size={14} />
+                </ActionIcon>
+              </Tip>
+            </Group>
           </FormField>
           {saved.length > 0 && (
             <FormField size="medium">
@@ -117,17 +132,6 @@ export function QuestionsForm({
               />
             </FormField>
           )}
-          <Tip text={t("dataProductOffers.askRemove", { number: i + 1 })} named>
-            <ActionIcon
-              variant="subtle"
-              color="red"
-              aria-label={t("dataProductOffers.askRemove", { number: i + 1 })}
-              onClick={() => setDrafts((held) => held.filter((x) => x.key !== d.key))}
-              data-testid={`data-product-question-remove-${i}`}
-            >
-              <Trash2 size={14} />
-            </ActionIcon>
-          </Tip>
           <FormField size="full" hint={t("dataProductOffers.askQueryHint")}>
             <Textarea
               label={t("dataProductOffers.askQuery")}

@@ -19,6 +19,9 @@ import { test, expect } from "./coverage";
 
 test.describe.configure({ timeout: 240_000, mode: "serial" });
 
+// The query the reader may not run is refused on purpose.
+test.use({ allowedBrowserErrors: ["the server responded with a status of 403"] });
+
 const PRODUCT = "pet_health";
 const QUESTIONS = `/admin/data-products/${PRODUCT}/questions`;
 const PETS = "SELECT name, species FROM pet_store.pets ORDER BY name LIMIT 5";
@@ -79,6 +82,8 @@ for (const width of [1280, 1900]) {
       timeout: 60_000,
     });
     await expect(page.getByTestId("data-product-question-rows")).toHaveCount(0);
+    await page.getByTestId("data-product-question-2").scrollIntoViewIfNeeded();
+    await shot(page, `product-ask-refused-${width}`);
 
     await page.getByTestId("data-product-question-0-run").click();
     const rows = page.getByTestId("data-product-question-rows");

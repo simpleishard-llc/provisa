@@ -170,7 +170,7 @@
     "askFromFavorites": "お気に入りからコピー",
     "askRun": "実行",
     "askInChat": "チャットで質問",
-    "askRefused": "{{role}} はこの質問のクエリを実行できないため、表示する行はありません。",
+    "askRefused": "あなたのロールはこの質問のクエリを実行できないため、表示する行はありません。",
     "askNoRows": "クエリは実行されましたが、行は返されませんでした。",
     "qualityNone": "約束されたチェックはありません",
     "qualityChecks_one": "チェック {{count}} 件",

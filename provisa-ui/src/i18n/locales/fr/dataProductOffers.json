@@ -188,7 +188,7 @@
     "askFromFavorites": "Copier depuis vos favoris",
     "askRun": "Exécuter",
     "askInChat": "Demander dans le chat",
-    "askRefused": "{{role}} ne peut pas exécuter la requête de cette question : il n'y a donc aucune ligne à afficher.",
+    "askRefused": "Votre rôle ne peut pas exécuter la requête de cette question : il n'y a donc aucune ligne à afficher.",
     "askNoRows": "La requête s'est exécutée et n'a renvoyé aucune ligne.",
     "qualityNone": "Aucun contrôle promis",
     "qualityChecks_one": "{{count}} contrôle",

@@ -188,7 +188,7 @@
     "askFromFavorites": "Copia dai tuoi preferiti",
     "askRun": "Esegui",
     "askInChat": "Chiedi nella chat",
-    "askRefused": "{{role}} non può eseguire la query di questa domanda, quindi non ci sono righe da mostrare.",
+    "askRefused": "Il tuo ruolo non può eseguire la query di questa domanda, quindi non ci sono righe da mostrare.",
     "askNoRows": "La query è stata eseguita e non ha restituito righe.",
     "qualityNone": "Nessun controllo promesso",
     "qualityChecks_one": "{{count}} controllo",

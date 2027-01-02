@@ -170,7 +170,7 @@
     "askFromFavorites": "Aus Ihren Favoriten kopieren",
     "askRun": "Ausführen",
     "askInChat": "Im Chat fragen",
-    "askRefused": "{{role}} darf die Abfrage dieser Frage nicht ausführen, daher gibt es keine Zeilen.",
+    "askRefused": "Ihre Rolle darf die Abfrage dieser Frage nicht ausführen, daher gibt es keine Zeilen.",
     "askNoRows": "Die Abfrage wurde ausgeführt und hat keine Zeilen geliefert.",
     "qualityNone": "Keine Prüfungen zugesagt",
     "qualityChecks_one": "{{count}} Prüfung",

@@ -188,7 +188,7 @@
     "askFromFavorites": "Copiar dos seus favoritos",
     "askRun": "Executar",
     "askInChat": "Perguntar no chat",
-    "askRefused": "{{role}} não pode executar a consulta desta pergunta, portanto não há linhas para mostrar.",
+    "askRefused": "Seu papel não pode executar a consulta desta pergunta, portanto não há linhas para mostrar.",
     "askNoRows": "A consulta foi executada e não retornou linhas.",
     "qualityNone": "Nenhuma verificação prometida",
     "qualityChecks_one": "{{count}} verificação",

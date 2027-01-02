@@ -170,7 +170,7 @@
     "askFromFavorites": "Copy from your favorites",
     "askRun": "Run",
     "askInChat": "Ask in chat",
-    "askRefused": "{{role}} may not run this question's query, so there are no rows to show.",
+    "askRefused": "Your role may not run this question's query, so there are no rows to show.",
     "askNoRows": "The query ran and returned no rows.",
     "qualityNone": "No checks promised",
     "qualityChecks_one": "{{count}} check",

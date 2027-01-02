@@ -113,7 +113,7 @@ function Question({
       )}
       {answer?.refused && (
         <Alert color="yellow" data-testid={`${testId}-refused`}>
-          <Text size="sm">{t("dataProductOffers.askRefused", { role: actingRole })}</Text>
+          <Text size="sm">{t("dataProductOffers.askRefused")}</Text>
           <Text size="xs" c="dimmed">
             {answer.error}
           </Text>

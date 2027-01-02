@@ -170,7 +170,7 @@
     "askFromFavorites": "從我的最愛複製",
     "askRun": "執行",
     "askInChat": "在聊天中提問",
-    "askRefused": "{{role}} 無權執行此問題的查詢，因此沒有可顯示的資料列。",
+    "askRefused": "您的角色無權執行此問題的查詢，因此沒有可顯示的資料列。",
     "askNoRows": "查詢已執行，沒有傳回任何資料列。",
     "qualityNone": "未承諾任何檢查",
     "qualityChecks_one": "{{count}} 項檢查",
