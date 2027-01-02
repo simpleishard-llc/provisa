@@ -136,3 +136,20 @@ async def test_a_view_that_cannot_be_read_leaves_the_others_described(get, model
     assert {"/sales/customer", "/sales/top", "/sales/people"} <= set(described.json()["paths"])
     answer = await get("analyst", "sales/customer")
     assert "cannot be read as it is defined" in answer.json()["errors"][0]["detail"], answer.text
+
+
+def test_a_surface_is_judged_by_the_masks_of_the_model_it_was_built_for(model):  # noqa: F811
+    """A request a rebuild overtakes: the model now in force masks no key, its surface's does."""
+    from dataclasses import replace
+
+    from provisa.api.governed_model import GovernedModel
+    from provisa.api.jsonapi.resource_id import NullReads
+    from provisa.api.role_surface import role_surface
+
+    served = role_surface(model.state, "analyst")
+    assert served is not None
+    people = next(t for t in served.context.tables.values() if t.table_id == PEOPLE)
+    built_for = GovernedModel(masking_rules={(PEOPLE, "analyst"): {"id": _NULL}})
+    for governing, nulled in ((built_for, True), (None, False)):
+        nulls = NullReads(model.state, replace(served, model=governing), "analyst")
+        assert nulls.any_of(people, ["id"]) is nulled

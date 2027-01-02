@@ -18,6 +18,7 @@ from collections.abc import Iterable
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
+from provisa.api.governed_model import model_in_force
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.security.masking import columns_read_as_null
 
@@ -38,7 +39,11 @@ class NullReads:
 
     @cached_property
     def _nulled(self) -> frozenset[tuple[int, str]]:
-        return columns_read_as_null(self._state.masking_rules, self._role_id)
+        # What governs a surface is the model it was built for; one no build made is governed by
+        # the model in force (RoleSurface.model).
+        built_for = self._surface.model
+        model = model_in_force(self._state) if built_for is None else built_for
+        return columns_read_as_null(model.masking_rules, self._role_id)
 
     @cached_property
     def _reader(self) -> "TextReader":
