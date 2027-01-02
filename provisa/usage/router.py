@@ -11,16 +11,14 @@
 """The usage export for a billing system (REQ-1174): ``ops.usage_by_principal`` for a period, as
 CSV, one line for each principal, data product, surface, stage and day. Provisa does not invoice.
 
-It is taken with the ``observability`` right, by a role that reads the table and every column of
-it: the rows are read through the governed pipeline as that role, as any query of the table is.
+It is taken with the ``observability`` right, by a role that reads every column the export has:
+the rows are read through the governed pipeline as that role, as any query of the table is.
 """
 
 # Requirements: REQ-1174
 
 from __future__ import annotations
 
-import csv
-import io
 from datetime import date
 from typing import Annotated, Any
 
@@ -30,6 +28,7 @@ from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.errors import ApiError
 from provisa.audit.level import query_log_on
 from provisa.audit.pipeline import QUERY_LOG_SETTING, AuditLogOff
+from provisa.core.csv_export import csv_export
 from provisa.security.rights import Capability
 
 router = APIRouter()
@@ -47,6 +46,8 @@ COLUMNS = (
     "row_count",
     "bytes_sent",
 )
+#: What tells one line from every other, in the order the lines are in.
+_KEY = ("day", "user_id", "product_id", "source", "stage")
 
 
 @router.get("/admin/usage/export")
@@ -65,12 +66,8 @@ async def export_usage(
         refused = AuditLogOff(REPORT)
         raise ApiError(409, refused.code, str(refused), setting=QUERY_LOG_SETTING)
     rows = await _usage(acting_role(request, x_provisa_role, None, PROFILE_ROLE), first, last)
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(COLUMNS)
-    writer.writerows(rows)
     return Response(
-        content=out.getvalue(),
+        content=csv_export(COLUMNS, rows),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="usage-{first}-{last}.csv"'},
     )
@@ -84,7 +81,7 @@ async def _usage(role: str, first: date, last: date) -> list[tuple[Any, ...]]:
         t["id"] for t in state.tables if (t["domain_id"], t["table_name"]) == ("ops", REPORT)
     )
     published = _published_as(state, role, table_id)
-    if published is None or not {"id", *COLUMNS} <= published[1].keys():
+    if published is None or not set(COLUMNS) <= published[1].keys():
         raise ApiError(
             403,
             "usage.not_readable",
@@ -93,10 +90,11 @@ async def _usage(role: str, first: date, last: date) -> list[tuple[Any, ...]]:
         )
     relation, name = published
     columns = ", ".join(f'"{name[column]}"' for column in COLUMNS)
+    order = ", ".join(f'"{name[column]}"' for column in _KEY)
     # Days as ISO dates: ordered as their text is.
     rows = await _governed_as(
         f'SELECT {columns}, COUNT(*) OVER () FROM {relation} WHERE "{name["day"]}" '
-        f"BETWEEN '{first}' AND '{last}' ORDER BY \"{name['id']}\"",
+        f"BETWEEN '{first}' AND '{last}' ORDER BY {order}",
         role,
     )
     if rows and rows[0][-1] != len(rows):

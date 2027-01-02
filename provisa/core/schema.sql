@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS schema_layout (
     digest  TEXT NOT NULL
 );
 
+-- REQ-1174: the secret the row ids of ops.usage_by_principal are digested with. Drawn once, here,
+-- and never changed: a row's id is the same on every server. No view or ops table shows it.
+CREATE TABLE IF NOT EXISTS usage_row_key (
+    id   INTEGER PRIMARY KEY CHECK (id = 1),
+    key  TEXT NOT NULL DEFAULT gen_random_uuid()::text
+);
+INSERT INTO usage_row_key (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS sources (
     id            TEXT PRIMARY KEY,
     type          TEXT NOT NULL,

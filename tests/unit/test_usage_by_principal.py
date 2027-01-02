@@ -16,13 +16,14 @@ where it is a view of the model's database, and on a region's node, where the en
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 from provisa.api import region_ops_views as ops
 from provisa.api._meta_views import _OPS_REPORT_VIEWS, _ops_table_usage_ddl
@@ -36,6 +37,7 @@ from provisa.core.schema_org import (
     data_products,
     query_audit_log,
     tracked_functions,
+    usage_row_key,
     user_directory,
 )
 from tests.unit.test_region_ops_views import (  # noqa: F401  (fixtures)
@@ -136,6 +138,31 @@ _EXPECTED = sorted(
 )
 
 
+_IDS = "id, day, user_id, product_id, source, stage"
+
+
+async def _is_keyed(model_db, rows: list[Any]) -> None:
+    """Each row's id is its group's digest under the secret the model's store keeps, so any two
+    servers give a row the same one and it says nothing to whoever does not hold that secret."""
+    async with model_db.acquire() as conn:
+        key = (await conn.execute_core(select(usage_row_key.c.key))).scalar_one()
+    assert len(key) >= 32
+    assert len(rows) == len(_EXPECTED) == len({row[0] for row in rows})
+    for row_id, day, user, product, source, stage in rows:
+        product = "" if product is None else f"{len(product)}:{product}"
+        group = ":".join((day, source, stage, product, user))
+        assert row_id == hashlib.md5(f"{key}:{group}".encode()).hexdigest()
+        assert row_id != hashlib.md5(group.encode()).hexdigest()
+
+
+async def test_no_view_shows_the_secret_of_the_row_ids():
+    from provisa.api._meta_views import _META_TABLE_VIEWS, _OPS_LOG_TABLE_VIEWS
+
+    views = {**_META_TABLE_VIEWS, **_OPS_LOG_TABLE_VIEWS, **_OPS_REPORT_VIEWS}
+    naming = {name for name, ddl in views.items() if "usage_row_key" in str(ddl)}
+    assert naming == {"usage_by_principal"}
+
+
 async def test_usage_is_summed_by_principal_product_surface_and_day(control_plane):
     db = control_plane.org()
     await _seed(db, db)
@@ -147,9 +174,11 @@ async def test_usage_is_summed_by_principal_product_surface_and_day(control_plan
         found = (
             await conn.execute_core(sa.text(f"SELECT {_COLUMNS} FROM usage_by_principal"))
         ).fetchall()
-        ids = (await conn.execute_core(sa.text("SELECT id FROM usage_by_principal"))).fetchall()
+        keyed = (
+            await conn.execute_core(sa.text(f"SELECT {_IDS} FROM usage_by_principal"))
+        ).fetchall()
     assert sorted(map(tuple, found), key=str) == _EXPECTED
-    assert len(set(ids)) == len(ids)
+    await _is_keyed(db, keyed)
 
 
 async def test_a_regions_node_reads_the_usage_it_served(
@@ -182,9 +211,13 @@ async def test_a_regions_node_reads_the_usage_it_served(
         found = runtime._con.execute(
             f'SELECT {_COLUMNS} FROM "{ops.CATALOG}"."{schema}"."usage_by_principal"'
         ).fetchall()
+        keyed = runtime._con.execute(
+            f'SELECT {_IDS} FROM "{ops.CATALOG}"."{schema}"."usage_by_principal"'
+        ).fetchall()
     finally:
         runtime.close()
     assert sorted(found, key=str) == _EXPECTED
+    await _is_keyed(bound.model_db, keyed)
 
 
 @pytest.mark.parametrize("column", ["bytes_sent"])

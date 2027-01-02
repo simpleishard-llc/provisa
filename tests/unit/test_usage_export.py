@@ -48,19 +48,22 @@ def _role(name: str, *capabilities: str) -> dict:
 
 @pytest.fixture(scope="module")
 def server(postgres):  # noqa: F811
-    """``billing`` holds the right and reads the whole table, ``partial`` all but one column of it,
+    """``billing`` holds the right and reads the whole table, ``partial`` all but one column of the
+    export, ``keyless`` all but the row key, which the export has not,
     ``curious`` is granted the columns and not the right. None holds full results. The table's columns are
     granted once the first launch has seeded it, and read by the second."""
     roles = [
         _role("billing", "observability"),
         _role("partial", "observability"),
+        _role("keyless", "observability"),
         _role("curious"),
     ]
     with _launched(postgres, "provisa_usage_export", roles=roles, rls_rules=[]) as boot:
         engine = sa.create_engine(boot.url, poolclass=sa.pool.NullPool)
         with engine.begin() as conn:
             conn.execute(sa.text("SET LOCAL search_path TO org_default"))
-            for role, column in (("billing", ""), ("curious", ""), ("partial", "user_name")):
+            hidden = {"billing": "", "curious": "", "partial": "user_name", "keyless": "id"}
+            for role, column in hidden.items():
                 conn.execute(
                     sa.text(
                         "UPDATE table_columns SET visible_to = visible_to || CAST(:role AS jsonb) "
@@ -69,24 +72,24 @@ def server(postgres):  # noqa: F811
                     ),
                     {"role": json.dumps([role]), "column": column},
                 )
-            for user in _USERS:
-                for day in (4, 5, 6):
-                    conn.execute(
-                        query_audit_log.insert().values(
-                            user_id=user,
-                            role_id="analyst",
-                            query_hash="h",
-                            table_ids=[],
-                            table_names=[],
-                            source="pgwire",
-                            status_code=200,
-                            duration_ms=1,
-                            region="default",
-                            row_count=3,
-                            bytes_sent=100 * day,
-                            logged_at=datetime(2026, 1, day, 12, tzinfo=timezone.utc),
-                        )
+            days = [(user, day) for user in _USERS for day in (4, 5, 6)]
+            for user, day in [*days, ("+15550100", 8), ("ann", 8)]:
+                conn.execute(
+                    query_audit_log.insert().values(
+                        user_id=user,
+                        role_id="analyst",
+                        query_hash="h",
+                        table_ids=[],
+                        table_names=[],
+                        source="pgwire",
+                        status_code=200,
+                        duration_ms=1,
+                        region="default",
+                        row_count=3,
+                        bytes_sent=100 * day,
+                        logged_at=datetime(2026, 1, day, 12, tzinfo=timezone.utc),
                     )
+                )
         engine.dispose()
         boot.stop()
         boot.start()
@@ -142,6 +145,19 @@ def test_it_is_refused_while_the_query_log_is_off(server):
 def test_a_role_that_reads_part_of_the_table_takes_none_of_it(server):
     refused = _export(server, "partial")
     assert (refused.status, json.loads(refused.body)["code"]) == (403, "usage.not_readable")
+
+
+def test_a_role_that_reads_no_row_key_takes_the_whole_export(server):
+    lines = _lines(_export(server, "keyless"))
+    assert [line["user_id"] for line in lines] == list(_USERS)
+
+
+def test_a_text_a_spreadsheet_would_run_is_exported_as_text(server):
+    lines = _lines(_export(server, "billing", "2026-01-08", "2026-01-08"))
+    assert {(line["user_id"], line["bytes_sent"]) for line in lines} == {
+        ("'+15550100", "800"),
+        ("ann", "800"),
+    }
 
 
 def test_the_columns_alone_are_not_the_right_to_export_them(server):

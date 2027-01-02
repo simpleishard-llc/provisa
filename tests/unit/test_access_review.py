@@ -180,6 +180,13 @@ async def test_the_export_carries_every_row_and_its_decision(org):
     assert lines[1]["decided_by"] == "ana"
 
 
+@pytest.mark.parametrize("name", ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx", "＝1"])
+def test_a_text_a_spreadsheet_would_run_is_exported_as_text(name):
+    exported = ar.export_csv([{"user_id": "cy", "display_name": name, "reason": "a=b"}])
+    (line,) = csv.DictReader(io.StringIO(exported, newline=""))
+    assert (line["user_id"], line["display_name"], line["reason"]) == ("cy", "'" + name, "a=b")
+
+
 def test_a_schedule_is_due_once_a_cron_time_has_passed_since_the_last_review():
     cron = "0 6 23 * *"  # the 23rd of each month, 06:00 UTC
     the_23rd = datetime(2026, 11, 23, 6, 5, tzinfo=UTC)

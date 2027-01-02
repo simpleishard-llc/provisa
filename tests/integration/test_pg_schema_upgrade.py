@@ -633,6 +633,7 @@ _CREATE_ONLY = {
         "id name cron kind url webhook_name args sql role enabled created_at updated_at"
     ),
     "schema_layout": "id digest",
+    "usage_row_key": "id key",
     "session_temp_schemas": "store_schema session_id beat_at",
     "source_watchers": "node_id confirmed checked_at",
     "sources": "id type host port database username dialect",

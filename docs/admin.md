@@ -488,7 +488,7 @@ Every install seeds nine SQL views into the built-in `ops` domain. They expose t
 | `stale_metadata` | Tables and columns missing descriptions; domains missing a steward |
 | `join_hotspots` | Table pairs co-queried most often, as candidates for materialization or caching |
 
-`GET /admin/usage/export` returns `usage_by_principal` for a range of days as CSV. Taking it needs the `observability` right and a role that reads every column of the table. Provisa meters and exports usage; it does not invoice. See [the API reference](api-reference.md#get-adminusageexport).
+`GET /admin/usage/export` returns `usage_by_principal` for a range of days as CSV. Taking it needs the `observability` right and a role that reads every column the export has. Provisa meters and exports usage; it does not invoice. See [the API reference](api-reference.md#get-adminusageexport).
 
 Granularity stops at the table. The audit log records `table_ids`, and the individual columns a query read aren't recorded. Query text is encrypted and left out of every view here; only the authorised admin decrypt path can read it.
 

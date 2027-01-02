@@ -1073,7 +1073,7 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "the request's own row",
     },
     "usage_by_principal": {
-        "id": "Composite key of the day, the surface, the stage, the data product and the principal",
+        "id": "Key of the row: opaque, and the same on every server",
         "day": "Calendar day the counts cover, in UTC",
         "user_id": "Principal whose statements were answered",
         "user_name": "Display name of that principal, from the tenant user directory",

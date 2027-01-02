@@ -36,8 +36,6 @@ cron time has passed since the last scheduled one.
 
 from __future__ import annotations
 
-import csv
-import io
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -47,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import delete, func, insert, select, update
 
 from provisa.auth.role_grants import in_force
+from provisa.core.csv_export import csv_export
 from provisa.core.schema_org import (
     access_review_rows,
     access_reviews,
@@ -349,12 +348,7 @@ def _cell(value: Any) -> str:
 
 def export_csv(rows: Iterable[Mapping[str, Any]]) -> str:
     """The review as CSV: one line per row, its decision beside it."""
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(EXPORT_COLUMNS)
-    for r in rows:
-        writer.writerow([_cell(r.get(c)) for c in EXPORT_COLUMNS])
-    return out.getvalue()
+    return csv_export(EXPORT_COLUMNS, ([_cell(r.get(c)) for c in EXPORT_COLUMNS] for r in rows))
 
 
 def check_cron(cron: str) -> str:

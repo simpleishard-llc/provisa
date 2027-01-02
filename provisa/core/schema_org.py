@@ -57,6 +57,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    cast,
     false,
     func,
     true,
@@ -129,6 +130,16 @@ schema_layout = Table(
     Column("id", Integer, primary_key=True, autoincrement=False),
     Column("digest", Text, nullable=False),
     CheckConstraint("id = 1", name="schema_layout_id_check"),
+)
+
+# REQ-1174: the secret the row ids of ops.usage_by_principal are digested with, drawn once by
+# schema.sql. No view or ops table shows it.
+usage_row_key = Table(
+    "usage_row_key",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("key", Text, nullable=False, server_default=cast(func.gen_random_uuid(), Text)),
+    CheckConstraint("id = 1", name="usage_row_key_id_check"),
 )
 
 sources = Table(

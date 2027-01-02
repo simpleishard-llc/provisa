@@ -295,6 +295,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "engine_attaches",
         # The layout this environment's schema was given: its own DDL's, which no copy changes.
         "schema_layout",
+        # REQ-1174: the secret its own usage rows' ids are digested with.
+        "usage_row_key",
         # REQ-1939: an environment's synthetic datasets belong to it alone -- they replace its
         # bindings with data in its own store -- so no copy or promotion carries them.
         "synthetic_datasets",

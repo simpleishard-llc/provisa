@@ -2153,14 +2153,20 @@ def _usage_by_principal_ddl() -> str:
     of it, and one reading two products counts whole under each. One reading no product has a row
     with no product. A product is read through its tables and its commands, as its members are now.
     Only an answer served counts (``bytes_sent`` is NULL on a row that has none of its own). The
-    day is UTC's, so every server and engine says the same one."""
+    day is UTC's, so every server and engine says the same one.
+
+    ``id`` is a digest of the row's group under the model's own secret (``usage_row_key``): the same
+    on every server, and nothing of the group can be read from it or tested against it, for a role
+    may read ``id`` and not the principal or the product. MD5: every engine has it, and under a
+    secret none of its collisions can be made."""
     day = "SUBSTR(CAST(q.logged_at AT TIME ZONE 'UTC' AS TEXT), 1, 10)"
     return f"""
         CREATE OR REPLACE VIEW usage_by_principal AS
-        SELECT s.day || ':' || s.source || ':' || COALESCE(s.stage, '') || ':'
+        SELECT MD5((SELECT k.key FROM usage_row_key k) || ':'
+                   || s.day || ':' || s.source || ':' || COALESCE(s.stage, '') || ':'
                    -- its length keeps an id holding ':' apart from the user's
                    || COALESCE(CAST(LENGTH(s.product_id) AS TEXT) || ':' || s.product_id, '')
-                   || ':' || s.user_id AS id,
+                   || ':' || s.user_id) AS id,
                s.day, s.user_id, MAX(ud.display_name) AS user_name, s.product_id, s.source, s.stage,
                COUNT(*) AS query_count,
                CAST(SUM(COALESCE(s.row_count, 0)) AS BIGINT) AS row_count,
