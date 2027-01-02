@@ -49,6 +49,7 @@ from provisa.compiler.cte_utils import (
 from provisa.compiler.join_groups import is_join_group, open_columns
 from provisa.core.domain_policy import trusted_mark
 from provisa.core.pg_data_type import pg_data_type
+from provisa.core.session_terms import as_written
 
 #: The stored columns the model registers for a table of a rule, in registered order; None where
 #: it registers no such table.
@@ -938,8 +939,9 @@ def read_rule_row(row: dict) -> dict:
 
 def rule_text(rule: Rule) -> str:
     """``rule`` written out for a person to read (provenance, an enforcement summary, the rights
-    view): PostgreSQL, its function names as written. Display only; nothing reads it back."""
-    return rule.sql(dialect="postgres", normalize_functions=False)
+    view): PostgreSQL, its function names as written, a role constant's reference as the role holds
+    it (REQ-2086). Display only; nothing reads it back."""
+    return as_written(rule).sql(dialect="postgres", normalize_functions=False)
 
 
 def every_row(rule: Rule | None) -> bool:
