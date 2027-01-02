@@ -62,9 +62,14 @@ vi.mock("../../context/DomainFilterContext", () => ({
 
 const analyst = { id: "analyst", capabilities: [], domain_access: ["*"] };
 const orgAdmin = { id: "org_admin", capabilities: [], domain_access: ["*"] };
-vi.mock("../../context/AuthContext", () => ({
-  // "Role: All": the context exposes the first role as `role` and the whole set as selectedRoles.
-  useAuth: () => ({ role: analyst, selectedRoles: [analyst, orgAdmin] }),
+// "Role: All": the context exposes the first role as `role` and the whole set as selectedRoles.
+const all = { role: analyst, selectedRoles: [analyst, orgAdmin] };
+const auth = vi.hoisted(() => ({ now: {} as Record<string, unknown> }));
+vi.mock("../../context/AuthContext", () => ({ useAuth: () => auth.now }));
+const fetchQueryChoices = vi.hoisted(() => vi.fn(async (_role: string) => ["api", "sql_cypher"]));
+vi.mock("../../api/queryChoices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/queryChoices")>()),
+  fetchQueryChoices,
 }));
 vi.mock("../../hooks/useCapability", () => ({
   useCapability: () => true,
@@ -76,6 +81,8 @@ const runSql = vi.fn().mockResolvedValue({
     { statement: "SELECT 1", columns: ["id"], column_types: null, rows: [{ id: 1 }], warnings: [] },
   ],
 });
+const ROLES = [{ id: "analyst" }, { id: "org_admin" }];
+const listed = vi.hoisted(() => ({ roles: [] as { id: string }[] }));
 const registerTable = vi.fn().mockResolvedValue({ success: true, message: "View created (id=7)" });
 vi.mock("../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/admin")>()),
@@ -84,11 +91,7 @@ vi.mock("../../api/admin", async (importOriginal) => ({
 }));
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useAdminQueries")>()),
-  useRoles: () => ({
-    roles: [{ id: "analyst" }, { id: "org_admin" }],
-    loading: false,
-    refetch: vi.fn(),
-  }),
+  useRoles: () => ({ roles: listed.roles, loading: false, refetch: vi.fn() }),
   useDomains: () => ({
     domains: [{ id: "pet-store", description: "Pet store" }],
     loading: false,
@@ -111,6 +114,40 @@ describe("SQL Explorer under Role: All (REQ-1620)", () => {
     idbStore.clear();
     nav.location = { state: null, pathname: "/sql", search: "", hash: "", key: "x" };
     vi.clearAllMocks();
+    auth.now = all;
+    listed.roles = ROLES;
+  });
+
+  // REQ-2076: a role the caller does not hold, named in a request, is a recorded security event.
+  // The tour of a demo sandbox, whose visitor is no org_admin, was refused on every SQL page.
+  const page = () => (
+    <MemoryRouter>
+      <SqlPage />
+    </MemoryRouter>
+  );
+  const asked = () => [...new Set(fetchQueryChoices.mock.calls.map(([role]) => role))];
+
+  it("asks as the caller's own role while the list of roles is still out", async () => {
+    auth.now = { role: analyst, selectedRoles: [analyst] };
+    listed.roles = [];
+    const { rerender } = render(page());
+    await waitFor(() => expect(fetchQueryChoices).toHaveBeenCalled());
+    listed.roles = ROLES;
+    rerender(page());
+    await waitFor(() => expect(screen.getByTestId("sql-role")).toHaveValue("analyst"));
+    expect(asked()).toEqual(["analyst"]);
+  });
+
+  it("asks as no role until the caller's own is known", async () => {
+    auth.now = { role: null, selectedRoles: [] };
+    listed.roles = [];
+    const { rerender } = render(page());
+    expect(asked()).toEqual([]);
+    auth.now = all;
+    listed.roles = ROLES;
+    rerender(page());
+    await waitFor(() => expect(screen.getByTestId("sql-role")).toHaveValue("All"));
+    expect(asked()).toEqual(["analyst,org_admin"]);
   });
 
   it("seeds the picker to the whole active set and runs with it", async () => {

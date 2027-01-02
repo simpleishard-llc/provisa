@@ -117,6 +117,9 @@ async function stubTerms(page: Page) {
   await page.route(/\/admin\/glossary\/terms\/\d+\/tables$/, (route) =>
     route.fulfill({ json: [] }),
   );
+  await page.route(/\/admin\/glossary\/terms\/\d+\/class-properties$/, (route) =>
+    route.fulfill({ json: { classes: [], properties: [], refers_to: [], referred_to_by: [] } }),
+  );
   await page.route(/\/admin\/reference-library\/terms\/\d+\/citations$/, (route) =>
     route.fulfill({ json: { citations: [] } }),
   );

@@ -132,7 +132,15 @@ export function SqlPage() {
     text: sqlText,
     tab: tabs.find((t) => t.id === activeTabId)!.title,
   });
-  const [role, setRole] = useState("org_admin");
+  // REQ-1620: under the app-wide "Role: All" the acting set is EVERY active role, sent as one
+  // comma-separated X-Provisa-Role so the union of their visibility is queryable. The picker
+  // offers that set as its own entry; picking a single role previews that role alone.
+  const allRolesValue = useMemo(() => selectedRoles.map((r) => r.id).join(","), [selectedRoles]);
+  // REQ-2076: naming a role the caller does not hold is a recorded security event, so the picker
+  // starts as the caller's own; empty, which no request is sent for, until who they are is known.
+  const [role, setRole] = useState(
+    allRolesValue.includes(",") ? allRolesValue : (authRole?.id ?? ""),
+  );
   // REQ-1163: the time pickers' last picks -- as of a time on each relation's valid time, as
   // recorded at a time -- each an ISO 8601 time, or none. A pick is written into the statement as
   // the arguments of each relation that travels in time (timeTravelArgs); the text is what runs.
@@ -141,15 +149,8 @@ export function SqlPage() {
   // REQ-2083: the values of the next run's $1…$n placeholders, handed by a tour step that took
   // them from an earlier answer; sent with that run, then dropped.
   const [boundParams, setBoundParams] = useState<string[]>([]);
-  // REQ-1620: under the app-wide "Role: All" the acting set is EVERY active role, sent as one
-  // comma-separated X-Provisa-Role so the union of their visibility is queryable. The picker
-  // offers that set as its own entry; picking a single role previews that role alone.
-  const allRolesValue = useMemo(() => selectedRoles.map((r) => r.id).join(","), [selectedRoles]);
   // The role ids (a new view's default visibleTo); the picker's options add the "All" entry.
-  const roles = useMemo(
-    () => (rolesData.length ? rolesData.map((r) => r.id) : ["org_admin"]),
-    [rolesData],
-  );
+  const roles = useMemo(() => rolesData.map((r) => r.id), [rolesData]);
   // REQ-2010, REQ-2057: a set of roles a demo's tour hands over (reviewer,region__eu), offered as
   // its own entry beside the roles.
   const [handedRole, setHandedRole] = useState<string | null>(null);
