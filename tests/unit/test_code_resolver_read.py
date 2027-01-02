@@ -92,7 +92,7 @@ _MATCH_REGION = {
         {"name": "orders", "arg_kind": "table_ref"},
         {"name": "clips", "arg_kind": "table_ref"},
     ],
-    "output_columns": [{"name": c} for c in _COLUMNS["order_clips"]],
+    "output_columns": [{"name": c, "type": "text"} for c in _COLUMNS["order_clips"]],
 }
 
 
