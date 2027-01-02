@@ -182,6 +182,7 @@ async def test_created_view_appears_in_tables():
         "source_id": "__derived__",
         "schema_name": "org_x_mv_cache",
         "table_name": "test",
+        "copied_tags": None,
         "source_tags": None,
         "withdrawn": False,  # NOT NULL in the store
         "view_sql": "SELECT * FROM pet_store.users",
@@ -254,7 +255,7 @@ async def test_data_products_projected_from_live_state():  # REQ-1634
         "support_contact": "data-team@example.com",
     }
     # A stored row has every column; a draft with no successor writes none of the status fields.
-    stored = {**row, "status": "draft", "successor_id": None}
+    stored = {**row, "status": "draft", "successor_id": None, "questions": []}
     cfg = await _run(base={"tables": []}, tables=[], data_products=[stored])
     assert cfg["data_products"] == [row]
 
@@ -283,6 +284,7 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
@@ -293,6 +295,7 @@ async def test_relationships_project_to_schema_and_resolve_table_ids():
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "orders",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
@@ -338,6 +341,7 @@ async def test_table_id_resolves_to_alias_when_set():
             "source_id": "api",
             "schema_name": "public",
             "table_name": "find_pets_by_status",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "alias": "pet_by_status",
@@ -371,6 +375,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
@@ -381,6 +386,7 @@ async def test_seeded_tables_are_not_exported_but_the_relationships_to_them_are(
             "source_id": "sys",
             "schema_name": "org_x",
             "table_name": "meta_v",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "meta",
@@ -422,6 +428,7 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
@@ -432,6 +439,7 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
             "source_id": "graphql-demo",
             "schema_name": "graphql",
             "table_name": "assignments",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "shelter",
@@ -443,6 +451,7 @@ async def test_a_data_product_keeps_its_seeded_members():  # REQ-1634
         "domain_id": "shelter",
         "name": "Workforce Ops",
         "successor_id": None,
+        "questions": [],  # NOT NULL in the store
     }
     cfg = await _run(base={"tables": []}, tables=tables, data_products=[stored], member_ids=[5, 1])
     assert cfg["data_products"][0]["tables"] == ["assignments", "pets"]
@@ -463,6 +472,7 @@ async def test_internal_meta_ops_excluded():
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "pet-store",
@@ -473,6 +483,7 @@ async def test_internal_meta_ops_excluded():
             "source_id": "sys",
             "schema_name": "org_x_meta",
             "table_name": "m",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "meta",
@@ -594,6 +605,7 @@ async def test_column_primary_key_flag_rides_the_projection():  # REQ-1652
         "source_id": "pg",
         "schema_name": "public",
         "table_name": "pets",
+        "copied_tags": None,
         "source_tags": None,
         "withdrawn": False,  # NOT NULL in the store
         "domain_id": "pet-store",
@@ -629,6 +641,7 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pets",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",
@@ -639,6 +652,7 @@ async def test_junction_relationship_projects_its_via_declaration():  # REQ-1586
             "source_id": "pg",
             "schema_name": "public",
             "table_name": "pet_companions",
+            "copied_tags": None,
             "source_tags": None,
             "withdrawn": False,  # NOT NULL in the store
             "domain_id": "d",

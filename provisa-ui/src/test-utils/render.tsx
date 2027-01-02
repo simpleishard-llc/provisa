@@ -20,6 +20,7 @@ import i18n from "../i18n";
 import { PollyProvider } from "../context/PollyContext";
 import { FormLayout } from "../components/form/FormLayout";
 import {
+  CopiedTags,
   MaterializeViewBecomesRequest,
   SuggestColumnAliases,
   TextProposal,
@@ -74,6 +75,14 @@ const MATERIALIZE_ALLOWED: MockedResponse = {
   result: { data: { materializeViewBecomesRequest: false } },
 };
 
+// REQ-1375: the tags a save would copy to the columns it derives, answered as none. A test of them
+// passes its own mock first.
+const NO_COPIED_TAGS: MockedResponse = {
+  request: { query: CopiedTags, variables: () => true },
+  maxUsageCount: Number.POSITIVE_INFINITY,
+  result: { data: { copiedTags: [] } },
+};
+
 // Wraps components in the same MantineProvider + i18n runtime the app uses so
 // component tests exercise real theming and translated strings (REQ-1016). The
 // MockedProvider satisfies Apollo hooks (e.g. the REQ-1143 refresh-policy
@@ -96,7 +105,13 @@ function makeWrapper(
     );
     return (
       <MockedProvider
-        mocks={[...mocks, COLUMN_ALIAS_SUGGESTIONS, NO_TEXT_PROPOSAL, MATERIALIZE_ALLOWED]}
+        mocks={[
+          ...mocks,
+          COLUMN_ALIAS_SUGGESTIONS,
+          NO_TEXT_PROPOSAL,
+          MATERIALIZE_ALLOWED,
+          NO_COPIED_TAGS,
+        ]}
       >
         <MantineProvider theme={theme} defaultColorScheme="dark">
           <I18nextProvider i18n={i18n}>

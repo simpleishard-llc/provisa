@@ -430,6 +430,21 @@ async def retired_columns(conn: "Connection", table_id: int) -> list[dict]:
     return [dict(r._mapping) for r in result.fetchall()]
 
 
+async def retired_columns_by_table(conn: "Connection") -> dict[int, list[dict]]:
+    """REQ-2248, REQ-1387: every table's retired columns (:func:`retired_columns`) in one read, by
+    the table's id; a table with none has no entry."""
+    result = await conn.execute_core(
+        select(table_columns.c.table_id, *_COLUMN_PROJECTION, *retirement.stamp_of(table_columns))
+        .where(table_columns.c.retired.is_(True))
+        .order_by(table_columns.c.table_id, table_columns.c.id)
+    )
+    by_table: dict[int, list[dict]] = {}
+    for row in result.fetchall():
+        column = dict(row._mapping)
+        by_table.setdefault(column.pop("table_id"), []).append(column)
+    return by_table
+
+
 async def load_columns(conn: "Connection", table_id: int) -> list[dict]:
     """A registered table's columns as stored, in registration order."""
     return await _load_columns(conn, table_id)
@@ -1424,10 +1439,12 @@ async def _upsert(
         # REQ-2282: and less those the configuration says were removed where it was written.
         if _supplied is not None:
             _supplied = _supplied.without(_removed)
+        # REQ-2281: an adopted golden record's columns are what its entity declares them to be, so
+        # none is told by its name (provisa.mv.source_tags tags its identifiers).
         await apply_first_registration(
             conn,
             table_id,
-            _registered,
+            _registered if table.golden_record is None else [],
             # A column whose technical was removed takes no model tag either: the store the
             # removal was made in, and one its configuration is loaded into, tag it alike.
             frozenset() if _offered is None else _offered.technical_columns(),
@@ -1597,6 +1614,16 @@ def _over_stored(stated: Any, stored: Any) -> Any:
     return stored.model_copy(update=over)
 
 
+def _held_column(row: "Mapping[str, Any]") -> Column:
+    """A stored column's row as the model column it was saved from."""
+    return Column.model_validate(
+        {
+            **{k: v for k, v in row.items() if k in Column.model_fields and v is not None},
+            "name": row["column_name"],
+        }
+    )
+
+
 async def keep_unstated(conn: "Connection", table: Table) -> Table:  # REQ-1320
     """``table`` as a refresh of its remote source writes it. The source decides which columns the
     table has and their types, and ``table`` states only that; every other setting the model
@@ -1608,13 +1635,7 @@ async def keep_unstated(conn: "Connection", table: Table) -> Table:  # REQ-1320
     held = Table.model_validate(
         {
             **{k: v for k, v in stored.items() if k in Table.model_fields and v is not None},
-            "columns": [
-                {
-                    **{k: v for k, v in c.items() if k in Column.model_fields and v is not None},
-                    "name": c["column_name"],
-                }
-                for c in stored["columns"]
-            ],
+            "columns": [_held_column(c) for c in stored["columns"]],
         }
     )
     columns = {c.name: c for c in held.columns}
@@ -2283,35 +2304,51 @@ async def discard(conn: "Connection", table_id: int) -> None:
     await conn.execute_core(_delete(registered_tables).where(registered_tables.c.id == table_id))
 
 
-async def retire_generated(  # REQ-1918
+async def missing_generated(  # REQ-1918, REQ-1387
     conn: "Connection", source_id: str, schema_name: str, current: set[str]
-) -> list[TableDeleteRefused]:
-    """Retire the tables a source's generated set no longer contains, one at a time through
-    :func:`delete` (REQ-2248: retired, not removed); returns the refusals of those that could
-    not go.
+) -> dict[str, tuple[int, list[Dependent]]]:
+    """The tables in service that a source's generated set no longer contains, by name: each
+    one's id and what refers to it (the entity views generated from it left out, as in
+    :func:`delete`).
 
     A remote source's tables are generated from its schema, and re-registering the source
     upserts each by its identity (source, schema, name), so a table that is still there keeps its
-    id and everything that refers to it. A table the remote no longer has is deleted like any
-    other — and when something depends on it, it is KEPT and reported, so the operator sees
-    which tables are gone upstream and what still refers to them. ``current`` is the names in
-    the set just registered.
-    """
+    id and everything that refers to it. One the remote no longer has is missing at its source:
+    REQ-1387 (amended 2026-11-14) keeps it with its links, and the caller records the finding
+    (:mod:`provisa.core.repositories.source_loss`). Nothing is changed here. ``current`` is the
+    names in the set just registered."""
+    from provisa.entities import views as entity_views  # noqa: PLC0415 -- as in :func:`delete`
+
     rows = await conn.execute_core(
-        select(registered_tables.c.id, registered_tables.c.table_name).where(
+        select(registered_tables.c.id, registered_tables.c.table_name)
+        .where(
             registered_tables.c.source_id == source_id,
             registered_tables.c.schema_name == schema_name,
+            registered_tables.c.retired.is_(False),
+            registered_tables.c.table_name.not_in(sorted(current)),
         )
+        .order_by(registered_tables.c.table_name)
     )
-    kept: list[TableDeleteRefused] = []
-    for table_id, name in sorted(rows.fetchall(), key=lambda r: r[1]):
-        if name in current:
-            continue
-        try:
-            await delete(conn, table_id)
-        except TableDeleteRefused as refused:
-            kept.append(refused)
-    return kept
+    missing: dict[str, tuple[int, list[Dependent]]] = {}
+    for table_id, name in rows.fetchall():
+        change = Change(ObjectRef("table", table_id), deletes=True)
+        dependents = [a.dependent for a in (await assess(conn, change)).affected]
+        generated = await entity_views.generated(conn, [d.ref for d in dependents])
+        missing[name] = (table_id, [d for d in dependents if d.ref not in generated])
+    return missing
+
+
+async def with_stored_columns(  # REQ-1387
+    conn: "Connection", table: Table, names: "Collection[str]"
+) -> Table:
+    """``table`` with its stored columns ``names`` added as they are held: those its source no
+    longer lists, which a refresh keeps (amended 2026-11-14, A SOURCE LOSS IS A FINDING)."""
+    if not names:
+        return table
+    stored = await get_by_name(conn, table.source_id, table.schema_name, table.table_name)
+    assert stored is not None, f"{table.table_name} holds {sorted(names)}, so it is registered"
+    kept = [_held_column(c) for c in stored["columns"] if c["column_name"] in names]
+    return table.model_copy(update={"columns": [*table.columns, *kept]})
 
 
 async def remove_registrations(conn: "Connection", *where) -> None:

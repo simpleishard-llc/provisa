@@ -70,6 +70,12 @@ that one process.
   cold open's time (15 of 30 s, 2026-12-14; tests/integration/test_demo_cold_open.py). The open
   takes the id once it reaches its template's process (``POST /ahead/<demo>``, :meth:`Supervisor.claim`);
   one no open takes within :data:`AHEAD_KEPT_S` is discarded.
+- **A process kept for the next open.** Once the tier serves, one sandbox's process is kept
+  started for whichever demo is opened next (:meth:`Supervisor.keep_next`): a process's own start,
+  its imports and the app's creation, was the longest part of opening a demo whose template was
+  ready. The open takes it as one started ahead (``POST /ahead/<demo>``) and the next is started.
+  It holds one child's place and memory (below), never the last place: a child that needs it
+  (:meth:`Supervisor.ensure`) has it stopped.
 - **Once for the tier.** The work a single tier process did once -- reaping the sandboxes past
   their expiry or of an earlier release, and suspending the VM when the tier is idle -- runs once
   a minute in one process the supervisor designates (the first ready template's), given the
@@ -340,6 +346,11 @@ class Supervisor:
         #: takes it (:meth:`claim`), and the tasks starting and keeping them.
         self._ahead: dict[str, str] = {}
         self._ahead_tasks: set[asyncio.Task[None]] = set()
+        #: The sandbox whose process is kept for the next open of any demo, whether one is, and
+        #: every sandbox whose process was started so, until it is discarded.
+        self._next: str | None = None
+        self._keeps_next = False
+        self._kept: set[str] = set()
 
     @property
     def key(self) -> str:
@@ -435,6 +446,13 @@ class Supervisor:
         refused = self._admit(org)
         if refused is not None:
             raise SupervisorError(404, "sandbox.unknown_org", refused)
+        if (
+            self._next not in (None, org)
+            and org not in self._children
+            and len(self._children) >= self._max
+        ):
+            kept, self._next = self._next, None
+            await self.discard(kept)
         async with self._lock:
             if demo is not None:
                 self._sandbox_demos[org] = demo
@@ -469,6 +487,8 @@ class Supervisor:
         needed = 1 if template is not None else 2
         if demo in self._ahead or len(self._children) + needed > self._max:
             return
+        if self._next in self._children:
+            return  # the one kept for the next open is this open's (:meth:`claim`)
         org = new_sandbox_org_id()
         self._ahead[demo] = org
         task = asyncio.create_task(self._keep_ahead(org, demo), name=f"sandbox-process-ahead-{org}")
@@ -488,9 +508,43 @@ class Supervisor:
             await self.discard(org)
 
     def claim(self, demo: str) -> str | None:
-        """The sandbox whose process was started ahead for an open of ``demo``, now that open's;
-        None when there is none."""
-        return self._ahead.pop(demo, None)
+        """The sandbox whose process was started ahead for an open of ``demo``, else the one kept
+        for the next open, now that open's; None when there is neither."""
+        ahead = self._ahead.pop(demo, None)
+        if ahead is None and self._next in self._children:
+            ahead, self._next = self._next, None
+            self._start_next()
+        return ahead
+
+    def keep_next(self) -> None:
+        """From now on keep a sandbox's process started for the next open, whichever its demo."""
+        self._keeps_next = True
+        self._start_next()
+
+    def _start_next(self) -> None:
+        """Start the process kept for the next open, unless there is one or it would take the last
+        place."""
+        from provisa.api.sandbox_tier import new_sandbox_org_id
+
+        if not self._keeps_next or self._next is not None or len(self._children) + 1 >= self._max:
+            return
+        org = self._next = new_sandbox_org_id()
+        self._kept.add(org)
+        task = asyncio.create_task(self._until_kept(org), name=f"sandbox-process-next-{org}")
+        self._ahead_tasks.add(task)
+        task.add_done_callback(self._ahead_tasks.discard)
+
+    async def _until_kept(self, org: str) -> None:
+        try:
+            await self.ensure(org, background=True)
+        except SupervisorError as exc:
+            # One already taken is refused to its open by the same start; else the next open
+            # starts its own, and the one after has one kept again.
+            log.warning(
+                "sandbox process for %s, kept for the next open, did not start: %s", org, exc
+            )
+            if self._next == org:
+                self._next = None
 
     def _enqueue(self, child: Child) -> None:
         """Queue ``child`` to start. Caller holds the lock."""
@@ -584,11 +638,13 @@ class Supervisor:
             org
             for org, child in self._children.items()
             if now - child.used_at >= idle_s
+            and org != self._next
             and (not is_template_org(org) or self._template_idle(org, child, prepared, keeper))
         ]
         stopped = [org for org in idle if await self.stop(org)]
         for org in stopped:
             log.warning("sandbox process for %s idle for %ds; stopped", org, int(idle_s))
+        self._start_next()  # where no place was left for it, or its start failed
         return stopped
 
     def _template_idle(
@@ -650,6 +706,8 @@ class Supervisor:
         self._sandbox_demos.pop(org, None)
         if folder.exists():  # a folder of an earlier start of the tier, or none ever written
             shutil.rmtree(folder)
+        self._kept.discard(org)
+        self._start_next()
         return stopped
 
     def prune_telemetry(self, days: int, today: date) -> list[str]:
@@ -720,6 +778,8 @@ class Supervisor:
         if child.org in self._sandbox_demos:
             # A sandbox's process started ahead of its open has no record to read its demo from.
             env[SANDBOX_DEMO_ENV] = self._sandbox_demos[child.org]
+        elif child.org in self._kept:
+            env[SANDBOX_DEMO_ENV] = ""  # no demo yet: its open names it
         child.ready.clear()
         child.generation += 1
         child.started_at = time.monotonic()
@@ -828,6 +888,8 @@ class Supervisor:
             await self._release(child)
             if child.failures >= MAX_RESTARTS:
                 del self._children[child.org]
+                if self._next == child.org:
+                    self._next = None
                 log.error(
                     "sandbox process for %s failed %d times before ready; left stopped",
                     child.org,
@@ -1245,6 +1307,7 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
         if tier is not None:
             order, keeping = await tier()
             made["order"] = order
+            supervisor.keep_next()
             running.append(asyncio.create_task(order.run(), name="the demo templates' order"))
             running.append(asyncio.create_task(keeping.run(), name="the tier's housekeeping"))
         for task in running:

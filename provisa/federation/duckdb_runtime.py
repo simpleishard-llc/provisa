@@ -681,7 +681,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         # source id through a different connection gets an attach of its own.
         self._raw_attach_ddl: dict[str, str] = {}
         # Raw attaches set aside because their server stopped answering (_set_aside_unreachable):
-        # alias -> its ATTACH, run again by the next statement that reads the source.
+        # alias -> its ATTACH, run again by the next statement that reads it (set_aside_read).
         self._unreachable: dict[str, str] = {}
         # One ATTACH of an alias at a time: the attach walk and the statements that read a source
         # set aside (_bring_back) each make it once.
@@ -987,18 +987,32 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     continue  # it answered
         return gone
 
-    def _bring_back(self, tree: exp.Expr) -> None:
-        """ATTACH again each set-aside source ``tree`` reads (by any catalog it is read under);
-        one whose server still does not answer refuses the statement by its name."""
+    def set_aside_read(self, tree: exp.Expr) -> list[str]:
+        """The alias of each attach set aside that ``tree`` reads: by the alias itself, or by a
+        catalog whose views read it. An environment with an attach of its own of the same source
+        (REQ-1529) does not read it."""
         if not self._unreachable:
-            return
+            return []
         read = _catalogs_read(tree)
+        viewed = {
+            alias
+            for view, (alias, _schema, _table) in list(self._remote_tables.items())
+            if view[0].lower() in read
+        }
+        return [a for a in list(self._unreachable) if a in viewed or a.lower() in read]
+
+    def _bring_back(self, tree: exp.Expr) -> None:
+        """ATTACH again each attach set aside that ``tree`` reads (:meth:`set_aside_read`); one
+        whose server still does not answer refuses the statement by its source's name."""
+        aside = self.set_aside_read(tree)
+        if not aside:
+            return
         with self._raw_attach_lock:  # two statements reading one source attach it once
-            for alias, statement in list(self._unreachable.items()):
+            for alias in aside:
+                statement = self._unreachable.get(alias)
+                if statement is None:
+                    continue  # attached again meanwhile, or let go
                 source_id = self._attach_source[alias]
-                catalogs = [c for c, sid in self._attach_source.items() if sid == source_id]
-                if not any(c.lower() in read for c in catalogs):
-                    continue
                 try:
                     self._on_instance(statement)
                 except duckdb.IOException as exc:
@@ -1319,7 +1333,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     self._detach(raw_alias)
             self._released.discard(raw_alias)
         raw_alias = self._attached_as.get(base, base)
-        if raw_alias in self._raw_attached and self._raw_attach_ddl[raw_alias] != _attach_as(
+        # An attach set aside (_set_aside_unreachable) holds its alias as one that stands does: the
+        # views of the environment it was made for name it.
+        if raw_alias in self._raw_attach_ddl and self._raw_attach_ddl[raw_alias] != _attach_as(
             attach, base, raw_alias
         ):
             # REQ-1529, REQ-1942: one source id reached through another connection -- an
@@ -1331,7 +1347,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             attach = attach.replace(ident(base), ident(catalog_alias))
             base = catalog_alias
             raw_alias = self._attached_as.get(base, base)
-            if raw_alias in self._raw_attached and self._raw_attach_ddl[raw_alias] != _attach_as(
+            if raw_alias in self._raw_attach_ddl and self._raw_attach_ddl[raw_alias] != _attach_as(
                 attach, base, raw_alias
             ):
                 # The environment's binding changed: its old connection is let go.

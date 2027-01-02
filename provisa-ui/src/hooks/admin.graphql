@@ -261,6 +261,7 @@ query TagsQuery {
     requiresCitation
     required
     allowedDomains
+    copyToDerived
     needsReview
     citations {
       documentId
@@ -407,6 +408,12 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       expression
       dataType
       piiTerm
+    }
+    copiedTags {
+      column
+      tagId
+      sources
+      hidden
     }
   }
 }
@@ -580,6 +587,12 @@ query TablesQuery($includeWithdrawn: Boolean! = false) {
       expression
       dataType
       piiTerm
+    }
+    copiedTags {
+      column
+      tagId
+      sources
+      hidden
     }
   }
 }
@@ -1089,6 +1102,11 @@ query AvailableFunctions($sourceId: String!, $schemaName: String!) {
     name
     comment
     sourceRead
+    outputs {
+      name
+      type
+    }
+    givesValues
   }
 }
 
@@ -1715,6 +1733,16 @@ query HoldOnFailingChecksSource {
 }
 
 # REQ-2516: whether the caller's save of a materialized view would wait as a request.
+# REQ-1375: the tags saving the table or view would copy to its derived columns.
+query CopiedTags($input: TableInput!) {
+  copiedTags(input: $input) {
+    column
+    tagId
+    sources
+    hidden
+  }
+}
+
 query MaterializeViewBecomesRequest(
   $domainId: String!
   $viewSql: String

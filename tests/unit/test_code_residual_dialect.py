@@ -76,6 +76,9 @@ _STATEMENTS = [
     "SELECT v FROM t ORDER BY v ASC NULLS FIRST LIMIT 3",
     "SELECT v FROM t ORDER BY v DESC NULLS LAST LIMIT 3",
     "SELECT s, v FROM t ORDER BY 2 DESC, 1 LIMIT 4",
+    # A place counted over a *, and a query in parentheses, ordered and then cut.
+    "SELECT * FROM t ORDER BY 2 DESC, 1 LIMIT 4",
+    "(SELECT s, v FROM t LIMIT 3) ORDER BY v DESC, s",
     # LIKE and ILIKE: PostgreSQL's backslash escape, and an ESCAPE clause of their own.
     "SELECT s FROM t WHERE s LIKE 'a\\%b' ORDER BY s",
     "SELECT s FROM t WHERE s LIKE 'a\\_b' ORDER BY s",

@@ -48,7 +48,6 @@ from graphql import (
     ValueNode,
     ast_from_value,
     get_named_type,
-    print_ast,
 )
 from graphql.execution.values import get_argument_values, get_variable_values
 
@@ -196,8 +195,8 @@ def _check_comparable(
         raise StreamRefused(f"the stream cursor column {column!r} cannot be compared by {op}")
 
 
-def batch_query(req: StreamRequest, cursor: Any) -> str:
-    """The query text of the batch past ``cursor`` (a value of the cursor column's type)."""
+def batch_query(req: StreamRequest, cursor: Any) -> SelectionSetNode:
+    """The query's selection that reads the batch past ``cursor`` (a value of the cursor column's type)."""
     conv = req.convention
     past = {req.column: {hasura_operator(conv, "gt" if req.ascending else "lt"): cursor}}
     condition = past if req.where is None else {"_and": [req.where, past]}
@@ -229,7 +228,7 @@ def batch_query(req: StreamRequest, cursor: Any) -> str:
         ),
         selection_set=SelectionSetNode(selections=(*req.selection.selections, cursor_field)),
     )
-    return "query " + print_ast(SelectionSetNode(selections=(read,)))
+    return SelectionSetNode(selections=(read,))
 
 
 def _literal(value: Any, type_: GraphQLInputObjectType) -> ValueNode:
@@ -240,11 +239,11 @@ def _literal(value: Any, type_: GraphQLInputObjectType) -> ValueNode:
 
 async def stream_batches(
     req: StreamRequest,
-    run: Callable[[str], Awaitable[dict]],
+    run: Callable[[SelectionSetNode], Awaitable[dict]],
     idle: Callable[[], Awaitable[bool]],
 ) -> AsyncIterator[dict]:
     """Each batch's answer, as Hasura sends it (``{"data": {<key>: rows}}``), the cursor moving to
-    each batch's last row. ``run`` answers a query text through the query pipeline; ``idle`` waits
+    each batch's last row. ``run`` answers a query's selection through the query pipeline; ``idle`` waits
     before reading again after a batch that was not full, and says whether to go on. A batch with
     no rows sends nothing. An answer with errors is sent and ends the stream."""
     cursor = req.initial

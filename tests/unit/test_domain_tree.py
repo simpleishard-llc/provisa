@@ -29,7 +29,8 @@ from provisa.security.domain_tree import (
     parent_problem,
     tree_problem,
 )
-from provisa.security.row_filters import resolve_table_rules
+from provisa.security.inheritance import role_chain
+from provisa.security.row_filters import resolve_rules_by_right, resolve_table_rules
 from tests.rules import rule_of, rules_of
 
 DOMAINS = [
@@ -172,6 +173,97 @@ class TestADomainRowFilterCoversTheSubtree:
     def test_another_roles_rule_is_not_handed_down_to_this_one(self):
         rules = [_domain_rule("other", "retail", "tenant = 1")]
         assert _table_rules("r", rules) == {}
+
+
+# --- the tree and role inheritance together (REQ-1363, REQ-1677) ---------------------------------
+
+_BUSINESS = "tenant = 1"
+_RIGHT_FIELD = {"R": None, "U": "update", "D": "delete"}
+
+
+def _table_rule(role: str, table: int, expr: str) -> dict:
+    return {**_domain_rule(role, "", expr), "domain_id": None, "table_id": table}
+
+
+def _inherited(rules: list[dict], parents: dict[str, list[str]], role: str, right="R") -> dict:
+    """``role``'s rule on each table, each rule given holding ``right``."""
+    resolved = resolve_rules_by_right(
+        [{**r, "rights": right} for r in rules],
+        TABLES,
+        parents,
+        [],
+        {r: role_chain(r, parents) for r in parents},
+        [],
+        PARENTS,
+    )
+    ctx = build_rls_context(resolved, role)
+    operation = _RIGHT_FIELD[right]
+    return ctx.rules if operation is None else ctx.write_rules.get(operation, {})
+
+
+_LINE = {"top": [], "mid": ["top"], "leaf": ["mid"]}
+_TWO = {"p": [], "q": [], "both": ["p", "q"], "under": ["both"]}
+
+
+class TestADomainRowFilterReachesTheRolesThatInherit:
+    @pytest.mark.parametrize("right", ["R", "U", "D"])
+    @pytest.mark.parametrize("role", ["top", "mid", "leaf"])
+    def test_every_role_down_the_line_is_held_to_the_business_units_rule(self, role, right):
+        rules = [_domain_rule("top", "retail", _BUSINESS)]
+        assert _inherited(rules, _LINE, role, right) == rules_of(
+            {1: _BUSINESS, 2: _BUSINESS, 3: _BUSINESS}
+        )
+
+    def test_a_roles_own_rule_is_anded_with_the_one_above_its_parent_is_held_to(self):
+        rules = [_domain_rule("top", "retail", _BUSINESS), _table_rule("mid", 3, "store = 7")]
+        assert _inherited(rules, _LINE, "mid")[3] == rule_of("(store = 7) AND (tenant = 1)")
+        assert _inherited(rules, _LINE, "leaf")[3] == rule_of("(store = 7) AND (tenant = 1)")
+
+    def test_a_parents_table_rule_and_its_rule_above_both_reach_the_child(self):
+        rules = [_domain_rule("top", "retail", _BUSINESS), _table_rule("top", 3, "store = 7")]
+        assert _inherited(rules, _LINE, "leaf")[3] == rule_of("(store = 7) AND (tenant = 1)")
+
+    def test_a_childs_own_rule_above_is_anded_once_with_its_parents(self):
+        rules = [
+            _domain_rule("top", "retail", _BUSINESS),
+            _domain_rule("mid", "retail_emea", "region = 'emea'"),
+        ]
+        assert _inherited(rules, _LINE, "mid")[3] == rule_of("(tenant = 1) AND (region = 'emea')")
+
+    @pytest.mark.parametrize("right", ["R", "U", "D"])
+    def test_two_parents_rules_above_are_ored(self, right):
+        rules = [
+            _domain_rule("p", "retail", _BUSINESS),
+            _domain_rule("q", "retail_emea", "region = 'emea'"),
+        ]
+        either = rule_of("(tenant = 1) OR (region = 'emea')")
+        for role in ("both", "under"):
+            held = _inherited(rules, _TWO, role, right)
+            # q has no rule that reaches table 1, and stands for every row of it.
+            assert held == {2: either, 3: either}
+
+    def test_a_table_rule_of_one_parent_and_a_rule_above_of_the_other_are_ored(self):
+        rules = [_table_rule("p", 3, "store = 7"), _domain_rule("q", "retail", _BUSINESS)]
+        assert _inherited(rules, _TWO, "both") == {3: rule_of("(store = 7) OR (tenant = 1)")}
+
+    def test_a_parent_with_no_rule_stands_for_every_row(self):
+        rules = [_domain_rule("p", "retail", _BUSINESS)]
+        assert _inherited(rules, _TWO, "both") == {}
+
+    def test_a_rule_for_one_right_holds_no_other(self):
+        rules = [{**_domain_rule("top", "retail", _BUSINESS)}]
+        assert _inherited(rules, _LINE, "leaf", "U")
+        resolved = resolve_rules_by_right(
+            [{**r, "rights": "U"} for r in rules],
+            TABLES,
+            _LINE,
+            [],
+            {r: role_chain(r, _LINE) for r in _LINE},
+            [],
+            PARENTS,
+        )
+        ctx = build_rls_context(resolved, "leaf")
+        assert ctx.rules == {} and "delete" not in ctx.write_rules
 
 
 # A steward is inherited down the tree: tests/unit/test_domain_steward_gate.py (REQ-2219, amended

@@ -24,6 +24,8 @@ import asyncio
 import threading
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from functools import partial
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from provisa.core import request_deadline
@@ -52,6 +54,13 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         # A jdbc: URL's one connection (jpype.dbapi2), used by one statement at a time.
         self._jdbc: Any = None
         self._jdbc_lock = threading.Lock()
+        # Opens that connection, with the source's own settings.
+        self._jdbc_open: Callable[[], Any] | None = None
+        # Whether it was closed because of what a procedure left on it; the next statement opens
+        # another (``_jdbc_turn``).
+        self._jdbc_spent = False
+        # Held as the connection is replaced and as the source is closed.
+        self._jdbc_swap = threading.Lock()
 
     def configure(self, extra: dict[str, str]) -> None:
         self._settings = parse(extra)
@@ -105,9 +114,9 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
             # REQ-913: JDBC's ``?`` by occurrence (jpype.dbapi2's paramstyle).
             self.bind_style = QMARK
             self._shown = self.settings.url
-            self._jdbc = await loop.run_in_executor(
-                None, jdbc.connect, self.settings.url, jar, cls, user, password
-            )
+            self._jdbc_open = partial(jdbc.connect, self.settings.url, jar, cls, user, password)
+            self._jdbc = await loop.run_in_executor(None, self._jdbc_open)
+            self._jdbc_spent = False
             return
         from provisa.jdbc_source.url import connection_url, create_engine
 
@@ -117,10 +126,32 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
 
     # -- a jdbc: URL ------------------------------------------------------------------------------
 
+    def _jdbc_turn(self) -> Any:  # noqa: ANN401 -- a jpype.dbapi2 connection
+        """The source's one connection, for the statement whose turn it is: called holding
+        ``_jdbc_lock``, before the statement is sent. Opened again if a procedure's call ended with
+        it closed; one that does not open fails this statement, and the next one tries again."""
+        conn = self._jdbc
+        if conn is not None and not self._jdbc_spent:
+            return conn
+        if conn is not None:
+            if self._jdbc_open is None:
+                raise RuntimeError("a JDBC connection is opened again only after connect()")
+            # Not interrupted: a raise as the connection opened would leave it open and unowned.
+            shield = request_deadline.shielded()
+            with shield.lock:
+                shield.settle()
+                opened = self._jdbc_open()
+                with self._jdbc_swap:
+                    if self._jdbc is conn:
+                        self._jdbc, self._jdbc_spent = opened, False
+                        return opened
+                opened.close()  # the source was closed meanwhile
+        raise RuntimeError("JdbcSourceDriver is not connected")
+
     def _jdbc_run(self, statement: BoundStatement) -> QueryResult:
         args = statement.args(self.bind_style)
         with self._jdbc_lock:
-            cursor = self._jdbc.cursor()
+            cursor = self._jdbc_turn().cursor()
             try:
                 with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
                     cursor.execute(*args)
@@ -146,9 +177,10 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         transaction the procedure left open is rolled back before its turn ends."""
         shield = request_deadline.shielded()
         with self._jdbc_lock:
+            conn = self._jdbc_turn()
             failure: BaseException | None = None
             try:
-                return self._jdbc_called(call)
+                return self._jdbc_called(conn, call)
             except BaseException as exc:
                 failure = exc
                 raise
@@ -157,12 +189,12 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
                 # statement.
                 with shield.lock:
                     shield.settle()
-                    left = self._jdbc_left_open(failure)
+                    left = self._jdbc_left_open(conn._jcx, failure)
                     if left and not request_deadline.spoiled(failure):
                         raise ProcedureNotCommitted(call, failure) from failure
 
-    def _jdbc_called(self, call: ProcedureCall) -> QueryResult:
-        cursor = self._jdbc.cursor()
+    def _jdbc_called(self, conn: Any, call: ProcedureCall) -> QueryResult:  # noqa: ANN401
+        cursor = conn.cursor()
         # JPype's callproc registers an OUT parameter on its cursor, which has no such method;
         # JDBC's is the statement's.
         cursor.registerOutParameter = lambda at, code: cursor._statement.registerOutParameter(
@@ -174,14 +206,15 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         finally:
             cursor.close()
 
-    def _jdbc_left_open(self, failure: BaseException | None) -> bool:
-        """Whether the call left a transaction open, which is rolled back."""
-        conn = self._jdbc._jcx
+    def _jdbc_left_open(self, conn: Any, failure: BaseException | None) -> bool:  # noqa: ANN401
+        """Whether the call left a transaction open on ``conn``, a java.sql.Connection, which is
+        rolled back."""
         try:
             return end_left_open(conn, self.dialect, failed=failure is not None)
         except Exception:
-            # What it holds open is not known, so no later statement may run on it: closed, each
-            # one fails where it would be answered and never committed.
+            # What it holds open is not known, so no later statement may run on it: it is closed,
+            # and the next one opens another. Said first: a lost connection may fail to close.
+            self._jdbc_spent = True
             conn.close()
             if failure is None:
                 raise
@@ -207,13 +240,14 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
         text = load.one_row().text
         shield = request_deadline.shielded()
         with self._jdbc_lock:
-            conn = self._jdbc._jcx
+            turn = self._jdbc_turn()
+            conn = turn._jcx
             transacts = bool(conn.getMetaData().supportsTransactions())
             whole = False
             try:
                 if transacts:
                     conn.setAutoCommit(False)
-                cursor = self._jdbc.cursor()
+                cursor = turn.cursor()
                 try:
                     with request_deadline.cancel_on_deadline(_statement_cancel(cursor)):
                         for batch in load.batches(self.load_limits):
@@ -239,14 +273,19 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
 
     async def open_stream(self, statement: BoundStatement) -> DirectResultStream:
         if self._jdbc is not None:
-            return JdbcResultStream(self._jdbc, self._jdbc_lock, statement.args(self.bind_style))
+            # The connection is asked for once the stream has its turn: a call before it may close
+            # the one there is now.
+            conn = SimpleNamespace(cursor=lambda: self._jdbc_turn().cursor())
+            return JdbcResultStream(conn, self._jdbc_lock, statement.args(self.bind_style))
         return await super().open_stream(statement)
 
     async def close(self) -> None:
         if self._jdbc is not None:
-            jdbc, self._jdbc = self._jdbc, None
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, jdbc.close)
+            with self._jdbc_swap:
+                jdbc, self._jdbc = self._jdbc, None
+            if jdbc is not None and not self._jdbc_spent:  # a closed one refuses to be closed
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, jdbc.close)
             return
         await super().close()
 
@@ -272,7 +311,7 @@ class JdbcSourceDriver(SQLAlchemyDriver):  # REQ-2191
 
         def _run():
             with self._jdbc_lock:
-                return read(self._jdbc._jcx.getMetaData())
+                return read(self._jdbc_turn()._jcx.getMetaData())
 
         return await loop.run_in_executor(None, _run)
 

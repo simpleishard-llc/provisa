@@ -50,6 +50,7 @@ sorting it would change what it means.
 from __future__ import annotations
 
 import functools
+import hashlib
 from typing import Any, NamedTuple
 from urllib.parse import quote, unquote
 
@@ -200,8 +201,14 @@ def fingerprint(value: Any) -> Any:
     return (type(value).__name__, value)
 
 
-#: An environment's last rendered files: path -> (fingerprint of its entity, its text).
-Rendered = dict[str, tuple[Any, str]]
+def mark(entity: dict[str, Any]) -> str:
+    """:func:`fingerprint` of ``entity`` as a digest: what a rendered text is kept under, in this
+    process and beside the repository alike."""
+    return hashlib.sha256(repr(fingerprint(entity)).encode()).hexdigest()
+
+
+#: An environment's last rendered files: path -> (:func:`mark` of its entity, its text).
+Rendered = dict[str, tuple[str, str]]
 
 
 def dump_reusing(
@@ -225,9 +232,9 @@ def dump_reusing(
     rendered: Rendered = {}
     for path in sorted(tree):
         entity = tree[path]
-        mark = fingerprint(entity)
+        marked = mark(entity)
         held = last.get(path)
-        if held is not None and held[0] == mark:
+        if held is not None and held[0] == marked:
             text = held[1]
         elif held is not None and plain and _rebased_from(entity, held[0], rebased):
             assert rebased is not None
@@ -235,7 +242,7 @@ def dump_reusing(
         else:
             text = _emit(entity)
         files[path] = text
-        rendered[path] = (mark, text)
+        rendered[path] = (marked, text)
     return files, rendered
 
 
@@ -248,11 +255,11 @@ def _plain(schema: str) -> bool:
 _SCHEMA_KEY = "schema_name"
 
 
-def _rebased_from(entity: dict[str, Any], held: Any, rebased: tuple[str, str] | None) -> bool:
-    """Whether ``entity`` is the entity fingerprinted ``held`` with its schema rebased."""
+def _rebased_from(entity: dict[str, Any], held: str, rebased: tuple[str, str] | None) -> bool:
+    """Whether ``entity`` is the entity marked ``held`` with its schema rebased."""
     if rebased is None or entity.get(_SCHEMA_KEY) != rebased[1]:
         return False
-    return fingerprint({**entity, _SCHEMA_KEY: rebased[0]}) == held
+    return mark({**entity, _SCHEMA_KEY: rebased[0]}) == held
 
 
 def _with_schema(text: str, source: str, target: str) -> str:

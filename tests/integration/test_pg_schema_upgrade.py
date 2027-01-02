@@ -633,6 +633,7 @@ _CREATE_ONLY = {
     ),
     "schema_layout": "id digest",
     "session_temp_schemas": "store_schema session_id beat_at",
+    "source_losses": "table_id column_name found_at",
     "source_watchers": "node_id confirmed checked_at",
     "sources": "id type host port database username dialect",
     "stores": "id url",
@@ -673,6 +674,7 @@ _CREATE_ONLY = {
     ),
     "object_owners": "object_kind object_id principal_kind principal named holds",
     "product_suggestion_tables": "suggestion_id table_id",
+    "property_graphs": "name domain_id definition",
     "product_suggestions": "id domain_id suggested_by reason recipients created_at",
     "user_attributes": "id user_id name value updated_at",
     "user_directory": "user_id display_name email updated_at",
@@ -814,6 +816,7 @@ async def test_schema_sql_alone_restores_every_column_added_to_an_existing_table
 _CONSTRAINT_TABLES = (
     "api_endpoints",
     "catalog_bindings",
+    "glossary_term_sources",
     "live_query_state",
     "relationships",
     "replica_state",
@@ -849,6 +852,10 @@ ALTER TABLE relationships ADD CONSTRAINT relationships_cardinality_check
 
 ALTER TABLE api_endpoints DROP CONSTRAINT api_endpoints_source_table_key;
 ALTER TABLE api_endpoints ADD CONSTRAINT api_endpoints_table_name_key UNIQUE (table_name);
+
+ALTER TABLE glossary_term_sources DROP CONSTRAINT glossary_term_sources_term_catalog_ref_key;
+ALTER TABLE glossary_term_sources ADD CONSTRAINT glossary_term_sources_term_id_catalog_key
+    UNIQUE (term_id, catalog);
 
 ALTER TABLE scheduled_triggers DROP CONSTRAINT scheduled_triggers_when;
 ALTER TABLE scheduled_triggers DROP CONSTRAINT scheduled_triggers_kind_fields;

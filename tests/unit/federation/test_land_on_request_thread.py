@@ -29,6 +29,7 @@ import pytest
 
 from provisa.core.connection_loop import connection_loop
 from provisa.federation.land_guard import LandGuard
+from tests.warehouse_connections import pool_over
 
 pytestmark = pytest.mark.unit
 
@@ -256,7 +257,7 @@ def _databricks_runtime() -> Any:
 
     return _bare(
         DatabricksFederationRuntime,
-        _conn=_Connection(),
+        _pool=pool_over(_Connection()),
         _catalog="main",
         _stage_from_env=lambda: None,
         _phys_parts=lambda source: ("src", "sales", "orders"),

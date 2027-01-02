@@ -54,13 +54,24 @@ _REGISTERED = {
     "source_id": "graphql-demo",
     "cache_ttl": 300,
     "columns": [
-        {"column_name": "id", "data_type": "integer", "gql_selection": None},
+        {
+            "column_name": "id",
+            "data_type": "integer",
+            "gql_selection": None,
+            "missing_at_source": False,
+        },
         {
             "column_name": "employee_id",
             "data_type": "integer",
             "gql_selection": "employee_id: employee { id }",
+            "missing_at_source": False,
         },
-        {"column_name": "day_of_week", "data_type": "varchar", "gql_selection": None},
+        {
+            "column_name": "day_of_week",
+            "data_type": "varchar",
+            "gql_selection": None,
+            "missing_at_source": False,
+        },
     ],
 }
 

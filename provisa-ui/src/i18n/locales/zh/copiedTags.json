@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "复制到其列的标签",
+    "help": "保存时，这些列都会获得其来源列的标签。取消勾选即可不复制该标签，之后也不会再复制。",
+    "from": "{{column}} 上的 {{tag}}，来自 {{sources}}",
+    "ofEntity": "{{column}} 上的 {{tag}}，由其实体定义",
+    "hidden": "您无权读取的列",
+    "summary": "保存时复制到其列的标签：{{n}}",
+    "review": "查看",
+    "failed": "暂时无法列出要复制的标签：{{error}}",
+    "was": "{{tag}} 复制自 {{sources}}"
+  }
+}

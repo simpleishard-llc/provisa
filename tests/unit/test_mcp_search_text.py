@@ -184,7 +184,8 @@ class TestGovernedSearch:
             "row_key": "1",
         }
         assert hit["snippet"] == NOTES["1"]
-        assert hit["ranked_by"] == ["meaning", "keyword"]
+        # No word of the question is in the note.
+        assert hit["ranked_by"] == ["meaning"]
         assert hit["score"] > 0
 
     async def test_a_restricted_role_sees_no_hidden_row(self):

@@ -13,7 +13,7 @@
 // SPARQL results.
 
 import type { FrameData, GEdge, GNode } from "./graph-model";
-import { Neo4jExportModal } from "./Neo4jExportModal";
+import { Neo4jExportModal, type ExportableQuery } from "./Neo4jExportModal";
 import { SparqlExportModal } from "./SparqlExportModal";
 import { frameTriples } from "./sparql";
 import type { SparqlExportable } from "./sparqlExport";
@@ -34,6 +34,15 @@ function sparqlExportable(f: FrameData, prefixes: Record<string, string>): Sparq
   ];
 }
 
+/** The queries a Cypher frame answered: its own, or each of its statements'. */
+function exportableQueries(f: FrameData): ExportableQuery[] {
+  if (f.statements)
+    return f.statements.flatMap((s, i) =>
+      s.status === "done" ? [{ id: `${f.id}:${i}`, query: s.query }] : [],
+    );
+  return f.status === "done" ? [{ id: f.id, query: f.query }] : [];
+}
+
 interface GraphExportModalProps {
   sparql: boolean;
   /** The frames, newest first. */
@@ -41,6 +50,8 @@ interface GraphExportModalProps {
   /** Each frame's drawing as its canvas shows it, where it has one. */
   effective: Map<string, { nodes: Map<string, GNode>; edges: Map<string, GEdge> }>;
   roleHeader: string | undefined;
+  /** The domain filter's selection, or null for none. */
+  domains: ReadonlySet<string> | null;
   /** The prefixes a SPARQL graph's Turtle is written with. */
   prefixes: Record<string, string>;
   onClose: () => void;
@@ -51,6 +62,7 @@ export function GraphExportModal({
   frames,
   effective,
   roleHeader,
+  domains,
   prefixes,
   onClose,
 }: GraphExportModalProps) {
@@ -73,6 +85,9 @@ export function GraphExportModal({
     <Neo4jExportModal
       nodes={[...allNodes.values()]}
       edges={[...allEdges.values()]}
+      queries={frames.flatMap(exportableQueries)}
+      roleHeader={roleHeader}
+      domains={domains}
       onClose={onClose}
     />
   );

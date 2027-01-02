@@ -87,6 +87,7 @@ const tag = (over: Partial<Tag> = {}): Tag => ({
   reasonPolicy: "hidden",
   expiresPolicy: "hidden",
   paramPolicy: "none",
+  copyToDerived: "never",
   sensitive: false,
   paramValues: [],
   requiresCitation: false,

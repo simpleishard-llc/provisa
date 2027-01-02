@@ -72,7 +72,7 @@ from dulwich.repo import Repo
 
 from provisa.core import env_files, step_clock
 from provisa.core.connection_loop import CrossLoopLock
-from provisa.core.env_files import Rendered, dump_reusing, fingerprint
+from provisa.core.env_files import Rendered, dump_reusing, mark
 from provisa.core.env_project import project
 from provisa.core.environments import org_schema
 from provisa.core.org_forget import on_forget
@@ -388,37 +388,42 @@ def _projection_file(repo: Repo, env: str) -> Path:
     return Path(repo.path) / "provisa-projections" / f"{name}.json"
 
 
-def _projection_record(marks: dict[str, Any], tip: str) -> dict[str, str]:
-    """The model whose entities' fingerprints are ``marks``, as the commit ``tip`` holds it, by
-    the renderer its files are written with."""
-    model = hashlib.sha256(repr(sorted(marks.items())).encode()).hexdigest()
-    return {"renderer": _renderer(), "model": model, "tip": tip}
-
-
-def _held_rendering(
-    repo: Repo, org_id: str, env: str, tree: dict[str, dict[str, Any]]
-) -> Rendered | None:
-    """``tree`` as ``env``'s branch already holds it, or ``None`` when it does not: the last
-    write-through recorded this very model (:func:`_record_projection`) at the commit the branch
-    still stands at. Kept beside the repository's refs, so a process that has rendered nothing yet
-    -- a boot -- writes no file of an unchanged model again (REQ-2403)."""
-    recorded = _projection_file(repo, env)
+def _held_rendering(org_id: str, env: str) -> Rendered | None:
+    """``env``'s files as its branch holds them, each with the mark of the entity it was rendered
+    from, or ``None`` when that is not known: the last write-through recorded the marks
+    (:func:`_record_projection`) at the commit the branch still stands at. Kept beside the
+    repository's refs, so a process that has rendered nothing yet -- a boot, a demo sandbox's own
+    process, whose template another process renders (REQ-2006) -- writes no file of an unchanged
+    entity again (REQ-2403)."""
+    recorded = _projection_file(ensure_repo(org_id), env)
     held_at = tip(org_id, env)
     if held_at is None or not recorded.is_file():
         return None
-    marks = {path: fingerprint(entity) for path, entity in tree.items()}
-    if json.loads(recorded.read_text()) != _projection_record(marks, held_at):
+    record = json.loads(recorded.read_text())
+    if record["renderer"] != _renderer() or record["tip"] != held_at:
         return None
     texts = files_at(org_id, held_at)
-    return {path: (mark, texts[path]) for path, mark in marks.items()}
+    return {path: (marked, texts[path]) for path, marked in record["entities"].items()}
+
+
+def _is_rendered(tree: dict[str, dict[str, Any]], held: Rendered) -> bool:
+    """Whether ``held`` is the rendering of ``tree`` itself."""
+    return tree.keys() == held.keys() and all(
+        mark(entity) == held[path][0] for path, entity in tree.items()
+    )
 
 
 def _record_projection(repo: Repo, env: str, rendered: Rendered, held_at: str) -> None:
-    """Record that ``env``'s commit ``held_at`` holds the files of ``rendered``. Written beside its
+    """Record that ``env``'s commit ``held_at`` holds the files of ``rendered``, by the renderer
+    they were written with, and each one's entity's mark. Written beside its
     place and renamed into it: another process may be reading it."""
     path = _projection_file(repo, env)
     path.parent.mkdir(exist_ok=True)
-    record = _projection_record({name: mark for name, (mark, _) in rendered.items()}, held_at)
+    record = {
+        "renderer": _renderer(),
+        "tip": held_at,
+        "entities": {name: marked for name, (marked, _) in rendered.items()},
+    }
     fd, written = tempfile.mkstemp(dir=path.parent)
     with os.fdopen(fd, "w") as out:
         json.dump(record, out)
@@ -441,13 +446,13 @@ def _render(
     schema: str,
     like: tuple[str, str] | None,
 ) -> tuple[dict[str, str], Rendered]:
-    """``tree`` as ``env``'s files, reusing the text of every entity this process last rendered
-    for it (for ``like``, when it has none of its own)."""
+    """``tree`` as ``env``'s files, reusing the text of every entity last rendered for it (for
+    ``like``, when it has none of its own), in this process or as its branch holds them."""
     last = _rendered.get((org_id, env))
     rebased: tuple[str, str] | None = None
     if last is None and like is not None:
         # The copy rebased what named its source's schema onto this one's (env_copy._rebase).
-        last = _rendered.get(like)
+        last = _rendered.get(like) or _held_rendering(*like)
         rebased = (org_schema(*like), schema)
     with step_clock.step(f"history of {env}: its files rendered"):
         files, rendered = dump_reusing(tree, last or {}, rebased)
@@ -575,10 +580,10 @@ async def _write_through(
         exact_stamp = before if await model_stamp(conn, schema) == before else None
         repo = ensure_repo(org_id)
         key = (org_id, env)
-        held = None if key in _rendered else _held_rendering(repo, org_id, env, tree)
+        held = None if key in _rendered else _held_rendering(org_id, env)
         if held is not None:
             _rendered[key] = held
-        if held is not None and onto is None:
+        if held is not None and onto is None and _is_rendered(tree, held):
             sha = None
         else:
             files, rendered = _render(tree, org_id, env, schema, like)

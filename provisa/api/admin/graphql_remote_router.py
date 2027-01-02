@@ -529,11 +529,14 @@ async def _upsert_tables_to_semantic_layer(  # REQ-308, REQ-599, REQ-602
     """Write discovered GraphQL tables into registered_tables with descriptions.
 
     Each table is upserted by its identity (source, schema, name), so one that is still in the
-    remote schema keeps its id and what refers to it. One the remote no longer has is deleted
-    through the model store; when something depends on it, it is kept, and returned here with
-    what still refers to it (REQ-1918) -- only what ``reader`` may read (REQ-2152)."""
+    remote schema keeps its id and what refers to it. REQ-1387 (amended 2026-11-14, A SOURCE LOSS
+    IS A FINDING): a table or column the remote no longer has is kept with its links and recorded
+    as missing at its source, until a later refresh finds it again. A missing table that
+    something refers to is also returned here with what does (REQ-1918) -- only what ``reader``
+    may read (REQ-2152)."""
     from provisa.api.admin._graphql_table_registration import arguments
     from provisa.core.models import Column, Table
+    from provisa.core.repositories import source_loss
     from provisa.core.repositories import table as table_repo
 
     from provisa.compiler.naming import apply_sql_name
@@ -568,11 +571,7 @@ async def _upsert_tables_to_semantic_layer(  # REQ-308, REQ-599, REQ-602
                     "name": row["column_name"],
                 }
             )
-        # REQ-1591: a term's domains are derived by joining its refs to registered_tables, so the
-        # snapshot has to be taken while the rows the wipe below removes are still there.
-        from provisa.core.repositories import glossary as glossary_repo
-
-        refs_before = await glossary_repo.before_ref_removal(conn)
+        losses: dict[source_loss.Place, frozenset[str]] = {}
         unchanged: list[dict] = []
         for t in tables:
             # A table already registered keeps the name it is registered under.
@@ -587,6 +586,17 @@ async def _upsert_tables_to_semantic_layer(  # REQ-308, REQ-599, REQ-602
                 for name, c in _held.get(_sql_name, {}).items()
                 if name not in _listed and c.gql_selection and c.native_filter_type is None
             ]
+            # REQ-1387: a column whose field the remote type no longer has is missing at its
+            # source. A field that is there and is no column (a relationship, a connection) is not.
+            _has = {apply_sql_name(f) for f in t["type_fields"]}
+            _lost = {
+                name: c
+                for name, c in _held.get(_sql_name, {}).items()
+                if c.native_filter_type is None
+                and apply_sql_name(_field_read(c.gql_selection) if c.gql_selection else name)
+                not in _has
+            }
+            losses[(source_id, "graphql", _sql_name)] = frozenset(_lost)
             # REQ-1929: the endpoint field such a column reads is the model's to read. The model
             # keys on it (the demo's schedules -> employees joins on employee_id and is the
             # field ``employee``) and does not land the object itself, so a listed field the
@@ -622,6 +632,7 @@ async def _upsert_tables_to_semantic_layer(  # REQ-308, REQ-599, REQ-602
                     if apply_sql_name(c["name"]) not in _read_through
                 ]
                 + _model_read
+                + [c for c in _lost.values() if not c.gql_selection]
                 + [
                     _endpoint_column_over_held(
                         _held.get(_sql_name, {}),
@@ -652,25 +663,26 @@ async def _upsert_tables_to_semantic_layer(  # REQ-308, REQ-599, REQ-602
                     }
                 )
 
-        kept = await table_repo.retire_generated(
+        missing = await table_repo.missing_generated(
             conn,
             source_id,
             "graphql",
             {t.get("registered_name") or apply_sql_name(t["name"]) for t in tables},
         )
-        # REQ-1387: settle only the terms whose fields truly departed.
-        await glossary_repo.sweep_refless_terms(conn, before=refs_before)
+        for name in missing:
+            losses[(source_id, "graphql", name)] = frozenset({source_loss.WHOLE_TABLE})
+        await source_loss.settle(conn, losses)
         return [
             *[
                 {
-                    "id": refused.table_id,
-                    "name": refused.name,
+                    "id": table_id,
+                    "name": name,
                     "dependents": [
-                        d.as_dict()
-                        for d in await readable_dependents(conn, reader, refused.dependents)
+                        d.as_dict() for d in await readable_dependents(conn, reader, dependents)
                     ],
                 }
-                for refused in kept
+                for name, (table_id, dependents) in missing.items()
+                if dependents
             ],
             *unchanged,
         ]
@@ -820,8 +832,8 @@ async def register_graphql_remote_source(
 @router.post("/{source_id}/refresh")
 async def refresh_graphql_remote_source(request: Request, source_id: str):  # REQ-311, REQ-598
     """Read a remote source's schema again and bring its REGISTERED tables up to date with it.
-    Nothing new is registered: a table the schema has gained is on offer, and one it has lost is
-    retired unless something still refers to it."""
+    Nothing new is registered: a table the schema has gained is on offer, and a table or column it
+    has lost is kept and raised as a finding (REQ-1387)."""
     require_capability_request(request, "source_registration")
     from provisa.api.admin._graphql_table_registration import (
         refreshed_registered_tables,

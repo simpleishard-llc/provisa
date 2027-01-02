@@ -77,6 +77,7 @@ from provisa.compiler.rls import (
     row_names,
     written_as_said,
 )
+from provisa.compiler import in_clear
 from provisa.compiler.name_binding import (
     is_comma,
     names_first_column,
@@ -303,6 +304,12 @@ class _Names:  # REQ-039, REQ-040
     #: stored under is never the one of a column it is not served. (An administrator's view body,
     #: and a statement a surface built, name the same column whoever reads.)
     own_reads: dict[str, str]
+    #: Each column's exposed name and its physical name, in the order a relation has them.
+    columns: list[tuple[str, str]]
+
+    @cached_property
+    def places(self) -> _Places:
+        return _Places(self.columns)
 
 
 def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
@@ -347,6 +354,7 @@ def _names(gov_ctx: GovernanceContext, tid: int) -> _Names:
         exposed,
         reads,
         {name: c for name, c in reads.items() if c in served or name not in stored},
+        [(exposed[c], c) for c in (*(c for c, _dtype in columns), *(c for c, _e in computed))],
     )
     gov_ctx.names_memo.made[tid] = made
     return made
@@ -502,6 +510,20 @@ def read_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-03
     target names is :func:`registered_name`'s, which lowering resolves."""
     found = _statement_reads(gov_ctx, tid).get(name.lower())
     return registered_name(gov_ctx, tid, name) if found is None else found
+
+
+def column_read(  # REQ-039, REQ-259
+    gov_ctx: GovernanceContext, tid: int, identifier: exp.Identifier
+) -> str | None:
+    """The physical name of the column of table ``tid`` a reference written ``identifier`` reads,
+    found as the governed relation finds it (:meth:`_Relation.exposed`), a column the reader is not
+    served among them; None where the table has no column of that name."""
+    names, name, quoted = _names(gov_ctx, tid), identifier.name, bool(identifier.quoted)
+    found = names.places.exposed(name, quoted)
+    if found is None:
+        published = name.lower() in gov_ctx.published.get(tid, {})
+        found = names.places.stored(name, quoted, read_name(gov_ctx, tid, name), published)
+    return None if found is None else names.columns[found][1]
 
 
 def key_name(gov_ctx: GovernanceContext, tid: int, name: str) -> str:  # REQ-039, REQ-603
@@ -2181,6 +2203,7 @@ def _governed_relation(
     view_body: StatementReads | None = None,
     keys: set[str] | frozenset[str] = frozenset(),
     reads: StatementReads | None = None,
+    clear: frozenset[str] = frozenset(),
     nth: int = 0,
 ) -> exp.Subquery:  # REQ-039, REQ-040, REQ-603, REQ-1494, REQ-1620, REQ-1942
     """Put the role's governed relation of ``tbl`` in its place, under the alias the statement
@@ -2200,7 +2223,8 @@ def _governed_relation(
     under their internal names (:data:`KEY_MARK`), which no star, whole-row read, NATURAL or USING
     join ever includes. ``reads``: what the statement reads, where only the columns it reads are
     to be projected (:func:`_columns_read`); None projects them all. ``nth``: which of the
-    statement's governed relations it is."""
+    statement's governed relations it is. ``clear``: the columns the statement asks whether a row
+    reads in clear (``in_clear``), carried as the keys are."""
     alias = _alias_for(tbl)
     given = tbl.args.get("alias")
     renamed = list(given.args.get("columns") or []) if given is not None else []
@@ -2223,7 +2247,7 @@ def _governed_relation(
     if tid in gov_ctx.kept:
         current = _project_kept(stand, current, tid, gov_ctx, members)
     if members is not None:
-        current = _project_members(stand, current, tid, members, gov_ctx, carried)
+        current = _project_members(stand, current, tid, members, gov_ctx, carried, clear)
     source = holder.args["from_"].this
 
     projections: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
@@ -2354,6 +2378,14 @@ def _governed_relation(
         )
         carried_keys[physical] = _key_name(physical)
         projections.append(exp.alias_(real, _key_name(physical), quoted=True, copy=False))
+    by_body = in_clear.body_columns(tbl)
+    for physical in sorted(by_body):
+        _pass_up_chain(source, in_clear.body_name(physical))
+    for name, answer in in_clear.relation_answers(
+        gov_ctx, tid, clear, members, SOURCE_NAME, by_body
+    ).items():
+        carried_keys[name] = name
+        projections.append(exp.alias_(answer, name, quoted=True, copy=False))
     # Every projection and the SELECT were built here, for this relation alone: the builders
     # take them as they are, uncopied (``source`` is never copied by ``from_``). A value kept in
     # ``computed_as`` is read again only through ``projected``, which copies it.
@@ -2638,6 +2670,7 @@ def _govern_relations(
     table a write writes (``_govern_write`` governs it). ``only_read``: each relation projects
     only the columns ``tree`` reads of it (REQ-2403), where ``tree`` is the whole statement."""
     needed, refs = _approved_keys(tree, gov_ctx)
+    asked = in_clear.Asked(tree, gov_ctx)
     reads = StatementReads(tree) if only_read else None
     bodies: dict[int, StatementReads] = {}  # what each view body reads, by the body's id
     # A table inside another's clauses (a query in its TABLESAMPLE) comes first: the relation
@@ -2658,8 +2691,10 @@ def _govern_relations(
             view_body=None if body is None else bodies[id(body)],
             keys=needed.get(id(tbl), set()),
             reads=reads,
+            clear=asked.of(tbl),
             nth=nth,
         )
+    asked.answer()
     for col, _tbl, physical in refs:
         # The approved join reads the real key the relation carries under its internal name.
         col.set("this", _key_identifier(_key_name(physical)))
@@ -5206,6 +5241,7 @@ def _project_members(
     differing: list[str],
     gov_ctx: GovernanceContext,
     carried: dict[str, tuple[exp.Expr, exp.Expr]] | None,
+    clear: frozenset[str] = frozenset(),
 ) -> exp.Subquery:  # REQ-1620
     """Put ``tbl`` -- or ``current``, the faked or kept projection already in its place, which
     carries the member flags and real values (:func:`_member_carried`) -- read row by row as the
@@ -5274,6 +5310,7 @@ def _project_members(
         projections.append(exp.alias_(case, name, quoted=True))
         if name in keys:
             projections.append(exp.alias_(exp.column(real, quoted=True), real, quoted=True))
+    projections += in_clear.member_answers(reads, differing, clear)
     subquery = _derived(exp.select(*projections).from_(_derived(scan, alias)), alias)
     (current if current is not None else tbl).replace(subquery)
     return subquery

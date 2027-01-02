@@ -59,6 +59,7 @@
     "routinesOffered_many": "{{count}} de rotinas deste esquema estão disponíveis",
     "routinesOffered_other": "{{count}} rotinas deste esquema estão disponíveis",
     "outputColumnsTitle": "Colunas do conjunto de dados de saída",
+    "answersNothing": "{{name}} devolve valores, mas este comando não tem colunas de saída. Salvo assim, não responderá nada.",
     "addOutputColumn": "+ Adicionar coluna de saída",
     "removeOutputColumn": "remover a coluna de saída {{name}}",
     "inputColumnsTitle": "Colunas do conjunto de dados de entrada",

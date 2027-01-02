@@ -20,7 +20,11 @@ import type { EntityDetail, GoldenRecords } from "../../../api/entities";
 vi.mock("../../../context/AuthContext", () => ({
   useAuth: () => ({ capabilities: ["table_registration"], role: { id: "steward" } }),
 }));
-const api = vi.hoisted(() => ({ fetchGoldenRecords: vi.fn(), adoptGoldenRecords: vi.fn() }));
+const api = vi.hoisted(() => ({
+  fetchGoldenRecords: vi.fn(),
+  adoptGoldenRecords: vi.fn(),
+  fetchGoldenTags: vi.fn(),
+}));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
   ...api,
@@ -77,7 +81,36 @@ const ADOPTED: GoldenRecords = {
 };
 
 describe("GoldenRecordsSection", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.fetchGoldenTags.mockResolvedValue({ tags: [] });
+  });
+
+  it("lists the tags adopting puts on the columns, and leaves off those taken off", async () => {
+    // REQ-1375 (amended 2026-12-30)
+    api.fetchGoldenRecords.mockResolvedValue(NONE);
+    api.adoptGoldenRecords.mockResolvedValue({ request: null });
+    api.fetchGoldenTags.mockResolvedValue({
+      tags: [
+        { column: "email", tagId: "pii", sources: ["crm.public.customers.email"], hidden: 0 },
+        { column: "lei", tagId: "identifier", sources: [], hidden: 0 },
+      ],
+    });
+    render(<GoldenRecordsSection entity={BUILT} />);
+    await userEvent.click(await screen.findByTestId("entity-golden-adopt"));
+    expect(
+      await screen.findByLabelText("identifier on lei, as its entity defines it"),
+    ).toBeChecked();
+    expect(api.fetchGoldenTags).toHaveBeenCalledWith("party", "crm");
+    await userEvent.click(screen.getByLabelText("pii on email, from crm.public.customers.email"));
+    await userEvent.click(screen.getByTestId("golden-save"));
+    await waitFor(() =>
+      expect(api.adoptGoldenRecords).toHaveBeenCalledWith(
+        "party",
+        expect.objectContaining({ declined_tags: [{ column: "email", tag_id: "pii" }] }),
+      ),
+    );
+  });
 
   it("lists each adopted view with who made it, when and its refresh, and counts the rest", async () => {
     api.fetchGoldenRecords.mockResolvedValue(ADOPTED);
@@ -139,6 +172,7 @@ describe("GoldenRecordsSection", () => {
         domain_id: "crm",
         table_name: "best_party",
         refresh_interval: 300,
+        declined_tags: [],
       }),
     );
     expect(await screen.findByTestId("entity-golden-7")).toBeInTheDocument();

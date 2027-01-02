@@ -8,9 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A push to main or a release branch never cancels the Unit Tests run before it.
+"""A newer run on main or a release branch never cancels the Unit Tests run before it.
 
-Every landing pushes main. With cancel-in-progress true on every ref, each push cancelled the
+Every landing pushed main, and each push started Unit Tests then. With cancel-in-progress true on every ref, each push cancelled the
 running Unit Tests on main, so twenty main runs in a row finished as cancelled and the lander's
 ratchet, which compares a branch against main's newest finished run, had no recent baseline. Runs
 on main and release/* are let finish; on any other ref a newer push still supersedes the old run.

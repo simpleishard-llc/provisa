@@ -130,6 +130,7 @@ async def test_a_subscription_reads_its_answer_as_a_document(monkeypatch):
     """REQ-2399 streams a JSON answer to an HTTP client; a subscription re-sends each answer in a
     frame of its own, so it asks for the document (the stream is no JSON value)."""
     from fastapi.responses import JSONResponse
+    from graphql import parse
 
     from provisa.api.data import endpoint, subscription_sse
     from provisa.api.data.endpoint_helpers import StreamedDocument
@@ -143,9 +144,8 @@ async def test_a_subscription_reads_its_answer_as_a_document(monkeypatch):
         return StreamedDocument(_chunks()) if streamed else JSONResponse(answer)
 
     monkeypatch.setattr(endpoint, "_handle_query", _handle_query)
-    monkeypatch.setattr("provisa.compiler.parser.parse_query", MagicMock())
     got = await subscription_sse._answer(
-        "subscription { orders { id } }", None, None, None, None, "user", "role1"
+        parse("{ orders { id } }"), None, None, None, "user", "role1"
     )
     assert got == answer
 

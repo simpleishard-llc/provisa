@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -570,6 +571,24 @@ async def test_a_class_is_linked_to_its_key_column_beside_its_table(glossary_api
         ("definition", ((SALES_ENTRY, "", "SOURCE"), (_entry("sale"), "", "TARGET"))),
         ("definition", ((SALES_ENTRY, "Schema.id", "SOURCE"), (_entry("sale"), "", "TARGET"))),
     }
+
+
+async def test_a_term_is_bound_and_a_retired_one_says_so_in_its_description(glossary_api):
+    """REQ-1387 (ENDINGS ARE PUBLISHED): the binding says this glossary holds the term, so its
+    ending reaches it; Dataplex has no deprecation for a term, so its description says it."""
+    live = _glossary_snapshot(_glossary())
+    result = await _export().publish(live)
+    (deal,) = [t for t in live.glossary_terms if t.name == "deal"]
+    name = f"{GLOSSARY}/terms/deal"
+    assert result.bindings[deal.semantic_uri] == (name, "deal")
+    live.glossary_terms = [
+        replace(t, status="retired", status_reason="Merged.") if t is deal else t
+        for t in live.glossary_terms
+    ]
+    assert (await _export().publish(live)).ok
+    term = glossary_api.resources[name]
+    assert term["description"] == "[Retired in Provisa] Merged.\n\nA sale, in the field."
+    assert term["labels"]["provisa-deprecated"] == "true"
 
 
 async def test_a_stewards_links_and_labels_stand_and_provisas_stale_links_leave(glossary_api):

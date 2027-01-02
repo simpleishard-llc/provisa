@@ -583,11 +583,14 @@ variable "coordinator_slots" {
     A field left out takes the module's own: provisa_version, and the control DB's and the object
     store's real disks. A release slot names the test copies it is created on instead; the disks
     themselves move to it at cutover (scripts/cloud-node-lib.sh coordinator_disks_cutover).
+    engine_namespace is the namespace of the slot's engines (gke.tf): a release slot's own; left out,
+    provisa-engines, where every slot's were before each had one.
   EOT
   type = map(object({
     provisa_version   = optional(string)
     control_db_disk   = optional(string)
     object_store_disk = optional(string)
+    engine_namespace  = optional(string)
   }))
   default = {}
 }

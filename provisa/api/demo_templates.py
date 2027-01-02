@@ -712,11 +712,12 @@ def prefetch_connector_bundles() -> None:
             log.exception("connector bundle %s %s is not staged", spec.artifact_name, spec.version)
 
 
-async def sandbox_demo(pool: Any, org_id: str) -> PublishedDemo:
+async def sandbox_demo(pool: Any, org_id: str) -> PublishedDemo | None:
     """The published demo sandbox ``org_id`` is opened from: as its supervisor names it to the
     process it starts for an open (``SANDBOX_DEMO_ENV``), else -- a supervisor started since --
     read from its record in the control plane (``demo_sandboxes``). A sandbox with neither, or
-    whose demo is no longer published, is refused by name."""
+    whose demo is no longer published, is refused by name. None: its process was started before any
+    open, which will name its demo."""
     import os
 
     from sqlalchemy import select
@@ -725,7 +726,7 @@ async def sandbox_demo(pool: Any, org_id: str) -> PublishedDemo:
     from provisa.core.schema_admin import demo_sandboxes
 
     if (named := os.environ.get(SANDBOX_DEMO_ENV)) is not None:
-        return published_demo(named)
+        return None if named == "" else published_demo(named)
     async with pool.acquire() as conn:
         row = (
             await conn.execute_core(
@@ -779,6 +780,19 @@ def load_embedding_models(demos: Iterable[PublishedDemo] | None = None) -> None:
             log.info("embedding model %s: loaded", model.id)
         except Exception:  # allow-ble: a model the deploy cannot load leaves the tier serving; the request that needs it loads it, and fails, by name
             log.exception("embedding model %s was not loaded", model.id)
+
+
+def preload_embedding_models(demo: PublishedDemo) -> None:
+    """Have a visitor sandbox's process load the embedding models of the demo it is opened from
+    (REQ-2006, amended 2026-11-30), on a thread of its own."""
+    import functools
+    import threading
+
+    threading.Thread(
+        target=functools.partial(load_embedding_models, [demo]),
+        daemon=True,
+        name="demo-embedding-models",
+    ).start()
 
 
 _ENV_REF = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}")

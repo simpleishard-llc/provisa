@@ -22,6 +22,7 @@ Covers pure logic with no real DB or HTTP connections:
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -443,7 +444,11 @@ class _FakeConn:
         self.upserts: list[tuple] = []
 
     async def execute_core(self, _statement):
-        return SimpleNamespace(fetchone=lambda: None)
+        return SimpleNamespace(fetchone=lambda: None, fetchall=lambda: [])
+
+    @asynccontextmanager
+    async def transaction(self):
+        yield
 
     async def upsert(
         self, table, values, *, index_elements=None, update_columns=None, set_extra=None
