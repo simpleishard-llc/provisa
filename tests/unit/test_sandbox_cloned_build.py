@@ -30,6 +30,7 @@ from provisa.api import startup_seed
 from provisa.api.org_runtime import OrgRuntime
 from provisa.core.request_context import serving
 from provisa.executor.pool import RemoteEntries
+from provisa.gql.pgq.declared import NO_GRAPHS
 from provisa.security.masking import MaskingRule, MaskType
 
 
@@ -512,6 +513,7 @@ def _run_install_cloned(
         undefined_commands=None,
         replica_routes=None,
         metrics=None,
+        property_graphs=NO_GRAPHS,  # REQ-2515
         schema_build_cache=None,
         api_sources=prod_api_sources or {},
         api_endpoints={},
@@ -879,6 +881,7 @@ def test_cloned_env_rebuilds_replica_routes_not_copies_prods(monkeypatch):
         undefined_commands=None,
         replica_routes=prod_routes,
         metrics=None,
+        property_graphs=NO_GRAPHS,  # REQ-2515
         schema_build_cache=None,
         api_sources={},
         api_endpoints={},

@@ -14,7 +14,8 @@ and its dialect is the Databricks SQL dialect (transpile target)."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.native_backend import NativeEngineBackend, runtime_args
@@ -55,6 +56,13 @@ class DatabricksBackend(NativeEngineBackend):
         if not url:
             raise RuntimeError("databricks engine requires a URL ($PROVISA_ENGINE_URL)")
         return DatabricksFederationRuntime(url=url)
+
+    @contextmanager
+    def _cache_connection(self, rt: Any) -> Iterator[Any]:
+        """One of the runtime's pooled connections: the connector's is not shared between
+        threads."""
+        with rt.borrowed() as conn:
+            yield conn
 
     result_formats = frozenset({"parquet"})
 

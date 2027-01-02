@@ -194,7 +194,12 @@ _GOVERNED = "SELECT d.id, cosine_similarity(d.vec, $1, 'mini', 3) AS s FROM docs
         (
             "trino",
             False,
-            "COSINE_SIMILARITY(CAST(d.vec AS ARRAY(DOUBLE)), CAST(JSON_PARSE(@1) AS ARRAY(DOUBLE)))",
+            # A zero vector, which Trino refuses, is NaN, as DuckDB and pgvector answer it.
+            "CASE WHEN DOT_PRODUCT(CAST(d.vec AS ARRAY(DOUBLE)), CAST(d.vec AS ARRAY(DOUBLE))) = 0 "
+            "OR DOT_PRODUCT(CAST(JSON_PARSE(@1) AS ARRAY(DOUBLE)), "
+            "CAST(JSON_PARSE(@1) AS ARRAY(DOUBLE))) = 0 THEN NAN() ELSE "
+            "COSINE_SIMILARITY(CAST(d.vec AS ARRAY(DOUBLE)), CAST(JSON_PARSE(@1) AS ARRAY(DOUBLE))) "
+            "END",
         ),
         (
             "snowflake",

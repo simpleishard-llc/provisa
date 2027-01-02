@@ -198,12 +198,13 @@ def _configure(
             _assignment("RELEASE_KEYS"),
             _assignment("RELEASE_PHASES"),
             f'RELEASE_DIR="{tmp_path}" RELEASE_STATE="{tmp_path}/state"',
-            "TAG=v0.1.0-alpha.519 SLOT=v0-1-0-alpha-519 OLD_SLOT=base CTL_COPY='' OBJ_COPY='' "
+            "TAG=v0.1.0-alpha.519 SLOT=v0-1-0-alpha-519 OLD_SLOT=base OLD_NAMESPACE=provisa-engines CTL_COPY='' OBJ_COPY='' "
             "HAS_SANDBOX=1 PHASE=created CUTOVER_AT='' TIER_RESET=''",
             "NODE=coord SANDBOX_NODE=sandbox STARTUP_AT_STACK=''",
             _function("phase_index"),
             _function("phase_reached"),
             _function("release_set"),
+            _assignment("STRIPE_SECRETS"),
             _function("release_configure"),
             "release_configure",
         ]

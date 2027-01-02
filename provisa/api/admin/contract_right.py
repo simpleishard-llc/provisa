@@ -21,6 +21,8 @@ loads a model into an environment.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING
 
 from provisa.api.errors import ApiError
@@ -29,6 +31,7 @@ if TYPE_CHECKING:
     from fastapi import Request
 
     from provisa.api.admin.env_rights import EnvRights
+    from provisa.core.database import Connection
     from provisa.core.freshness_contract import ContractRight, RunsAsRole
 
 
@@ -40,6 +43,19 @@ def request_contract_right(request: "Request") -> "ContractRight":
         require_trigger_role(request, role)
 
     return _ask
+
+
+@asynccontextmanager
+async def saving_a_command(request: "Request", conn: "Connection") -> AsyncGenerator[None]:
+    """The block saves a command or a webhook for ``request``'s caller, in one transaction: a
+    trigger that calls it runs what is saved as the trigger's role, so the caller is asked for that
+    role as storing the trigger asks. Refused, nothing of the block is kept."""
+    from provisa.core.repositories import scheduled_trigger as trigger_repo
+
+    async with conn.transaction():
+        held = await trigger_repo.run_as_role(conn)
+        yield
+        await trigger_repo.ask_for_roles(conn, held, request_contract_right(request))
 
 
 def contract_load_right(held: "EnvRights") -> "ContractRight":

@@ -113,6 +113,7 @@ jobs:
             prebuilt plugins-tarball
             prebuilt docker-images-trino
             prebuilt docker-images-trino-amd64
+            prebuilt trino-tier-images-tarball
             prebuilt obs-images-tarball
             prebuilt demo-images-tarball
             prebuilt core-images-tarball
@@ -145,6 +146,7 @@ jobs:
             provisa-core-image-*-amd64-${{ inputs.version }}.tar.gz*
             ${{ steps.meta.outputs.trino_image_name }}
             ${{ steps.meta.outputs.trino_image_amd64_name }}
+            ${{ steps.meta.outputs.trino_tier_images_name }}
             ${{ steps.meta.outputs.plugins_name }}
             provisa_client-${{ steps.meta.outputs.py_version }}-py3-none-any.whl
             provisa_notebook-${{ steps.meta.outputs.py_version }}-py3-none-any.whl

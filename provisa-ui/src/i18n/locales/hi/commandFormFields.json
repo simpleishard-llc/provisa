@@ -58,6 +58,7 @@
     "routinesOffered_one": "इस स्कीमा में {{count}} रूटीन उपलब्ध है",
     "routinesOffered_other": "इस स्कीमा में {{count}} रूटीन उपलब्ध हैं",
     "outputColumnsTitle": "आउटपुट डेटासेट के कॉलम",
+    "answersNothing": "{{name}} मान लौटाता है, लेकिन इस कमांड में कोई आउटपुट कॉलम नहीं है। इसी रूप में सहेजने पर यह कुछ भी नहीं लौटाएगी।",
     "addOutputColumn": "+ आउटपुट कॉलम जोड़ें",
     "removeOutputColumn": "आउटपुट कॉलम {{name}} हटाएँ",
     "inputColumnsTitle": "इनपुट डेटासेट के कॉलम",

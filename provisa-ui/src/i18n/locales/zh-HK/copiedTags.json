@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "複製到其欄的標籤",
+    "help": "儲存時，這些欄都會獲得其來源欄的標籤。取消勾選即可不複製該標籤，之後也不會再複製。",
+    "from": "{{column}} 上的 {{tag}}，來自 {{sources}}",
+    "ofEntity": "{{column}} 上的 {{tag}}，由其實體定義",
+    "hidden": "您無權讀取的欄",
+    "summary": "儲存時複製到其欄的標籤：{{n}}",
+    "review": "檢視",
+    "failed": "暫時無法列出要複製的標籤：{{error}}",
+    "was": "{{tag}} 複製自 {{sources}}"
+  }
+}

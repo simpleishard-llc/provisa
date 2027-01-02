@@ -28,6 +28,10 @@ FIELDS = "visible fields"
 # holds query_development (REQ-2469). No tool or action, and never a word of the text.
 EXPLORE = "explore_pages"
 
+# What a section of the guidance about building an agent is ``about``: open to a person who holds
+# agent_rw (REQ-2465). No tool or action, and never a word of the text.
+BUILD_AGENTS = "build_agents"
+
 # The pages query_development opens, as App.tsx gates them. /explore is not one: it is a chat.
 EXPLORE_PAGES: frozenset[str] = frozenset(
     {
@@ -180,7 +184,9 @@ PAGES: dict[str, PollyPage] = {
     "/agents": PollyPage(
         "the agents the person may use, each with its purpose, its domain, its chat and its "
         "address for MCP clients; the first is Ask your data, /agents/ask_your_data. An agent is "
-        "defined on /commands"
+        "defined on /commands" + about(BUILD_AGENTS) + ". + Agent (agents-new) opens the form of a "
+        "new one there, agent-<name>-edit one the person may define, and "
+        "agent-ask_your_data-copy a copy of Ask your data to start from" + CUT
     ),
     "/agents/:name": PollyPage(
         "an agent's own page: one conversation with it, not yours, seen as Results or as Chat. "
@@ -228,8 +234,44 @@ PAGES: dict[str, PollyPage] = {
         "target_table as source_id.schema.table, their columns (or target_function, a code "
         "resolver function), kind identity, lookup, hierarchical or related, and settings a "
         "JSON object of the page's other fields by their admin names (cardinality, alias, graphqlAlias, "
-        "materialize, ...)" + CUT,
-        "query parameters: command=<name> (its panel), section=<section> (tab within the panel)",
+        "materialize, ...)"
+        + about(BUILD_AGENTS)
+        + ". An agent is a command too, listed in commands-agents-list, its panel at "
+        "command=agent:<name>. Its panel and its form have the same tabs, agent-section-<section>, "
+        "and draw only the open one. To build an agent, take these steps with navigate's actions, "
+        "every later navigate on the route on screen: press commands-toggle-form (+ Command), then "
+        "choose Agent in command-type. Or start from a copy: command-duplicate-agent in an agent's "
+        "panel opens the form filled from it under the name <name>_copy; Provisa's own "
+        "ask_your_data is never edited, only copied, and its copy needs a domain and roles of its "
+        "own. agent-edit opens the form of one that exists. Fill agent-section-command (Agent): "
+        "agent-name, agent-domain and the Roles picker (who may use it), all three required; "
+        "agent-purpose, the Other domains and Featured commands pickers (the only commands it may "
+        "call), agent-chat-page, agent-opening-message, agent-suggested-questions and agent-sites; "
+        "a picker with no test id is the combobox of that name. agent-section-steps (Steps): a new "
+        "agent is one step the model does, which stands alone: to set the steps, press its button "
+        "named Remove answer, then agent-add-step and agent-add-step-query, agent-add-step-command "
+        "or agent-add-step-text for each (agent-add-step-model puts a model step back); step <n>, from 0, has agent-step-<n>-name, "
+        "agent-step-<n>-sql, agent-step-<n>-command, agent-step-<n>-text and agent-step-<n>-gives "
+        "(the result it gives). agent-section-instructions (Instructions): agent-instructions, "
+        "agent-update-when and agent-add-skill. agent-section-contract (Results and settings): "
+        "agent-add-result, agent-add-ask-value and agent-add-setting. agent-section-page (Page): "
+        "agent-views, agent-start-layout (lays the page out from the plain one), then "
+        "agent-add-block. Preview it there: agent-live-view draws the page with sample results as "
+        "the form changes, agent-live-waiting says it still lacks its name, domain or roles, and "
+        "agent-live-refused says why it cannot be drawn. Show the person the preview, then save "
+        "with agent-save, which waits for their yes; a refusal is shown in the form. "
+        "command-delete-agent-<name>, then command-delete-agent-<name>-confirm-dialog-confirm, "
+        "deletes one"
+        + about(BUILD_AGENTS)
+        + ". The fields of a result, a value, a setting, a skill or a block have no names of their "
+        "own on the form, so an agent with several is built with admin_request: admin_rest_routes "
+        "with search agent-definitions gives the shape of each list, GET /admin/agent-widgets the "
+        "blocks, POST /admin/agent-definitions/<name>/page previews it and PUT "
+        "/admin/agent-definitions/<name> saves it" + CUT,
+        "query parameters: command=<name> (its panel), section=<section> (tab within the panel)"
+        + about(BUILD_AGENTS)
+        + "; an agent's is command=agent:<name>, its section command, steps, instructions, "
+        "contract or page, and a new agent's form has no address of its own" + CUT,
         tags=True,
     ),
     "/actions": PollyPage("redirects to /commands"),
