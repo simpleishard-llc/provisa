@@ -36,6 +36,11 @@
     "paramPolicyDesc": "分配时是否需要指定值，例如 entity:customer",
     "paramPolicy_none": "无",
     "paramPolicy_required": "必填",
+    "copyToDerivedLabel": "复制到派生列",
+    "copyToDerivedDesc": "由带有此标签的列生成的视图列或计算列是否也获得该标签。相同值：仅当它原样保留源列的值时。任何使用：只要它由源列计算得出。创建者可以移除该标签。",
+    "copyToDerived_never": "从不",
+    "copyToDerived_same_values": "相同值",
+    "copyToDerived_any_use": "任何使用",
     "editValues": "编辑 {{id}} 可接受的值",
     "deleteValue": "移除 {{value}}",
     "noValues": "暂无值。请先添加一个值再进行分配。",
@@ -45,8 +50,6 @@
     "policy_hidden": "隐藏",
     "policy_optional": "可选",
     "policy_required": "必填",
-    "sensitiveLabel": "敏感数据",
-    "sensitiveDesc": "带有此标签的列是敏感列。更改其隐藏方式需要 sensitive_data 权限。开启或关闭此选项需要在每个域中都拥有该权限。",
     "requiredLabel": "必填",
     "requiredDesc": "“适用于”所列类型的每个对象都必须带有此标签。缺少此标签的对象会在标签报告中显示为缺失。",
     "createButton": "创建标签",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}，位于 {{domains}}",
     "templateSection": "模板",
     "noMatch": "没有符合筛选条件的标签",
-    "scope_domain": "域"
+    "scope_domain": "域",
+    "sensitiveLabel": "敏感数据",
+    "sensitiveDesc": "带有此标签的列是敏感列。更改其隐藏方式需要 sensitive_data 权限。开启或关闭此选项需要在每个域中都拥有该权限。"
   }
 }

@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from provisa.api.engine_error_names import client_text
+from provisa.api.metadata_export import endings
 from provisa.api.metadata_export.builder import build_snapshot
 from provisa.api.metadata_export.dq_outcomes import read_latest_outcomes
 from provisa.api.metadata_export.previous_uris import (
@@ -54,6 +55,7 @@ from provisa.api.metadata_export.previous_uris import (
 )
 from provisa.api.metadata_export.provider import AssetError, AssetRefStub, PublishResult
 from provisa.api.metadata_export.record_rules import entry_record_rules
+from provisa.api.metadata_export.refs import table_ref
 from provisa.api.metadata_export.registry import metadata_export
 from provisa.api.metadata_export.scope import for_domains, for_role
 from provisa.api.metadata_export.sync_values import provisa_values
@@ -244,16 +246,19 @@ async def _model_for_export() -> "ProvisaConfig":
     return config
 
 
-def _for_target(snapshot: "MetadataSnapshot", bindings: dict[str, tuple[str, str]]) -> Any:
-    """``snapshot`` as one target is sent it: a retired product goes only where an earlier
-    publish put it, to withdraw it there (REQ-1634 STATUS). Where it was never published there
-    is nothing to withdraw, and sending it would create it retired."""
+def _for_target(snapshot: "MetadataSnapshot", exporter: Any) -> "MetadataSnapshot":
+    """``snapshot`` as one target is sent it: a retired object goes only where an earlier publish
+    put it, to be marked there, or withdrawn when it is a product (REQ-1634 STATUS, REQ-1387).
+    Where it was never published there is nothing to mark, and sending it would create it
+    retired."""
     kept = [
-        p for p in snapshot.data_products if p.status != "retired" or p.semantic_uri in bindings
+        p
+        for p in snapshot.data_products
+        if p.status != "retired" or p.semantic_uri in exporter.stored_bindings
     ]
-    if len(kept) == len(snapshot.data_products):
-        return snapshot
-    return dataclasses.replace(snapshot, data_products=kept)
+    if len(kept) != len(snapshot.data_products):
+        snapshot = dataclasses.replace(snapshot, data_products=kept)
+    return endings.for_target(snapshot, exporter)
 
 
 def _snapshot_uris(snapshot: Any) -> set[str]:
@@ -268,6 +273,8 @@ def _snapshot_uris(snapshot: Any) -> set[str]:
     uris.update(term.semantic_uri for term in snapshot.glossary_terms)
     # REQ-2118: a catalog that keys its data products by id (DataZone) keeps them bound too.
     uris.update(product.semantic_uri for product in snapshot.data_products)
+    # REQ-1387: a retired object keeps its binding, which is what its ending is marked by.
+    uris.update(endings.ending_uris(snapshot))
     uris.discard("")
     return uris
 
@@ -337,6 +344,7 @@ async def org_snapshot(org_id: str, *, product_id: str | None = None) -> "Metada
         # ports, another's default offer is what its input ports name.
         offers = await offer_exports(conn)
         published_uris = await exported_uri.load(conn)  # REQ-2294
+        retired = await endings.load(conn)  # REQ-1387
     # REQ-1443: a check's last verdict lives in its results table, which is data rather than
     # config, so it is read here and handed to the builder exactly as the term graph is.
     dq_outcomes = await read_latest_outcomes(model, product_id=product_id)
@@ -365,6 +373,10 @@ async def org_snapshot(org_id: str, *, product_id: str | None = None) -> "Metada
     )
     # REQ-2294: what each object was published as before goes with what it is published as now.
     snapshot = with_previous_uris(snapshot, published_uris)
+    # REQ-1387: and what was published and is retired since, for each catalog that holds it.
+    snapshot = endings.with_endings(
+        snapshot, retired, published_uris, {table_ref(table).parts for table in model.tables}
+    )
     return dataclasses.replace(snapshot, environment=environment)
 
 
@@ -608,7 +620,7 @@ async def _publish_targets(
             # so a physically re-addressed asset rebinds the SAME catalog entity instead of
             # trusting the vendor's name-keyed upsert. Kept per target (REQ-2118).
             exporter.stored_bindings = await catalog_binding.load_bindings(conn, target.id)
-        sent = _for_target(published, exporter.stored_bindings)
+        sent = _for_target(published, exporter)
         try:
             result = await exporter.publish(sent)
         except httpx.HTTPStatusError as exc:
@@ -633,13 +645,14 @@ async def _publish_targets(
                     conn, target.id, keep_uris=_snapshot_uris(published) | set(result.bindings)
                 )
         if result.ok:
-            # REQ-2247: what this publish sent is the value last exchanged with the entry.
+            # REQ-2247: what this publish sent is the value last exchanged with the entry, of what
+            # is in service: an ending's mark is no value of Provisa's.
             async with model_db.acquire() as conn:
                 await catalog_exchange.record(
                     conn,
                     target.id,
                     "export",
-                    ((v.kind, v.object, v.value) for v in provisa_values(sent).values()),
+                    ((v.kind, v.object, v.value) for v in provisa_values(published).values()),
                     decided_by=catalog_exchange.PUBLISH,
                 )
         # REQ-2375: everything else was sent and is kept as sent; the rules that could not be read

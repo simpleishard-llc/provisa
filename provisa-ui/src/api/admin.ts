@@ -624,6 +624,10 @@ export interface TableMetadata {
   // REQ-1986 (amended 2026-12-08): an operation offered as a command that reads its source; it
   // is registered only under its own name, which the Commands page fills in and locks.
   sourceRead?: boolean;
+  // REQ-205: the values a database routine's OUT and INOUT parameters answer, each in an IR type.
+  outputs?: { name: string; type: string }[];
+  // REQ-205: whether it has any such value, listed in `outputs` or not (a cursor's columns are not).
+  givesValues?: boolean;
 }
 
 export interface ColumnMetadata {
@@ -2298,8 +2302,8 @@ export interface CompileResult {
    * ``sparql_error`` saying why there is none. */
   compiled_sparql?: string | null;
   sparql_error?: string | null;
-  /** REQ-062: the same read on each API served from GraphQL. */
-  apis: Pick<SqlConversion, "grpc" | "jsonapi" | "rest">;
+  /** REQ-062, REQ-2136: the same read on each API served from GraphQL. */
+  apis: ServedRequests;
 }
 
 /** One thing an answer says about itself (REQ-1350), as the server sends it. */
@@ -2782,6 +2786,11 @@ export interface SqlConversion {
   mcp: SqlEquivalent<McpCall>;
   cypher: SqlEquivalent;
   sparql: SqlEquivalent;
+}
+
+/** REQ-062, REQ-2136: a GraphQL root field as the same read on each API served from GraphQL. */
+export interface ServedRequests extends Pick<SqlConversion, "grpc" | "jsonapi" | "rest"> {
+  odata: SqlEquivalent;
 }
 
 export async function convertSql(sqlText: string, role: string): Promise<SqlConversion> {

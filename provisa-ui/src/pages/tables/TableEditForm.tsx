@@ -41,6 +41,8 @@ import { MaterializeRequestNotice } from "../../components/requests/MaterializeR
 import { TableLoadSection } from "./TableLoadSection";
 import { TableQuerySection } from "./TableQuerySection";
 import { TableQualitySection } from "./TableQualitySection";
+import { useCopiedTags } from "../../hooks/useCopiedTags";
+import { CopiedTagsField, CopiedTagsLine } from "./CopiedTagsField";
 import { TableColumnsSection } from "./TableColumnsSection";
 import { DeclaredDraftColumns } from "./DeclaredDraftColumns";
 import { ProseColumnsField } from "./ProseColumnsField";
@@ -161,6 +163,8 @@ export function TableEditForm({
   // View" checkbox, not replicate. Hide those fields for a view to avoid contradictory knobs. A
   // metric view being created has no SQL yet: the server compiles it from its metrics.
   const isView = editingTable.viewSql != null || editingTable.viewMetrics != null;
+
+  const copied = useCopiedTags(editingTable, hidingOnly);
 
   // A table being created is described from the source table it will register, by its source,
   // schema, name and columns; a saved one by its id. A view being created reads no source table.
@@ -356,6 +360,19 @@ export function TableEditForm({
             }
           />
         </FormLayout>
+      )}
+      {section === "columns" ? (
+        (copied.tags.length > 0 || copied.problem !== null) && (
+          <FormLayout>
+            <CopiedTagsField
+              {...copied}
+              declined={editingTable.declinedTags ?? []}
+              onChange={(declinedTags) => setEditingTable({ ...editingTable, declinedTags })}
+            />
+          </FormLayout>
+        )
+      ) : (
+        <CopiedTagsLine count={copied.tags.length} onReview={() => setSection("columns")} />
       )}
       {section === "columns" && (
         <TableColumnsSection

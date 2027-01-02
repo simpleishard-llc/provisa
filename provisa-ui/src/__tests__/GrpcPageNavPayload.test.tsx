@@ -47,7 +47,10 @@ package provisa.v1;
 service ProvisaService {
   rpc QueryOrders(OrdersRequest) returns (stream Orders);
   rpc QueryCustomers(CustomersRequest) returns (stream Customers);
+  rpc QueryON_Terms(ON_TermsRequest) returns (stream ON_Terms);
 }
+message ON_TermsRequest { int32 limit = 1; }
+message ON_Terms { int32 id = 1; }
 message OrdersRequest { int32 limit = 1; }
 message Orders { int32 id = 1; }
 message CustomersRequest { int32 limit = 1; }
@@ -170,6 +173,31 @@ describe("GrpcPage — a body handed with the method", () => {
     await waitFor(() => expect(sent).toEqual([first]));
     act(() => screen.getByText("second").click());
     await waitFor(() => expect(sent).toEqual([first, second]));
+  });
+
+  // REQ-2136: the ontology's graph opens as its query's gRPC call, named from its root field
+  // (on_terms), where the proto names the type with its prefix's capitals.
+  it("selects a system schema's method, named from its root field, and runs its body", async () => {
+    render(
+      <MantineProvider>
+        <MemoryRouter
+          initialEntries={[
+            {
+              pathname: "/grpc",
+              state: { grpcMethod: "QueryOn_terms()", grpcBody: first, autoRun: true },
+            },
+          ]}
+        >
+          <GrpcPage />
+        </MemoryRouter>
+      </MantineProvider>,
+    );
+    await waitFor(() => expect(sent).toEqual([first]));
+    await waitFor(async () => {
+      const read = await readScreen(1000);
+      if (typeof read === "string") throw new Error(read);
+      expect(read.inputs?.method).toBe("QueryON_Terms");
+    });
   });
 
   it("publishes the first method when the handed one is not in the proto, for read-back", async () => {

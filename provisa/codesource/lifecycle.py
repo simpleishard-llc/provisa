@@ -182,7 +182,11 @@ async def _sweep_runtime(state: Any, runtime: Any, slots: asyncio.Semaphore) -> 
 
 
 async def sweep(state: Any) -> None:
-    """Poll every built source this process serves that has a lifecycle to poll."""
+    """Poll every built source this process serves that has a lifecycle to poll. REQ-2006: not the
+    deployment's from the sandbox tier: a poll can run a host's @on-start, and the tier answers no
+    request for what it finds."""
+    from provisa.core.org_ids import runs_jobs_of
+
     slots = asyncio.Semaphore(_AT_ONCE)
 
     async def one(runtime: Any) -> None:
@@ -191,7 +195,7 @@ async def sweep(state: Any) -> None:
         except Exception:  # allow-ble: one org's failure must not stop the sweep of the others
             log.exception("code source health sweep failed for org %s", runtime.org_id)
 
-    await asyncio.gather(*(one(r) for r in state.org_registry.runtimes()))
+    await asyncio.gather(*(one(r) for r in state.org_registry.runtimes() if runs_jobs_of(r.org_id)))
 
 
 async def run(state: Any) -> None:

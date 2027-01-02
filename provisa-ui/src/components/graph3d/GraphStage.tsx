@@ -163,6 +163,7 @@ export function GraphStage({
             onUserMove: () => latest.current.setRotate(false),
           },
           theme,
+          (grounding) => t(`glossaryTab.groundingEdge_${grounding}`),
         );
         sc.setFlat(latest.current.flat);
         sc.setArcs(latest.current.layout === "layered");

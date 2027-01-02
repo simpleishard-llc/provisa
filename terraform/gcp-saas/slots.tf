@@ -11,14 +11,15 @@
 # rollback window and then deletes it.
 #
 # Every per-instance resource is keyed by slot: the coordinator and its reserved internal address
-# (main.tf), the sandbox VM, its address and its power grant (sandbox.tf). The disks, the front door
-# and everything else are one per deployment.
+# (main.tf), the sandbox VM, its address and its power grant (sandbox.tf), and its engines' namespace
+# with the grants in it (gke.tf). The disks, the front door and everything else are one per
+# deployment; scripts/deploy-cloud.sh names what both slots use, with the reason.
 
 locals {
   # The pair built before blue/green is the slot "base", the one there is when no release has added
   # a slot of its own.
   slots = length(var.coordinator_slots) > 0 ? var.coordinator_slots : {
-    base = { provisa_version = null, control_db_disk = null, object_store_disk = null }
+    base = { provisa_version = null, control_db_disk = null, object_store_disk = null, engine_namespace = null }
   }
 
   # The base pair keeps the names it was built with: a rename is a destroy and a create.
@@ -36,6 +37,15 @@ locals {
   # later changes to its attached disks, which the deploy moves (scripts/cloud-node-lib.sh).
   slot_control_db_disk   = { for k, s in local.slots : k => s.control_db_disk == null ? google_compute_disk.control_db.name : s.control_db_disk }
   slot_object_store_disk = { for k, s in local.slots : k => s.object_store_disk == null ? google_compute_disk.coordinator_data.name : s.object_store_disk }
+
+  # The namespace each slot's engines run in (gke.tf). REQ-2421: a slot made before the field existed
+  # names none, and its engines are in provisa-engines, where every slot's were.
+  slot_engine_namespace = { for k, s in local.slots : k => s.engine_namespace == null ? "provisa-engines" : s.engine_namespace }
+  engine_namespaces     = toset(values(local.slot_engine_namespace))
+
+  # REQ-2421: a slot created on test copies holds a copy of the live accounts, and is given no key to
+  # mail them with. The deploy writes it at the cutover (scripts/deploy-cloud.sh give_live_credentials).
+  slot_email_api_key = { for k, s in local.slots : k => s.control_db_disk == null ? var.email_api_key : "" }
 
   # The coordinator the front door sends to.
   active_coordinator_name    = local.coordinator_name[var.active_slot]
@@ -66,4 +76,30 @@ moved {
 moved {
   from = google_compute_instance_iam_member.sandbox_power[0]
   to   = google_compute_instance_iam_member.sandbox_power["base"]
+}
+
+# The one engine namespace, and its grants, built before each slot had its own.
+moved {
+  from = kubernetes_namespace.engines
+  to   = kubernetes_namespace.engines["provisa-engines"]
+}
+
+moved {
+  from = kubernetes_role.engine_operator
+  to   = kubernetes_role.engine_operator["provisa-engines"]
+}
+
+moved {
+  from = kubernetes_role_binding.engine_operator
+  to   = kubernetes_role_binding.engine_operator["provisa-engines"]
+}
+
+moved {
+  from = kubernetes_role.engine_stopper
+  to   = kubernetes_role.engine_stopper["provisa-engines"]
+}
+
+moved {
+  from = kubernetes_role_binding.engine_stopper
+  to   = kubernetes_role_binding.engine_stopper["provisa-engines"]
 }

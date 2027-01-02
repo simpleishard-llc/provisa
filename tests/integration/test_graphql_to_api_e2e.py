@@ -7,14 +7,14 @@
 # NOTICE: Use of this software for training artificial intelligence or
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
-"""E2E: a GraphQL query and the gRPC, JSON:API and REST requests the GraphQL page opens it as
-answer the same rows on the demo model (REQ-062, SEE IT IN).
+"""E2E: a GraphQL query and the gRPC, JSON:API, REST and OData requests it opens as
+answer the same rows on the demo model (REQ-062, SEE IT IN; REQ-2136, OPEN AS QUERY).
 
 The ``test`` instance: the smoke check's isolated instance of the default demo, as in
 test_sql_to_api_joins_e2e.py.
 """
 
-# Requirements: REQ-062, REQ-1929
+# Requirements: REQ-062, REQ-1929, REQ-2136
 
 from __future__ import annotations
 
@@ -160,15 +160,34 @@ _QUERIES: dict[str, tuple[str, dict[str, Any]]] = {
 }
 
 
-@pytest.mark.parametrize("surface", ["grpc", "jsonapi", "rest"])
-@pytest.mark.parametrize("name", _QUERIES)
+#: The queries OData has no request for: it filters and sorts rows by their own columns only.
+_NOT_ODATA = {"filtered": "employee", "sorted_by_a_related_field": "employee.lastName"}
+
+
+@pytest.mark.parametrize(
+    ("surface", "name"),
+    [
+        (surface, name)
+        for surface in ("grpc", "jsonapi", "rest", "odata")
+        for name in _QUERIES
+        if surface != "odata" or name not in _NOT_ODATA
+    ],
+)
 def test_a_query_opens_as_a_request_that_answers_its_rows(instance, name, surface):
     # Asked again, a read is answered by what the first one kept (REQ-2404).
     for _ in range(3):
         _opens_as_a_request_that_answers_its_rows(instance, name, surface)
 
 
-def _opens_as_a_request_that_answers_its_rows(instance: Instance, name: str, surface: str) -> None:
+@pytest.mark.parametrize("name", _NOT_ODATA)
+def test_a_query_odata_has_no_request_for_names_the_part(instance, name):
+    _query, _rows, apis = _compiled(instance, name)
+    assert apis["odata"]["query"] is None
+    assert apis["odata"]["clause"] == _NOT_ODATA[name]
+
+
+def _compiled(instance: Instance, name: str) -> tuple[FieldNode, Any, dict[str, Any]]:
+    """A query's root field, the rows GraphQL answers it, and its requests on the other APIs."""
     converted = _post(instance, "/data/sql/convert", {"sql": "SELECT id FROM shelter.assignments"})
     (operation,) = parse(converted["graphql"]["query"]).definitions
     assert isinstance(operation, OperationDefinitionNode)
@@ -183,16 +202,20 @@ def _opens_as_a_request_that_answers_its_rows(instance: Instance, name: str, sur
     assert isinstance(root, FieldNode)
     body = {"query": query, "variables": variables}
     (rows,) = _post(instance, "/data/graphql", body)["data"].values()
-    asked = _asked(rows, root.selection_set)
-    assert asked, "the query answers no row, so it tells no two requests apart"
-
     compiled = _post(
         instance,
         "/admin/graphql",
         {"query": _COMPILE, "variables": {"input": {"role": "org_admin", **body}}},
     )
     (plan,) = compiled["data"]["compileQuery"]
-    request = plan["apis"][surface]
+    return root, rows, plan["apis"]
+
+
+def _opens_as_a_request_that_answers_its_rows(instance: Instance, name: str, surface: str) -> None:
+    root, rows, apis = _compiled(instance, name)
+    asked = _asked(rows, root.selection_set)
+    assert asked, "the query answers no row, so it tells no two requests apart"
+    request = apis[surface]
     assert request["query"] is not None, request
     if surface == "grpc":
         call = request["query"]
@@ -203,6 +226,9 @@ def _opens_as_a_request_that_answers_its_rows(instance: Instance, name: str, sur
     elif surface == "rest":
         url = f"{instance.url}{request['query'].removeprefix('GET ')}"
         answered = _answer(httpx.get(url, headers=_ROLE, timeout=_TIMEOUT))["data"]
+    elif surface == "odata":
+        url = f"{instance.url}{request['query']}"
+        answered = _answer(httpx.get(url, headers=_ROLE, timeout=_TIMEOUT))["value"]
     else:
         url = f"{instance.url}{request['query']}"
         document = _answer(httpx.get(url, headers=_ROLE, timeout=_TIMEOUT))

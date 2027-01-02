@@ -283,7 +283,7 @@ class TestGovern:
             }
         ]
         parents = parent_map([{"id": "analyst"}, {"id": "junior", "parents": ["analyst"]}])
-        out = materialize_rls(rules, [], parents, [FN])
+        out = materialize_rls(rules, [], parents, [FN], domain_parents={})
         from provisa.compiler.rls import build_rls_context
 
         junior = build_rls_context(out, "junior")

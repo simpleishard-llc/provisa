@@ -18,6 +18,16 @@
     "statementsImported_other": "{{count}} statements geïmporteerd.",
     "errorsSuffix_one": " ({{count}} fout: {{first}})",
     "errorsSuffix_other": " ({{count}} fouten: {{first}})",
-    "keptAsText": "Als tekst bewaard, omdat Neo4j er geen type voor heeft: {{names}}"
+    "keptAsText": "Als tekst bewaard, omdat Neo4j er geen type voor heeft: {{names}}",
+    "what": "Wat te exporteren",
+    "drawn": "Wat getekend is",
+    "query": "Deze query",
+    "session": "Mijn sessie",
+    "queryLabel": "Query",
+    "queryHint": "De server voert de query opnieuw uit en exporteert het hele antwoord, getekend of niet.",
+    "sessionHint": "De knooppunten en relaties van uw sessie, en de modelknooppunten die deze tagt, wijzigt of koppelt.",
+    "cancel": "Annuleren",
+    "cancelled": "Export geannuleerd.",
+    "exportCancelled": "Export geannuleerd. Als Neo4j hem al aan het opslaan was, zijn de gegevens daar mogelijk opgeslagen."
   }
 }

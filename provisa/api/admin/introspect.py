@@ -1883,6 +1883,17 @@ def sized_decimal(data_type: str, precision: int | None, scale: int | None) -> s
     return f"{data_type}({precision},{scale})"
 
 
+def mysql_spelling(
+    data_type: str, precision: int | None, scale: int | None, length: int | None
+) -> str:
+    """A MySQL-family column's type as one spelling: a decimal with its size, and a CHAR with its
+    length (REQ-1961), which information_schema reports beside the name. A char with no length
+    is one character to PostgreSQL, so a length left out would cut the value."""
+    if data_type.lower() == "char":
+        return f"{data_type}({length})"
+    return sized_decimal(data_type, precision, scale)
+
+
 def _bigquery_spelling(data_type: str) -> str:
     """A BigQuery column's type with the size it declares: a NUMERIC with no parameters IS
     NUMERIC(38, 9), and a sized BIGNUMERIC is a decimal of that size. A BIGNUMERIC with no
@@ -2054,13 +2065,13 @@ async def native_columns(  # REQ-1732
             catalog_read(
                 pool,
                 source_id,
-                "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE "
-                "FROM information_schema.COLUMNS WHERE "
+                "SELECT COLUMN_NAME, DATA_TYPE, NUMERIC_PRECISION, NUMERIC_SCALE, "
+                "CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE "
                 "TABLE_SCHEMA = $1 AND TABLE_NAME = $2 ORDER BY ORDINAL_POSITION",
                 [schema_name, table_name],
             ),
         )
-        return [(row[0], sized_decimal(*row[1:4])) for row in result.rows]
+        return [(row[0], mysql_spelling(*row[1:5])) for row in result.rows]
     if t == "snowflake":
         result = await pool.execute(
             source_id,
@@ -2703,6 +2714,15 @@ class RoutineArg:
     type: str  # GraphQL scalar type name
 
 
+@dataclass(frozen=True)
+class RoutineOutput:
+    """A value a discovered routine leaves in an OUT or INOUT parameter, as the column its call
+    answers it in."""
+
+    name: str
+    type: str  # IR type name: a command's output columns are declared in these (REQ-1159)
+
+
 @dataclass
 class DiscoveredRoutine:
     """A stored procedure / function discovered from a source's routine catalog."""
@@ -2715,6 +2735,10 @@ class DiscoveredRoutine:
     description: str | None = None
     # REQ-205: a stored procedure's parameters, OUT ones included; None for a function.
     procedure: tuple[ProcedureParameter, ...] | None = None
+    # REQ-205: the values its OUT and INOUT parameters answer, a function's TABLE columns included.
+    outputs: tuple[RoutineOutput, ...] = ()
+    # Whether it has an OUT or INOUT value at all: a cursor's columns are in no catalog.
+    gives_values: bool = False
 
 
 def classify_routine(prokind: str, provolatile: str) -> str:
@@ -2768,6 +2792,9 @@ def _row_to_routine(row) -> DiscoveredRoutine:
         )
         for i, pg_type in enumerate(arg_types or [])
     ]
+    gives = [
+        (p, i < len(names) and bool(names[i])) for i, p in enumerate(parameters) if p.gives_value
+    ]
     return DiscoveredRoutine(
         schema_name=schema,
         routine_name=name,
@@ -2785,6 +2812,12 @@ def _row_to_routine(row) -> DiscoveredRoutine:
         ],
         description=description,
         procedure=tuple(parameters) if prokind == "p" else None,
+        outputs=tuple(
+            # PostgreSQL answers a value without a name as column1, column2, ... by its place.
+            RoutineOutput(p.name if named else f"column{at}", _output_type(p.type, "postgres"))
+            for at, (p, named) in enumerate(gives, start=1)
+        ),
+        gives_values=bool(gives),
     )
 
 
@@ -2821,6 +2854,50 @@ def _procedure_argument_type(source_type: str, dialect: str) -> str:
     if dialect != "postgres" and base in _VENDOR_TYPE_TO_GQL:
         return _VENDOR_TYPE_TO_GQL[base]
     return _pg_type_to_gql(source_type)
+
+
+#: A dialect's name as the IR's type aliases are keyed (ir_types.to_ir), where they differ.
+_IR_PLATFORM = {"tsql": "sqlserver"}
+#: The parameter types the IR's aliases, which are of columns, name otherwise than a call's driver
+#: answers them, or not at all.
+_VENDOR_TYPE_TO_IR = {
+    ("mysql", "tinyint"): "smallint",
+    ("mysql", "mediumint"): "integer",
+    ("mysql", "bit"): "bigint",
+    ("mysql", "binary"): "bytea",
+    ("mysql", "varbinary"): "bytea",
+    ("mysql", "tinyblob"): "bytea",
+    ("mysql", "mediumblob"): "bytea",
+    ("mysql", "longblob"): "bytea",
+    ("tsql", "timestamp"): "bytea",  # a row's version, no time
+    ("oracle", "float"): "numeric",  # bound as a decimal
+    ("oracle", "binary_integer"): "integer",
+    ("oracle", "pls_integer"): "integer",
+    ("oracle", "pl/sql boolean"): "boolean",
+    ("db2", "decfloat"): "numeric",
+    ("db2", "binary"): "bytea",
+    ("db2", "varbinary"): "bytea",
+}
+
+
+def _output_type(source_type: str, dialect: str) -> str:
+    """The IR type of the value a parameter of ``source_type`` is left with."""
+    from provisa.core.ir_types import to_ir, type_name
+
+    vendor = _VENDOR_TYPE_TO_IR.get((dialect, type_name(source_type)))
+    return vendor or to_ir(source_type, _IR_PLATFORM.get(dialect, dialect))
+
+
+def _procedure_outputs(
+    parameters: list[ProcedureParameter], dialect: str
+) -> tuple[RoutineOutput, ...]:
+    """The values a procedure's call answers. One of Oracle's that opens a cursor answers the
+    cursor's rows in their place, whose columns its catalog does not list."""
+    if any(p.type.lower() == "ref cursor" for p in parameters if p.gives_value):
+        return ()
+    return tuple(
+        RoutineOutput(p.name, _output_type(p.type, dialect)) for p in parameters if p.gives_value
+    )
 
 
 # A source's stored procedures (REQ-205), one row per parameter in its declared order and one for a
@@ -2920,6 +2997,8 @@ def _procedures(schema_name: str, rows, dialect: str) -> list[DiscoveredRoutine]
             ],
             description=comment,
             procedure=tuple(parameters),
+            outputs=_procedure_outputs(parameters, dialect),
+            gives_values=any(p.gives_value for p in parameters),
         )
         for name, comment, parameters in found.values()
     ]

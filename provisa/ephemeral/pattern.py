@@ -170,9 +170,9 @@ def paths_pattern(paths: list[Any], *, undirected: bool = False) -> CreatePatter
 
 
 def bound_by(steps: list[Any]) -> dict[str, tuple[str, ...]]:
-    """The variables a write's leading clauses (MATCH, UNWIND, WITH) bind, each with the labels
-    its patterns say its node has, every one of them: none for a variable that is no node, or
-    whose pattern names no label or one of several (``:A|B``)."""
+    """The variables in scope after a write's leading clauses (MATCH, UNWIND, WITH), each with
+    the labels its patterns say its node has, every one of them: none for a variable that is no
+    node, or whose pattern names no label or one of several (``:A|B``)."""
     from provisa.gql.expr_ast import Variable
     from provisa.gql.ir import MatchStep, UnwindClause, WithClause
 
@@ -190,13 +190,12 @@ def bound_by(steps: list[Any]) -> dict[str, tuple[str, ...]]:
         elif isinstance(step, UnwindClause):
             out[step.variable] = ()
         elif isinstance(step, WithClause):
-            names = {item.alias or item.name: item.expression for item in step.items}
             # A node keeps its labels under the name the WITH carries it on by; a name it does
-            # not carry on may be bound anew.
-            held = out if "*" in names else dict.fromkeys(out, ())
-            carried = {
+            # not carry on is bound no more, and may be bound anew. The parser writes a WITH *
+            # as the variables it carries.
+            names = {item.alias or item.name: item.expression for item in step.items}
+            out = {
                 name: out.get(e.name, ()) if isinstance(e, Variable) else ()
                 for name, e in names.items()
             }
-            out = {**held, **carried}
     return out
