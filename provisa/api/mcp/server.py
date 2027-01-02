@@ -2093,7 +2093,7 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
 
             loopback_token = set_current_org(state.org_id)
             try:
-                with audit_identity_scope(ANONYMOUS_USER, "mcp"):
+                with audit_identity_scope(ANONYMOUS_USER, "mcp", scope["state"]["answer"]):
                     await app(scope, receive, send)
             finally:
                 reset_current_org(loopback_token)
@@ -2155,7 +2155,7 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
         try:
             # REQ-1682/REQ-1382: what a row filter reads for this caller, as on every transport.
             with (
-                audit_identity_scope(identity.user_id, "mcp"),
+                audit_identity_scope(identity.user_id, "mcp", scope["state"]["answer"]),
                 principal_scope(state, identity, role),
             ):
                 await app(scope, receive, send)
@@ -2167,7 +2167,11 @@ def _wrap_role_auth(app: Any, state: Any, *, require_token: bool) -> Any:
             _request_org_id.reset(org_id_reset)
             reset_serving(org_token)
 
-    return _middleware
+    from provisa.core.egress import EgressMeterMiddleware
+
+    # REQ-1174: a request's answer, whose bytes its statements are recorded with. Its scope names
+    # no org, so no org's egress quota is charged for it.
+    return EgressMeterMiddleware(_middleware)
 
 
 def _request_user() -> str | None:
