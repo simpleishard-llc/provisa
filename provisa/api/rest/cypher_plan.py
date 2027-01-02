@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import datetime
 import functools
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -197,6 +197,9 @@ class CypherTranslation:
     left_out: tuple[Any, ...]
     # REQ-394: the returned columns that hold node ids (graph_analytics.node_numbers.numbered).
     node_ids: frozenset[str] = field(default=frozenset(), kw_only=True)
+    # REQ-2448: a composed command's rows, by the parameter they are bound to
+    # (compiler.given_rows). A translation holding any is this request's alone, never kept.
+    rows: Mapping[str, str] = field(default_factory=dict, kw_only=True)
 
     def bind(self, params: dict[str, Any]) -> list[Any]:
         """This request's values in binding order; an unsupplied parameter is refused."""
@@ -205,6 +208,7 @@ class CypherTranslation:
         from provisa.gql.temporal import bindable
 
         named = dict(zip(self.param_names, bind_params(list(self.param_names), params)))
+        named.update(self.rows)
         return [
             named[name] if name in named else bindable(params.get(name))
             for name in self.ordered_params

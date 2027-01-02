@@ -24,13 +24,17 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Sequence
-from typing import Any
+from typing import Any, cast
 
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
+from provisa.compiler import given_rows
 from provisa.gql.translator_types import AS_NODE, AS_NODE_ITEMS, AS_NODES
 from provisa.graph_analytics import nodes
+
+#: A command's rows in the statement: written in it, or read from the value they are bound as.
+type _Rows = exp.Values | exp.Subquery
 
 
 def _calls(tree: exp.Expr) -> list[exp.Anonymous]:
@@ -111,6 +115,10 @@ def held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
             listed = _json_list(row.expressions[at])
             out += _values_of(row.expressions[at], given) if listed is None else listed
         return out
+    number = given_rows.number_of(source)
+    if number is not None:
+        at = _position(source, name)
+        return None if at is None else _bound_ids(given[number - 1], at)
     if isinstance(source, exp.Unnest):
         return [v for e in source.expressions for v in _values_of(e, given)]
     if _answers_nothing(source, name):
@@ -131,6 +139,16 @@ def held(source: exp.Expr, name: str, given: Sequence[Any]) -> list[Any] | None:
     return out
 
 
+def _bound_ids(text: str, at: int) -> list[Any]:
+    """The ids of the column at ``at`` of the rows bound as ``text`` (compiler.given_rows), a
+    list's (``nodeIds``) each."""
+    out: list[Any] = []
+    for cell in given_rows.cells(text, at):
+        listed = _listed_text(cell)
+        out += [cell] if listed is None else listed
+    return out
+
+
 def _answers_nothing(source: exp.Expr, name: str) -> bool:
     """Whether ``source`` is the relation of a command that answered no row (put_command_rows),
     whose columns its alias names, and ``name`` is one of them."""
@@ -143,9 +161,14 @@ def _answers_nothing(source: exp.Expr, name: str) -> bool:
 def _json_list(cell: exp.Expr) -> list[Any] | None:
     """The ids of a list a command answered as JSON (``nodeIds``); None of any other cell."""
     text = cell.this if isinstance(cell, exp.Cast) else cell
-    if not isinstance(text, exp.Literal) or not text.is_string or not text.this.startswith("["):
+    return _listed_text(text.this) if isinstance(text, exp.Literal) and text.is_string else None
+
+
+def _listed_text(text: Any) -> list[Any] | None:
+    """The ids of a list written as JSON; None of any other value."""
+    if not isinstance(text, str) or not text.startswith("["):
         return None
-    return list(_flat(json.loads(text.this)))
+    return list(_flat(json.loads(text)))
 
 
 def _parts(query: exp.Expr) -> Iterator[exp.Select]:
@@ -171,21 +194,24 @@ def _projected(select: exp.Select, name: str, given: Sequence[Any]) -> list[Any]
     return None
 
 
-def _position(values: exp.Values | exp.Subquery, name: str) -> int | None:
+def _position(values: exp.Expr, name: str) -> int | None:
     columns = [c.name.lower() for c in values.args["alias"].columns]
     return columns.index(name.lower()) if name.lower() in columns else None
 
 
-def _json(node: dict[str, Any] | None) -> exp.Expr:
+def _node_text(node: dict[str, Any] | None) -> str | None:
     from provisa.gql.assembler import to_serializable
 
-    value: exp.Expr = exp.Null()
-    if node is not None:
-        value = exp.Literal.string(json.dumps(to_serializable(node)))
+    return None if node is None else json.dumps(to_serializable(node))
+
+
+def _json(node: dict[str, Any] | None) -> exp.Expr:
+    text = _node_text(node)
+    value: exp.Expr = exp.Null() if text is None else exp.Literal.string(text)
     return exp.Cast(this=value, to=exp.DataType.build("JSON"))
 
 
-def _command_column(call: exp.Anonymous) -> tuple[exp.Column, exp.Values, int] | None:
+def _command_column(call: exp.Anonymous) -> tuple[exp.Column, _Rows, int] | None:
     """The column of command rows ``call`` reads its id or ids from, those rows and its place in
     them; None where its argument is no column of theirs."""
     (column,) = call.expressions
@@ -193,33 +219,64 @@ def _command_column(call: exp.Anonymous) -> tuple[exp.Column, exp.Values, int] |
     if not isinstance(column, exp.Column) or select is None:
         return None
     for source in _sources(select):
-        if isinstance(source, exp.Values) and source.alias.lower() == column.table.lower():
+        if source.alias_or_name.lower() != column.table.lower():
+            continue
+        if isinstance(source, exp.Values) or given_rows.number_of(source) is not None:
             at = _position(source, column.name)
-            return None if at is None else (column, source, at)
+            return None if at is None else (column, cast("_Rows", source), at)
     return None
 
 
-def _added(column: exp.Column, source: exp.Values, name: str, values: list[Any]) -> exp.Column:
+def _cells(source: _Rows, at: int, bound: given_rows.Bound | None) -> list[Any]:
+    """The column at ``at`` of the command rows ``source``, a list's ids for each list written as
+    JSON."""
+    if isinstance(source, exp.Values):
+        cells = [row.expressions[at] for row in source.expressions]
+        lists = [_json_list(cell) for cell in cells]
+        return [
+            next(_values_of(cell, ()), None) if ids is None else ids
+            for cell, ids in zip(cells, lists, strict=True)
+        ]
+    number = given_rows.number_of(source)
+    assert number is not None and bound is not None, "given rows are bound with the statement"
+    cells = given_rows.cells(bound.values()[number - 1], at)
+    return [cell if (ids := _listed_text(cell)) is None else ids for cell in cells]
+
+
+def _added(
+    column: exp.Column,
+    source: _Rows,
+    name: str,
+    values: list[Any],
+    bound: given_rows.Bound | None,
+) -> exp.Column:
     """``values``, one for each of the command rows ``source``, as their column ``name``."""
-    if _position(source, name) is None:
+    if _position(source, name) is None and isinstance(source, exp.Subquery):
+        assert bound is not None, "given rows are bound with the statement"
+        given_rows.add_json(source, bound, name, [_node_text(v) for v in values])
+    elif _position(source, name) is None:
         for row, value in zip(source.expressions, values, strict=True):
             row.append("expressions", _json(value))
         source.args["alias"].append("columns", exp.to_identifier(name, quoted=True))
     return exp.column(name, table=column.args["table"].copy(), quoted=True)
 
 
-def _beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr | None:
+def _beside(
+    call: exp.Anonymous, found: dict[int, dict[str, Any]], bound: given_rows.Bound | None
+) -> exp.Expr | None:
     """The node as a column of the command rows ``call`` reads its id from, added to them; None
     where its argument is no column of theirs."""
     held = _command_column(call)
     if held is None:
         return None
     column, source, at = held
-    ids = [i for row in source.expressions for i in _values_of(row.expressions[at], ())]
-    return _added(column, source, f"_node_{column.name}", [found.get(i) for i in ids])
+    nodes_held = [found.get(i) for i in _cells(source, at, bound)]
+    return _added(column, source, f"_node_{column.name}", nodes_held, bound)
 
 
-def _listed_beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Expr | None:
+def _listed_beside(
+    call: exp.Anonymous, found: dict[int, dict[str, Any]], bound: given_rows.Bound | None
+) -> exp.Expr | None:
     """The nodes a list of ids a command answered as JSON (``nodeIds``) are, as a column of its
     rows: no engine casts that list to numbers. An id that is no node is left out, or null where
     each item stands for its id (AS_NODE_ITEMS); None where the argument is no such column."""
@@ -234,16 +291,19 @@ def _listed_beside(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp
     if held is None:
         return None
     column, source, at = held
-    lists = [_json_list(row.expressions[at]) for row in source.expressions]
-    if any(ids is None for ids in lists):
+    lists = _cells(source, at, bound)
+    if not all(isinstance(ids, list) for ids in lists):
         return None
     each = call.name.lower() == AS_NODE_ITEMS.lower()
-    values = [{"nodes": [found.get(i) for i in ids or () if each or i in found]} for ids in lists]
+    values = [{"nodes": [found.get(i) for i in ids if each or i in found]} for ids in lists]
     name = f"_{'items' if each else 'nodes'}_{column.name}"
     return exp.Cast(
         this=exp.Anonymous(
             this="JSON_EXTRACT",
-            expressions=[_added(column, source, name, values), exp.Literal.string("$.nodes")],
+            expressions=[
+                _added(column, source, name, values, bound),
+                exp.Literal.string("$.nodes"),
+            ],
         ),
         to=exp.DataType.build("JSON[]"),
     )
@@ -320,8 +380,15 @@ def _looked_up(call: exp.Anonymous, found: dict[int, dict[str, Any]]) -> exp.Exp
     )
 
 
-async def put(tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any]) -> exp.Expr:
-    """``tree`` with each ``gds.util.asNode`` replaced by the node its id is, and each
+async def put(
+    tree: exp.Expr,
+    role_id: str,
+    state: Any,
+    given: Sequence[Any],
+    bound: given_rows.Bound | None = None,
+) -> exp.Expr:
+    """``tree``, whose parameters' values are ``given`` (``bound``'s, where its commands' rows are
+    among them), with each ``gds.util.asNode`` replaced by the node its id is, and each
     ``gds.util.asNodes`` by the nodes its ids are."""
     calls = _calls(tree)
     ids: set[int] = set()
@@ -339,9 +406,9 @@ async def put(tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any]) ->
     found = await nodes.nodes_of(state, role_id, ids)
     for call in calls:
         if _is_list(call):
-            nodes_beside = _listed_beside(call, found)
+            nodes_beside = _listed_beside(call, found, bound)
             call.replace(_listed(call, found) if nodes_beside is None else nodes_beside)
             continue
-        beside = _beside(call, found)
+        beside = _beside(call, found, bound)
         call.replace(_looked_up(call, found) if beside is None else beside)
     return tree

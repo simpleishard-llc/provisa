@@ -147,7 +147,7 @@ def _json_scalar(value: Any) -> Any:  # noqa: ANN401, PLR0911 -- one return per 
     if isinstance(value, (uuid.UUID, *_ADDRESSES)):
         return str(value)
     if isinstance(value, float) and not math.isfinite(value):
-        return _NON_FINITE_TEXT["nan" if math.isnan(value) else "inf" if value > 0 else "-inf"]
+        return float_text(value)
     return value
 
 
@@ -218,7 +218,12 @@ def sql_literal(value: Any, dialect: str) -> str:  # noqa: PLR0911 -- one return
     raise UnencodableLiteral(value, dialect, "the type has no literal form")
 
 
-_NON_FINITE_TEXT = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
+def float_text(value: float) -> str:
+    """``value`` as the text an engine reads a double from: its shortest exact digits, or the name
+    PostgreSQL, Trino and DuckDB alike give one that is no number."""
+    if math.isfinite(value):
+        return repr(value)
+    return "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
 
 
 def literal_expr(value: Any) -> Any:  # noqa: PLR0911 -- one return per value kind  # REQ-913
@@ -247,9 +252,8 @@ def literal_expr(value: Any) -> Any:  # noqa: PLR0911 -- one return per value ki
         return exp.Literal.number(value)
     if isinstance(value, float):
         if math.isfinite(value):
-            return exp.Literal.number(repr(value))
-        name = "nan" if math.isnan(value) else ("inf" if value > 0 else "-inf")
-        return typed(_NON_FINITE_TEXT[name], exp.DType.DOUBLE)
+            return exp.Literal.number(float_text(value))
+        return typed(float_text(value), exp.DType.DOUBLE)
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise UnencodableLiteral(value, "postgres", "it is not a finite number")

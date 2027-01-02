@@ -13,7 +13,8 @@
 The rows an action returns are bound as a relation whose columns are the action's declared
 output contract, and that relation goes through the ONE governance stage
 (:func:`provisa.compiler.stage2.apply_governance`) exactly as a hot-table CTE does (REQ-233):
-the governed SELECT is written over a VALUES CTE holding the rows, session variables are
+the governed SELECT is written over a VALUES CTE holding the rows (many rows are bound to it as one
+value, and the CTE reads them: :mod:`provisa.compiler.given_rows`), session variables are
 resolved the way the pipeline resolves them for the federation engine, and the engine evaluates
 it. Row filters come from the role's RLS rule for the action (or its domain's rule), column
 visibility and masks from the contract's per-column settings, inheritance from the role chain
@@ -29,12 +30,15 @@ column contract returns a scalar (or nothing) and has no columns to bind; it is 
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import json
 import time
 import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from provisa.compiler import given_rows
 from provisa.compiler.ontology_classes import action_table_id
 from provisa.compiler.rls import action_relation_names, rule_text
 from provisa.core.models import queried_name
@@ -44,6 +48,7 @@ from provisa.api.governed_model import model_in_force
 
 if TYPE_CHECKING:
     from provisa.audit.pipeline import PendingAudit
+    from provisa.cache.values_cte import InlineRows
 
 _JSON_TO_IR = {
     "integer": "integer",
@@ -357,10 +362,19 @@ async def govern_action_rows(
                 for n, value in row.items()
             }
             for row in given
-        ],
+        ]
+        if as_json
+        else given,
         column_names=names,
         column_types=dict.fromkeys(as_json, "json"),
     )
+    values: tuple[str, ...] = ()
+    if given_rows.many(inline.rows, state):
+        # REQ-2448: on a thread, so that no other request waits for it.
+        bound = await asyncio.to_thread(_bound_rows, inline)
+        if bound is not None:
+            inline, text = bound
+            values = (text,)
     governed = with_values_ctes(govern(read, gov), {rel: inline})
     from provisa.core.request_context import session_vars_for
 
@@ -378,7 +392,10 @@ async def govern_action_rows(
     pending = _begin_audit(sql, role_id, state, enforced_summary(gov, None))
     try:
         result = await run_as_system(
-            engine, engine.physical_tree(sql, generated=True), f"command response: {action['name']}"
+            engine,
+            engine.physical_tree(sql, generated=True),
+            f"command response: {action['name']}",
+            values,
         )
     except Exception:
         # REQ-2410: a start the log holds gets its outcome. With none, the call's own record is
@@ -395,6 +412,29 @@ async def govern_action_rows(
     out = result_records(result)
     await _audit(pending, state, len(out))
     return out, enforcement
+
+
+def _bound_rows(inline: "InlineRows") -> "tuple[InlineRows, str] | None":
+    """``inline``'s rows as one bound value, ``$1``, the query that reads them in their place
+    (:mod:`provisa.compiler.given_rows`): each column of the type the engine reads its literals
+    as. None where they are written as literals."""
+    import sqlglot.expressions as exp
+
+    types: list[exp.DataType] = []
+    for name in inline.column_names:
+        kind = (
+            exp.DataType.build("JSON")
+            if name in inline.column_types
+            else given_rows.value_type([row.get(name) for row in inline.rows])
+        )
+        if kind is None:
+            return None
+        types.append(kind)
+    text = given_rows.given(inline.rows, inline.column_names, types)
+    if text is None:
+        return None
+    reads = given_rows.relation(inline.column_names, types, 1)
+    return dataclasses.replace(inline, rows=[], bound=reads), text
 
 
 def _begin_audit(

@@ -18,12 +18,14 @@ resolved for the acting role before the statement's SQL is governed.
 * A command called in a statement (``CALL apoc.meta.data() YIELD label, type WHERE …``) is
   translated to the marker table function (``CALL_MARKER``); here it runs through the one command
   executor as the role, and its rows, shaped by the YIELD, take the marker's place as a
-  ``VALUES`` relation -- as a command composed in SQL is put in place (REQ-1159). A SPARQL
+  ``VALUES`` relation, or, many, one that reads them from a value the statement binds
+  (:mod:`provisa.compiler.given_rows`) -- as a command composed in SQL is put in place (REQ-1159). A SPARQL
   SERVICE clause (REQ-2402) is the same composed call, by the command's SPARQL binding.
 """
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 from collections.abc import Awaitable, Callable, Sequence
@@ -32,6 +34,8 @@ from typing import Any, TypeVar, cast
 import sqlglot.expressions as exp
 
 from provisa.api.errors import ApiError
+from provisa.compiler import given_rows
+from provisa.compiler.sql_literals import literal_expr
 from provisa.gql.translator_types import (
     AS_NODE,
     AS_NODE_ITEMS,
@@ -136,7 +140,9 @@ def _cell(value: Any) -> exp.Expression:
         return exp.Null()
     if isinstance(value, bool):
         return exp.Boolean(this=value)
-    if isinstance(value, (int, float)):
+    if isinstance(value, float):  # NaN and the infinities are names, not numbers
+        return literal_expr(value)
+    if isinstance(value, int):
         return exp.Literal.number(value)
     if isinstance(value, dict):
         return exp.Literal.string(json.dumps(value, default=str))
@@ -158,10 +164,36 @@ def _declared_types(command: dict) -> dict[str, exp.DataType]:
     }
 
 
+def _types(command: dict, rows: list[dict], yields: list[str]) -> list[exp.DataType]:
+    declared = _declared_types(command)
+    return [declared.get(c) or _sql_type([r.get(c) for r in rows]) for c in yields]
+
+
+async def _put_rows(
+    table: exp.Table,
+    command: dict,
+    rows: list[dict],
+    yields: list[str],
+    state: Any,
+    bound: given_rows.Bound | None,
+) -> None:
+    """The call ``table`` replaced by its rows: many bound to the statement as one value where the
+    caller binds its values (``bound``), else written in it (:func:`_relation`)."""
+    alias = table.args["alias"].copy()
+    if bound is not None and given_rows.many(rows, state):
+        types = _types(command, rows, yields)
+        # On a thread, so that no other request waits for it.
+        text = await asyncio.to_thread(given_rows.given, rows, yields, types)
+        if text is not None:
+            reads = given_rows.relation(yields, types, bound.add(text))
+            table.replace(exp.Subquery(this=reads, alias=alias))
+            return
+    table.replace(_relation(command, rows, yields, alias))
+
+
 def _relation(command: dict, rows: list[dict], yields: list[str], alias: exp.TableAlias):
     """The rows as a typed relation of the yielded columns, under the call's own alias."""
-    declared = _declared_types(command)
-    types = [declared.get(c) or _sql_type([r.get(c) for r in rows]) for c in yields]
+    types = _types(command, rows, yields)
     if not rows:
         empty = exp.select(*[exp.Cast(this=exp.Null(), to=t) for t in types]).where(exp.false())
         return exp.Subquery(this=empty, alias=alias)
@@ -292,10 +324,15 @@ async def _rows_for_nodes(
 
 
 async def put_command_rows(
-    tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any] = ()
+    tree: exp.Expr,
+    role_id: str,
+    state: Any,
+    given: Sequence[Any] = (),
+    bound: given_rows.Bound | None = None,
 ) -> exp.Expr:
     """``tree`` with each composed command call replaced by the command's rows
-    (:func:`_command_rows`), the agents the statement calls sharing one budget (REQ-2478)."""
+    (:func:`_command_rows`). ``bound``: the statement's parameters in place of ``given``, for a
+    caller that binds the rows put in them with the statement's own values. The agents the statement calls sharing one budget (REQ-2478)."""
     from provisa.api.mcp.polly_helpers import one_budget
     from provisa.ephemeral.judge import NotJudged, judging
 
@@ -303,11 +340,15 @@ async def put_command_rows(
         raise NotJudged("a command does its work as it is called")
 
     with one_budget(state, role_id):
-        return await _command_rows(tree, role_id, state, given)
+        return await _command_rows(tree, role_id, state, given, bound)
 
 
 async def _command_rows(
-    tree: exp.Expr, role_id: str, state: Any, given: Sequence[Any] = ()
+    tree: exp.Expr,
+    role_id: str,
+    state: Any,
+    given: Sequence[Any],
+    bound: given_rows.Bound | None,
 ) -> exp.Expr:
     """``tree`` with each composed command call replaced by the command's rows, the command run
     once per call through the one executor as ``role_id`` (once for each group of nodes a call is
@@ -336,9 +377,9 @@ async def _command_rows(
         command = state.tracked_functions.get(name) or state.tracked_webhooks[name]
         _check_yields(called, command, yields)
 
-        async def call(bound: list[Any], name: str = name) -> list[dict]:
+        async def call(asked: list[Any], name: str = name) -> list[dict]:
             return await invoke_tracked_function(
-                name, bind_command_args(name, bound, state, role_id), state, role_id, capped=capped
+                name, bind_command_args(name, asked, state, role_id), state, role_id, capped=capped
             )
 
         if nodes_json and is_agent(command):
@@ -350,6 +391,8 @@ async def _command_rows(
                 "not what the statement matched",
                 name=name,
             )
+        if bound is not None:
+            given = bound.values()
         if nodes_json:
             at: list[GivenNode] = json.loads(nodes_json[0])
             rows = await _rows_for_nodes(table, at, call, values, role_id, state, given)
@@ -374,7 +417,8 @@ async def _command_rows(
                 f"({', '.join(sorted(returned))})",
                 reason="yield_not_returned",
             )
-        table.replace(_relation(command, rows, yields, table.args["alias"].copy()))
+        await _put_rows(table, command, rows, yields, state, bound)
     if as_node.used(tree):
-        return await as_node.put(tree, role_id, state, given)
+        given = given if bound is None else bound.values()
+        return await as_node.put(tree, role_id, state, given, bound)
     return tree

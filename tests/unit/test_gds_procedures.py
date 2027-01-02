@@ -119,6 +119,7 @@ def cypher(monkeypatch, reads, state):
     as the surfaces register them; what was sent."""
     from provisa.api.data.cypher_commands import calls_commands, expand_functions, put_command_rows
     from provisa.bolt import session
+    from provisa.compiler.given_rows import Bound
     from provisa.cypher.parser import parse_cypher
     from provisa.ephemeral import seam
     from provisa.gql.assembler import (
@@ -152,9 +153,11 @@ def cypher(monkeypatch, reads, state):
         graph = graphs[role]
         sql_ast, ordered, graph_vars = cypher_to_sql(parse_cypher(query, graph), graph, params)
         sql_ast = apply_graph_rewrites(expand_functions(sql_ast, role, state), graph_vars, graph)
+        bound = Bound(list(ordered), params)
         if calls_commands(sql_ast):
-            sql_ast = await put_command_rows(sql_ast, role, state, [params[n] for n in ordered])
-        put = await node_numbers.put(sql_ast, state, role, graph, ordered, params)
+            sql_ast = await put_command_rows(sql_ast, role, state, bound=bound)
+        params = {**params, **bound.rows}
+        put = await node_numbers.put(sql_ast, state, role, graph, bound.order, params)
         sql_ast, ordered = put.tree, put.ordered_params
         # DuckDB takes a list parameter as IN's right side; PostgreSQL has no such form.
         listed = [
@@ -194,8 +197,13 @@ class _Engine(RendersTrees):
     def address_replicas(self, sql):
         return sql
 
+    def physical_tree(self, pg, *, generated: bool):
+        from provisa.transpiler.transpile import duckdb_lowered
+
+        return duckdb_lowered(pg, generated=generated)
+
     async def execute_engine(self, statement, params=None, **_):
-        cur = duckdb.connect().execute(self.ran(statement))
+        cur = duckdb.connect().execute(statement.text, list(statement.values))
         return SimpleNamespace(
             column_names=[d[0] for d in cur.description],
             column_types=[str(d[1]) for d in cur.description],
@@ -203,9 +211,15 @@ class _Engine(RendersTrees):
         )
 
 
-@pytest.fixture
-def state(control_plane):
+@pytest.fixture(params=["written", "bound"])
+def state(control_plane, monkeypatch, request):
+    """``written``: a command's rows are literals of the statement, as few are; ``bound``: they
+    are one value it binds, as many are (compiler.given_rows). Each test holds of both."""
+    from provisa.compiler import given_rows
     from provisa.core.builtin_commands import declared
+
+    if request.param == "bound":
+        monkeypatch.setattr(given_rows, "LITERAL_ROWS", 0)
 
     functions = {}
     for fn in declared():

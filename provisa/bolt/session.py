@@ -2896,6 +2896,7 @@ async def _execute_cypher(
             expand_functions,
             put_command_rows,
         )
+        from provisa.compiler.given_rows import Bound
 
         sql_ast = expand_functions(sql_ast, role_id, app_state)
         sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
@@ -2908,18 +2909,17 @@ async def _execute_cypher(
         # REQ-2168: a command composed in the statement runs now, as the role, and its rows take
         # its place. Its argument values are in the statement, so it is never kept.
         composed = calls_commands(semantic)
+        bound = Bound(list(ordered_params), parameters)
         if composed:
-            semantic = await put_command_rows(
-                semantic, role_id, app_state, [parameters.get(p) for p in ordered_params]
-            )
+            semantic = await put_command_rows(semantic, role_id, app_state, bound=bound)
         # REQ-394: id(n), the number every graph client knows the node by.
         put = await node_numbers.put(
             semantic,
             app_state,
             role_id,
             label_map,
-            ordered_params,
-            parameters,
+            bound.order,
+            {**parameters, **bound.rows},
             landed=landed,
         )
         made = CypherTranslation(
@@ -2929,6 +2929,7 @@ async def _execute_cypher(
             graph_vars=graph_vars,
             left_out=left_out,  # REQ-2426
             node_ids=put.columns,
+            rows=bound.rows,
         )
         shared = put.kept and not composed
         return made, shared

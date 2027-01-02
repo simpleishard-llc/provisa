@@ -1203,23 +1203,23 @@ async def planned_read(  # REQ-345, REQ-2222
         # REQ-2168: a command composed in the statement runs now, as the role, and its rows take
         # its place. Its argument values are in the statement, so it is never kept.
         from provisa.api.data.cypher_commands import calls_commands, put_command_rows
+        from provisa.compiler.given_rows import Bound
 
         composed = calls_commands(semantic)
         if composed and explain is not None:
             why = "a composed command runs while the statement is translated"
             return _not_explainable(why), False
+        bound = Bound(list(ordered_params), params)
         if composed:
-            semantic = await put_command_rows(
-                semantic, role_id, state, [params.get(p) for p in ordered_params]
-            )
+            semantic = await put_command_rows(semantic, role_id, state, bound=bound)
         # REQ-394: id(n), the number every graph client knows the node by.
         put = await node_numbers.put(
             semantic,
             state,
             role_id,
             label_map,
-            ordered_params,
-            params,
+            bound.order,
+            {**params, **bound.rows},
             landed=landed,
             reads=explain is None,
         )
@@ -1236,6 +1236,7 @@ async def planned_read(  # REQ-345, REQ-2222
             graph_vars=graph_vars,
             left_out=tuple(left_out),  # REQ-2426
             node_ids=put.columns,
+            rows=bound.rows,
         )
         return made, shared
 

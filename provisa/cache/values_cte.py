@@ -67,6 +67,9 @@ class InlineRows:
     column_types: Mapping[str, str] = field(default_factory=dict)
     #: The type the engine that read the rows gave each column: none for rows no engine read.
     engine_types: Mapping[str, str] = field(default_factory=dict)
+    #: The query that reads the rows where the statement binds them as one value
+    #: (``compiler.given_rows``): then ``rows`` is empty. None where they are written in it.
+    bound: Any = None
 
 
 #: REQ-2171 (amended 2026-12-11): the engine dialects whose types hold every column type a
@@ -321,7 +324,10 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
 
     columns = [exp.to_identifier(c, quoted=True) for c in entry.column_names]
     types = _column_types(entry)
-    if entry.rows:
+    given = entry.bound if isinstance(entry, InlineRows) else None
+    if given is not None:
+        body: exp.Expression = given
+    elif entry.rows:
         values = exp.Values(
             expressions=[
                 exp.Tuple(
@@ -336,7 +342,7 @@ def _values_cte(cte_name: str, entry: HotRows) -> Any:  # noqa: ANN401 — a sql
             ),
         )
         # The form the engines have been given: rows read from a derived VALUES table.
-        body: exp.Expression = exp.select("*").from_(values)
+        body = exp.select("*").from_(values)
     else:
         body = exp.select(
             *(
