@@ -178,6 +178,30 @@ def test_an_arrow_connection_given_back_carries_no_session_state(engine: _Engine
     pool.putconn(again)
 
 
+@pytest.mark.parametrize("arrow", [False, True], ids=["rows", "arrow"])
+def test_a_seed_set_on_a_connection_ends_when_it_is_given_back(engine: _Engine, arrow) -> None:
+    pool = engine.runtime._get_adbc_pool() if arrow else engine.runtime._read_pool
+    drawn, sessions = [], set()
+    for _ in range(4):
+        con = pool.getconn()
+        _executed(con, "SELECT setseed(0.5)")
+        drawn.append(_executed(con, "SELECT random()")[0])
+        pool.putconn(con)
+        con = pool.getconn()
+        pid, number = _executed(con, "SELECT pg_backend_pid(), random()")
+        sessions.add(pid)
+        drawn.append(number)
+        pool.putconn(con)
+    assert len(sessions) == 1
+    assert len(set(drawn[::2])) == 1  # the seed's own
+    assert len(set(drawn[1::2])) == 4
+    con = pool.getconn()
+    _executed(con, "SELECT setseed(0.5)")
+    follow = {_executed(con, "SELECT random()")[0] for _ in range(200)}
+    pool.putconn(con)
+    assert follow.isdisjoint(drawn[1::2])
+
+
 def test_dates_are_read_again_where_the_database_writes_another_style(embedded_postgres) -> None:
     """psycopg2 sets the ISO style as it connects; a wiped connection keeps it."""
     database = f"german_{uuid.uuid4().hex[:8]}"

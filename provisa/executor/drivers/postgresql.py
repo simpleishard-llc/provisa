@@ -77,6 +77,7 @@ from provisa.core.ir_types import (
     interval_value,
 )
 from provisa.core.pg_money import cash_in
+from provisa.core.pg_session import RESEED, RESEEDS_FROM, UNDO
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import RowLoad
@@ -1250,9 +1251,19 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
                     zone=_zone_read_in(conn),
                     prepares=not self._use_pgbouncer,
                 )
-                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX, self._wipe), {})
+                wipe = self._wipe_of(conn)
+                known = (_pgexec().Session(conn.pgconn, facts, _PREPARED_MAX, wipe), {})
                 self._known[conn] = known
         return _Held(lender, conn, *known)
+
+    def _wipe_of(self, conn: psycopg.Connection[Any]) -> str | None:
+        """What undoes all a statement may leave on ``conn``'s session. None behind PgBouncer, which
+        may run it on another session than the statement's."""
+        if self._wipe is None or self._use_pgbouncer:
+            return None
+        if conn.info.server_version < RESEEDS_FROM:
+            return self._wipe
+        return f"{self._wipe}; {RESEED}"
 
     def _release(self, held: _Held, failure: BaseException | None) -> None:
         """Give a connection back. A release section (REQ-1905): the request's deadline does not
@@ -1354,13 +1365,16 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         from provisa.pgwire.pg_passthrough import BorrowedPgConnection
 
-        # The passthrough reads the socket itself, and would read a wipe's answer as its own. The
-        # pool that wipes is the engine's for lent reads; its passthrough has another.
-        assert self._wipe is None
         shield = request_deadline.shielded()
         with shield.lock:  # until the caller holds the release (the returned object)
             shield.settle()
             held = self._lend()
+            # The passthrough reads the socket itself, and would read a wipe's answer as its own.
+            held.session.settle()
+            while held.session.discarded:  # lost while idle; one just opened has no wipe to take
+                self._release(held, None)
+                held = self._lend()
+                held.session.settle()
             conn = held.conn
 
             def _release(discard: bool) -> None:
@@ -1585,3 +1599,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     @property
     def is_connected(self) -> bool:
         return self._pool is not None
+
+
+def source_driver() -> PostgreSQLDriver:  # REQ-2404
+    """The driver of a source: each connection is given back as it was opened, whatever the source's
+    own functions did to its session (a view's body, a cast, a row policy may call one, which no
+    statement says)."""
+    return PostgreSQLDriver(wipe=UNDO)

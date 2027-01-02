@@ -146,6 +146,8 @@ CREATE FUNCTION public.hex(k integer) RETURNS integer LANGUAGE sql VOLATILE AS
 CREATE FUNCTION public.locks_row(r record) RETURNS integer LANGUAGE plpgsql VOLATILE AS
     $$ BEGIN RETURN public.takes_lock(r.a); END $$;
 CREATE DOMAIN public.locking AS integer CHECK (public.takes_lock(VALUE) = 1);
+CREATE VIEW public.live_zoned AS SELECT id, name, public.sets_zone('Asia/Tokyo')
+    + public.takes_lock(9700) + public.makes_table(9700) AS told FROM public.zones;
 """
 _TRIPS = {
     "id": "integer",
@@ -272,6 +274,7 @@ def _launched(
                 ),
                 _table("places-pg", "live_zones", _ZONES, copied=False),
                 _table("places-pg", "leaving", _ZONES, copied=False),
+                _table("places-pg", "live_zoned", {**_ZONES, "told": "integer"}, copied=False),
                 _table(
                     "fares-pg",
                     "live_slow",
@@ -950,8 +953,9 @@ def test_what_a_kept_read_leaves_is_undone_before_the_next(on, postgres, number,
                 conn.execute(
                     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = "
                     "current_database() AND state LIKE 'idle%' AND pid <> pg_backend_pid() "
-                    # The engine's: one was last sent its wipe, or, were there none, the read.
-                    "AND (query LIKE 'CLOSE ALL;%' OR query ILIKE 'SELECT%round%')"
+                    # The engine's, not a source's, which signs in as another: one was last sent its
+                    # wipe, or, were there none, the read.
+                    "AND usename = current_user AND (query LIKE 'CLOSE ALL;%' OR query ILIKE 'SELECT%round%')"
                 )
             _until(lambda: _all_answer(on.boot, sees))
         for _ in range(4):
@@ -967,6 +971,51 @@ def test_what_a_kept_read_leaves_is_undone_before_the_next(on, postgres, number,
             with ThreadPoolExecutor(6) as pool:
                 others = pool.map(lambda n: _ask(on.boot, sees[n % 2], role="masked"), range(60))
                 assert [other for n, other in enumerate(others) if other != seen[n % 2]] == []
+
+
+#: A read sent straight to a source that shows what its session was left with.
+_LIVE_ZONED = f"SELECT id, {_ZONED} AS z FROM sales.live_zones WHERE id = 1"
+
+
+@pytest.mark.parametrize("how", [{}, _PYTHONS], ids=["kept", "python"])
+def test_what_a_sources_view_does_ends_with_its_request(on, postgres, how):
+    """REQ-2404: a read of a source alone, on a connection its pool lends."""
+    told = "SELECT id, told FROM sales.live_zoned ORDER BY id"
+    seen = _ask(on.boot, _LIVE_ZONED, role="masked", **_PYTHONS)
+    assert json.loads(seen.body)["data"]["sql"] == [{"id": 1, "z": "2024-01-01 00:00:00+00"}]
+    for _ in range(4):
+        for _ in range(6):
+            answer = _ask(on.boot, told, **how)
+            assert json.loads(answer.body)["data"]["sql"][0] == {"id": 1, "told": 3}, answer
+        with ThreadPoolExecutor(6) as pool:
+            others = list(
+                pool.map(lambda _: _ask(on.boot, _LIVE_ZONED, role="masked", **how), range(24))
+            )
+        assert [other for other in others if other != seen] == []
+        with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+            # The PostgreSQL engine looked at the view as it attached it, on postgres_fdw's own
+            # session, which is none of a pool's.
+            held = conn.execute(
+                "SELECT a.application_name, a.query FROM pg_locks l JOIN pg_stat_activity a "
+                "USING (pid) WHERE l.locktype = 'advisory' AND l.objid = 9700"
+            ).fetchall()
+        assert [who for who in held if who[0] != "postgres_fdw"] == []
+
+
+def test_a_seed_a_request_sets_is_its_own(on, postgres):
+    """REQ-1895: the numbers another role is given are not the ones that follow the seed, and do
+    not repeat with it."""
+    with psycopg.connect(postgres.dsn(on.boot.database), autocommit=True) as conn:
+        conn.execute("SELECT setseed(0.5)")
+        follow = {conn.execute("SELECT random()").fetchone()[0] for _ in range(200)}
+    given: list[float] = []
+    for _ in range(12):
+        assert _ask(on.boot, "SELECT setseed(0.5) AS v").status == 200
+        for sql in ("SELECT random() AS r LIMIT 1", "SELECT max(random()) AS r"):
+            answer = _ask(on.boot, sql, role="masked")
+            given.append(json.loads(answer.body)["data"]["sql"][0]["r"])
+    assert follow.isdisjoint(given)
+    assert len(set(given)) == len(given)
 
 
 @pytest.mark.parametrize(

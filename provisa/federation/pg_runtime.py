@@ -42,6 +42,7 @@ import psycopg2.pool
 
 from provisa.core import request_deadline, sync_pool
 from provisa.core.pg_range import RANGE_TYPES
+from provisa.core.pg_session import RESEED, UNDO
 from provisa.core.schema_create import create_schema_on_cursor
 from provisa.core.session_time_zone import carrying_zone, current_zone, told_as
 from provisa.core.sync_pool import POOL_IDLE_S
@@ -135,17 +136,12 @@ _POOL_WAIT_S = 120.0
 _DROP_WAIT = "10s"
 
 
-# REQ-1895: what a statement can leave on its session, undone before the connection's next user, in
-# one round trip. DISCARD ALL without its DEALLOCATE ALL and DISCARD PLANS: the statements pgwire's
-# passthrough keeps prepared on the connection (_raw_handle) and their plans are why it is kept.
-_WIPE = (
-    "CLOSE ALL; SET SESSION AUTHORIZATION DEFAULT; RESET ALL; UNLISTEN *; "
-    "SELECT pg_advisory_unlock_all(); DISCARD TEMP; DISCARD SEQUENCES"
-)
+# REQ-1895: what a statement can leave on its session, undone before the connection's next user.
+_WIPE = f"{UNDO}; {RESEED}"
 
 
 # psycopg2 reads dates in ISO form only, and sets it as it connects; RESET ALL undoes that.
-# REQ-913: writer, constant session statements; SQLGlot writes no UNLISTEN or DISCARD.
+# REQ-913: writer, a constant session statement.
 _WIPE_PSYCOPG2 = f"{_WIPE}; SET DateStyle TO 'ISO'"
 
 
@@ -2570,7 +2566,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 for key, value in conninfo_to_dict(self._session_dsn).items()
                 if key not in ("host", "hostaddr", "port", "dbname", "user", "password")
             }
-            driver = PostgreSQLDriver(wipe=_WIPE)
+            driver = PostgreSQLDriver(wipe=UNDO)
             _done(
                 driver.connect(
                     info.host,
