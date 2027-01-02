@@ -68,6 +68,12 @@ control plane records. A mismatch stops the release with both fingerprints and c
 control plane that records no key yet passes, and the new slot's first stored secret records the key
 it was given.
 
+At the same point the release reads which Kubernetes namespace the live coordinator runs its engines
+in. It stops, with nothing created, when that is the new slot's namespace or is not the one the
+release recorded for the old slot.
+
+A tag whose terraform module has no `engine_namespace` field for a slot is refused in the preflight.
+
 ## Before a release is published
 
 `scripts/deploy-cloud.sh release-check <ref>` runs the preflight on a branch or a full commit sha
@@ -175,13 +181,13 @@ same tag, skips every phase it has reached.
 | Phase | Reached when | Answer to a failure in the next step |
 |---|---|---|
 | `created` | Both disks are snapshotted, a test copy is made from each, and terraform has created the tag's coordinator and sandbox VM on the copies. The apply is refused if the plan would change anything outside the new slot. | Run `release <tag>` again, or `release-rollback` then `release-finish` to drop the new pair. |
-| `configured` | The new pair's startup scripts have finished. The release's engine images and billing keys are in the stack's environment, the stack is recreated, and the private plugin is pushed. A deploy without the plugin, for a node that runs one, is refused before the stack changes. | As above. |
-| `verified` | The site, the API, the engine query, the org base domain, the billing plugin check and every published demo pass on the new pair's private address. | As above. |
-| `closed` | The proxy is stopped. The site is down from here to `switched`. | `release-rollback`. |
+| `configured` | The new pair's startup scripts have finished. The release's engine images and billing settings are in the stack's environment (the Stripe secret key is held back until the cutover), the stack is recreated, and the private plugin is pushed. A deploy without the plugin, for a node that runs one, is refused before the stack changes. | As above. |
+| `verified` | The new coordinator runs its engines in its own slot's namespace, read before any test starts. The site, the API, the engine query, the org base domain, the billing plugin check and every published demo pass on the new pair's private address. | As above. |
+| `closed` | The new pair's `provisa.env` has the mail key and the Stripe secret key, for its start on the real disks. The proxy is stopped. The site is down from here to `switched`. | `release-rollback`. |
 | `switched` | The disks are on the new coordinator, it answers on its private address, and the proxy points at the new pair. | `release-rollback`, or run `release <tag>` again once the cause is fixed. |
-| `live` | The site, the API and every demo pass through the proxy, on the real disks. | As above. |
+| `live` | The old slot's engines are scaled to zero. The site, the API and every demo pass through the proxy, on the real disks. | As above. |
 | `recorded` | `active_slot` names the new slot, and terraform has applied the proxy VM's metadata so its next boot keeps the switch. The proxy VM's startup script has run again from that metadata: the tag's `proxy.py` is read back on it and the restarted proxy answers. | As above. |
-| `finished` | The old pair, its boot disks and its private addresses are deleted and read back gone. | Nothing left to answer. |
+| `finished` | The old pair, its boot disks, its private addresses and its engine namespace are deleted and read back gone. | Nothing left to answer. |
 | `back-closed` | `release-rollback` has stopped the proxy. The site is down from here to `back-switched`. | `release-rollback` again: it moves whatever disk is not yet back. |
 | `back-switched` | The disks are on the old coordinator, it answers on its private address, and the proxy points at the old pair. | `release-rollback` again: the proxy stays as it is. |
 | `back-live` | The site and the API pass through the proxy on the old pair. | `release-rollback` again. |
@@ -195,8 +201,8 @@ The walk opens one demo at a time, for up to an hour. `DEMO_WALK_AT_ONCE` opens 
 another, and `DEMO_WALK_DEADLINE_S` changes the limit in seconds.
 
 Until `closed`, users see nothing of the release. The old pair serves as before. The script holds
-the old coordinator awake while it works, since the cost guard scales every engine to zero once the
-coordinator it watches goes down.
+the old coordinator awake while it works, since the cost guard scales that slot's engines to zero
+once the coordinator it watches goes down.
 
 ## State and resume
 
@@ -209,6 +215,7 @@ or at `$DEPLOY_STATE_ROOT/release/state` when you set `DEPLOY_STATE_ROOT`. Scrat
 | `TAG` | The release in flight. |
 | `SLOT` | The tag's slot: the tag with dots as dashes, `v0-1-0-alpha-519`. |
 | `OLD_SLOT` | The slot it replaces. `base` is the first pair terraform made. |
+| `OLD_NAMESPACE` | The Kubernetes namespace of that slot's engines, which `release-finish` deletes. |
 | `CTL_COPY`, `OBJ_COPY` | The test copies of the two disks. A rerun reuses them. |
 | `HAS_SANDBOX` | `1` when the deployment has a sandbox VM. |
 | `PHASE` | The last phase reached. |
@@ -233,7 +240,8 @@ outage runs from `closed` to `switched`, a few minutes. In that span the script:
 5. starts the new coordinator, then deletes both test copies and their snapshots and reads them back
    gone;
 6. starts the new sandbox VM and checks the API on the new coordinator's private address;
-7. writes the new pair into the proxy's and the cost guard's config and starts both.
+7. writes the new pair and its engine namespace into the proxy's and the cost guard's config and
+   starts both.
 
 Why move the object-store disk too? It holds the MinIO warehouse, and the OTel catalog's Iceberg
 metastore rows in the control database point into it.
@@ -268,6 +276,31 @@ Before `closed`, a rollback moves nothing. It only marks the release `rolled-bac
 `release-finish` then deletes the new pair. After `finished` there is no old pair to go back to; a
 bad release is answered by the next release.
 
+## What the two slots share
+
+Each slot has its own VMs, its own disks (test copies until the cutover), its own Redis and its own
+folder of nightly dumps. Its engines run in a Kubernetes namespace of their own,
+`provisa-engines-<slot>`, with their own grants and secrets. A slot made before this, such as 524,
+has its engines in `provisa-engines`.
+
+The control database a release is tested on is a copy, so it names real people and customers. The
+new pair therefore gets neither the mail key nor the Stripe secret key until the cutover.
+
+Both slots use these:
+
+| Shared | Why |
+|---|---|
+| The proxy and its address | It is the switch. It sends to one slot, never to the one under test. |
+| The encryption key | The copy's stored secrets open only with the key they were written under. |
+| The `*.provisa.dev` certificate | The test asks for the site by its own name. The VMs only read it. |
+| The GKE cluster | One cluster fee. The namespaces separate the engines in it. |
+| The VMs' service account | It reads the key and the certificate. Each slot is told only its own namespace. |
+| The control database's password | It is stored in the database that is copied. |
+| The sign-in project and AskAmerica | The same people sign in after the switch. The release only reads them. |
+
+Sources an organization has connected are not separated. The copy holds their connections, so a
+scheduled job that runs during the test can reach them.
+
 ## Cost and limits
 
 The new pair runs beside the old one from `created` to the cutover. Until the release records its
@@ -275,9 +308,8 @@ slot, the cost guard stops a new instance that has been up for `other_vm_max_hou
 default, as it would any unlisted VM of the project. Creation, configuration and verification
 must finish inside that bound.
 
-While the new pair is tested, it shares the engine shard `shared_1` with the old one. Queries from
-the test and from users meet on the same engine. This is accepted while nobody runs the cloud
-deployment in production.
+The test runs on engines of its own, billed while they are up. Each release scales the engines of
+the slot that stopped serving to zero.
 
 The snapshots and test copies bill only while they exist. The cutover deletes them, and so does
 `release-finish` after a rollback.

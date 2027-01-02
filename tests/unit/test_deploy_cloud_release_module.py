@@ -54,6 +54,13 @@ _VARIABLES = """variable "encryption_key" {
 variable "tls_domain" {
   type = string
 }
+
+variable "coordinator_slots" {
+  type = map(object({
+    engine_namespace = optional(string)
+  }))
+  default = {}
+}
 """
 
 
@@ -251,6 +258,7 @@ def test_a_tag_whose_module_is_incomplete_is_refused_in_the_preflight(deployment
     done = deployment.run(
         "tf_unset_variables() { echo tls_domain; }\n"
         + _function("release_variables_set")
+        + _function("release_module_has_slot_engines")
         + _function("release_terraform_ready")
         + "release_terraform_ready || echo refused",
         INVALID="1",
@@ -289,6 +297,7 @@ _ARM_FUNCTIONS = (
     "tf_variable_value",
     "org_base_domain",
     "release_variables_set",
+    "release_module_has_slot_engines",
     "release_terraform_ready",
     "release_set",
     "phase_index",
@@ -299,6 +308,9 @@ _ARM_FUNCTIONS = (
     "slot_coordinator_address",
     "slot_sandbox_address",
     "slot_actions",
+    "slot_namespace",
+    "engine_actions",
+    "old_namespace_recorded",
     "release_record",
     "release_rollback",
     "release_finish",
@@ -319,6 +331,8 @@ _ARM_STAND_INS = (
     "require_gone",
     "delete_test_copy",
     "front_door_refresh",
+    "stop_slot_engines",
+    "require_namespace_gone",
 )
 
 
@@ -330,7 +344,10 @@ def _arm(deployment: _Deployment, call: str, phase: str, **env: str):
     assert len(names) == 3
     active = "base" if phase == "live" else "new"
     slots = {
-        "coordinator_slots": {"base": {}, "new": {"provisa_version": _TAG}},
+        "coordinator_slots": {
+            "base": {},
+            "new": {"provisa_version": _TAG, "engine_namespace": "provisa-engines-new"},
+        },
         "active_slot": active,
     }
     (deployment.tf / "blue-green.auto.tfvars.json").write_text(json.dumps(slots))
@@ -341,7 +358,7 @@ def _arm(deployment: _Deployment, call: str, phase: str, **env: str):
             f'RELEASE_DIR="{deployment.tmp}" RELEASE_STATE="{deployment.tmp}/state"',
             "SITE=https://cloud.example.test ZONE=us-central1-a PROJECT=p",
             "CONTROL_DB_DISK=ctl OBJECT_STORE_DISK=obj ROLLBACK_WINDOW_SECONDS=0",
-            "SLOT=new OLD_SLOT=base CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 CUTOVER_AT=0 TIER_RESET=live",
+            "SLOT=new OLD_SLOT=base OLD_NAMESPACE=provisa-engines CTL_COPY='' OBJ_COPY='' HAS_SANDBOX=1 CUTOVER_AT=0 TIER_RESET=live",
             f"PHASE={phase}",
             *(_function(name) for name in _ARM_FUNCTIONS),
             *(

@@ -11,7 +11,7 @@
 # proxy, the control-plane database (the control-db service, terraform/gcp-saas/main.tf
 # control_db_setup), the observability tier and the demo mock backends; it runs no Trino of its
 # own. Every query is dispatched to a Trino shard the control plane provisions on GKE
-# (provisa-saas-engine, namespace provisa-engines) and scales to zero when idle. The sandbox tier
+# (provisa-saas-engine, in its release slot's own namespace) and scales to zero when idle. The sandbox tier
 # runs on a VM of its own when the deployment has one (terraform/gcp-saas/sandbox.tf).
 #
 # Both VMs suspend when idle (REQ-2006): the front door suspends the coordinator, the sandbox VM's
@@ -1063,6 +1063,10 @@ commerce_env() {
   [ -n "$COMMERCE_COMPOSE" ] || { echo "commerce_env: no compose staged (stage_commerce_compose)" >&2; exit 1; }
   if [ "$COMMERCE_COMPOSE" = running ]; then
     running_commerce_env
+    # What a release's pair is given only at its cutover is there to give.
+    for fill in ${COMMERCE_HOLD:-}; do
+      [ -z "$(repo_env_value "$fill")" ] || echo "$fill=<set>"
+    done
     return 0
   fi
   local keys mode key template var default fill
@@ -2143,6 +2147,22 @@ stage_tree_builds() {
 # Each step records its phase in RELEASE_STATE, and a rerun of the release goes on from the phase
 # that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
 # against cloud-dev without the maintainer's go.
+#
+# The pair under test shares nothing with the live one that either reads or writes (maintainer
+# 2026-12-31): it has its own servers, its own copies of the control DB and the object store, its own
+# Redis and demo stores (on its own VMs), its own engines (a namespace of its own, with its own grants
+# and Secrets), and its own folder of nightly dumps. It is given neither the mail key nor the Stripe
+# secret key until the cutover (give_live_credentials): its copy names real people and customers.
+# What both slots use, and why:
+#   the front door and the address   the switch itself: it sends to one slot, never to the one under test.
+#   the encryption key               the copy's stored secrets open only with the key they were written under.
+#   the *.provisa.dev certificate    the test asks for the site by its own name. The VMs only read it.
+#   the GKE cluster                  one free cluster fee; a namespace is what separates the engines in it.
+#   the node service account         it reads the key and the certificate. Each slot is told its own
+#                                    namespace, the account is granted both.
+#   the control DB's password        it is stored in the database that is copied. Redis's and MinIO's are
+#                                    the deployment's too, each slot's store at an address of its own.
+#   the sign-in project, AskAmerica  the same people sign in after the switch; the release only reads them.
 GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
 # Where the deployment is applied from: its terraform.tfvars, state and initialised providers, in
 # the primary checkout.
@@ -2154,10 +2174,11 @@ SLOTS_FILE="$CLOUD_TF_DIR/blue-green.auto.tfvars.json"
 ROLLBACK_WINDOW_SECONDS="${ROLLBACK_WINDOW_SECONDS:-7200}"
 RELEASE_DIR="$STATE_ROOT/release"
 RELEASE_STATE="$RELEASE_DIR/state"
-# What the state records, in its order: the tag and its slot, the slot it replaces, the test copies,
+# What the state records, in its order: the tag and its slot, the slot it replaces and the namespace of
+# that slot's engines (read after the slot has left SLOTS_FILE), the test copies,
 # whether the deployment has a sandbox VM, the phase, when the front door switched and the control
 # DB the demo tier was last reset on (release_reset_demo_tier: copy, then live).
-RELEASE_KEYS="TAG SLOT OLD_SLOT CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT TIER_RESET"
+RELEASE_KEYS="TAG SLOT OLD_SLOT OLD_NAMESPACE CTL_COPY OBJ_COPY HAS_SANDBOX PHASE CUTOVER_AT TIER_RESET"
 # The phases, in order. rolled-back ends a release as finished does, once release-finish has run.
 RELEASE_PHASES="created configured verified closed switched live recorded finished"
 # A rollback's phases from the front door's close on, in order, recorded in PHASE as the release's
@@ -2165,7 +2186,7 @@ RELEASE_PHASES="created configured verified closed switched live recorded finish
 # door closed for it, switched back to the old pair, the site verified on it through the front
 # door, and rolled-back once the old slot is recorded active, the state release-finish takes.
 ROLLBACK_PHASES="back-closed back-switched back-live rolled-back"
-TAG="" SLOT="" OLD_SLOT="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT="" TIER_RESET=""
+TAG="" SLOT="" OLD_SLOT="" OLD_NAMESPACE="" CTL_COPY="" OBJ_COPY="" HAS_SANDBOX="" PHASE="" CUTOVER_AT="" TIER_RESET=""
 
 # The local clock time of epoch second $1.
 clock_time() {
@@ -2185,6 +2206,9 @@ slot_coordinator() { if [ "$1" = base ]; then echo provisa-saas-coordinator; els
 slot_sandbox() { if [ "$1" = base ]; then echo provisa-saas-sandbox; else echo "provisa-saas-sandbox-$1"; fi; }
 slot_coordinator_address() { if [ "$1" = base ]; then echo provisa-saas-coordinator-internal; else echo "provisa-saas-coordinator-internal-$1"; fi; }
 slot_sandbox_address() { if [ "$1" = base ]; then echo provisa-saas-sandbox-internal; else echo "provisa-saas-sandbox-internal-$1"; fi; }
+
+# The namespace of release slot $1's engines (gke.tf), which its slot is added with.
+slot_namespace() { echo "provisa-engines-$1"; }
 
 release_load() {
   [ -f "$RELEASE_STATE" ] || return 0
@@ -2233,7 +2257,8 @@ rollback_reached() {
 }
 
 # var.coordinator_slots and var.active_slot in SLOTS_FILE: `active` prints the active slot, `add SLOT
-# TAG CTL_COPY OBJ_COPY` adds the tag's slot on its test copies, `activate SLOT` makes it the active
+# TAG CTL_COPY OBJ_COPY NAMESPACE` adds the tag's slot on its test copies with its engines' namespace,
+# `namespace SLOT` prints a slot's, `activate SLOT` makes it the active
 # one on the disks themselves (it holds them from the cutover), `remove SLOT` takes an inactive slot
 # out.
 slots_json() {
@@ -2251,14 +2276,27 @@ slots = data["coordinator_slots"]
 if op == "active":
     print(data["active_slot"])
     sys.exit(0)
+if op == "namespace":
+    (slot,) = args
+    if slot not in slots:
+        sys.exit(f"slots: no slot {slot}")
+    # REQ-2421: a slot made before the field existed names none; its engines are in provisa-engines,
+    # where every slot's were (slots.tf slot_engine_namespace).
+    print(slots[slot].get("engine_namespace", "provisa-engines"))
+    sys.exit(0)
 if op == "add":
-    slot, tag, ctl, obj = args
-    slots[slot] = {"provisa_version": tag, "control_db_disk": ctl, "object_store_disk": obj}
+    slot, tag, ctl, obj, namespace = args
+    slots[slot] = {
+        "provisa_version": tag,
+        "control_db_disk": ctl,
+        "object_store_disk": obj,
+        "engine_namespace": namespace,
+    }
 elif op == "activate":
     (slot,) = args
     if slot not in slots:
         sys.exit(f"slots: no slot {slot} to activate")
-    slots[slot] = {k: v for k, v in slots[slot].items() if k == "provisa_version"}
+    slots[slot] = {k: v for k, v in slots[slot].items() if k in ("provisa_version", "engine_namespace")}
     data["active_slot"] = slot
 elif op == "remove":
     (slot,) = args
@@ -2277,11 +2315,24 @@ PY
 # The per-slot resources (slots.tf). Targeted whole, not by key, while the base pair's moved blocks
 # are in effect: terraform refuses a target that leaves out a resource instance it moves.
 SLOT_RESOURCES="google_compute_address.coordinator_internal google_compute_instance.coordinator \
-google_compute_address.sandbox_internal google_compute_instance.sandbox google_compute_instance_iam_member.sandbox_power"
+google_compute_address.sandbox_internal google_compute_instance.sandbox google_compute_instance_iam_member.sandbox_power \
+kubernetes_namespace.engines kubernetes_role.engine_operator kubernetes_role_binding.engine_operator \
+kubernetes_role.engine_stopper kubernetes_role_binding.engine_stopper"
 
 # The jq regex of action $2 on slot $1's resources.
 slot_actions() {
   printf '^google_compute_(address\\.coordinator_internal|instance\\.coordinator|address\\.sandbox_internal|instance\\.sandbox|instance_iam_member\\.sandbox_power)\\["%s"\\] %s$' "$1" "$2"
+}
+
+# The jq regex of action $2 on the engine namespace $1 and the grants in it (gke.tf).
+engine_actions() {
+  printf '^kubernetes_(namespace\\.engines|role\\.engine_operator|role_binding\\.engine_operator|role\\.engine_stopper|role_binding\\.engine_stopper)\\["%s"\\] %s$' "$1" "$2"
+}
+
+# Fails, naming it, when the record has no engine namespace for the slot the release replaces.
+old_namespace_recorded() {
+  [ -n "$OLD_NAMESPACE" ] \
+    || { echo "release: the record names no engine namespace for slot $OLD_SLOT (OLD_NAMESPACE in $RELEASE_STATE)" >&2; return 1; }
 }
 
 # A slot's VPC address, from its reserved address.
@@ -2433,6 +2484,13 @@ release_variables_set() {
   return "$ok"
 }
 
+# Whether the tag's module gives each slot its own engines. terraform drops a field its variable does
+# not declare without a word, and the slot would be created in the live one's namespace.
+release_module_has_slot_engines() {
+  grep -Eq '^ *engine_namespace +=' "$TF_MODULE_DIR/variables.tf" \
+    || { echo "release: $RELEASE_TAG's terraform module has no engine_namespace for a slot (variables.tf coordinator_slots): its engines would run in the live release's namespace" >&2; return 1; }
+}
+
 # The deployment's terraform, as the release's applies run it: its state with initialised
 # providers and its terraform.tfvars in CLOUD_TF_DIR, the tag's own module on them (release_module),
 # complete (terraform validate, before any test copy is made), and a value for every variable it requires,
@@ -2449,6 +2507,7 @@ release_terraform_ready() {
   { fetch_release_tag "$RELEASE_TAG" && release_module "$RELEASE_TAG"; } || return 1
   (cd "$TF_MODULE_DIR" && terraform validate -no-color) > "$STAGE/tf-validate.log" 2>&1 \
     || { echo "release: $RELEASE_TAG's terraform module is not valid:" >&2; grep -A12 '^Error' "$STAGE/tf-validate.log" >&2; ok=1; }
+  release_module_has_slot_engines || ok=1
   release_variables_set || ok=1
   unset="$(tf_unset_variables)" || return 1
   # A tls_domain with no value is named above.
@@ -2716,12 +2775,42 @@ release_begin() {
     echo "== release: $TAG goes on from phase ${PHASE:-none}"
     return 0
   fi
-  local old has=""
+  local old has="" namespace
   old="$(slots_json active)"
+  namespace="$(slots_json namespace "$old")" || exit 1
   SANDBOX_NODE="$(slot_sandbox "$old")" NODE="$(slot_coordinator "$old")" sandbox_on_own_vm && has=1
-  release_set TAG "$RELEASE_TAG" SLOT "$(release_slot "$RELEASE_TAG")" OLD_SLOT "$old" CTL_COPY "" OBJ_COPY "" \
+  release_set TAG "$RELEASE_TAG" SLOT "$(release_slot "$RELEASE_TAG")" OLD_SLOT "$old" OLD_NAMESPACE "$namespace" \
+    CTL_COPY "" OBJ_COPY "" \
     HAS_SANDBOX "$has" PHASE "" CUTOVER_AT "" TIER_RESET ""
   echo "== release: $TAG, slot $SLOT, replacing slot $OLD_SLOT"
+}
+
+# The engines of the release and of the live coordinator $1 in two namespaces, asked of what the live
+# one runs with, before anything is created. Its recorded namespace is the one release-finish
+# deletes, so a record that says otherwise is refused too.
+release_engines_apart() {
+  local live want
+  want="$(slot_namespace "$SLOT")"
+  live="$(engine_namespace_on "$1")" || { echo "release: nothing was created" >&2; exit 1; }
+  if [ "$live" = "$want" ]; then
+    echo "release: $1 runs its engines in $live, the namespace of the release under test; nothing was created" >&2
+    exit 1
+  fi
+  if [ "$live" != "$OLD_NAMESPACE" ]; then
+    echo "release: $1 runs its engines in $live, not in ${OLD_NAMESPACE:-the one recorded (none is)} as recorded; nothing was created" >&2
+    exit 1
+  fi
+  echo "== release: engines of their own: $want, beside the live release's $live"
+}
+
+# The test starts only on a pair whose engines are its own. Compared, not only asked for: a node given
+# no namespace runs in provisa-engines (first-launch.sh's compose).
+verify_engine_namespace() {
+  local want running
+  want="$(slot_namespace "$SLOT")"
+  running="$(engine_namespace_on "$NODE")" || { echo "release: $NODE must run its engines in $want; no test was started" >&2; exit 1; }
+  [ "$running" = "$want" ] \
+    || { echo "release: $NODE runs its engines in $running, not in $want, its own; no test was started" >&2; exit 1; }
 }
 
 # The new pair created on test copies of the old coordinator's data disks (copies made once per
@@ -2734,10 +2823,10 @@ release_create() {
     copies="$(coordinator_test_copies)" || exit 1
     release_set CTL_COPY "${copies% *}" OBJ_COPY "${copies#* }"
   fi
-  slots_json add "$SLOT" "$TAG" "$CTL_COPY" "$OBJ_COPY"
+  slots_json add "$SLOT" "$TAG" "$CTL_COPY" "$OBJ_COPY" "$(slot_namespace "$SLOT")"
   echo "== release: creating slot $SLOT"
   # shellcheck disable=SC2086  # SLOT_RESOURCES is a list of addresses, one argument each
-  release_apply "$(slot_actions "$SLOT" create)" $SLOT_RESOURCES
+  release_apply "$(slot_actions "$SLOT" create)|$(engine_actions "$(slot_namespace "$SLOT")" create)" $SLOT_RESOURCES
   release_set PHASE created
 }
 
@@ -2786,10 +2875,12 @@ convert_control_db() {
 # whose startup stopped at its stack's start goes on from there (wait_for_startup stack): the
 # coordinator's run is recorded once its API answers, then the sandbox VM's stack, which reads the
 # coordinator's control DB, is started again and its run recorded once the start succeeds
-# (record_startup_run).
+# (record_startup_run). The Stripe secret keys are held back (COMMERCE_HOLD, read by push_commerce_env
+# and commerce_env): the pair runs on a copy that names real customers (give_live_credentials).
+STRIPE_SECRETS="STRIPE_SECRET_KEY STRIPE_TEST_SECRET_KEY"
 release_configure() {
   phase_reached configured && return 0
-  local address
+  local address COMMERCE_HOLD="$STRIPE_SECRETS"
   convert_control_db "$NODE"
   wait_for_startup "$NODE" stack
   [ -z "$HAS_SANDBOX" ] || wait_for_startup "$SANDBOX_NODE" stack
@@ -2905,6 +2996,7 @@ release_start_demo_stores() {
 release_verify() {
   phase_reached verified && return 0
   local address
+  verify_engine_namespace
   if [ -z "$SITE_CONNECT" ]; then
     address="$(slot_address "$(slot_coordinator_address "$SLOT")")" || exit 1
     open_private_site "$NODE" "$address"
@@ -2917,6 +3009,31 @@ release_verify() {
   [ -z "$HAS_SANDBOX" ] || { release_start_demo_stores; release_reset_demo_tier copy; verify_sandbox_demos; }
   close_private_site
   release_set PHASE verified
+}
+
+# What the pair was not given while it ran on copies (the mail key on both VMs, the Stripe secret keys
+# on the coordinator), written to provisa.env just before the front door closes. Its running
+# containers keep the environment they have; the start on the real disks, after the stop that moves
+# them, creates containers with these.
+give_live_credentials() {
+  local node key value
+  echo "== live credentials: the mail key and Stripe's secret keys, for the start on the real disks"
+  value="$(mail_key)" || exit 1
+  for node in "$NODE" ${HAS_SANDBOX:+"$SANDBOX_NODE"}; do
+    NODE="$node" set_node_env PROVISA_EMAIL_API_KEY "$value"
+  done
+  for key in $STRIPE_SECRETS; do
+    value="$(repo_env_value "$key")"
+    [ -z "$value" ] || set_node_env "$key" "$value"
+  done
+}
+
+# Refuses a live coordinator whose API container runs without them.
+verify_live_credentials() {
+  ssh_node "sudo docker exec $API_CONTAINER printenv PROVISA_EMAIL_API_KEY | grep -c ." >/dev/null \
+    || { echo "$API_CONTAINER on $NODE has no PROVISA_EMAIL_API_KEY: it would accept invitations it cannot send" >&2; exit 1; }
+  stage_commerce_compose running
+  preflight_commerce
 }
 
 # The front door closed; the old pair and the new sandbox VM stopped; the disks moved to the new
@@ -2933,6 +3050,7 @@ release_cutover() {
     wake_and_hold "$old_c"
     convert_control_db "$old_c"
   fi
+  phase_reached closed || give_live_credentials
   # The hold asks through the front door, which is closed from here to the switch.
   release_awake
   close_private_site
@@ -2952,19 +3070,23 @@ release_cutover() {
   verify_api
   [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$new_s"
   close_private_site
-  front_door_switch "$new_c" "$address" "${HAS_SANDBOX:+$new_s}"
+  front_door_switch "$new_c" "$address" "${HAS_SANDBOX:+$new_s}" "$(slot_namespace "$SLOT")"
   release_set PHASE switched CUTOVER_AT "$(date +%s)"
   echo "== cutover: $SITE runs $TAG on $new_c; the old pair is stopped and kept until $(clock_time $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS))) (release-rollback)"
 }
 
+# The engines the old pair left running are stopped first: the cost guard watches the new slot's now.
 # The site, through the front door, on the disks themselves: the new sandbox VM's tier started
 # against them, so every demo is walked again. A failure here is answered by release-rollback, or
 # by running the release again once its cause is fixed.
 release_verify_live() {
   phase_reached live && return 0
+  old_namespace_recorded || exit 1
+  stop_slot_engines "$OLD_NAMESPACE"
   if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$NODE" "$SANDBOX_NODE"; else wake_and_hold "$NODE"; fi
   verify
   verify_api
+  verify_live_credentials
   [ -z "$HAS_SANDBOX" ] || { release_reset_demo_tier live; verify_sandbox_demos; }
   release_set PHASE live
 }
@@ -2996,25 +3118,28 @@ release_wait_window() {
   done
 }
 
-# The inactive pair deleted, its addresses with it, and each read back gone: after the rollback
+# The inactive pair deleted, its addresses and its engines' namespace with it, and each read back gone: after the rollback
 # window, or after a rollback (the new pair then, with its test copies). Only that slot's resources
 # may be deleted, and only while both disks are on the coordinator that stays.
 release_finish() {
-  local doomed keep keep_c coord sandbox
+  local doomed namespace keep keep_c coord sandbox
   case "$PHASE" in
     recorded)
       [ "$(date +%s)" -ge $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS)) ] || {
         echo "release-finish: the rollback window lasts until $(clock_time $((CUTOVER_AT + ROLLBACK_WINDOW_SECONDS))); nothing deleted" >&2
         exit 1
       }
-      doomed="$OLD_SLOT" ;;
-    rolled-back) doomed="$SLOT" ;;
+      old_namespace_recorded || { echo "release-finish: nothing deleted" >&2; exit 1; }
+      doomed="$OLD_SLOT" namespace="$OLD_NAMESPACE" ;;
+    rolled-back) doomed="$SLOT" namespace="$(slot_namespace "$SLOT")" ;;
     finished) echo "== release $TAG: finished"; return 0 ;;
     *) echo "release-finish: release ${TAG:-none} is at phase ${PHASE:-none}: nothing to finish (release goes on, release-rollback ends it)" >&2; exit 1 ;;
   esac
   keep="$(slots_json active)"
   keep_c="$(slot_coordinator "$keep")"
   [ "$doomed" != "$keep" ] || { echo "release-finish: $doomed is the active slot" >&2; exit 1; }
+  [ "$namespace" != "$(slots_json namespace "$keep")" ] \
+    || { echo "release-finish: $namespace holds the engines of $keep, the active slot; nothing deleted" >&2; exit 1; }
   local disk user
   for disk in "$CONTROL_DB_DISK" "$OBJECT_STORE_DISK"; do
     user="$(disk_user "$disk")" || exit 1
@@ -3025,10 +3150,13 @@ release_finish() {
   coord="$(slot_coordinator "$doomed")" sandbox="$(slot_sandbox "$doomed")"
   echo "== release-finish: deleting slot $doomed ($coord${HAS_SANDBOX:+, $sandbox})"
   slots_json remove "$doomed"
-  release_apply "$(slot_actions "$doomed" delete)" \
+  release_apply "$(slot_actions "$doomed" delete)|$(engine_actions "$namespace" delete)" \
     "google_compute_address.coordinator_internal[\"$doomed\"]" "google_compute_instance.coordinator[\"$doomed\"]" \
     "google_compute_address.sandbox_internal[\"$doomed\"]" "google_compute_instance.sandbox[\"$doomed\"]" \
-    "google_compute_instance_iam_member.sandbox_power[\"$doomed\"]"
+    "google_compute_instance_iam_member.sandbox_power[\"$doomed\"]" \
+    "kubernetes_namespace.engines[\"$namespace\"]" \
+    "kubernetes_role.engine_operator[\"$namespace\"]" "kubernetes_role_binding.engine_operator[\"$namespace\"]" \
+    "kubernetes_role.engine_stopper[\"$namespace\"]" "kubernetes_role_binding.engine_stopper[\"$namespace\"]"
   # The instances' boot disks carry their names.
   require_gone instances "$coord" --zone "$ZONE"
   require_gone disks "$coord" --zone "$ZONE"
@@ -3038,6 +3166,7 @@ release_finish() {
     require_gone disks "$sandbox" --zone "$ZONE"
     require_gone addresses "$(slot_sandbox_address "$doomed")" --region "${ZONE%-*}"
   fi
+  require_namespace_gone "$namespace"
   # A rolled-back release's test copies were never moved off its coordinator.
   if [ "$PHASE" = rolled-back ] && [ -n "$CTL_COPY" ]; then
     local snapshot
@@ -3061,6 +3190,8 @@ release_rollback() {
   case "$PHASE" in
     created | configured | verified | "")
       [ -n "$TAG" ] || { echo "release-rollback: no release in flight" >&2; exit 1; }
+      # No cost guard watches them, and the new pair is kept for a look.
+      stop_slot_engines "$(slot_namespace "$SLOT")"
       release_set PHASE rolled-back
       echo "== release-rollback: $TAG never took the front door; release-finish deletes its instances"
       return 0 ;;
@@ -3070,7 +3201,7 @@ release_rollback() {
   old_c="$(slot_coordinator "$OLD_SLOT")" new_c="$(slot_coordinator "$SLOT")"
   old_s="$(slot_sandbox "$OLD_SLOT")" new_s="$(slot_sandbox "$SLOT")"
   # Before this run moves anything: its last apply needs the module and every variable.
-  { release_module "$TAG" && release_variables_set; } || { echo "release-rollback: nothing was moved by this run" >&2; exit 1; }
+  { old_namespace_recorded && release_module "$TAG" && release_variables_set; } || { echo "release-rollback: nothing was moved by this run" >&2; exit 1; }
   echo "== release-rollback: $new_c -> $old_c${PHASE:+ (from phase $PHASE)}"
   release_awake
   if ! rollback_reached back-switched; then
@@ -3086,11 +3217,13 @@ release_rollback() {
     # Once its coordinator answers, as the cutover starts the new one (release_cutover).
     [ -z "$HAS_SANDBOX" ] || gce_zonal instances start "$old_s"
     close_private_site
-    front_door_switch "$old_c" "$address" "${HAS_SANDBOX:+$old_s}"
+    front_door_switch "$old_c" "$address" "${HAS_SANDBOX:+$old_s}" "$OLD_NAMESPACE"
     release_set PHASE back-switched
   fi
   if [ -n "$HAS_SANDBOX" ]; then wake_and_hold "$old_c" "$old_s"; else wake_and_hold "$old_c"; fi
   if ! rollback_reached back-live; then
+    # The cost guard watches the old slot's engines again, and the new coordinator is stopped.
+    stop_slot_engines "$(slot_namespace "$SLOT")"
     verify
     verify_api
     release_set PHASE back-live
@@ -3174,12 +3307,14 @@ case "$TARGET" in
     exit 0 ;;
   release)
     # REQ-2421. The old coordinator is held awake while the new pair is built and tested beside it:
-    # the cost guard scales every engine to zero once the coordinator it names is down. NODE and
+    # the cost guard scales its engines to zero once the coordinator it names is down. NODE and
     # SANDBOX_NODE are the new pair's, which every configure and verify step reaches, woken and held
     # (release_wake_slot) before the first of them, until the cutover lets every hold go. No cutover
     # before every verify has passed; no delete before the rollback window has passed.
     release_preflight; release_begin
     phase_reached closed || wake_and_hold "$(slot_coordinator "$OLD_SLOT")"
+    phase_reached created || release_engines_apart "$(slot_coordinator "$OLD_SLOT")"
+    phase_reached created || mail_key >/dev/null
     phase_reached created || release_key_matches "$(slot_coordinator "$OLD_SLOT")"
     phase_reached created || release_schema_check "$(slot_coordinator "$OLD_SLOT")"
     NODE="$(slot_coordinator "$SLOT")" SANDBOX_NODE="$(slot_sandbox "$SLOT")"
