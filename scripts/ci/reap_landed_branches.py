@@ -21,6 +21,9 @@ land through their fix branches), bench/* (result branches landed by hand), wip/
 whose tip is younger than --min-age-hours (a job branch just cut from main has no commits yet and
 passes the ancestor test).
 
+land3.sh deletes branches while this runs, so a listed branch may be gone by the time of the push. It
+counts as reaped. Any other refused deletion fails the run with git's text.
+
 Usage: reap_landed_branches.py [--remote origin] [--main main] [--min-age-hours 6] [--delete]
 Without --delete it only prints what it would delete.
 """
@@ -57,7 +60,10 @@ class Landed:
 
 
 def git(repo: str, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["git", "-C", repo, *args], check=check, capture_output=True, text=True)
+    done = subprocess.run(["git", "-C", repo, *args], check=False, capture_output=True, text=True)
+    if check and done.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} exited {done.returncode}:\n{done.stderr}")
+    return done
 
 
 def is_protected(branch: str) -> bool:
@@ -114,8 +120,20 @@ def find_landed(
 
 def delete(repo: str, remote: str, branches: list[str]) -> None:
     for i in range(0, len(branches), DELETE_BATCH):
-        batch = branches[i : i + DELETE_BATCH]
-        git(repo, "push", remote, "--delete", *batch)
+        pending = branches[i : i + DELETE_BATCH]
+        while pending:
+            try:
+                git(repo, "push", remote, "--delete", *pending)
+                break
+            except RuntimeError as refused:
+                # git refuses the whole push when one branch is already gone: push the rest again.
+                print(refused, file=sys.stderr)
+                heads = git(repo, "ls-remote", "--heads", remote).stdout.splitlines()
+                on_remote = {line.split("\trefs/heads/", 1)[1] for line in heads}
+                left = [branch for branch in pending if branch in on_remote]
+                if left == pending:
+                    raise
+                pending = left
 
 
 def main(argv: list[str] | None = None) -> int:

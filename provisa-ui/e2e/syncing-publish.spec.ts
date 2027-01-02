@@ -42,6 +42,7 @@ const ENTRY = {
   role: "admin",
   datazone_project_id: "",
   delta_share: false,
+  export_cron: "",
   import_cron: "",
   api_key_set: false,
   token_set: false,
@@ -55,6 +56,13 @@ const ENTRY = {
   products: [],
 };
 
+/** What started a recorded run, and when. */
+const RAN = {
+  trigger: "manual",
+  started_at: "2027-01-02T08:00:00+00:00",
+  finished_at: "2027-01-02T08:00:05+00:00",
+};
+
 const PREMIUM_STATE = {
   entitled: true,
   required_tier: "premium",
@@ -62,9 +70,14 @@ const PREMIUM_STATE = {
   beta_providers: [],
   // REQ-2152: the roles an entry may be published as.
   publishable_roles: ["admin"],
-  reconcile_cron: "0 * * * *",
   entries: [
-    { ...ENTRY, id: "marquez", provider: "openlineage", endpoint: "http://marquez:5000" },
+    {
+      ...ENTRY,
+      id: "marquez",
+      provider: "openlineage",
+      endpoint: "http://marquez:5000",
+      export_cron: "0 * * * *",
+    },
     {
       ...ENTRY,
       id: "datazone",
@@ -143,9 +156,10 @@ test("the nav reaches the page and the page lists each entry under its type", as
   await expect(
     page.getByTestId("syncing-section-data_catalog").getByTestId("syncing-row-datazone"),
   ).toBeVisible();
-  // REQ-2277: the schedule is a setting, folded above the list until it is opened.
-  await page.getByTestId("syncing-settings").getByTestId("schedule-toggle").click();
-  await expect(page.getByTestId("syncing-reconcile-cron")).toHaveValue("0 * * * *");
+  // REQ-2247: the export schedule is the entry's own setting, read and edited in its panel.
+  await page.getByTestId("syncing-row-marquez").click();
+  await clickHeadAction(page.getByTestId("syncing-edit"));
+  await expect(page.getByTestId("syncing-export-cron")).toHaveValue("0 * * * *");
 });
 
 test("turning a DataZone catalog's Export on asks for its owning project and role", async ({
@@ -223,7 +237,7 @@ test("a partial publish lists the assets the catalog rejected", async ({ page })
   const after = {
     ...PREMIUM_STATE,
     entries: PREMIUM_STATE.entries.map((e) =>
-      e.id === "marquez" ? { ...e, last_run: outcome } : e,
+      e.id === "marquez" ? { ...e, last_run: { ...outcome, ...RAN } } : e,
     ),
   };
   await page.route("**/admin/syncing", async (route: Route) => {

@@ -58,8 +58,8 @@ export const DATA: GraphData = {
     { id: "k:orders_dq", type: "checker", label: "orders_dq" },
     { id: "r:orders_profile", type: "profile", label: "orders profile" },
     { id: "g:gold", type: "tag", label: "gold" },
-    { id: "term:customer", type: "term", label: "Customer", domains: ["sales"] },
-    { id: "term:party", type: "term", label: "Party", domains: [] },
+    { id: "term:1", type: "term", label: "Customer", domains: ["sales"] },
+    { id: "term:2", type: "term", label: "Party", domains: [] },
     { id: "t:invoices", type: "relation", label: "finance.invoices", domains: ["finance"] },
     { id: "x:raw_orders", type: "relation", label: "raw.orders" },
   ],
@@ -76,8 +76,8 @@ export const DATA: GraphData = {
     { id: "10", a: "r:orders_profile", b: "t:orders", kind: "profiled" },
     { id: "11", a: "g:gold", b: "p:c360", kind: "tagged" },
     { id: "12", a: "g:gold", b: "t:customers", kind: "tagged" },
-    { id: "13", a: "term:customer", b: "c:customers.email", kind: "term_binding" },
-    { id: "14", a: "term:customer", b: "term:party", kind: "term_edge", label: "KIND_OF" },
+    { id: "13", a: "term:1", b: "c:customers.email", kind: "term_binding" },
+    { id: "14", a: "term:1", b: "term:2", kind: "term_edge", label: "KIND_OF" },
     { id: "15", a: "t:customers", b: "t:orders", kind: "relationship" },
     { id: "16", a: "t:orders", b: "t:invoices", kind: "relationship_outside" },
     { id: "17", a: "x:raw_orders", b: "t:orders", kind: "lineage" },
@@ -86,7 +86,7 @@ export const DATA: GraphData = {
 
 // REQ-2174: the same graph with what each node's hover card and detail panel say of it.
 const INFO: Record<string, Partial<GraphData["nodes"][number]>> = {
-  "term:customer": {
+  "term:1": {
     definition: "A person or company that has bought from us.",
     info: { status: "approved", stewards: ["ada"] },
   },

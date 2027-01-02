@@ -11,22 +11,24 @@
 // REQ-2425: a graph's favorite opened on its page, named by the link's ?favorite=. Its state is read
 // as the person may read it now. Pressed in Favorites, the settings it holds -- the graph's and the
 // ticked domains -- replace the current ones and stay so; a reload, Back or the bare link opens it on
-// its focus, with the settings as the reader left them since. The Ontology page's graph is drawn in
-// the page; any other opens expanded, whatever the page's list shows, and closing it drops the link.
+// its focus, with the settings as the reader left them since. REQ-2136: the page's link is then the
+// graph's own (LinkedGraph), which anyone may open, where a favorite is one person's. The Ontology
+// page's graph is drawn in the page; any other opens expanded, whatever the page's list shows.
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useSearchParams } from "react-router-dom";
 import { Alert } from "@mantine/core";
 import { isGraphState, type GraphDiagramId, type OpenedFavorite } from "../../api/favorites";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useFavoriteOpening, useOpenedFavorite } from "../../hooks/useOpenedFavorite";
 import { useViewDomains } from "../../lib/viewDomains";
 import { ONTOLOGY_SETTINGS, writeGraphSettings } from "../../pages/tables/profile3d/graphSettings";
-import { OntologyModal } from "./OntologyGraph";
+import { usePageParams } from "../list/useDetailParam";
+import { LinkedGraph } from "./LinkedGraph";
 import { favoriteGraph } from "./expandedGraph";
+import { openGraph, setGraphFocus } from "./graphLink";
 
-/** Mounted once by the page of a graph; draws nothing until a link names a favorite. */
+/** Mounted once by the page of a graph; draws nothing until a link names a favorite or a graph. */
 export function GraphFavorite({
   onOntology,
 }: {
@@ -34,7 +36,11 @@ export function GraphFavorite({
   onOntology?: (search: string) => void;
 }) {
   const opening = useFavoriteOpening();
-  return opening === null ? null : <Opened opening={opening} onOntology={onOntology} />;
+  return opening === null ? (
+    <LinkedGraph ontologyPage={onOntology !== undefined} />
+  ) : (
+    <Opened opening={opening} onOntology={onOntology} />
+  );
 }
 
 function Opened({
@@ -48,20 +54,7 @@ function Opened({
   const { favorite, error } = useOpenedFavorite(opening);
   const { selectDomains, domainsPending } = useDomainFilter();
   const within = useViewDomains();
-  const [params, setParams] = useSearchParams();
-  const close = useCallback(
-    () =>
-      setParams(
-        (was) => {
-          const next = new URLSearchParams(was);
-          next.delete("favorite");
-          return next;
-        },
-        { replace: true },
-      ),
-    [setParams],
-  );
-  const navigate = useNavigate();
+  const { write } = usePageParams();
   const held = favorite?.state ?? null;
   const state = held !== null && isGraphState(held) ? held : null;
   const id = favorite?.objectId as GraphDiagramId;
@@ -78,13 +71,13 @@ function Opened({
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the settings above are now its own
     setStanding(favorite);
-    if (graph === null) {
-      onOntology?.(state.search);
-      close();
-    } else if (opening.pressed !== null) {
-      // The page's own link: reloaded, it is no press.
-      navigate({ search: params.toString() }, { replace: true });
-    }
+    if (graph === null) onOntology?.(state.search);
+    write((p) => {
+      p.delete("favorite");
+      if (graph === null) return;
+      openGraph(p, id);
+      setGraphFocus(p, state.focus);
+    }, true);
   }, [
     state,
     favorite,
@@ -94,9 +87,8 @@ function Opened({
     selectDomains,
     graph,
     onOntology,
-    close,
-    navigate,
-    params,
+    write,
+    id,
   ]);
 
   // A favorite of anything else is of no graph: its link names another page.
@@ -107,16 +99,5 @@ function Opened({
         {problem}
       </Alert>
     );
-  if (favorite === null || state === null || graph === null || favorite !== standing) return null;
-  return (
-    <OntologyModal
-      key={`${opening.id}-${opening.pressed}`}
-      opened
-      onClose={close}
-      title={favorite.label}
-      selected={graph.home?.focus ?? null}
-      foci={state.focus}
-      {...graph}
-    />
-  );
+  return null;
 }

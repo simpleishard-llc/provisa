@@ -37,8 +37,8 @@ if TYPE_CHECKING:
 # per LLM operation (this is what "change the LLM provider for NL" edits — sql_generation);
 # `vector_models` is the embedding registry the org's own semantic search uses; `nl` carries the
 # NL rate limit. Any key not listed here is deployment-wide by definition and is rejected.
-# REQ-1074: metadata_export is org-scoped — the catalog an org publishes to, and the credentials
-# it publishes with, belong to that org, not to the deployment.
+# REQ-1074: catalogs is org-scoped — the catalogs an org publishes to, the credentials it publishes
+# with and each one's schedules (REQ-2247) belong to that org, not to the deployment.
 # REQ-1266, REQ-1327: `naming` carries the org's DOMAIN MODE (use_domains/default_domain) and its
 # naming conventions (convention, sql_convention, domain_prefix), which provisa.compiler.naming
 # reads for the org a compile is bound to.
@@ -53,7 +53,6 @@ ORG_OVERRIDABLE_KEYS: frozenset[str] = frozenset(
         "vector_models",
         "ai_endpoints",  # REQ-1790
         "nl",
-        "metadata_export",
         "catalogs",  # REQ-2122: the catalogs the org connects to, for export and import
         "naming",
         "redirect",
@@ -157,9 +156,10 @@ async def write_org_overrides(
     """Upsert the given override keys; a ``None`` value DELETES the row (reverting to deployment).
 
     Returns the keys written. Raises ValueError on a key outside :data:`ORG_OVERRIDABLE_KEYS` —
-    an org must not be able to reach a deployment-wide setting through this door.
+    an org must not be able to reach a deployment-wide setting through this door. Deleting a row
+    reaches none, so a row of a key that is no longer a setting can still be deleted.
     """
-    unknown = set(updates) - ORG_OVERRIDABLE_KEYS
+    unknown = {key for key, value in updates.items() if value is not None} - ORG_OVERRIDABLE_KEYS
     if unknown:
         raise ValueError(f"not org-overridable: {', '.join(sorted(unknown))}")
     for block, owned in ORG_BLOCK_FIELDS.items():

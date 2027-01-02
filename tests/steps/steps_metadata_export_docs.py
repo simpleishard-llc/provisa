@@ -6,7 +6,7 @@
 """Step definitions for REQ-1368 — the published metadata-export documentation page.
 
 The page is checked against the code it describes rather than against a copy of itself: the
-provider list comes from the registry, the settings list from ``MetadataExportConfig``. A
+provider list comes from the registry, the settings list from ``CatalogConnection``. A
 provider or a setting added later fails this test until the page mentions it, which is the only
 thing that keeps a docs page from drifting into fiction.
 """
@@ -21,7 +21,7 @@ import yaml
 from pytest_bdd import given, scenarios, then, when
 
 from provisa.api.metadata_export import registered_providers
-from provisa.core.models import MetadataExportConfig
+from provisa.core.models import CatalogConnection
 
 scenarios("../features/REQ-1368.feature")
 
@@ -101,7 +101,7 @@ def _providers(shared_data):
 
 @then("the page documents each configuration setting the export config accepts")
 def _settings(shared_data):
-    for field in MetadataExportConfig.model_fields:
+    for field in CatalogConnection.model_fields:
         assert f"`{field}`" in shared_data["text"], field
 
 

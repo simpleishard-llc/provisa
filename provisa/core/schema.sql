@@ -1183,10 +1183,10 @@ CREATE TABLE IF NOT EXISTS catalog_standing_choices (
     UNIQUE (entry, direction, kind)
 );
 
--- REQ-2247: each unattended run of a Syncing entry's direction (a scheduled import): when it
--- ran, how it was started, its outcome, what it applied and what it held (each a JSON list of
--- {kind, object, reason}), and the error of a run that failed. Mirrors
--- schema_org.catalog_sync_runs.
+-- REQ-2247: each run of a Syncing entry's direction: when it ran, how it was started, its
+-- outcome, what an Import applied and held (each a JSON list of {kind, object, reason_code,
+-- params}) or an Export published and the catalog rejected ({kind, count} and {object, reason}),
+-- and the error of a run that failed. Mirrors schema_org.catalog_sync_runs.
 CREATE TABLE IF NOT EXISTS catalog_sync_runs (
     id          SERIAL PRIMARY KEY,
     entry       TEXT NOT NULL,

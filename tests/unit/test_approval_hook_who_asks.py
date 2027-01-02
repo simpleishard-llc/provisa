@@ -393,7 +393,7 @@ async def _reconcile(_p, monkeypatch, read):
 
     monkeypatch.setattr(publishing, "publish_snapshot", _reads_then_stops(read))
     with pytest.raises(_Stop):
-        await publishing.reconcile_org(ORG)
+        await publishing.reconcile_entry(ORG, "atlas")
 
 
 async def _drain(_p, monkeypatch, read):

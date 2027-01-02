@@ -146,6 +146,11 @@ class SourceDescriptor:
     write_refused_forms: frozenset[str] = frozenset()
     #: Which of ``order`` (ORDER BY) and ``limit`` its own UPDATE and DELETE take (REQ-2074).
     write_row_bounds: frozenset[str] = frozenset()
+    #: How each column of a table Provisa creates in it is spelled, by the column's IR type, in its
+    #: own dialect (REQ-1926, CREATE TABLE ... AS SELECT). None: Provisa creates no table in it. A
+    #: type left out has no column there that holds its values whole; ``numeric`` left out is a
+    #: decimal it takes only with a size.
+    new_table_types: Mapping[str, str] | None = None
 
     # --- What its configuration takes ------------------------------------------------------
     #: Each table carries the query that produces its rows (REQ-1668, REQ-1683).

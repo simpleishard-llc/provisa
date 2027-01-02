@@ -72,6 +72,17 @@ export interface PublishOutcome {
   errors: { asset: string; message: string }[];
 }
 
+/** One recorded Export run, whichever server ran it: started by the entry's schedule, by Publish
+ *  now, or by the change it published as it happened (REQ-2247, REQ-1072). */
+export interface ExportRun extends PublishOutcome {
+  trigger: "schedule" | "manual" | "change";
+  started_at: string;
+  finished_at: string;
+}
+
+/** The setting that holds each direction's schedule, which a refusal of it names. */
+export type ScheduleField = "export_cron" | "import_cron";
+
 /** One entry as the server reports it.
  *
  *  Credentials appear only as `*_set` booleans: the server never returns a stored secret, so
@@ -101,6 +112,9 @@ export interface SyncEntry {
   datazone_project_id: string;
   /** Whether a Unity Catalog catalog also gets each product as a Delta Share. */
   delta_share: boolean;
+  /** REQ-2247: the crontab of the entry's Export, a full publish; empty is no schedule. Only an
+   *  entry that exports has one. */
+  export_cron: string;
   /** REQ-2247: the crontab of the entry's Import; empty is no schedule. Only an entry that
    *  imports has one. */
   import_cron: string;
@@ -110,8 +124,8 @@ export interface SyncEntry {
   google_service_account_json_set: boolean;
   aws_access_key_id_set: boolean;
   aws_secret_access_key_set: boolean;
-  /** The last publish this server ran to it, or null when it has not published to it. */
-  last_run: PublishOutcome | null;
+  /** The entry's last recorded Export run, or null when none was run. */
+  last_run: ExportRun | null;
   /** The entry's last recorded Import run, or null when none was run. */
   last_import: ImportRun | null;
   /** REQ-2259: each data product's latest outcome on this entry, from the recorded publishes. */
@@ -137,8 +151,6 @@ export interface SyncingState {
   beta_providers: string[];
   /** REQ-2152: the roles an entry may be published as -- those whose reads the caller holds. */
   publishable_roles: string[];
-  /** The organisation-wide schedule of the full publish to every entry that exports. */
-  reconcile_cron: string;
   entries: SyncEntry[];
 }
 
@@ -202,6 +214,7 @@ export const blankEntry = (type: SyncEntry["type"]): SyncEntry => ({
   role: null,
   datazone_project_id: "",
   delta_share: false,
+  export_cron: "",
   import_cron: "",
   api_key_set: false,
   token_set: false,
@@ -254,7 +267,8 @@ async function ok<T>(res: Response, op: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/** A save the server refused: its reason, and the entry and field it names (`import_cron`). */
+/** A save the server refused: its reason, and the entry and field it names (`export_cron`,
+ *  `import_cron`). */
 export class SyncingRefused extends Error {
   readonly entry: string | null;
   readonly field: string | null;
@@ -280,10 +294,9 @@ export async function fetchProductSyncStatus(): Promise<Record<string, ProductSy
   return body.products;
 }
 
-/** The whole list is sent: an entry left out of it is removed. The schedule is kept when sent. */
+/** The whole list is sent: an entry left out of it is removed. */
 export async function setSyncing(body: {
   entries: SyncEntryUpdate[];
-  reconcile_cron?: string;
 }): Promise<{ success: boolean; entries: string[] }> {
   const res = await fetch(`${API_BASE}/admin/syncing`, {
     method: "PUT",

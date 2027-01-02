@@ -663,7 +663,7 @@ def refund_order(payload, session):
 
 `provisa metadata export` 是 shell 層的作業，執行於受治理的 RPC 路徑之外。它向 `/admin/syncing/publish` 傳送請求，觸發正在執行的伺服器按需發佈中繼資料，也就是 Context Sync 頁面上 **Publish now** 所執行的發佈，對象是每個方向包含 Export 的項目。
 
-當設定的 `reconcile_cron` 排程粒度不夠細時，可用它從 cron 或 CI 驅動定時匯出：
+當設定的 `export_cron` 排程粒度不夠細時，可用它從 cron 或 CI 驅動定時匯出：
 
 ```bash
 provisa metadata export --api https://acme.provisa.org --token "$PROVISA_API_TOKEN"

@@ -224,7 +224,7 @@ provisa metadata export \
 # 0 6 * * *  provisa metadata export --api https://acme.provisa.org >> /var/log/provisa-export.log 2>&1
 ```
 
-完整的設定參考見 [中繼資料匯出](metadata-export.md#from-the-command-line)，涵蓋提供者、憑證、`reconcile_cron` 以及快照內容。
+完整的設定參考見 [中繼資料匯出](metadata-export.md#from-the-command-line)，涵蓋提供者、憑證、`export_cron` 以及快照內容。
 
 ---
 

@@ -177,7 +177,7 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   },
 }));
 
-import { OntologySnippet } from "../OntologyGraph";
+import { OntologySnippet } from "./onPage";
 import { productPreset, termPreset } from "../ontologyPresets";
 
 const DATA_READ = {
@@ -244,14 +244,14 @@ async function explorer() {
 
 describe("a term's graph expanded, in 2D", () => {
   it.each([
-    ["term", "term:party", "Party"],
+    ["term", "term:2", "Party"],
     ["column", "c:customers.email", "email"],
     ["table", "t:customers", "sales.customers"],
     ["product", "p:c360", "customer_360"],
   ])("opens the detail panel on a %s tapped on the canvas", async (_kind, id, label) => {
     render(
       <OntologySnippet
-        preset={{ ...termPreset(0), focus: "term:customer" }}
+        preset={{ ...termPreset(0), focus: "term:1" }}
         name="Customer"
         testId="graph-panel"
       />,
@@ -267,14 +267,14 @@ describe("a term's graph expanded, in 2D", () => {
   });
 
   it.each([
-    ["term", "term:party", "Party"],
+    ["term", "term:2", "Party"],
     ["column", "c:customers.email", "email"],
     ["table", "t:customers", "sales.customers"],
     ["product", "p:c360", "customer_360"],
   ])("shows the hidden detail panel on a %s tapped on the canvas", async (_kind, id, label) => {
     render(
       <OntologySnippet
-        preset={{ ...termPreset(0), focus: "term:customer" }}
+        preset={{ ...termPreset(0), focus: "term:1" }}
         name="Customer"
         testId="graph-panel"
       />,
@@ -303,18 +303,18 @@ describe("the product panel in 2D", () => {
     // REQ-2174 (amended 2026-11-12, A HOP IS A STEP BETWEEN TERMS): it opens at 1 hop -- the
     // product's tables, their columns tied to terms, those terms, and Party a step across a term
     // link.
-    await waitFor(() => expect(ids("node")).toContain("term:party"));
+    await waitFor(() => expect(ids("node")).toContain("term:2"));
     expect(ids("node")).toEqual([
       "c:customers.email",
       "c:orders.total",
       "p:c360",
       "t:customers",
       "t:orders",
+      "term:1",
+      "term:2",
       "term:amount",
-      "term:customer",
-      "term:party",
     ]);
-    expect(laneOf("term:customer")).toBe("term");
+    expect(laneOf("term:1")).toBe("term");
     expect(laneOf("c:customers.email")).toBe("column");
     expect(laneOf("t:orders")).toBe("table");
     expect(laneOf("p:c360")).toBe("product");
@@ -347,7 +347,7 @@ describe("the full graph in 2D", () => {
     const full = await explorer();
     // A product's graph opens on the product: the whole ontology is the rest of the model.
     fireEvent.click(within(full).getByTestId("graph3d-rest"));
-    await waitFor(() => expect(laneOf("term:party")).toBe("term"));
+    await waitFor(() => expect(laneOf("term:2")).toBe("term"));
     expect(laneOf("p:c360")).toBe("product");
     expect(ids("node")).not.toContain("d:sales");
     for (const id of ["graph3d-layout", "graph3d-rotate", "graph3d-grid", "graph3d-attraction"])
@@ -384,7 +384,7 @@ describe("the full graph in 2D", () => {
     const full = await explorer();
     // The term link it names is past the product's own: Party is in the rest of the model.
     fireEvent.click(within(full).getByTestId("graph3d-rest"));
-    await waitFor(() => expect(laneOf("term:party")).toBe("term"));
+    await waitFor(() => expect(laneOf("term:2")).toBe("term"));
     fireEvent.click(screen.getByTestId("graph3d-lanes-mermaid"));
     await screen.findByText("Copied");
     const text = (writeText.mock.calls[0] as unknown as [string])[0];
@@ -445,7 +445,7 @@ describe("the 2D view's controls (2D SHOWS ONLY 2D CONTROLS)", () => {
 describe("what each lane node says (EVERY LANE NODE INFORMS AND LINKS)", () => {
   it("gives a term's hover card its definition, status and stewards", async () => {
     await explorer();
-    hover("term:customer");
+    hover("term:1");
     const facts = await screen.findByTestId("graph3d-lanes-tip-facts");
     expect(facts).toHaveTextContent("A person or company that has bought from us.");
     expect(facts).toHaveTextContent("Approved");
@@ -572,7 +572,7 @@ describe("the detail panel's names (NAMES WRAP, NEVER CUT)", () => {
 describe("the hover card and the stage (what the frame does to it)", () => {
   it("draws the card outside the stage, so the frame clips nothing and the legend stays behind it", async () => {
     await explorer();
-    hover("term:customer");
+    hover("term:1");
     const tip = await screen.findByTestId("graph3d-lanes-tip");
     const stage = screen.getByTestId("graph3d-lanes");
     expect(stage.contains(tip)).toBe(false);

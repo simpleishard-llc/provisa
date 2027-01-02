@@ -723,7 +723,7 @@ async def test_a_role_with_empty_lists_exports_a_config_the_loader_accepts():
 async def test_a_syncing_entry_round_trips_through_config_export_and_import():  # REQ-2247
     """An entry's type, direction and export settings are written to the exported configuration
     and read back by the loader unchanged."""
-    from provisa.core.models import CatalogConnection, MetadataExportConfig
+    from provisa.core.models import CatalogConnection
 
     entries = [
         {
@@ -737,6 +737,7 @@ async def test_a_syncing_entry_round_trips_through_config_export_and_import():  
             "domains": ["sales"],
             "role": "steward",
             "datazone_project_id": "prj_1",
+            "export_cron": "*/15 * * * *",
         },
         {
             "id": "uc",
@@ -749,8 +750,7 @@ async def test_a_syncing_entry_round_trips_through_config_export_and_import():  
         {"id": "terms", "type": "ontology", "direction": "import"},
         {"id": "own", "type": "custom", "direction": "both"},
     ]
-    base = {"catalogs": entries, "metadata_export": {"reconcile_cron": "*/15 * * * *"}}
-    cfg = await _run(base=base, tables=[])
+    cfg = await _run(base={"catalogs": entries}, tables=[])
     loaded = yaml.safe_load(yaml.safe_dump(cfg))
 
     def _held(entry: CatalogConnection) -> dict:
@@ -773,9 +773,7 @@ async def test_a_syncing_entry_round_trips_through_config_export_and_import():  
         "prj_1",
         True,
     )
-    assert MetadataExportConfig.model_validate(loaded["metadata_export"]).reconcile_cron == (
-        "*/15 * * * *"
-    )
+    assert [e["export_cron"] for e in back] == ["*/15 * * * *", "", "", ""]
 
 
 async def test_a_file_with_includes_is_written_whole_and_reads_back_its_model_once(

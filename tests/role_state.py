@@ -91,6 +91,8 @@ class RoleState(SimpleNamespace):
         # As the real state: a generation, its plan store and the sources' types (no source here).
         attrs.setdefault("schema_boot_id", "boot")
         attrs.setdefault("schema_version", 1)
+        # As the real state's model (GovernedModel.saved_at): none of its parts saved since a build.
+        attrs.setdefault("saved_at", {})
         attrs.setdefault("source_types", {})
         if "compiled_query_cache" not in attrs:
             from provisa.compiler.compiled_query_cache import CompiledQueryCache

@@ -233,7 +233,7 @@ provisa metadata export \
 # 0 6 * * *  provisa metadata export --api https://acme.provisa.org >> /var/log/provisa-export.log 2>&1
 ```
 
-[Metadata Export](metadata-export.md#from-the-command-line) has the full configuration reference, covering providers, credentials, `reconcile_cron` and the snapshot's contents.
+[Metadata Export](metadata-export.md#from-the-command-line) has the full configuration reference, covering providers, credentials, `export_cron` and the snapshot's contents.
 
 ---
 

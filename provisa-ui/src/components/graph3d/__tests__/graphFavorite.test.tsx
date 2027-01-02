@@ -73,7 +73,8 @@ vi.mock("../useFocusCatalog", async (importOriginal) => ({
 }));
 
 import { GraphFavorite } from "../GraphFavorite";
-import { OntologySnippet, OntologyView, ProductMapButton } from "../OntologyGraph";
+import { OntologyView } from "../OntologyGraph";
+import { OntologySnippet, ProductMapButton } from "./onPage";
 import { expandedGraph, graphDiagramId } from "../expandedGraph";
 import { productPreset, termPreset } from "../ontologyPresets";
 import {
@@ -167,7 +168,7 @@ beforeEach(() => {
 
 describe("the star", () => {
   it("stands on the Ontology page's graph and its expanded view, named by the search", async () => {
-    render(<OntologyView search="customer" />);
+    render(<OntologyView search="customer" onSearch={() => {}} />);
     await press("ontology-favorite");
     expect(kept().label).toBe("customer");
     expect(kept().target).toMatchObject({
@@ -254,7 +255,7 @@ describe("a graph's favorite opened", () => {
     render(
       <>
         <GraphFavorite onOntology={search} />
-        <OntologyView search="customer" />
+        <OntologyView search="customer" onSearch={() => {}} />
         <Link to="?favorite=9" state={{ favoriteOpened: 1 }}>
           press
         </Link>
@@ -272,7 +273,7 @@ describe("a graph's favorite opened", () => {
   });
 
   it("opens on every term and product it was focused on", async () => {
-    const focus = ["p:c360", "term:customer"];
+    const focus = ["p:c360", "term:1"];
     fetchFavorite.mockResolvedValue(opened("p:c360", { focus }));
     open("?favorite=9", 1);
     await press("graph3d-favorite");
@@ -283,12 +284,17 @@ describe("a graph's favorite opened", () => {
     fetchFavorite.mockResolvedValue(opened("p:c360", { focus: ["p:c360"] }));
     const first = open("?favorite=9", 1);
     await screen.findByTestId("graph3d-dimension");
-    // The page's link is its own from here: the press is not in it.
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("?favorite=9 null"));
+    // The page's link is the graph's own from here (REQ-2136): neither the favorite, which is one
+    // person's, nor the press is in it.
+    const where = screen.getByTestId("where");
+    await waitFor(() => expect(where).toHaveTextContent(/graph=p%3Ac360.*g\.hops=3.* null$/));
+    expect(where).not.toHaveTextContent("favorite");
+    fireEvent.click(screen.getByRole("radio", { name: "4" }));
+    await waitFor(() => expect(where).toHaveTextContent("g.hops=4"));
+    const link = (where.textContent as string).split(" ")[0];
     first.unmount();
     filter.selectDomains.mockClear();
-    writeGraphSettings(PRODUCT_KEY, { depth: "4" });
-    open("?favorite=9", null);
+    open(link, null);
     await press("graph3d-favorite");
     expect(kept().target.state).toMatchObject({ focus: ["p:c360"], settings: { depth: "4" } });
     expect(filter.selectDomains).not.toHaveBeenCalled();

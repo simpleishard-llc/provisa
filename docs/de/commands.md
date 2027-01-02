@@ -679,7 +679,7 @@ Die Beschreibung, die Sie im Docstring oder JSDoc-Kommentar schreiben, wird zur 
 `provisa metadata export` ist ein Job der Shell-Ebene und läuft außerhalb des geregelten RPC-Wegs. Er stößt die bedarfsgesteuerte Metadaten-Veröffentlichung des laufenden Servers an, indem er an `/admin/syncing/publish` sendet, die Veröffentlichung, die **Publish now** auf der Seite Context Sync ausführt, an jeden Eintrag, dessen Richtung Export einschließt.
 
 Nutzen Sie ihn für zeitgesteuerte Exporte aus cron oder CI, wenn der konfigurierte Zeitplan
-`reconcile_cron` nicht feingranular genug ist:
+`export_cron` nicht feingranular genug ist:
 
 ```bash
 provisa metadata export --api https://acme.provisa.org --token "$PROVISA_API_TOKEN"

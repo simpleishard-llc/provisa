@@ -28,6 +28,20 @@ Each turn of a conversation reads under the rules in force when it reads, and so
 
 A run that a trigger starts also reads your attributes again before each step. If one changed, the run ends there, as it does when a role is taken from you, and its later reads and closing words do not happen.
 
-Rows that an earlier turn already showed you, while you were allowed to read them, stay in that conversation. A later turn can quote them and act on them. A tightened rule is not applied back over a conversation's history.
+Rows that an earlier turn already showed you, while you were allowed to read them, stay in that conversation. A later turn can quote them and act on them. A tightened rule is not applied back over a conversation's history, except where an answer in it paused (see [What ends a paused answer](#what-ends-a-paused-answer)).
+
+## What ends a paused answer
+
+An agent's answer pauses when it asks you to choose something or to confirm a change in your browser. If you may not open the Explore pages, Provisa keeps what the answer had read on the server until you reply. The conversation then depends on what was kept, and it ends in these cases:
+
+- The way your role reads a table that answer read has changed. A new row rule, a mask, a change to your entitlement lists, a removed table, or a column added to that table each count.
+- The conversation has gone unused for 7 days.
+- You continue it as another person, in another role or with another agent.
+
+A change to a table the answer did not read leaves the conversation going. The tables it read include those a row rule looks up and those behind a view. The names and descriptions of tables and columns the agent looked up stay in a kept answer, even if your role can no longer see them.
+
+Provisa cannot tell which tables some steps read, such as a command, a metric, statistics, a drawn graph, an entity lookup, a text search, or a question the agent turned into a query. After such a step, a change to any table your role reads ends the conversation.
+
+When a conversation ends this way, the chat says so and asks you to start a new one.
 
 To apply a tightened rule to everything, start a new conversation.

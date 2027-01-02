@@ -45,7 +45,7 @@ def served(monkeypatch):
 
     async def _govern(sql, role_id, **given):
         entered.append({"sql": sql, **given})
-        for key in ("params", "approved", "deliver", "buffered", "serve_cached"):
+        for key in ("params", "approved", "deliver", "buffered", "serve_cached", "may_create"):
             given.pop(key, None)
         governed = await _pipeline.govern_statement(sql, role_id, **given)
         return SimpleNamespace(tree=governed.tree, ctx=governed.ctx, result_shape=None)

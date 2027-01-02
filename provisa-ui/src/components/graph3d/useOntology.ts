@@ -40,6 +40,7 @@ import {
 import { readOntology } from "./ontologyRead";
 import { allHopsCypher, drawnCypher, termsCypherGraph, type Drawn } from "./ontologyCypher";
 import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
+import { depthValue } from "./hops";
 import { scopeOf, type OntologyPreset } from "./ontologyPresets";
 
 /** The language a view's query is written in: GraphQL, or -- All hops -- Cypher (REQ-2174,
@@ -268,6 +269,8 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     [t],
   );
   const [read, setRead] = useState<Read>({ all: null, error: null, done: false });
+  // What ``read.all`` was read for, and whether it is the overview's domains alone.
+  const [readFor, setReadFor] = useState<{ key: string; domainsOnly: boolean } | null>(null);
   const [scope, setScope] = useState<QueryScope | null>(null);
   const [scoped, setScoped] = useState<Loaded | null>(null);
   // The scope ``scoped`` answers. A new scope (a search typed) is read a hop at a time; until those
@@ -301,20 +304,23 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     window.addEventListener("provisa:glossary-changed", changed);
     return () => window.removeEventListener("provisa:glossary-changed", changed);
   }, []);
+  const readKey = JSON.stringify([actingRoles, focus, depthValue(depth), products, askedOn, lanes]);
   useEffect(() => {
     if (!enabled || actingRoles === null) return;
     let cancelled = false;
     const on = (askedOn === "" ? [] : askedOn.split(",")) as LayerId[];
     loadOntology(actingRoles, everything({ focus, depth, products }, on, lanes)).then(
-      (all) =>
-        !cancelled &&
+      (all) => {
+        if (cancelled) return;
         setRead({
           // Past the budget the choices are the overview's: the domains.
           all:
             all === null ? null : all.over === undefined ? all.data : overviewGraph(all.rows, said),
           error: null,
           done: true,
-        }),
+        });
+        setReadFor({ key: readKey, domainsOnly: all !== null && all.over !== undefined });
+      },
       (e: unknown) =>
         !cancelled &&
         setRead({ all: null, error: e instanceof Error ? e.message : String(e), done: true }),
@@ -322,7 +328,7 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     return () => {
       cancelled = true;
     };
-  }, [enabled, actingRoles, said, changes, focus, depth, products, askedOn, lanes]);
+  }, [enabled, actingRoles, said, changes, focus, depth, products, askedOn, lanes, readKey]);
   useEffect(() => {
     if (!enabled || actingRoles === null || scope === null) return;
     let cancelled = false;
@@ -452,6 +458,8 @@ export function useOntology(preset: OntologyPreset, enabled: boolean) {
     cypher,
     notice,
     overview,
+    pending: scope === null || scopedFor !== scope || readFor?.key !== readKey,
+    domainsOnly: readFor?.domainsOnly === true,
     ...(focus === null ? {} : { own: focus }),
   });
   return { read, drawn, query };

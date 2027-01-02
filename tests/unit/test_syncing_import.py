@@ -24,6 +24,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.api.admin import syncing_import as si
+from provisa.api.metadata_export import entry_schedules
 from provisa.api.errors import ApiError
 from provisa.api.metadata_export import sync_values as sv
 from provisa.core.models import CatalogConnection, SyncDirectionOff
@@ -275,7 +276,7 @@ async def test_only_an_entry_that_imports_on_a_schedule_has_a_job_armed(surface)
         _catalog(id="unscheduled"),
     ]
     await si.register_import_jobs(scheduler, ORG_ID)
-    assert [j.id for j in scheduler.get_jobs()] == [si.import_job_id(ORG_ID, "mz")]
+    assert [j.id for j in scheduler.get_jobs()] == [entry_schedules.job_id(ORG_ID, "import", "mz")]
     (job,) = scheduler.get_jobs()
     assert (job.func, job.args) == (si.import_job, (ORG_ID, "mz"))
 

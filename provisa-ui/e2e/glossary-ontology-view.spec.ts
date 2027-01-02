@@ -142,4 +142,48 @@ test.describe("the Glossary page's Ontology View, read from the meta domain", ()
       await removeLateralEdge();
     }
   });
+
+  test("the graph's address opens it as it stands for another reader, and Back undoes a choice", async ({
+    page,
+    browser,
+  }) => {
+    const refused = recordRefusals(page);
+    await page.goto("/context/ontology");
+    await shows(page.getByTestId("glossary-search"), refused, 90_000);
+    await page.getByTestId("glossary-ontology-toggle").click();
+    await shows(page.locator('[data-testid="ontology-stage"][data-ready]'), refused, 60_000);
+    await expect(page).toHaveURL(/panel=graph.*g\.preset=ontology/);
+    await page.getByTestId("ontology-preset").getByText("Taxonomy", { exact: true }).click();
+    await expect(page).toHaveURL(/g\.preset=taxonomy/);
+    await page.getByTestId("ontology-dimension").getByText("2D", { exact: true }).click();
+    await expect(page).toHaveURL(/g\.view=2d/);
+    const link = page.url();
+
+    // A browser of its own, holding none of the first one's settings.
+    const context = await browser.newContext();
+    const other = await context.newPage();
+    await other.goto(link);
+    const on = (view: Page, control: string, name: string) =>
+      view.getByTestId(`ontology-${control}`).getByRole("radio", { name, exact: true });
+    await expect(on(other, "dimension", "2D")).toBeChecked({ timeout: 90_000 });
+    await expect(on(other, "preset", "Taxonomy")).toBeChecked();
+    expect(other.url()).toBe(link);
+    // A value no graph has is refused by name, and the address is left as it is.
+    const wrong = link.replace("g.view=2d", "g.view=4d");
+    await other.goto(wrong);
+    await expect(other.getByTestId("ontology-link-refused")).toContainText(
+      "g.view cannot be “4d”",
+      {
+        timeout: 90_000,
+      },
+    );
+    expect(other.url()).toBe(wrong);
+    await context.close();
+
+    await page.goBack();
+    await expect(on(page, "dimension", "3D")).toBeChecked();
+    await expect(on(page, "preset", "Taxonomy")).toBeChecked();
+    await page.goBack();
+    await expect(on(page, "preset", "Ontology")).toBeChecked();
+  });
 });

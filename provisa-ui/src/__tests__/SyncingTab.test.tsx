@@ -79,6 +79,7 @@ const MARQUEZ: SyncEntry = {
   role: "steward",
   datazone_project_id: "",
   delta_share: false,
+  export_cron: "",
   import_cron: "",
   api_key_set: true,
   token_set: false,
@@ -90,6 +91,13 @@ const MARQUEZ: SyncEntry = {
   last_import: null,
   products: [],
 };
+
+/** When a recorded run ran, and what started it. */
+const RAN = {
+  trigger: "manual",
+  started_at: "2027-01-02T08:00:00+00:00",
+  finished_at: "2027-01-02T08:00:05+00:00",
+} as const;
 
 const TERMS: SyncEntry = {
   ...MARQUEZ,
@@ -112,7 +120,6 @@ function state(entries: SyncEntry[] = [MARQUEZ], over: Partial<SyncingState> = {
     providers: ["atlan", "atlas", "datazone", "openlineage", "unity_catalog"],
     beta_providers: ["atlan"],
     publishable_roles: ["analyst", "steward"],
-    reconcile_cron: "0 * * * *",
     entries,
     ...over,
   };
@@ -180,22 +187,6 @@ describe("SyncingTab", () => {
     render(<SyncingTab />);
 
     expect(await screen.findByTestId("syncing-row-atlan-prod")).toHaveTextContent("atlan (beta)");
-  });
-
-  it("shows the organisation-wide publish schedule once and saves it", async () => {
-    mockFetch.mockResolvedValue(state([MARQUEZ, TERMS]));
-    render(<SyncingTab />);
-
-    const cron = await screen.findByTestId("syncing-reconcile-cron");
-    expect(screen.getAllByTestId("syncing-reconcile-cron")).toHaveLength(1);
-    fireEvent.change(cron, { target: { value: "*/5 * * * *" } });
-    fireEvent.click(screen.getByTestId("syncing-reconcile-save"));
-
-    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
-    const body = mockSet.mock.calls[0][0];
-    expect(body.reconcile_cron).toBe("*/5 * * * *");
-    // The entries go back as they are, so saving the schedule removes none.
-    expect(body.entries.map((e) => e.id)).toEqual(["marquez", "terms"]);
   });
 
   // --- creating each type -----------------------------------------------------------------------
@@ -487,7 +478,7 @@ describe("SyncingTab", () => {
     };
     mockFetch
       .mockResolvedValueOnce(state())
-      .mockResolvedValueOnce(state([{ ...MARQUEZ, last_run: outcome }]));
+      .mockResolvedValueOnce(state([{ ...MARQUEZ, last_run: { ...outcome, ...RAN } }]));
     mockPublish.mockResolvedValue({ ok: false, entries: [outcome] });
     render(<SyncingTab />);
 
@@ -519,6 +510,8 @@ describe("SyncingTab", () => {
             published: { dataset: 4 },
             total_published: 4,
             errors: [],
+            ...RAN,
+            trigger: "schedule",
           },
         },
       ]),
@@ -529,6 +522,22 @@ describe("SyncingTab", () => {
     expect(await screen.findByTestId("syncing-last-run-badge")).toHaveTextContent(
       "4 assets published",
     );
+    expect(screen.getByTestId("syncing-last-run-when")).toHaveTextContent("Scheduled run");
+    expect(screen.getByTestId("syncing-last-run-time")).toHaveAttribute("datetime", RAN.started_at);
+  });
+
+  it.each([
+    ["manual", "Run by hand"],
+    ["change", "Published on a change"],
+  ] as const)("says what started a %s publish", async (trigger, said) => {
+    const run = { id: "marquez", provider: "openlineage", ok: true, published: {}, errors: [] };
+    mockFetch.mockResolvedValue(
+      state([{ ...MARQUEZ, last_run: { ...run, total_published: 0, ...RAN, trigger } }]),
+    );
+    render(<SyncingTab />);
+
+    await open("marquez");
+    expect(await screen.findByTestId("syncing-last-run-when")).toHaveTextContent(said);
   });
 
   it("offers no Publish now for a data catalog whose Export is off", async () => {
@@ -575,6 +584,7 @@ describe("SyncingTab", () => {
             published: { tables: 3 },
             total_published: 3,
             errors: [],
+            ...RAN,
           },
         },
       ]),
@@ -642,6 +652,82 @@ describe("SyncingTab", () => {
     fireEvent.click(screen.getByTestId("syncing-save"));
 
     expect(await screen.findByText("catalog 'marquez' has no endpoint")).toBeInTheDocument();
+  });
+
+  // --- the export schedule (REQ-2247, REQ-1072) -------------------------------------------------
+
+  it("gives each data catalog that exports its own export schedule, and saves it", async () => {
+    const lab = { ...MARQUEZ, id: "lab", export_cron: "0 5 * * *" };
+    mockFetch.mockResolvedValue(state([MARQUEZ, lab, TERMS]));
+    render(<SyncingTab />);
+
+    await open("terms");
+    fireEvent.click(await screen.findByTestId("syncing-edit"));
+    expect(screen.queryByTestId("syncing-export-cron")).toBeNull();
+    fireEvent.click(screen.getByTestId("syncing-cancel"));
+
+    await open("marquez");
+    fireEvent.click(await screen.findByTestId("syncing-edit"));
+    expect(screen.getByTestId("syncing-export-cron")).toHaveValue("");
+    fireEvent.change(screen.getByTestId("syncing-export-cron"), {
+      target: { value: "0 * * * *" },
+    });
+    fireEvent.click(screen.getByTestId("syncing-save"));
+
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
+    const body = mockSet.mock.calls[0][0];
+    expect(body.entries.map((e) => [e.id, e.export_cron])).toEqual([
+      ["marquez", "0 * * * *"],
+      ["lab", "0 5 * * *"],
+      ["terms", ""],
+    ]);
+    // No schedule is kept for the organisation as a whole.
+    expect(Object.keys(body)).toEqual(["entries"]);
+  });
+
+  it("drops the export schedule when the entry stops exporting", async () => {
+    mockFetch.mockResolvedValue(
+      state([
+        { ...MARQUEZ, direction: "both", export_cron: "0 * * * *", import_cron: "0 3 * * *" },
+      ]),
+    );
+    render(<SyncingTab />);
+
+    await open("marquez");
+    fireEvent.click(await screen.findByTestId("syncing-edit"));
+    await pick("syncing-direction", "Import");
+    expect(screen.queryByTestId("syncing-export-cron")).toBeNull();
+    fireEvent.click(screen.getByTestId("syncing-save"));
+
+    await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
+    const [sent] = mockSet.mock.calls[0][0].entries;
+    expect([sent.export_cron, sent.import_cron]).toEqual(["", "0 3 * * *"]);
+  });
+
+  it("shows the server's refusal of the export schedule on its field alone", async () => {
+    mockFetch.mockResolvedValue(state([{ ...MARQUEZ, direction: "both" }]));
+    mockSet.mockRejectedValue(
+      new SyncingRefused("hourly is not a cron expression", "marquez", "export_cron"),
+    );
+    render(<SyncingTab />);
+
+    await open("marquez");
+    fireEvent.click(await screen.findByTestId("syncing-edit"));
+    fireEvent.change(screen.getByTestId("syncing-export-cron"), { target: { value: "hourly" } });
+    fireEvent.click(screen.getByTestId("syncing-save"));
+
+    expect(await screen.findByText("hourly is not a cron expression")).toBeInTheDocument();
+    expect(screen.getByTestId("syncing-export-cron")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByTestId("syncing-import-cron")).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("below the plan's tier offers no change to the export schedule", async () => {
+    mockFetch.mockResolvedValue(state([MARQUEZ], { entitled: false }));
+    render(<SyncingTab />);
+
+    await open("marquez");
+    fireEvent.click(await screen.findByTestId("syncing-edit"));
+    expect(screen.getByTestId("syncing-export-cron")).toBeDisabled();
   });
 
   // --- the import schedule, Run import now and the last import (REQ-2247) ----------------------

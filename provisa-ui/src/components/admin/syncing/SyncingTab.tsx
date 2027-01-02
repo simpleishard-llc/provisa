@@ -11,17 +11,16 @@
 // REQ-2247: the Syncing page. One list of every outside system kept in step with Provisa, under
 // three headings by type (Data Catalog, Ontology, Custom); picking one opens it in the detail
 // panel on the right, where it is read, edited, tested and, for a data catalog that exports,
-// published now. The organisation-wide schedule of the full publish is shown once, above the list
-// (REQ-1072). This page replaces the Catalogs panel and the Metadata Export screen (REQ-2122).
+// published now. Each entry's schedules are its own settings (REQ-1072). This page replaces the Catalogs panel and the Metadata Export screen (REQ-2122).
 // REQ-2259: the list can be narrowed to the entries that publish chosen data products, from the
 // record of every publish; the Data Products list links here with ?product=<id>.
 // REQ-2277: the standard page anatomy -- the header (title, filter, add), the list, and the entry
-// open in the panel named in the URL (?entry=<id>); the schedule is a setting, folded above the list.
+// open in the panel named in the URL (?entry=<id>).
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
-import { Alert, Badge, Group, Loader, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Group, Loader, Stack, Table, Text, Title } from "@mantine/core";
 import { TriangleAlert } from "lucide-react";
 import { domainNames } from "../../entityName";
 import {
@@ -42,14 +41,12 @@ import {
 } from "../../../api/syncing";
 import { useDomains } from "../../../hooks/useAdminQueries";
 import { exportProviderName } from "../../../lib/exportProviders";
-import { FormField, FormFooter, FormLayout } from "../../form/FormLayout";
 import { ListRow } from "../../list/ListTable";
 import { SortGroupTable } from "../../list/SortGroupTable";
 import { SplitPane } from "../../list/SplitPane";
 import { useRememberedDetail } from "../../list/useDetailParam";
 import { detailListOf, filterNarrowing, searchNarrowing, shownBy } from "../../list/leftOut";
 import { useUrlFilter } from "../../list/useUrlFilter";
-import { CollapsibleItem, Collapsibles } from "../../collapsible/Collapsible";
 import { FilterInput } from "../FilterInput";
 import { EntryPanel } from "./EntryPanel";
 import { SyncProductFilter } from "./SyncProductFilter";
@@ -69,8 +66,6 @@ export function SyncingTab() {
   const [error, setError] = useState("");
   const [creating, setCreating] = useState<Creating>(null);
   const [search, setSearch] = useUrlFilter();
-  const [cron, setCron] = useState("");
-  const [cronProblem, setCronProblem] = useState<string | null>(null);
   // REQ-2259: the data products the list is narrowed to, kept in the address so a link opens it.
   const [searchParams, setSearchParams] = useSearchParams();
   const productFilter = searchParams.getAll("product");
@@ -173,10 +168,7 @@ export function SyncingTab() {
   );
 
   const load = useCallback(async () => {
-    const state = await fetchSyncing();
-    setS(state);
-    setCron(state.reconcile_cron);
-    return state;
+    setS(await fetchSyncing());
   }, []);
 
   useEffect(() => {
@@ -221,16 +213,6 @@ export function SyncingTab() {
     await setSyncing({ entries });
     await load();
     openEntry(draft.id);
-  };
-
-  const saveCron = async () => {
-    setCronProblem(null);
-    try {
-      await setSyncing({ entries: kept(), reconcile_cron: cron });
-      await load();
-    } catch (e) {
-      setCronProblem(e instanceof Error ? e.message : String(e));
-    }
   };
 
   const selected = creating === null ? (s.entries.find((e) => e.id === detail.id) ?? null) : null;
@@ -345,33 +327,6 @@ export function SyncingTab() {
           {t("syncingTab.notEntitled", { tier: s.required_tier })}
         </Alert>
       )}
-      <Collapsibles id="context.sync.settings" testId="syncing-settings">
-        <CollapsibleItem value="schedule" defaultOpen={false} title={t("syncingTab.reconcileCron")}>
-          <FormLayout data-testid="syncing-schedule">
-            <FormField
-              docs="metadata-export/#how-the-target-stays-current"
-              help={t("syncingTab.reconcileCronHelp")}
-              size="medium"
-            >
-              <TextInput
-                label={t("syncingTab.reconcileCron")}
-                data-testid="syncing-reconcile-cron"
-                value={cron}
-                disabled={!s.entitled}
-                onChange={(e) => setCron(e.currentTarget.value)}
-              />
-            </FormField>
-            <FormFooter
-              problem={cronProblem ?? undefined}
-              onSave={saveCron}
-              saveProps={{
-                "data-testid": "syncing-reconcile-save",
-                disabled: !s.entitled || cron === s.reconcile_cron,
-              }}
-            />
-          </FormLayout>
-        </CollapsibleItem>
-      </Collapsibles>
       <SyncProductFilter
         products={productOptions}
         value={productFilter}

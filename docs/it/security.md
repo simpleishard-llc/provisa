@@ -903,6 +903,8 @@ Un flag salvato ha effetto subito, come una configurazione applicata, e viene re
 
 Una tabella coperta attiva l'hook su ogni protocollo, per letture e scritture, e quando viene letta tramite una vista. Per le righe inviate a `POST /data/ingest/{source}/{table}` si chiede prima che ne venga scritta alcuna. Per un'istruzione che non legge alcuna tabella registrata, come `SELECT 1`, non si chiede.
 
+Per `CREATE TABLE … AS SELECT` si chiede una volta, come `mutation`, prima che la sua query venga eseguita. `tables` elenca le tabelle lette dalla query per id, e la nuova tabella come `source.schema.table`, perché non ha ancora un id. La nuova tabella è coperta dal flag della sua sorgente o da `scope: all`, quindi si chiede per l'istruzione anche se la sua query non legge alcuna tabella. Un filtro che deve valere sulla nuova tabella fa rifiutare l'istruzione; un filtro che nomina una tabella letta dalla query vale su quella tabella.
+
 Finché un hook è impostato, nulla di ciò che Provisa conserva riceve risposta senza chiedere, a meno che non attiviate le [approvazioni ricordate](#remembered-approvals). La ripetizione di un'istruzione preparata viene richiesta di nuovo, e così una richiesta la cui risposta è nella cache delle risposte. In un ambiente le cui mutazioni sono Reversible, per una mutazione si chiede una volta, come `mutation`. La lettura delle righe che modificherebbe ne fa parte, porta lo stesso filtro aggiunto e non viene richiesta di nuovo.
 
 La costruzione di una vista materializzata su una tabella coperta viene richiesta come `build`. La vostra policy deve consentire `build`. Se nega le operazioni che non conosce, quelle viste smettono di essere aggiornate e vengono lette tramite le loro definizioni.

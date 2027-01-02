@@ -225,7 +225,7 @@ provisa metadata export \
 # 0 6 * * *  provisa metadata export --api https://acme.provisa.org >> /var/log/provisa-export.log 2>&1
 ```
 
-Полный справочник по конфигурации, включая провайдеров, учётные данные, `reconcile_cron` и содержимое снимка, находится в разделе [Экспорт метаданных](metadata-export.md#from-the-command-line).
+Полный справочник по конфигурации, включая провайдеров, учётные данные, `export_cron` и содержимое снимка, находится в разделе [Экспорт метаданных](metadata-export.md#from-the-command-line).
 
 ---
 

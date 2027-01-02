@@ -903,6 +903,8 @@ Um sinalizador salvo entra em vigor imediatamente, como uma configuração aplic
 
 Uma tabela coberta aciona o hook em todos os protocolos, para leituras e gravações, e quando é lida por meio de uma view. Para as linhas enviadas a `POST /data/ingest/{source}/{table}`, pergunta-se antes de gravar qualquer uma. Para uma instrução que não lê nenhuma tabela registrada, como `SELECT 1`, não se pergunta.
 
+Para `CREATE TABLE … AS SELECT`, pergunta-se uma vez, como `mutation`, antes de sua consulta ser executada. `tables` lista as tabelas que a consulta lê pelo id, e a nova tabela como `source.schema.table`, pois ela ainda não tem id. A nova tabela é coberta pelo sinalizador da sua fonte ou por `scope: all`, então se pergunta pela instrução mesmo que sua consulta não leia nenhuma tabela. Um filtro que precise valer na nova tabela faz a instrução ser recusada; um filtro que nomeia uma tabela lida pela consulta vale nessa tabela.
+
 Enquanto um hook estiver definido, nada do que o Provisa guarda é respondido sem perguntar, a menos que você ative as [aprovações lembradas](#remembered-approvals). A repetição de uma instrução preparada é perguntada de novo, assim como uma solicitação cuja resposta está no cache de respostas. Em um ambiente cujas mutações são Reversible, uma mutação é perguntada uma vez, como `mutation`. A leitura das linhas que ela mudaria faz parte dela, leva o mesmo filtro adicionado e não é perguntada de novo.
 
 A construção de uma exibição materializada sobre uma tabela coberta é perguntada como `build`. Sua política deve permitir `build`. Se ela negar as operações que não conhece, essas exibições deixam de ser atualizadas e são lidas por meio de suas definições.

@@ -79,6 +79,9 @@ import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
 import { focusOptions, type FocusOption } from "./useFocusCatalog";
 import { termNode } from "./ontologyData";
+import type { ArrivedLink, ShownState } from "./useGraphLink";
+import { useLinkAnswer } from "./useLinkAnswer";
+import { LinkRefused } from "./LinkRefused";
 import type { Included } from "./included";
 import { nodeHref } from "./nodeHref";
 import { LayersMenu, TermsMenu } from "./OntologyMenus";
@@ -110,7 +113,6 @@ export function GraphExplorer({
   scope,
   preset: initialPreset,
   focus: initialFocus = null,
-  foci,
   home = null,
   onRest,
   selected: initialSelected = initialFocus,
@@ -127,14 +129,13 @@ export function GraphExplorer({
   exportName,
   query,
   within = null,
+  link,
   testId = "graph3d",
 }: {
   data: GraphData;
   scope: GraphScope;
   preset: PresetId;
   focus?: string | null;
-  /** The nodes focused when the view opens, in place of ``focus`` (a favorite's, REQ-2425). */
-  foci?: string[];
   /** The product this view is the graph of: focused on it by the Focus filter, it offers the
    * rest of the model on asking, and Set Defaults comes back to it. */
   home?: string | null;
@@ -200,11 +201,19 @@ export function GraphExplorer({
      * the Focus filter offers them, not only those read for the neighbourhood drawn; null while
      * it is being read. */
     catalog?: FocusOption[] | null;
+    /** What the controls choose from, or what is drawn, is still being read for the view's scope. */
+    pending?: boolean;
+    /** ``all`` is past the budget: its domains alone, no edge type, tag or sensitivity. */
+    domainsOnly?: boolean;
   };
   /** REQ-1723: the navbar's checked domains (useViewDomains), null for no narrowing. The graph
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
    * never past them. */
   within?: ReadonlySet<string> | null;
+  /** REQ-2136: the address the graph is open at (useGraphLink), whose settings stand over the
+   * remembered ones already: its focus is taken from it, what it names is judged by what the graph
+   * holds, and it is told what the graph shows. None for a snippet, which is no view of its own. */
+  link?: ArrivedLink;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -300,7 +309,15 @@ export function GraphExplorer({
   const rotate = saved.rotate as boolean;
   const attraction = Math.min(ATTRACTION_MAX, Math.max(ATTRACTION_MIN, saved.attraction as number));
   const grid = saved.grid as boolean;
-  const [focus, setFocus] = useState<string[]>(foci ?? (initialFocus ? [initialFocus] : []));
+  const [focus, setFocus] = useState<string[]>(
+    link?.link.focus ?? (initialFocus ? [initialFocus] : []),
+  );
+  // Another link arrived (Back): the focus it names is the graph's.
+  const [linkSeq, setLinkSeq] = useState(link?.seq);
+  if (link !== undefined && link.seq !== linkSeq) {
+    setLinkSeq(link.seq);
+    if (link.link.focus !== null) setFocus(link.link.focus);
+  }
   const { depth, setDepth } = options;
   const lateral = saved.lateral as boolean;
   // The neighbourhood a focus draws, to the depth chosen.
@@ -648,6 +665,51 @@ export function GraphExplorer({
       .map((o) => o.label)
       .join(", ");
 
+  // REQ-2136: the graph as it stands, kept as a favorite and named in its link, which may name what
+  // the graph does not hold (useLinkAnswer).
+  const shownState: ShownState = {
+    settings: {
+      ...saved,
+      preset,
+      attraction,
+      flat,
+      depth: depthValue(depth),
+      includeParameterized,
+      includeViews,
+    },
+    focus: filters.focus,
+    search: search ?? "",
+  };
+  const read = query?.domainsOnly === true ? null : choices;
+  const missing = useLinkAnswer(
+    link,
+    query?.pending !== true && catalog !== null,
+    {
+      ...shownState,
+      settings: {
+        ...shownState.settings,
+        // Those this graph has: a graph's remembered layers may name one since taken away.
+        layers: scope.layerOrder.filter((l) =>
+          l === "related" ? relatedOn : savedLayers.includes(l),
+        ),
+        hiddenStatuses: filters.hiddenStatuses,
+        // A tour's 2D is the tour's alone.
+        flat: options.flat,
+        layout: savedLayout(saved.layout as string) ?? "auto",
+      },
+    },
+    {
+      domains: choices.domains,
+      edgeTypes: read && edgeTypes,
+      tags: read && read.tags,
+      sensitivities: read && read.sensitivities,
+      focus: focusable.map((o) => o.value),
+      home,
+      homeRead: focusable.some((o) => o.value === home),
+      noLayers: !flat && saved.layout === "layered" && !layeredPossible,
+    },
+  );
+
   // Layers chosen as a set (a preset's, the Layers menu's) leave Related tables as its own
   // control has it.
   const saveLayers = (chosen: readonly LayerId[]) =>
@@ -743,80 +805,83 @@ export function GraphExplorer({
   };
   // A download is named after the view (REQ-2239): the graph, and its preset where that differs.
   const viewName = preset === exportName ? exportName : `${exportName}-${preset}`;
-  const stage = query?.notice ? (
-    <div className="p3d-stage g3d-empty" data-testid={`${testId}-over-budget`}>
-      <Text size="sm" c="dimmed">
-        {query.notice}
-      </Text>
-    </div>
-  ) : over ? (
-    <div
-      className="p3d-stage g3d-empty"
-      role="status"
-      data-testid={`${testId}-over-cap`}
-      data-count={drawn.nodes.length}
-    >
-      <Stack gap="sm" maw={480}>
-        <OverCapHint
-          testId={testId}
-          message={t("provisaGraph.overCap", { count: drawn.nodes.length, cap })}
-          domainsLabel={t("provisaGraph.overCapDomains")}
-          filterLabel={t("provisaGraph.overCapFilter")}
-          onDomains={
-            domainsEnabled && filterDomains.length > 0 ? () => setDomainMenuOpen(true) : null
-          }
-          onFilter={
-            snippet
-              ? null
-              : () => filtersRef.current?.querySelector<HTMLElement>("input, button")?.focus()
-          }
-        />
-      </Stack>
-    </div>
-  ) : drawn.nodes.length === 0 ? (
-    <div className="p3d-stage g3d-empty" data-testid={`${testId}-empty`}>
-      <Text size="sm" c="dimmed">
-        {t("graph3d.empty")}
-      </Text>
-    </div>
-  ) : lanes && sourcesPending ? (
-    // Drawn once the sources are read: the lanes are ordered by them.
-    <div className="p3d-stage g3d-empty">
-      <Loader size="sm" data-testid={`${testId}-sources-loading`} />
-    </div>
-  ) : lanes ? (
-    <LaneStage
-      diagram={lanes}
-      sources={sources}
-      selected={selected}
-      setSelected={select}
-      hover={hover}
-      setHover={setHover}
-      onMore={toggleExpanded}
-      command={command}
-      opensOn={focusNode?.id ?? null}
-      remember={remember && `${remember}.2d`}
-      exportName={viewName}
-      testId={`${testId}-lanes`}
-      bare={snippet}
-    />
-  ) : (
-    <GraphStage
-      s={s}
-      command={command}
-      exportName={viewName}
-      testId={`${testId}-stage`}
-      controls={{
-        testId,
-        onReset: resetView,
-        rotate: { value: rotate, onChange: setRotate },
-        grid: { value: grid, onChange: setGrid },
-      }}
-      bare={snippet}
-      refit={refit}
-      remember={remember && `${remember}.3d`}
-    />
-  );
+  const stage =
+    missing.length > 0 ? (
+      <LinkRefused refused={missing} testId={testId} />
+    ) : query?.notice ? (
+      <div className="p3d-stage g3d-empty" data-testid={`${testId}-over-budget`}>
+        <Text size="sm" c="dimmed">
+          {query.notice}
+        </Text>
+      </div>
+    ) : over ? (
+      <div
+        className="p3d-stage g3d-empty"
+        role="status"
+        data-testid={`${testId}-over-cap`}
+        data-count={drawn.nodes.length}
+      >
+        <Stack gap="sm" maw={480}>
+          <OverCapHint
+            testId={testId}
+            message={t("provisaGraph.overCap", { count: drawn.nodes.length, cap })}
+            domainsLabel={t("provisaGraph.overCapDomains")}
+            filterLabel={t("provisaGraph.overCapFilter")}
+            onDomains={
+              domainsEnabled && filterDomains.length > 0 ? () => setDomainMenuOpen(true) : null
+            }
+            onFilter={
+              snippet
+                ? null
+                : () => filtersRef.current?.querySelector<HTMLElement>("input, button")?.focus()
+            }
+          />
+        </Stack>
+      </div>
+    ) : drawn.nodes.length === 0 ? (
+      <div className="p3d-stage g3d-empty" data-testid={`${testId}-empty`}>
+        <Text size="sm" c="dimmed">
+          {t("graph3d.empty")}
+        </Text>
+      </div>
+    ) : lanes && sourcesPending ? (
+      // Drawn once the sources are read: the lanes are ordered by them.
+      <div className="p3d-stage g3d-empty">
+        <Loader size="sm" data-testid={`${testId}-sources-loading`} />
+      </div>
+    ) : lanes ? (
+      <LaneStage
+        diagram={lanes}
+        sources={sources}
+        selected={selected}
+        setSelected={select}
+        hover={hover}
+        setHover={setHover}
+        onMore={toggleExpanded}
+        command={command}
+        opensOn={focusNode?.id ?? null}
+        remember={remember && `${remember}.2d`}
+        exportName={viewName}
+        testId={`${testId}-lanes`}
+        bare={snippet}
+      />
+    ) : (
+      <GraphStage
+        s={s}
+        command={command}
+        exportName={viewName}
+        testId={`${testId}-stage`}
+        controls={{
+          testId,
+          onReset: resetView,
+          rotate: { value: rotate, onChange: setRotate },
+          grid: { value: grid, onChange: setGrid },
+        }}
+        bare={snippet}
+        refit={refit}
+        remember={remember && `${remember}.3d`}
+      />
+    );
 
   const sourcesHidden = drawn.nodes.some((n) => (sources?.get(n.id)?.hidden ?? 0) > 0);
   const sourcesNote = (sourcesError !== null || sourcesHidden) && (
@@ -861,18 +926,7 @@ export function GraphExplorer({
             graph={settingsKey}
             focused={focusedNames}
             empty={drawn.nodes.length === 0}
-            state={{
-              settings: {
-                ...saved,
-                preset,
-                flat,
-                depth: depthValue(depth),
-                includeParameterized,
-                includeViews,
-              },
-              focus: filters.focus,
-              search: search ?? "",
-            }}
+            state={shownState}
             testId={testId}
           />
         </Group>
@@ -1076,30 +1130,33 @@ export function GraphExplorer({
         {stage}
         {/* REQ-2239: hidden, the canvas takes the full width and the graph is fitted to it again
          * (the lanes' graph follows its canvas's width itself). */}
-        <SidePanel
-          view={settingsKey.kind}
-          onToggle={() => setRefit((n) => n + 1)}
-          reveal={picks}
-          testId={`${testId}-side-panel`}
-        >
-          <GraphDetail
-            graph={drawn}
-            data={data}
-            sources={sources}
-            selected={selected}
-            setHover={setHover}
-            expanded={expanded}
-            // In 2D a table's unbound columns fold into one node, whatever the scope.
-            folds={scope.foldColumns || flat}
-            flat={flat}
-            toggleExpanded={toggleExpanded}
-            onFocus={(id) => {
-              setRotate(false);
-              move("focus", id);
-            }}
-            testId={testId}
-          />
-        </SidePanel>
+        {/* A refused link's graph is not told of either (REQ-2136). */}
+        {missing.length === 0 && (
+          <SidePanel
+            view={settingsKey.kind}
+            onToggle={() => setRefit((n) => n + 1)}
+            reveal={picks}
+            testId={`${testId}-side-panel`}
+          >
+            <GraphDetail
+              graph={drawn}
+              data={data}
+              sources={sources}
+              selected={selected}
+              setHover={setHover}
+              expanded={expanded}
+              // In 2D a table's unbound columns fold into one node, whatever the scope.
+              folds={scope.foldColumns || flat}
+              flat={flat}
+              toggleExpanded={toggleExpanded}
+              onFocus={(id) => {
+                setRotate(false);
+                move("focus", id);
+              }}
+              testId={testId}
+            />
+          </SidePanel>
+        )}
       </div>
     </div>
   );

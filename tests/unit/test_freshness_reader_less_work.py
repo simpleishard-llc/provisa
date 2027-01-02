@@ -53,6 +53,12 @@ RULE = freshness.Rule.timed(60.0)
 LONG_AGO = timedelta(seconds=600)
 
 
+@pytest.fixture(autouse=True)
+def a_pass_in_its_own_time(monkeypatch) -> None:
+    """A pass is not cut on a loaded host: what its deadline does is held in test_replica_facts."""
+    monkeypatch.setattr(replica_state_view, "READ_S", 600.0)
+
+
 class _Counted:
     """The control plane, with how many connections were taken and how many are held."""
 

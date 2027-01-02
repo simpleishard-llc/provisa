@@ -712,7 +712,7 @@ en la UI y en la documentación de API generada.
 `provisa metadata export` es un trabajo del nivel de shell y se ejecuta fuera de la vía de RPC gobernado. Lanza la publicación de metadatos bajo demanda del servidor en ejecución enviando a `/admin/syncing/publish`, la publicación que ejecuta **Publish now** en la página Context Sync, hacia cada entrada cuya dirección incluye Export.
 
 Úselo para lanzar exportaciones programadas desde cron o CI cuando la planificación configurada en
-`reconcile_cron` no tenga suficiente granularidad:
+`export_cron` no tenga suficiente granularidad:
 
 ```bash
 provisa metadata export --api https://acme.provisa.org --token "$PROVISA_API_TOKEN"

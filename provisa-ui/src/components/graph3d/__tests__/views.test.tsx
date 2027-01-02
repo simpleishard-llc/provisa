@@ -112,7 +112,8 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   },
 }));
 
-import { OntologySnippet, OntologyView, ProductMapButton } from "../OntologyGraph";
+import { OntologyView } from "../OntologyGraph";
+import { OntologySnippet, ProductMapButton } from "./onPage";
 import { PageCommand } from "../../PageCommand";
 import { productPreset, termPreset, type SnippetPreset } from "../ontologyPresets";
 import { setStored } from "../../../lib/browserStorage";
@@ -157,8 +158,8 @@ describe("a product's panel", () => {
           "t:customers",
           "t:orders",
           "c:customers.email",
-          "term:customer",
-          "term:party",
+          "term:1",
+          "term:2",
         ]),
       ),
     );
@@ -176,11 +177,11 @@ describe("a product's panel", () => {
       nodes: [...FACTS.nodes, { id: "term:agent", type: "term", label: "Agent", domains: [] }],
       edges: [
         ...FACTS.edges,
-        { id: "ag", a: "term:party", b: "term:agent", kind: "term_edge", label: "PART_OF" },
+        { id: "ag", a: "term:2", b: "term:agent", kind: "term_edge", label: "PART_OF" },
       ],
     };
     snippet(productPreset("c360"), "customer_360");
-    await waitFor(() => expect(nodeIds(drawn())).toContain("term:party"));
+    await waitFor(() => expect(nodeIds(drawn())).toContain("term:2"));
     expect(nodeIds(drawn())).not.toContain("term:agent");
     // A column tied to a term drawn is itself; orders' total is one node.
     expect(nodeIds(drawn())).toEqual(
@@ -192,7 +193,7 @@ describe("a product's panel", () => {
 
   it("offers 1 2 3 4 and All, All following the connected part to its end", async () => {
     // A chain of terms past 4 steps from Customer.
-    const chain = ["party", "a", "b", "c", "d"];
+    const chain = ["2", "a", "b", "c", "d"];
     reads.data = {
       nodes: [
         ...FACTS.nodes,
@@ -270,9 +271,9 @@ describe("a product's panel", () => {
     snippet(productPreset("c360"), "customer_360");
     await waitFor(() => expect(made.callbacks).toHaveLength(1));
     fireEvent.click(within(screen.getByTestId("snip-depth")).getByRole("radio", { name: "3" }));
-    await waitFor(() => expect(nodeIds(drawn())).toContain("term:customer"));
-    act(() => made.callbacks[0].onSelect({ kind: "node", id: "term:customer" }));
-    expect(nav.to).toEqual(["/context/ontology?term=customer"]);
+    await waitFor(() => expect(nodeIds(drawn())).toContain("term:1"));
+    act(() => made.callbacks[0].onSelect({ kind: "node", id: "term:1" }));
+    expect(nav.to).toEqual(["/context/ontology?term=1"]);
   });
 });
 
@@ -285,8 +286,8 @@ describe("a product's graph, expanded from its panel", () => {
     "p:c360",
     "t:customers",
     "t:orders",
-    "term:customer",
-    "term:party",
+    "term:1",
+    "term:2",
   ];
   const open = async () => {
     snippet(productPreset("c360"), "customer_360");
@@ -460,13 +461,7 @@ describe("a term's graph, expanded from its page", () => {
   // REQ-2174 (amended 2026-11-11, A TERM OPENS ON ITSELF): the term's reach -- its ancestor, the
   // column it binds, that column's table and the product holding it -- read for the term; the
   // rest of the ontology (another product, its tables, another term) only on asking.
-  const REACH = new Set([
-    "term:customer",
-    "term:party",
-    "c:customers.email",
-    "t:customers",
-    "p:c360",
-  ]);
+  const REACH = new Set(["term:1", "term:2", "c:customers.email", "t:customers", "p:c360"]);
   const reach: GraphData = {
     nodes: FACTS.nodes.filter((n) => REACH.has(n.id)),
     edges: FACTS.edges.filter((e) => REACH.has(e.a) && REACH.has(e.b)),
@@ -476,11 +471,11 @@ describe("a term's graph, expanded from its page", () => {
     edges: FACTS.edges,
   };
   const open = async () => {
-    reads.dataOf = (s) => (s.focus === "term:customer" ? reach : whole);
+    reads.dataOf = (s) => (s.focus === "term:1" ? reach : whole);
     // A reader who chose 3D for this term's graph, inline and expanded alike: what matters is the
     // expanded view.
-    setStored("graph3d.term-graph.term:customer", JSON.stringify({ flat: false }));
-    snippet({ ...termPreset(0), focus: "term:customer" }, "Customer");
+    setStored("graph3d.term-graph.term:1", JSON.stringify({ flat: false }));
+    snippet({ ...termPreset(0), focus: "term:1" }, "Customer");
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     reads.scopes.length = 0;
     fireEvent.click(screen.getByTestId("snip-expand"));
@@ -496,8 +491,8 @@ describe("a term's graph, expanded from its page", () => {
   it("reads the term at the product graph's depth, not the whole ontology", async () => {
     await open();
     await waitFor(() => expect(reads.scopes.length).toBeGreaterThan(0));
-    await waitFor(() => expect(nodeIds(drawn())).toContain("term:party"));
-    expect(new Set(focuses().map(String))).toEqual(new Set(["term:customer,1"]));
+    await waitFor(() => expect(nodeIds(drawn())).toContain("term:2"));
+    expect(new Set(focuses().map(String))).toEqual(new Set(["term:1,1"]));
   });
 
   it("draws the term's reach alone, and says only that it shows", async () => {
@@ -519,7 +514,7 @@ describe("a term's graph, expanded from its page", () => {
   });
 
   const KINDS = [
-    ["term", "term:party", "Party"],
+    ["term", "term:2", "Party"],
     ["column", "c:customers.email", "email"],
     ["table", "t:customers", "customers"],
     ["product", "p:c360", "customer_360"],
@@ -557,13 +552,13 @@ describe("a term's graph, expanded from its page", () => {
     expect(screen.getByTestId("graph3d-detail")).toHaveTextContent("Customer");
     fireEvent.click(screen.getByTestId("graph3d-rest"));
     await waitFor(() => expect(nodeIds(drawn())).toEqual([...REACH].sort()));
-    expect(reads.scopes.at(-1)).toMatchObject({ focus: "term:customer", depth: 1 });
+    expect(reads.scopes.at(-1)).toMatchObject({ focus: "term:1", depth: 1 });
   });
 });
 
 describe("the Ontology page", () => {
   it("shows the ontology whole, focused by the page's search", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     expect(new Set(focuses().map(String))).toEqual(new Set([",2"]));
     // No focus, no depth to choose, and no product whose rest it could show.
@@ -572,7 +567,7 @@ describe("the Ontology page", () => {
   });
 
   it("chooses the depth of a search's neighbourhood", async () => {
-    render(<OntologyView search="customer" />);
+    render(<OntologyView search="customer" onSearch={() => {}} />);
     fireEvent.click(
       within(await screen.findByTestId("ontology-depth")).getByRole("radio", { name: "1" }),
     );
@@ -590,10 +585,10 @@ describe("the Ontology page", () => {
       nodes: [...FACTS.nodes, { id: "term:client", type: "term", label: "Client" }],
       edges: [
         ...FACTS.edges,
-        { id: "rel", a: "term:client", b: "term:customer", kind: "term_edge", label: "SYNONYM_OF" },
+        { id: "rel", a: "term:client", b: "term:1", kind: "term_edge", label: "SYNONYM_OF" },
       ],
     };
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(drawn().edges.some((e) => e.label === "SYNONYM_OF")).toBe(true));
     fireEvent.click(screen.getByTestId("ontology-lateral"));
     await waitFor(() => expect(drawn().edges.some((e) => e.label === "SYNONYM_OF")).toBe(false));
@@ -733,9 +728,7 @@ describe("the Product map entry point", () => {
     await pick("ontology");
     await waitFor(() => expect(reads.scopes.at(-1)?.layers).toContain("ontology"));
     await waitFor(() =>
-      expect(nodeIds(drawn())).toEqual(
-        expect.arrayContaining(["term:customer", "c:customers.email"]),
-      ),
+      expect(nodeIds(drawn())).toEqual(expect.arrayContaining(["term:1", "c:customers.email"])),
     );
   });
 
@@ -750,13 +743,13 @@ describe("the Product map entry point", () => {
     );
     await waitFor(() =>
       expect(nodeIds(drawn())).toEqual(
-        expect.arrayContaining(["term:customer", "c:customers.email", "p:c360"]),
+        expect.arrayContaining(["term:1", "c:customers.email", "p:c360"]),
       ),
     );
   });
 
   it("leaves the Ontology page opening on the whole ontology, its terms and columns", async () => {
-    render(<OntologyView search="" />);
+    render(<OntologyView search="" onSearch={() => {}} />);
     await waitFor(() => expect(made.scenes).toHaveLength(1));
     await waitFor(() =>
       expect(reads.scopes.at(-1)?.layers).toEqual(["columns", "domains", "ontology"]),

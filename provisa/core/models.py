@@ -4323,6 +4323,12 @@ SyncRunDirection = Literal["export", "import"]
 # An entry's export settings: what a metadata export target carried beside its catalog (REQ-2247).
 _EXPORT_SETTING_FIELDS = ("role", "datazone_project_id", "delta_share")
 
+#: REQ-2247: the schedule each direction of an entry runs on, by the direction.
+SYNC_SCHEDULE_FIELDS: dict[SyncRunDirection, str] = {
+    "export": "export_cron",
+    "import": "import_cron",
+}
+
 
 class SyncDirectionOff(ValueError):  # REQ-2247
     """A run asked of an entry in a direction it does not sync: it never runs, by schedule or by
@@ -4348,8 +4354,11 @@ class CatalogConnection(HoldsSecrets):  # REQ-2122, REQ-2247
     the org's data products (REQ-2118); ``delta_share``, whether a unity_catalog catalog also gets
     each product as a Delta Share (REQ-2117).
 
-    ``import_cron`` is the schedule of the entry's Import (REQ-2247), a crontab; empty is no
-    schedule. Only a data catalog that imports has one: an ontology's releases are uploaded.
+    ``export_cron`` and ``import_cron`` are the schedules of the entry's Export and of its Import
+    (REQ-2247, REQ-1072), each a crontab; empty is no schedule. Only a data catalog that syncs in
+    a direction has that direction's: an ontology's releases are uploaded. A scheduled Export
+    publishes the full snapshot, which corrects drift; a change is published as it happens with or
+    without one.
     """
 
     id: str
@@ -4376,6 +4385,7 @@ class CatalogConnection(HoldsSecrets):  # REQ-2122, REQ-2247
     role: str | None = None
     datazone_project_id: str = ""
     delta_share: bool = False
+    export_cron: str = ""
     import_cron: str = ""
 
     @field_validator("id")
@@ -4387,13 +4397,18 @@ class CatalogConnection(HoldsSecrets):  # REQ-2122, REQ-2247
 
     @model_validator(mode="after")
     def _validate(self) -> "CatalogConnection":
-        if self.import_cron:
+        for direction in SYNC_SCHEDULE_FIELDS:
+            cron = self.schedule(direction)
+            if not cron:
+                continue
             # REQ-2247: a direction that is off never runs, so it has no schedule to run on.
-            if self.type != "data_catalog" or not self.imports:
-                raise ValueError(f"entry {self.id!r} does not import, so it has no import schedule")
+            if self.type != "data_catalog" or not self.runs(direction):
+                raise ValueError(
+                    f"entry {self.id!r} does not {direction}, so it has no {direction} schedule"
+                )
             from provisa.core.cron import cron_trigger
 
-            cron_trigger(self.import_cron)
+            cron_trigger(cron)
         if self.type != "data_catalog":
             # Only a data catalog is reached through a provider's adapter, so only it has one.
             given = [name for name in ("provider", *_EXPORT_SETTING_FIELDS) if getattr(self, name)]
@@ -4426,6 +4441,10 @@ class CatalogConnection(HoldsSecrets):  # REQ-2122, REQ-2247
 
     def runs(self, direction: SyncRunDirection) -> bool:
         return self.exports if direction == "export" else self.imports
+
+    def schedule(self, direction: SyncRunDirection) -> str:
+        """The crontab ``direction`` runs on; empty when it has no schedule."""
+        return getattr(self, SYNC_SCHEDULE_FIELDS[direction])
 
     def require_runs(self, direction: SyncRunDirection) -> None:
         """Refuse a run in ``direction`` unless the entry syncs that way (REQ-2247)."""
@@ -4462,6 +4481,11 @@ class CatalogsConfig(BaseModel):  # REQ-2122, REQ-2247
     def by_id(self) -> dict[str, CatalogConnection]:
         return {c.id: c for c in self.catalogs}
 
+    def scheduled(self, direction: SyncRunDirection) -> dict[str, str]:
+        """The crontab of each entry that runs in ``direction`` on a schedule, by entry id. An entry
+        has one only for a direction it syncs in (:class:`CatalogConnection`)."""
+        return {c.id: cron for c in self.catalogs if (cron := c.schedule(direction))}
+
     def export_targets(self, only: str | None = None) -> list[MetadataExportTarget]:
         """What a publish reaches: every data catalog whose direction includes Export, or, with
         ``only``, that one entry, refused (:class:`SyncDirectionOff`) when it does not export
@@ -4475,15 +4499,13 @@ class CatalogsConfig(BaseModel):  # REQ-2122, REQ-2247
         return [entry.export_target()]
 
 
-class MetadataExportConfig(BaseModel):  # REQ-1072
-    """The organisation-wide schedule of the publish to its exporting entries (REQ-1072).
-
-    reconcile_cron: schedule for the full-snapshot reconcile that corrects drift from dropped
-        events. Empty disables the reconcile and leaves only the event-driven path.
-    What is published, and to which systems, is on each Syncing entry (REQ-2247).
-    """
-
-    reconcile_cron: str = "0 * * * *"
+#: REQ-1072, REQ-2247: why a configuration stating the former organisation-wide export schedule is
+#: refused, and where the schedule goes.
+ORG_WIDE_EXPORT_SCHEDULE_REMOVED = (
+    "metadata_export.reconcile_cron is no longer a setting -- each entry of catalogs (the Syncing "
+    "page) has its own export schedule. Set export_cron on each entry that is to export on a "
+    "schedule, and remove the metadata_export section."
+)
 
 
 class SubsystemTracesConfig(BaseModel):  # REQ-1432
@@ -5117,6 +5139,16 @@ STORED_MODEL = "stored_model"
 
 
 class ProvisaConfig(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def _no_org_wide_export_schedule(cls, data: Any) -> Any:
+        # REQ-1072, REQ-2247: the section held one schedule for every entry; each entry has its own.
+        # A file that still carries it is refused rather than read past, which would stop its
+        # scheduled exports without a word.
+        if isinstance(data, dict) and "metadata_export" in data:
+            raise ValueError(ORG_WIDE_EXPORT_SCHEDULE_REMOVED)
+        return data
+
     # The config as its file wrote it (config_loader.parse_config_dict): the same model with each
     # text value that the file gave as a reference (``${env:...}``, ``${secret:...}``) still that
     # reference. The fields below hold the RESOLVED values, for the running process; what is
@@ -5234,7 +5266,6 @@ class ProvisaConfig(BaseModel):
     mail: MailConfig = Field(default_factory=MailConfig)  # REQ-1310
     # REQ-2122: the catalogs the org connects to once, for export and import.
     catalogs: list[CatalogConnection] = Field(default_factory=list)
-    metadata_export: MetadataExportConfig = Field(default_factory=MetadataExportConfig)  # REQ-1068
     graphql_remote: GraphQLRemoteConfig = Field(default_factory=GraphQLRemoteConfig)
     federation: FederationConfig = Field(default_factory=FederationConfig)  # REQ-259
     ai_models: AIModelsConfig = Field(default_factory=AIModelsConfig)

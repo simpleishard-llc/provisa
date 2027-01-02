@@ -1277,7 +1277,7 @@ def _physical_reads_marked(tree: exp.Expr, ctx: CompilationContext) -> exp.Expr:
         mark_subtype_reads_tree,
     )
 
-    refuse_drifted_reads(tree, ctx.drifted_columns)
+    refuse_drifted_reads(tree, ctx.drifted_columns, ctx.registered_columns)
     translate_epoch_temporal_columns_tree(tree, ctx.epoch_columns)
     mark_subtype_operations_tree(tree, ctx.subtype_columns, ctx.registered_columns)
     mark_subtype_comparisons_tree(tree, ctx.read_columns)

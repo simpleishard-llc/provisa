@@ -1220,29 +1220,31 @@ class _Lineage:
             return _NOTHING if unseen else read
         return _NOTHING.union(*(self._tested(e, scope, ctes) for e in node.iter_expressions()))
 
-    def keys_unshown(self, select: exp.Select) -> list[tuple[exp.Column, Lineage]]:
-        """Each column the GROUP BY of ``select`` reads that none of its outputs is, nor is
-        computed as a key is, with what it derives from. One that names an output, no relation
-        having a column of its name, is that output."""
+    def of_group_keys(self, select: exp.Select) -> Lineage:
+        """What the keys ``select`` groups its rows by derive from, shown by an output of it or not.
+        A key that is a number is the output in that place. A bare name that is a column's and an
+        output's is taken for both: engines differ on which a GROUP BY reads."""
         ctes = self._with(select, {}, None)
         scope = self._scope(select, ctes, None)
+        items: list[Lineage] = []
         for item in select.expressions:
             found = self._item(item, select, scope, ctes)
             scope = replace(scope, named=_named_too(scope.named, found))
-        group = select.args["group"]
-        said = [item.unalias() for item in select.expressions]
-        output = {self._column(item, scope) for item in said if isinstance(item, exp.Column)}
-        unshown: list[tuple[exp.Column, Lineage]] = []
-        for key in group.find_all(exp.Column):
-            if key.parent is not group and any(key.parent == item for item in said):
-                continue  # an expression of it is the key, and the output
-            placed = any(self._find(relation, key)[1] for _, relation in scope.items)
-            if not key.table and not placed and scope.named.get(_key(key.name)) is not None:
-                continue
-            read = self._name_tested(key, scope)
-            if read not in output:
-                unshown.append((key, read))
-        return unshown
+            items.append(found.everything)
+        starred = any(item.is_star for item in select.expressions)
+        derived = _NOTHING
+        for key in select.args["group"].expressions:
+            place = key.unnest()
+            if isinstance(place, exp.Literal) and place.is_int:
+                at = int(place.name) - 1
+                # A star before it moves the place by as many columns as it gives.
+                told = not starred and 0 <= at < len(items)
+                derived |= items[at] if told else _NOTHING.union(*items)
+            for column in key.find_all(exp.Column):
+                derived |= self._name_tested(column, scope)
+                if not column.table:
+                    derived |= scope.named.get(_key(column.name)) or _NOTHING
+        return derived
 
     def _item(
         self,
@@ -1909,26 +1911,36 @@ def _refuse_one_name(view: str, outputs: Iterable[_Output]) -> None:
             said[name.casefold()] = name
 
 
-def _refuse_hidden_keys(
-    view: str,
-    definition: str,
-    lineage: "_Lineage",
-    with_inputs: Callable[[Lineage], Lineage],
+def key_withheld(
+    select: exp.Select,
     gov: "GovernanceContext",
-    transforms: Mapping[str, dict],
-) -> None:
-    """Refuse a history that groups by a column masked for the reader and does not output it: its
-    rows are one per hidden value, which a masked output would hide and nothing here does.
-    ``with_inputs``: a lineage with what each computed column in it is computed from."""
-    select = named_items(parsed_view(definition), transforms, lineage.expands)
-    if not isinstance(select, exp.Select) or select.args.get("group") is None:
-        return
-    for key, read in lineage.keys_unshown(select):
-        if any(column in gov.masking_rules for column in with_inputs(read)):
-            raise PermissionError(
-                f"[V003] View {view!r} groups by input {key.name!r}, which this role reads "
-                "masked, and does not output it: its stored rows would tell its values apart"
-            )
+    state: Any,
+    views: Mapping[str, str],
+    commands: Mapping[str, dict],
+    expands: bool,
+) -> str | None:
+    """Why the reader is not shown what tells the rows of ``select``, a :func:`grouped_select`,
+    apart: a column a key of it derives from that they read masked, or are not served. There is one
+    row for each value of a key, with what is counted of it, whatever mask is put over the key. A
+    name withheld by its row's source (REQ-2281) is judged by :func:`reader_rows`."""
+    lineage = _Lineage(
+        *_as_stored("", gov, state, views, commands)[1:], given=True, expands=expands
+    )
+    for table_id, column in sorted(_with_inputs(lineage.of_group_keys(select), gov)):
+        entry = gov.masking_rules.get((table_id, column))
+        members = gov.member_reads.get(table_id)
+        by_row = (
+            members is not None and column in members.columns and members.resolved(column) is None
+        )
+        if by_row or (entry is not None and entry[0].only_from is None):
+            return f"groups its rows by column {column!r}, which this role reads masked"
+        visible = gov.visible_columns.get(table_id)
+        registered = any(name == column for name, _ in gov.all_columns.get(table_id, []))
+        if (table_id, column) in gov.computed_withheld or (
+            registered and visible is not None and column not in visible
+        ):
+            return f"groups its rows by column {column!r}, which is not visible to this role"
+    return None
 
 
 #: What a region's record says of a log every version of which is of the view's definition
@@ -2476,7 +2488,8 @@ def reader_rows(
     name where no output does; ``stored`` is not read. A history that groups one table read
     directly (:func:`_grouped`; amended 2026-12-24) is filtered by a rule that reads only group
     keys, since such a rule keeps or drops whole groups, where the history is keyed on those keys
-    and equal values of each are one value (:func:`_merged_keys`); any other is refused. One two
+    and equal values of each are one value (:func:`_merged_keys`); any other is refused. One that
+    groups by a column masked for the reader is refused (:func:`key_withheld`). One two
     outputs of which are one name ignoring letter case is refused, whatever narrows the reader.
     ``without``: the columns of the view its caller has refused the reader, left out of the read.
     ``expands``: whether an item of the definition may be several columns where the view is built
@@ -2655,9 +2668,6 @@ def reader_rows(
                 )
             )
 
-    if history:
-        keys_read = _Lineage(*read_by[1:], given=True, joined_by=joined_by, expands=expands)
-        _refuse_hidden_keys(view, definition, keys_read, with_inputs, gov, transforms)
     backed = _backed_keys(definition, keys, gov, commands, transforms, expands)
     tested, tested_whole = _tested_by(bodies, read_by, joined_by, expands, backed)
     chosen = tested | rows_chosen_by(*read_by, joined_by=joined_by, expands=expands)

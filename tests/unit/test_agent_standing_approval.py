@@ -110,6 +110,8 @@ async def desk(org, monkeypatch):  # noqa: F811
     governance.all_columns[4] = [("status", "text")]
     governance.visible_columns = dict.fromkeys((1, 2, 3, 4))  # every column served
     monkeypatch.setattr(standing_approval, "_governance", lambda _state, _role: governance)
+    # As the real state: a model with no view and no entity.
+    state.view_sql_map, state.entity_link_inputs, state.entity_value_inputs = {}, [], {}
     state.tenant_db = org.db
     state.admin_db = org.db
     state.multitenancy = False

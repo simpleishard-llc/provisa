@@ -325,3 +325,84 @@ def test_a_stream_ended_by_a_denial_says_why():
     assert error["message"] == "Approval denied: not now"
     assert error["extensions"]["code"] == "data.approval_denied"
     assert error["extensions"]["params"] == {"reason": "not now"}
+
+
+# --- a table made from a query (REQ-1926) ---------------------------------------------------------
+
+_MADE = "pg.public.made"
+_READS = "CREATE TABLE sales.made AS SELECT o.id AS n FROM sales.orders o"
+_READS_NONE = "CREATE TABLE sales.made AS SELECT 1 AS n"
+
+
+@pytest.fixture
+def making(pipeline, monkeypatch):  # noqa: F811
+    """Plans a client's CREATE TABLE ... AS SELECT, admitted for the source ``pg``."""
+    from provisa.pgwire.table_from_query import Placed
+
+    async def admitted(asked, _sql, _state, _role_id):
+        return Placed(asked, "sales", "pg", "public")
+
+    monkeypatch.setattr("provisa.pgwire.table_from_query.admitted", admitted)
+    return lambda sql: _raw(pipeline, sql, may_create=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sql,read", [(_READS, ["1"]), (_READS_NONE, [])])
+@pytest.mark.parametrize("covered_by", ["all", "source"])
+async def test_a_table_made_from_a_query_is_asked_for_as_a_mutation(
+    pipeline,  # noqa: F811
+    asked_of,
+    making,
+    sql,
+    read,
+    covered_by,
+):
+    hook = asked_of(_Hook(approved=False), scope="all" if covered_by == "all" else "")
+    pipeline.state.table_approval_hooks = {}
+    pipeline.state.source_approval_hooks = {"pg": True} if covered_by == "source" else {}
+    with pytest.raises(pipeline.mod.ApprovalDenied, match="said so"):
+        await making(sql)
+    (request,) = hook.asked
+    assert (request.operation, request.tables) == ("mutation", [*read, _MADE])
+    assert "n" in request.columns
+
+
+@pytest.mark.asyncio
+async def test_a_covered_table_it_reads_is_asked_for_with_the_one_it_makes(asked_of, making):
+    hook = asked_of(_Hook())  # the table read alone is flagged
+    assert (await making(_READS)).approval_asked
+    assert [(r.operation, r.tables) for r in hook.asked] == [("mutation", ["1", _MADE])]
+    await making(_READS_NONE)
+    assert len(hook.asked) == 1  # nothing it reads or writes is covered
+
+
+@pytest.mark.asyncio
+async def test_a_plain_read_after_it_is_asked_for_as_a_read(pipeline, asked_of, making):  # noqa: F811
+    """The two share the kept governing of one query, and nothing of the new table."""
+    hook = asked_of(_Hook())
+    await making(_READS)
+    await _raw(pipeline, "SELECT o.id AS n FROM sales.orders AS o")
+    assert (hook.asked[-1].operation, hook.asked[-1].tables) == ("query", ["1"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("added", ["region = 'us-east'", "EXISTS (SELECT 1)", "1 = 0"])
+async def test_a_filter_the_new_table_must_hold_refuses_it(
+    pipeline,  # noqa: F811
+    asked_of,
+    making,
+    added,
+):
+    """REQ-203: a filter holds on every covered table read or written, or the statement is refused."""
+    asked_of(_Hook(additional_filter=added), scope="all")
+    for sql in (_READS, _READS_NONE):
+        with pytest.raises(pipeline.mod.ApprovalDenied):
+            await making(sql)
+
+
+@pytest.mark.asyncio
+async def test_a_filter_on_what_it_reads_narrows_the_rows_it_takes(asked_of, making):
+    asked_of(_Hook(additional_filter="sales.orders.region = 'us-east'"), scope="all")
+    assert "us-east" in (await making(_READS)).sql
+    asked_of(_Hook(additional_filter="region = 'us-east'"))  # only the table read is covered
+    assert "us-east" in (await making(_READS)).sql

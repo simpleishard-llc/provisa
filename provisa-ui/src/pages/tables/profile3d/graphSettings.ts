@@ -38,6 +38,26 @@ function readSaved(key: string): Record<string, unknown> {
     : {};
 }
 
+// REQ-2136: the settings a link states for a graph, which stand over the remembered ones while the
+// link's view is open: a link decides that visit and is never saved over what the reader keeps.
+const linked = new Map<string, Record<string, unknown>>();
+
+/** ``key``'s settings as they stand: the remembered ones, under a link's. */
+const standing = (key: string) => ({ ...readSaved(key), ...linked.get(key) });
+
+const announce = (key: string, settings: Record<string, unknown>) =>
+  window.dispatchEvent(new CustomEvent(CHANGED, { detail: { key, settings } }));
+
+/** Stands ``settings`` -- those a link states -- over ``graph``'s remembered ones, in place of any
+ * link's before; null once its view is closed. */
+export function linkGraphSettings(graph: GraphKey, settings: Record<string, unknown> | null): void {
+  const key = keyOf(graph);
+  if (settings === null) {
+    if (!linked.delete(key)) return;
+  } else linked.set(key, settings);
+  announce(key, standing(key));
+}
+
 /** The org's one ontology graph, in place and expanded: one set of remembered settings. */
 export const ONTOLOGY_SETTINGS: GraphKey = { kind: "ontology", subject: null };
 
@@ -46,7 +66,7 @@ export const PRODUCT_MAP_SETTINGS: GraphKey = { kind: "product-map", subject: nu
 
 /** ``graph``'s remembered settings as they stand, read where the graph itself is not open. */
 export function savedGraphSettings(graph: GraphKey): Record<string, unknown> {
-  return readSaved(keyOf(graph));
+  return standing(keyOf(graph));
 }
 
 /** Sets ``graph``'s settings from outside it (Polly's navigate): remembered, so a graph opened
@@ -59,7 +79,9 @@ export function writeGraphSettings(graph: GraphKey, change: Record<string, unkno
   } catch {
     // Blocked storage: the setting holds while the graph is open and is not kept.
   }
-  window.dispatchEvent(new CustomEvent(CHANGED, { detail: { key, settings: next } }));
+  const over = linked.get(key);
+  if (over !== undefined) linked.set(key, { ...over, ...change });
+  announce(key, { ...next, ...linked.get(key) });
 }
 
 /** A saved value kept only where it has its default's shape (a selection may also be every
@@ -90,7 +112,7 @@ export function useGraphSettings<S extends Record<string, SettingValue>>(
 ): [S, <K extends keyof S & string>(name: K, value: S[K]) => void, () => void] {
   const key = keyOf(graph);
   const initial = useRef(defaults);
-  const [settings, setSettings] = useState<S>(() => restoreSettings(defaults, readSaved(key)));
+  const [settings, setSettings] = useState<S>(() => restoreSettings(defaults, standing(key)));
   // The same graph open twice (in place and expanded) follows one set of settings.
   useEffect(() => {
     const follow = (e: Event) => {
@@ -100,26 +122,24 @@ export function useGraphSettings<S extends Record<string, SettingValue>>(
     window.addEventListener(CHANGED, follow);
     return () => window.removeEventListener(CHANGED, follow);
   }, [key]);
-  const publish = useCallback(
-    (next: Record<string, unknown>) =>
-      window.dispatchEvent(new CustomEvent(CHANGED, { detail: { key, settings: next } })),
-    [key],
-  );
   const set = useCallback(
     <K extends keyof S & string>(name: K, value: S[K]) => {
       const next = { ...readSaved(key), [name]: value };
       // A refused write is logged and noticed there; the setting holds while the graph is open.
       setStored(key, JSON.stringify(next));
+      const over = linked.get(key);
+      if (over !== undefined) linked.set(key, { ...over, [name]: value });
       setSettings((prev) => ({ ...prev, [name]: value }));
-      publish(next);
+      announce(key, { ...next, ...linked.get(key) });
     },
-    [key, publish],
+    [key],
   );
   const reset = useCallback(() => {
     removeStored(key);
+    linked.delete(key);
     setSettings(initial.current);
-    publish({});
-  }, [key, publish]);
+    announce(key, {});
+  }, [key]);
   return [settings, set, reset];
 }
 

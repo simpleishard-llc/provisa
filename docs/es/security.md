@@ -903,6 +903,8 @@ Un indicador guardado surte efecto de inmediato, como una configuración aplicad
 
 Una tabla cubierta activa el hook en todos los protocolos, para lecturas y escrituras, y cuando se lee a través de una vista. Para las filas enviadas a `POST /data/ingest/{source}/{table}` se pregunta antes de escribir ninguna. Para una sentencia que no lee ninguna tabla registrada, como `SELECT 1`, no se pregunta.
 
+Para `CREATE TABLE … AS SELECT` se pregunta una vez, como `mutation`, antes de ejecutar su consulta. `tables` enumera las tablas que lee la consulta por su id, y la tabla nueva como `source.schema.table`, porque aún no tiene id. La tabla nueva está cubierta por el indicador de su fuente o por `scope: all`, así que se pregunta por la sentencia aunque su consulta no lea ninguna tabla. Un filtro que deba cumplirse en la tabla nueva hace que se rechace la sentencia; un filtro que nombra una tabla que lee la consulta se aplica a esa tabla.
+
 Mientras haya un hook definido, nada de lo que Provisa guarda se responde sin preguntar, salvo que active las [aprobaciones recordadas](#remembered-approvals). Para la repetición de una sentencia preparada se pregunta de nuevo, y también para una solicitud cuya respuesta está en la caché de respuestas. En un entorno cuyas mutaciones son Reversible, para una mutación se pregunta una vez, como `mutation`. La lectura de las filas que cambiaría forma parte de ella, lleva el mismo filtro añadido y no se vuelve a preguntar.
 
 Para construir una vista materializada sobre una tabla cubierta se pregunta como `build`. Su política debe permitir `build`. Si deniega las operaciones que no conoce, esas vistas dejan de actualizarse y se leen a través de sus definiciones.

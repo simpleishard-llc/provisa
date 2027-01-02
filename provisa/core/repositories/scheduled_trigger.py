@@ -204,13 +204,17 @@ def commands_run(
     trigger: Mapping[str, Any], commands: Iterable[Mapping[str, Any]]
 ) -> list[Mapping[str, Any]]:
     """Those of ``commands`` (the rows of commands and webhooks) that ``trigger``, one that runs as
-    a role, calls: the one it names, or those its statement does. A name held by a command and a
-    webhook is both: removing the one leaves the other to run."""
-    from provisa.scheduler.trigger_sql import commands_called
+    a role, runs: the one it names, or those its statement calls, and every one those call in
+    their own SQL. A name held by a command and a webhook is both: removing the one leaves the
+    other to run."""
+    from provisa.scheduler.trigger_sql import commands_called, with_those_they_call
 
+    commands = list(commands)
     if trigger["kind"] == "command":
-        return [c for c in commands if c["name"] == trigger["command"]]
-    return commands_called(trigger["sql"], trigger["id"], commands)
+        called = [c for c in commands if c["name"] == trigger["command"]]
+    else:
+        called = commands_called(trigger["sql"], trigger["id"], commands)
+    return with_those_they_call(called, commands)
 
 
 async def _stored_commands(conn: "Connection") -> list[dict[str, Any]]:
@@ -249,9 +253,24 @@ async def running_once_stored(
     return [t for t in triggers.values() if _runs_as_role(t)]
 
 
+def command_key(command: Mapping[str, Any]) -> tuple[bool, str]:
+    """What tells ``command``, its definition, from every other: a webhook may hold a command's
+    name."""
+    return "url" in command, command["name"]
+
+
+async def commands_once_stored(
+    conn: "Connection", declared: Iterable[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """The commands and webhooks the store defines once ``declared``, their definitions, are
+    stored: those, and the others it holds."""
+    held = {command_key(c): c for c in await _stored_commands(conn)}
+    return list((held | {command_key(c): c for c in declared}).values())
+
+
 async def run_as_role(conn: "Connection") -> dict[str, dict[str, Any]]:
     """Each enabled trigger the store holds that runs as a role, by id, with the definitions of
-    the commands it calls (``runs``): read before a write, for :func:`ask_for_roles` after. A
+    the commands it runs (``runs``): read before a write, for :func:`ask_for_roles` after. A
     disabled one runs nothing; enabling it is what asks."""
     held = {t["id"]: t for t in await list_all(conn) if _runs_as_role(t)}
     if not held:
@@ -268,7 +287,7 @@ async def ask_for_roles(
 ) -> None:
     """Asked by every load of a model, and every save of a command, once it has written, in its
     transaction (REQ-1003): a trigger runs as its role on every firing, so storing one, or a command
-    it calls, is acting as that role. Each stored now is one the store ``held`` exactly so, calling
+    it runs, is acting as that role. Each stored now is one the store ``held`` exactly so, running
     no command it did not hold exactly so, or one ``right`` admits; with nobody to ask (None) any
     other is refused, by name. A refusal takes back what was written."""
     from provisa.core.freshness_contract import ContractNotAsked
@@ -286,7 +305,7 @@ async def ask_for_roles(
             continue
         if right is None:
             raise ContractNotAsked(
-                f"trigger {trigger_id!r}, or a command it calls, is not one this store held, and "
+                f"trigger {trigger_id!r}, or a command it runs, is not one this store held, and "
                 f"nobody was asked whether they may have it run as role {stored['role']!r}"
             )
         right(trigger_id, stored["role"], "trigger")

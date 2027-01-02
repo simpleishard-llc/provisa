@@ -176,6 +176,8 @@
     "refersTo": "FAZ REFERÊNCIA A",
     "sourceTable": "Fonte",
     "sourcesUnread": "As tabelas que alimentam uma entidade não são distinguidas das que fazem referência a ela: {{error}}",
+    "linkRefused": "Este link não pode ser aberto como está",
+    "linkRefusedValue": "{{param}} não pode ser “{{value}}” neste grafo.",
     "sourcesHidden": "Algumas fontes da entidade estão em domínios que você não pode ler. Uma tabela que pode ser uma delas não é marcada."
   }
 }

@@ -222,6 +222,7 @@ _DRIFTED = {
         "tags": ("orders", "tags", "text[]", "integer[]"),
     }
 }
+_HELD = {("public", "orders"): frozenset({"id", "tags", "nums"})}
 
 
 @pytest.mark.parametrize(
@@ -235,7 +236,7 @@ _DRIFTED = {
 )
 def test_every_read_of_a_drifted_column_is_refused_by_name(sql):
     with pytest.raises(JsonColumnDrift) as refused:
-        refuse_drifted_reads(sqlglot.parse_one(sql, read="postgres"), _DRIFTED)
+        refuse_drifted_reads(sqlglot.parse_one(sql, read="postgres"), _DRIFTED, _HELD)
     assert refused.value.code == "model.json_column_drift"
     assert refused.value.params == {
         "table": "orders",
@@ -247,7 +248,7 @@ def test_every_read_of_a_drifted_column_is_refused_by_name(sql):
 
 def test_a_statement_that_reads_the_tables_other_columns_is_answered():
     said = 'SELECT o.id, o.nums FROM "public"."orders" AS o'
-    refuse_drifted_reads(sqlglot.parse_one(said, read="postgres"), _DRIFTED)
+    refuse_drifted_reads(sqlglot.parse_one(said, read="postgres"), _DRIFTED, _HELD)
 
 
 def _built(drifts: dict, **tags):

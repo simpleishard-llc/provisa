@@ -173,6 +173,8 @@
     "refersTo": "VERWEIST AUF",
     "sourceTable": "Quelle",
     "sourcesUnread": "Tabellen, die eine Entität speisen, werden nicht von Tabellen unterschieden, die auf sie verweisen: {{error}}",
+    "linkRefused": "Dieser Link kann so nicht geöffnet werden",
+    "linkRefusedValue": "{{param}} kann in diesem Graphen nicht „{{value}}“ sein.",
     "sourcesHidden": "Einige Quellen der Entität liegen in Domänen, die Sie nicht lesen können. Eine Tabelle, die eine davon sein könnte, ist nicht markiert."
   }
 }

@@ -22,13 +22,16 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
 
 from provisa.scheduler.templating import substitute_date_tokens
+
+if TYPE_CHECKING:
+    from provisa.compiler.called_functions import Commands
 
 _ROW_WRITES = (exp.Insert, exp.Update, exp.Delete)
 _VALUES = (exp.Literal, exp.Boolean, exp.Null, exp.Neg)
@@ -60,15 +63,60 @@ def commands_called(
 ) -> list[Mapping[str, Any]]:
     """Those of ``commands`` (their rows) the trigger's statement calls, by the names SQL calls
     them by. One :func:`checked_trigger_sql` refuses calls none: its run is refused the same."""
-    from provisa.compiler.called_functions import Commands, written
-
     try:
         rendered = checked_trigger_sql(sql, trigger_id, datetime.now(UTC))
     except TriggerSqlRefused:
         return []
-    every = Commands(every=tuple(dict(c) for c in commands), usable=())
-    tree = sqlglot.parse_one(rendered, read="postgres")
-    return [c for call in tree.find_all(exp.Anonymous) for c in every.named(written(call))]
+    return _called_in(sqlglot.parse_one(rendered, read="postgres"), _named_among(commands))
+
+
+def with_those_they_call(
+    called: Iterable[Mapping[str, Any]], commands: Iterable[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """The commands ``called``, and those of ``commands`` they call in their own SQL, and those
+    call, to the last, each once: a call of a command in a command's SQL runs as the role the
+    command was called as."""
+    every = _named_among(commands)
+    found = list(called)
+    for command in found:  # which grows as it is read, and ends at a cycle
+        sql = _own_sql(command)
+        if sql is not None:
+            found += [c for c in _called_in(sql, every) if c not in found]
+    return found
+
+
+def _named_among(commands: Iterable[Mapping[str, Any]]) -> "Commands":
+    from provisa.compiler.called_functions import Commands
+
+    return Commands(every=tuple(dict(c) for c in commands), usable=())
+
+
+def _called_in(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    every: "Commands",
+) -> list[Mapping[str, Any]]:
+    """Those of ``every`` that ``tree`` calls, each once."""
+    from provisa.compiler.called_functions import written
+
+    found: list[Mapping[str, Any]] = []
+    for call in tree.find_all(exp.Anonymous):
+        found += [c for c in every.named(written(call)) if c not in found]
+    return found
+
+
+def _own_sql(command: Mapping[str, Any]) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """The SQL of ``command``'s own that Provisa runs, read as its run reads it; None for a command
+    of any other kind. A native query is its source's: no name in it is a command's."""
+    from provisa.core.sql_expression import parse_template
+    from provisa.core.statement_declaration import KIND, declared
+
+    kind = command.get("impl_kind")  # a webhook has none
+    if kind not in (KIND, "sql_expression"):
+        return None
+    given = (command["name"], command["binding"], [a["name"] for a in command["arguments"]])
+    if kind == KIND:
+        return sqlglot.parse_one(declared(*given).sql, read="postgres")
+    return parse_template(*given)
 
 
 class TriggerSqlRefused(ValueError):

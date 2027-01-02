@@ -89,6 +89,12 @@ _SETTING = re.compile(r"^    ([A-Z][A-Z0-9_]+)(?:: (?!t\.ClassVar)([^=\n]+?))? =
 #: exp.func's declared answer. It answers what a dialect's builder makes, which need not be a Func
 #: (PostgreSQL's mod is the operator's node); the plain build does not check it and mypyc does.
 _FUNC = "def func(\n    name: str, *args: t.Any, copy: bool = True, dialect: DialectType = None, **kwargs: t.Any\n) -> "
+#: What and_, or_ and xor declare and cast their answer to, and how often sqlglot says each. One
+#: operand alone is answered as it is, and need not be a Condition (a Subquery is none).
+_CONNECTED = {
+    ") -> Condition:": (") -> Expr:", 7),
+    "t.cast(Condition, _combine(": ("t.cast(Expr, _combine(", 3),
+}
 
 
 def _sdist(package: str, version: str, into: Path) -> Path:
@@ -115,6 +121,18 @@ def _func_answers_any_node(sqlglot_dir: Path) -> None:
     if text.count(_FUNC + "Func:") != 1:
         raise SystemExit(f"{path}: exp.func is not declared as this script expects")
     path.write_text(text.replace(_FUNC + "Func:", _FUNC + "Expr:"))
+
+
+def _connectors_answer_any_node(sqlglot_dir: Path) -> None:
+    """Declare that ``and_``, ``or_`` and ``xor`` answer an ``Expr`` (:data:`_CONNECTED`): a
+    builder's ``where`` is written with ``and_``."""
+    path = sqlglot_dir / "expressions" / "core.py"
+    text = path.read_text()
+    for declared, (answered, times) in _CONNECTED.items():
+        if text.count(declared) != times:
+            raise SystemExit(f"{path}: and_, or_ and xor are not declared as this script expects")
+        text = text.replace(declared, answered)
+    path.write_text(text)
 
 
 def _generators_allow_subclasses(sqlglot_dir: Path) -> int:
@@ -284,6 +302,7 @@ def build(out: Path) -> None:
     shutil.copytree(sqlglot_src, out / "sqlglot")
     marked = _generators_allow_subclasses(out / "sqlglot")
     _func_answers_any_node(out / "sqlglot")
+    _connectors_answer_any_node(out / "sqlglot")
     shutil.copytree(
         REPO / "provisa",
         out / "provisa",

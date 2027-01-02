@@ -152,7 +152,7 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
   dataGraphql: async (q: string) => wire.read!(q),
 }));
 
-import { OntologySnippet } from "../OntologyGraph";
+import { OntologySnippet } from "./onPage";
 
 // Term 7 (Breed) IS shelter.animal_breed's breed column, one of its five; term 8 (Owner name) IS
 // shelter.owner's only column. Breed is a kind of Owner name, so the term graph of 7 reaches both.

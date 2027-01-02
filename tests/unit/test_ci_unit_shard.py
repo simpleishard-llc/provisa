@@ -85,6 +85,25 @@ def test_the_real_files_split_evenly_with_no_recorded_time_at_all():
     assert max(counts) - min(counts) <= 1
 
 
+_ITSELF = "tests/unit/test_ci_unit_shard.py"
+
+
+def _blob(path: str) -> str:
+    return subprocess.run(
+        ["git", "hash-object", "--no-filters", path],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _tree(run: Path, blob: str | None = None) -> None:
+    """The run's listing of its commit's tests/unit, as unit_seconds.sh writes it: this file, as it
+    is here unless ``blob`` is given."""
+    (run / "tree.tsv").write_text(f"{blob or _blob(_ITSELF)}\t{_ITSELF}\n")
+
+
 def test_timings_sum_a_junit_by_the_file_its_classname_names(tmp_path):
     shard = _shard()
     junit = tmp_path / "7" / "unit-junit-1" / "unit-junit.xml"
@@ -96,6 +115,7 @@ def test_timings_sum_a_junit_by_the_file_its_classname_names(tmp_path):
         '<testcase classname="tests.unit.test_a_file_another_commit_had.TestY" name="c" time="9"/>'
         "</testsuite></testsuites>"
     )
+    _tree(tmp_path / "7")
     assert shard.run_seconds(tmp_path / "7") == ({"tests/unit/test_ci_unit_shard.py": 3.5}, 1)
     out = tmp_path / "seconds.json"
     assert shard.main(["timings", str(out), str(tmp_path / "7")]) == 0
@@ -106,8 +126,46 @@ def test_a_files_time_is_its_median_over_the_runs_that_have_it():
     """One run's time for a file is one machine's: the same shard took 10:26 and 15:24 in two runs
     (51506489200, 51501351673). A file only some of the runs have is the median over those."""
     shard = _shard()
-    runs = [{"a.py": 10.0, "b.py": 2.0}, {"a.py": 90.0, "b.py": 2.0}, {"a.py": 12.0, "new.py": 7.0}]
-    assert shard.medians(runs) == {"a.py": 12.0, "b.py": 2.0, "new.py": 7.0}
+    here = {"a.py": "a", "b.py": "b", "new.py": "n"}
+    runs = [
+        shard.Run({"a.py": 10.0, "b.py": 2.0}, here),
+        shard.Run({"a.py": 90.0, "b.py": 2.0}, here),
+        shard.Run({"a.py": 12.0, "new.py": 7.0}, here),
+    ]
+    assert shard.medians(runs, here) == {"a.py": 12.0, "b.py": 2.0, "new.py": 7.0}
+
+
+def test_a_changed_files_time_is_that_of_the_runs_that_had_its_text():
+    """test_hops_from_a_held_masked_node.py took about 50 s until a branch added 652 tests to it, and
+    1,011 s in the one run since; the median of the five was 55 s, and its shard, dealt an average
+    load, took 21:55 (run 53283399702)."""
+    shard = _shard()
+    runs = [shard.Run({"hops.py": 1011.0}, {"hops.py": "grown"})] + [
+        shard.Run({"hops.py": s}, {"hops.py": "before"}) for s in (43.0, 55.0, 55.0, 67.0)
+    ]
+    assert shard.medians(runs, {"hops.py": "grown"}) == {"hops.py": 1011.0}
+    # A branch that still has the text from before is dealt its time, whatever the others took.
+    assert shard.medians(runs, {"hops.py": "before"}) == {"hops.py": 55.0}
+    # No run had this text: the times of its other texts are the only ones there are.
+    assert shard.medians(runs, {"hops.py": "third"}) == {"hops.py": 55.0}
+
+
+def test_the_plan_names_the_files_no_run_had_the_text_of(tmp_path, capsys):
+    shard = _shard()
+    junit = tmp_path / "1" / "unit-junit-1" / "unit-junit.xml"
+    junit.parent.mkdir(parents=True)
+    junit.write_text(
+        "<testsuite><testcase classname='tests.unit.test_ci_unit_shard' name='a' time='5'/>"
+        "</testsuite>"
+    )
+    said = f"5 s, of another text of it: {_ITSELF}"
+    args = ["timings", str(tmp_path / "seconds.json"), str(tmp_path / "1")]
+    _tree(tmp_path / "1")
+    assert shard.main(args) == 0
+    assert said not in capsys.readouterr().out
+    _tree(tmp_path / "1", blob="0" * 40)
+    assert shard.main(args) == 0
+    assert said in capsys.readouterr().out
 
 
 def test_the_plan_names_the_files_whose_times_differ_most_between_the_runs(tmp_path, capsys):
@@ -119,6 +177,7 @@ def test_the_plan_names_the_files_whose_times_differ_most_between_the_runs(tmp_p
             f"<testsuite><testcase classname='tests.unit.test_ci_unit_shard' name='a' time='{seconds}'/>"
             "</testsuite>"
         )
+        _tree(tmp_path / run)
     out = tmp_path / "seconds.json"
     assert shard.main(["timings", str(out), str(tmp_path / "1"), str(tmp_path / "2")]) == 0
     assert json.loads(out.read_text()) == {"tests/unit/test_ci_unit_shard.py": 35.0}
@@ -278,6 +337,7 @@ def test_the_shards_split_by_the_times_of_the_newest_finished_runs():
 _GH = """#!/usr/bin/env bash
 # gh over a fixed list of runs, newest first: `run list` filters by --branch, --status and --limit
 # and answers its -q query; `api .../runs/ID/artifacts` counts the run's junit artifacts;
+# `api .../git/trees/SHA` answers its -q query over the run's commit, which has one test file;
 # `run download` writes the named run's junit, whose test took the run's own seconds.
 set -euo pipefail
 echo "$*" >> "$GH_CALLS"
@@ -288,6 +348,13 @@ if [ "$1 $2" = "run download" ]; then
   seconds=$(jq -r --argjson r "$run" '.[] | select(.databaseId == $r).seconds' "$GH_RUNS")
   echo "<testsuite><testcase classname='tests.unit.test_ci_unit_shard' name='a' time='$seconds'/></testsuite>" \
     > "$2/unit-junit-1/unit-junit.xml"
+  exit 0
+fi
+if [ "$1" = api ] && [[ "$2" == */git/trees/* ]]; then
+  sha=${2#*/git/trees/}
+  jq --arg s "${sha%%[?]*}" '.[] | select(.headSha == $s) | {truncated, tree: [
+    {type: "blob", sha: .blob, path: "tests/unit/test_ci_unit_shard.py"},
+    {type: "blob", sha: "1", path: "README.md"}]}' "$GH_RUNS" | jq -r "$4"
   exit 0
 fi
 if [ "$1" = api ]; then
@@ -319,8 +386,11 @@ def _unit_seconds(tmp_path: Path, runs: list[dict]):
         "headBranch": "fix/x",
         "conclusion": "failure",
         "junits": 1,
+        "blob": _blob(_ITSELF),
+        "truncated": False,
     }
-    (tmp_path / "runs.json").write_text(json.dumps([usual | run for run in runs]))
+    listed = [usual | {"headSha": f"c{run['databaseId']}"} | run for run in runs]
+    (tmp_path / "runs.json").write_text(json.dumps(listed))
     out = tmp_path / "seconds.json"
     env = {
         **os.environ,
@@ -363,6 +433,22 @@ def test_the_times_are_the_newest_finished_runs_red_ones_too_and_not_an_older_gr
     assert done.returncode == 0, done.stderr
     assert "times from runs 60 50 40 30 20" in done.stdout
     assert json.loads(out.read_text()) == {"tests/unit/test_ci_unit_shard.py": 22.0}
+
+
+def test_the_times_of_a_changed_file_are_those_of_the_runs_at_its_text(tmp_path):
+    runs = [{"databaseId": 50, "seconds": 1011}] + [
+        {"databaseId": n, "seconds": n, "blob": "0" * 40} for n in (40, 30, 20, 10)
+    ]
+    done, out = _unit_seconds(tmp_path, runs)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(out.read_text()) == {_ITSELF: 1011.0}
+
+
+def test_a_listing_github_cut_short_fails_the_plan(tmp_path):
+    done, out = _unit_seconds(tmp_path, [{"databaseId": 50, "seconds": 5, "truncated": True}])
+    assert done.returncode != 0
+    assert "cut short" in done.stdout + done.stderr
+    assert not out.exists()
 
 
 def test_no_finished_run_to_take_the_times_from_fails_by_name(tmp_path):
