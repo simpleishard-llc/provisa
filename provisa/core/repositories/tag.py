@@ -310,11 +310,19 @@ async def assign_at_first_registration(conn: "Connection", assignment: TagAssign
     await _put(conn, assignment, MODEL)
 
 
-async def assign_supplied_by_source(conn: "Connection", assignment: TagAssignment) -> None:
-    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): put a tag the table's source supplied
+async def assign_supplied_by_source(conn: "Connection", *assignments: TagAssignment) -> None:
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): put the tags a table's source supplied
     at its first registration, of origin source (:func:`provisa.core.registration_tags.
-    apply_supplied`, its only caller). A person's later save of it makes it theirs."""
-    await _put(conn, assignment, SOURCE)
+    apply_supplied`, its only caller). A person's later save of one makes it theirs. The table's
+    refs follow once, when every tag is in place."""
+    from provisa.core.class_identifiers import moves_identifiers
+
+    for assignment in assignments:
+        await _store(conn, assignment, SOURCE)
+    for moves in (excludes, moves_identifiers):
+        followed = {a.table_id: a for a in assignments if moves(a.tag_id, a.object_type)}
+        for a in followed.values():
+            await _follow_exclusion(conn, a.tag_id, a.object_type, a.table_id, a.domain_id)
 
 
 async def assign_unless_held(conn: "Connection", assignment: TagAssignment) -> bool:
@@ -366,6 +374,18 @@ async def stands(conn: "Connection", assignment: TagAssignment) -> bool:
 
 
 async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:
+    """Store the assignment, and have the refs it moves follow it."""
+    await _store(conn, assignment, tag_origin)
+    await _follow_exclusion(
+        conn,
+        assignment.tag_id,
+        assignment.object_type,
+        assignment.table_id,
+        assignment.domain_id,
+    )
+
+
+async def _store(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:
     if excludes(assignment.tag_id, assignment.object_type) and built_in_technical(
         assignment.object_type, assignment.domain_id
     ):
@@ -415,13 +435,6 @@ async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -
         # REQ-1375 (amended 2026-12-08): a person putting technical back on a table undoes their
         # earlier removal of its domain's.
         await _set_technical_removed(conn, assignment.table_id, False)
-    await _follow_exclusion(
-        conn,
-        assignment.tag_id,
-        assignment.object_type,
-        assignment.table_id,
-        assignment.domain_id,
-    )
 
 
 async def _set_technical_removed(conn: "Connection", table_id: int | None, removed: bool) -> None:

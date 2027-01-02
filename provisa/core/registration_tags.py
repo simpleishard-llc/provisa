@@ -448,15 +448,17 @@ async def apply_supplied(
     for tag_ids in supplied.columns.values():
         for tag_id in tag_ids:
             await _checked(conn, source_id, tag_id, "column")
-    for tag_id in supplied.table:
-        await tag_repo.assign_supplied_by_source(
-            conn, TagAssignment(tag_id=tag_id, object_type="table", table_id=table_id)
-        )
-    for column, tag_ids in supplied.columns.items():
-        for tag_id in tag_ids:
-            await tag_repo.assign_supplied_by_source(
-                conn,
-                TagAssignment(
-                    tag_id=tag_id, object_type="column", table_id=table_id, column_name=column
-                ),
+    await tag_repo.assign_supplied_by_source(
+        conn,
+        *(
+            TagAssignment(tag_id=tag_id, object_type="table", table_id=table_id)
+            for tag_id in supplied.table
+        ),
+        *(
+            TagAssignment(
+                tag_id=tag_id, object_type="column", table_id=table_id, column_name=column
             )
+            for column, tag_ids in supplied.columns.items()
+            for tag_id in tag_ids
+        ),
+    )
