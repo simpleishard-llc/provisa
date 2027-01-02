@@ -112,6 +112,10 @@ release. (REQ-977) A missing compose or plugins asset stops the setup with the f
 An upgrade replaces the compose files, the plugins and the loaded images with the new release's, once per
 release. It keeps `config/`, `db/`, `trino/` and `observability/`, which the user may have edited.
 
+When `config.yaml` is from an earlier release, the app asks whether to overwrite it. Either answer runs
+`first-launch.sh`. **Keep Current** leaves `config.yaml` as it is, upgrades the install, then runs `provisa start`.
+If either stops, the app shows the error and offers to try again.
+
 `packaging/macos/build-compose-asset.sh` packages the compose asset: the compose files, `config/`, `db/`, `trino/`
 without its plugins, `observability/` with the OTel Java agent, and `demo/files/`.
 
