@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import weakref
 from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
@@ -68,6 +69,10 @@ _STOP_S = 5.0
 #: How stale a session's last-use mark may be before a read renews it. Its retention is counted
 #: in days, so a read need not write the mark each time -- it then reads the row and nothing else.
 USE_MARKED_EVERY = timedelta(hours=1)
+
+#: The most principals a worker keeps a copy of the session of, and the most it holds a count of
+#: writes heard of for (REQ-2149). The copy least used goes first: its row is read again.
+KEPT = 4096
 
 Key = tuple[str, str]  # (org schema, principal)
 
@@ -163,6 +168,7 @@ class Sessions:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._lock = threading.Lock()
+        #: The least used first, at most KEPT.
         self._held: dict[Key, Held] = {}
         #: REQ-2404: the copies here that hold nothing, as the compiled adapter asks for them. It
         #: compares no rights: a session holding nothing under rights that have changed since is
@@ -173,7 +179,8 @@ class Sessions:
         self._heard: dict[Key, int] = {}
         self._epoch = 0
         self._connected = False
-        self._gates: dict[Key, _Gate] = {}
+        # Each only while a statement is at it: whoever passes through one holds it.
+        self._gates: weakref.WeakValueDictionary[Key, _Gate] = weakref.WeakValueDictionary()
         self._stopping = threading.Event()
         self._thread = threading.Thread(
             target=self._listen, name="provisa-graph-session-listen", daemon=True
@@ -190,7 +197,10 @@ class Sessions:
     def get(self, key: Key) -> Held | None:
         """The copy of ``key``'s row, while the channel is heard."""
         with self._lock:
-            return self._held.get(key) if self._connected else None
+            held = self._held.pop(key, None)
+            if held is not None:
+                self._held[key] = held  # the last used
+            return held if self._connected else None
 
     def ticket(self, key: Key) -> tuple[int, int] | None:
         """Taken before ``key``'s row is read: :meth:`put` keeps what was read only if nothing was
@@ -204,7 +214,10 @@ class Sessions:
                 self._hold(key, held)
 
     def _hold(self, key: Key, held: Held) -> None:
+        self._held.pop(key, None)
         self._held[key] = held
+        while len(self._held) > KEPT:
+            self._drop(next(iter(self._held)))
         if held.empty:
             # Past its mark's hour the next read is Python's, which renews it.
             self.empty.empty(*key, (held.used_at + USE_MARKED_EVERY).timestamp())
@@ -215,10 +228,18 @@ class Sessions:
         self._held.pop(key, None)
         self.empty.forget(*key)
 
+    def _hear(self, key: Key) -> None:
+        """Count a write of ``key``'s row. At KEPT counts every one is let go, and no row read
+        before that is kept."""
+        if key not in self._heard and len(self._heard) >= KEPT:
+            self._heard.clear()
+            self._epoch += 1
+        self._heard[key] = self._heard.get(key, 0) + 1
+
     def invalidate(self, key: Key) -> None:
         """Drop ``key``'s copy: this worker wrote its row."""
         with self._lock:
-            self._heard[key] = self._heard.get(key, 0) + 1
+            self._hear(key)
             self._drop(key)
 
     def renewed(self, key: Key, held: Held, used_at: datetime) -> None:
@@ -269,7 +290,7 @@ class Sessions:
             kept.copies.forget(kept.owner(self._engine, *key), said["p"], said["v"])
             return
         with self._lock:
-            self._heard[key] = self._heard.get(key, 0) + 1
+            self._hear(key)
             held = self._held.get(key)
             # Drop the copy only when the row was deleted (g is None) or when a generation
             # strictly newer than the copy was written. A notification for an older generation

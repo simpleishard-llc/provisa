@@ -1275,7 +1275,8 @@ async def search_scope(state: Any, role: str) -> dict:  # REQ-2282
 def as_rows(found: dict) -> list[dict]:
     """:func:`search_as`'s answer as search_text's rows (:data:`ROW_COLUMNS`): each hit, then
     each column not searched, then each word corrected with a name it was searched for as well.
-    A hit's mentions are a JSON array, its ranking ``meaning+keyword`` or ``keyword``."""
+    A hit's mentions are a JSON array; its ``ranked_by`` is what matched that row: ``meaning``,
+    ``keyword`` or ``meaning+keyword``."""
     import json
 
     rows = []

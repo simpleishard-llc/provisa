@@ -387,6 +387,33 @@ def _spark_plain(col: exp.Expr, query: exp.Expr) -> exp.Expr:  # pyright: ignore
     )
 
 
+def _trino(col: exp.Expr, query: exp.Expr) -> exp.Case:  # pyright: ignore[reportPrivateImportUsage]
+    """Trino: ``cosine_similarity`` over arrays of doubles, which refuses a zero vector and with it
+    the whole statement. A zero vector, stored or asked, is NaN here, as DuckDB and pgvector answer
+    it::
+
+        CASE WHEN dot_product(a, a) = 0 OR dot_product(b, b) = 0 THEN nan()
+             ELSE cosine_similarity(a, b) END
+    """
+    doubles = _array_of(exp.DType.DOUBLE)
+    stored = _cast(col, doubles)
+    asked = _cast(exp.Anonymous(this="json_parse", expressions=[query.copy()]), doubles)
+
+    def is_zero(vector: exp.Cast) -> exp.EQ:
+        squared = exp.Anonymous(this="dot_product", expressions=[vector.copy(), vector.copy()])
+        return exp.EQ(this=squared, expression=exp.Literal.number(0))
+
+    return exp.Case(
+        ifs=[
+            exp.If(
+                this=exp.Or(this=is_zero(stored), expression=is_zero(asked)),
+                true=exp.Anonymous(this="nan", expressions=[]),
+            )
+        ],
+        default=exp.Anonymous(this="cosine_similarity", expressions=[stored, asked]),
+    )
+
+
 def _from_distance(name: str, vectors: Sequence[exp.Expr]) -> exp.Paren:  # pyright: ignore[reportPrivateImportUsage]
     """``(1 - name(vectors))``: the similarity of a dialect that computes the distance."""
     distance = exp.Anonymous(this=name, expressions=list(vectors))
@@ -431,14 +458,7 @@ def _lowered(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # 
             expressions=[_cast(col, floats), _cast(query, floats)],
         )
     if dialect == "trino":
-        doubles = _array_of(exp.DType.DOUBLE)
-        return exp.Anonymous(
-            this="cosine_similarity",
-            expressions=[
-                _cast(col, doubles),
-                _cast(exp.Anonymous(this="json_parse", expressions=[query.copy()]), doubles),
-            ],
-        )
+        return _trino(col, query)
     if dialect == "snowflake":
         vector_type = _vector_of(d, exp.DType.DOUBLE)
         return exp.Anonymous(
@@ -474,11 +494,11 @@ def _lowered(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # 
 
 def lower(tree: exp.Expr, dialect: str, *, pgvector: bool = False) -> exp.Expr:  # REQ-423
     """``tree`` (to be written in ``dialect``) with each governed call written in that dialect's
-    own form, in place: DuckDB ``array_cosine_similarity``, Trino ``cosine_similarity`` over arrays, Snowflake
-    ``VECTOR_COSINE_SIMILARITY``, PostgreSQL pgvector's ``cosine_distance`` where the source has
-    the extension (``pgvector``) and a plain array computation where it has not, ClickHouse
-    ``cosineDistance``, BigQuery ``COSINE_DISTANCE`` (of a literal vector), and Databricks an array
-    computation."""
+    own form, in place: DuckDB ``array_cosine_similarity``, Trino ``cosine_similarity`` over arrays
+    (NaN for the zero vector it refuses), Snowflake ``VECTOR_COSINE_SIMILARITY``, PostgreSQL
+    pgvector's ``cosine_distance`` where the source has the extension (``pgvector``) and a plain
+    array computation where it has not, ClickHouse ``cosineDistance``, BigQuery
+    ``COSINE_DISTANCE`` (of a literal vector), and Databricks an array computation."""
     calls = _governed_calls(tree) + [n for n in tree.find_all(exp.Anonymous) if _is_distance(n)]
     for call in calls:
         call.replace(_lowered(call, dialect, pgvector))

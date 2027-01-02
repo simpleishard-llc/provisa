@@ -28,7 +28,6 @@ from provisa.core import engine_memory
 from provisa.federation.duckdb_runtime import (
     DuckDBFederationRuntime,
     ReservedCatalog,
-    _catalogs_read,
     _tables_read,
 )
 from provisa.federation.native_backend import NativeEngineBackend
@@ -135,7 +134,7 @@ class DuckDBBackend(NativeEngineBackend):
         assert tree is not None  # EngineRuntime.bound writes it from its tree
         if (
             self._unattached(statement)
-            or _reads_set_aside(runtime, tree)
+            or runtime.set_aside_read(tree)  # attached again first
             or _reads_live_relation(runtime, tree)
         ):
             return None
@@ -298,16 +297,6 @@ def _reads_live_relation(runtime: DuckDBFederationRuntime, tree: exp.Expr) -> bo
     """Whether ``tree`` reads a relation the runtime re-points before each statement."""
     live = runtime._dbx_relations
     return bool(live) and not _tables_read(tree).isdisjoint(live)
-
-
-def _reads_set_aside(runtime: DuckDBFederationRuntime, tree: exp.Expr) -> bool:
-    """Whether ``tree`` reads a source set aside as unreachable, which is attached again first."""
-    aside = runtime._unreachable
-    if not aside:
-        return False
-    sources = {runtime._attach_source[alias] for alias in list(aside)}
-    read = _catalogs_read(tree)
-    return any(s in sources and c.lower() in read for c, s in list(runtime._attach_source.items()))
 
 
 class LocalEvaluationFailed(RuntimeError):

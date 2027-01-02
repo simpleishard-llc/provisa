@@ -1096,6 +1096,11 @@ query AvailableFunctions($sourceId: String!, $schemaName: String!) {
     name
     comment
     sourceRead
+    outputs {
+      name
+      type
+    }
+    givesValues
   }
 }
 

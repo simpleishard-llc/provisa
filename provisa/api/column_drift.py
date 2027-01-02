@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """A column whose type at its source is no longer the one recorded of it (REQ-2320,
-json-columns-design section 5.4).
+json-columns-design section 5.4), and a table or column its source no longer has (REQ-1387).
 
 The source's own type of each column is recorded (``table_columns.listed_type``) apart from the
 type the model gives it, which a steward or a configuration may set to another. Registering or
@@ -29,9 +29,13 @@ table is registered or saved again, whose own build reads the column.
 The check is detached: no build or startup waits on a source. It starts once a build's
 after-answer pass has run, and one runtime runs one check at a time: builds published while it
 runs are followed by one more check, not one each. A source that does not answer says
-nothing of its columns, and what was last found of them stands."""
+nothing of its columns, and what was last found of them stands.
 
-# Requirements: REQ-2320
+REQ-1387 (amended 2026-11-14, A SOURCE LOSS IS A FINDING): the same check finds what a source no
+longer has (:class:`Missing`) and stores it (``repositories.source_loss``); the model keeps the
+object and its links, and Context Health lists it until a check finds it back."""
+
+# Requirements: REQ-2320, REQ-1387
 
 from __future__ import annotations
 
@@ -39,10 +43,13 @@ import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.core.listed_types import ColumnKey, Listed, differs, listed_of, states_types
+from provisa.core.org_ids import runs_jobs_of
+from provisa.core.repositories import source_loss
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +79,60 @@ class Found(NamedTuple):
     first: dict[ColumnKey, Listed]
 
 
+#: The source types whose columns are read from a sample of what they hold: a field the sample
+#: lacks is not a field the source lacks.
+_SAMPLED = CODE_SOURCE_TYPES | {"cosmosdb", "mongodb", "prometheus", "qdrant", "redis"}
+#: The names of the tables a source lists under a schema (``schema_query.offered_tables``).
+Offered = Callable[[str, str], Awaitable[Iterable[Any]]]
+
+
+@dataclass
+class Missing:
+    """REQ-1387: what the sources that answered no longer have, by table. Only what a source once
+    listed can be missing from it, so a column with no recorded type is not judged."""
+
+    offered: Offered
+    found: dict[source_loss.Place, frozenset[str]] = field(default_factory=dict)
+    _names: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+
+    def columns(
+        self,
+        place: source_loss.Place,
+        names: Iterable[str],
+        listed: Iterable[str],
+        recorded: Mapping[ColumnKey, Listed],
+    ) -> None:
+        """The source listed ``listed`` of the table, registered with ``names``."""
+        has = {name.lower() for name in listed}
+        self.found[place] = frozenset(
+            n for n in names if (*place, n) in recorded and n.lower() not in has
+        )
+
+    async def table(
+        self,
+        place: source_loss.Place,
+        names: Iterable[str],
+        recorded: Mapping[ColumnKey, Listed],
+    ) -> None:
+        """The source listed no column of the table: missing where the source lists other tables
+        of its schema and not this one. One that lists none was not reached."""
+        from provisa.compiler.naming import apply_sql_name
+
+        if not any((*place, n) in recorded for n in names):
+            return
+        schema = place[:2]
+        if schema not in self._names:
+            try:
+                offered = [t.name for t in await self.offered(*schema)]
+            except Exception:  # allow-ble: no answer, as below: what was found of it stands
+                log.exception("the tables of %s.%s could not be listed", *schema)
+                offered = []
+            self._names[schema] = {n.lower() for o in offered for n in (o, apply_sql_name(o))}
+        there = self._names[schema]
+        if there and not there & {place[2].lower(), apply_sql_name(place[2]).lower()}:
+            self.found[place] = frozenset({source_loss.WHOLE_TABLE})
+
+
 def _checked_of(table: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     """The columns of ``table`` a source states the type of: a parameter is an argument
     (REQ-1986)."""
@@ -86,13 +147,15 @@ async def found(
     held: Drifts,
     recorded: Mapping[ColumnKey, Listed],
     kinds: Mapping[str, str],
+    missing: Missing | None = None,
 ) -> Found:
     """What a check of ``tables`` finds, each asked of its source and compared with what is
     ``recorded`` of it; what is ``held`` of a table whose source did not answer. Sources are asked
     beside each other, so one that is down delays no other but those its engine lists beside it:
     the sources of one kind (``kinds``, each source's type) are listed through one engine instance,
     each table after another. An OpenAPI operation answering an untyped map is listed without
-    calling it (``schema_query.listing_without_calls``)."""
+    calling it (``schema_query.listing_without_calls``). ``missing`` is given what the sources no
+    longer have; None: that is not asked."""
     from provisa.api.admin.schema_query import listing_without_calls
 
     by_kind: dict[str, dict[str, list[Mapping[str, Any]]]] = {}
@@ -104,7 +167,10 @@ async def found(
     token = listing_without_calls.set(True)
     try:
         of_kinds = await asyncio.gather(
-            *(_found_of(sources, listing, held, recorded) for sources in by_kind.values())
+            *(
+                _found_of(sources, listing, held, recorded, None if kind in _SAMPLED else missing)
+                for kind, sources in by_kind.items()
+            )
         )
     finally:
         listing_without_calls.reset(token)
@@ -119,6 +185,7 @@ async def _found_of(
     listing: Lister,
     held: Drifts,
     recorded: Mapping[ColumnKey, Listed],
+    missing: Missing | None,
 ) -> Found:
     """:func:`found` of the ``tables`` of each of one kind's ``sources``, through one engine
     instance: a check follows every save, and an engine instance opened for each table, then for
@@ -128,7 +195,10 @@ async def _found_of(
     out = Found({}, {})
     async with one_attach():
         for of_source in await asyncio.gather(
-            *(_found_through(tables, listing, held, recorded) for tables in sources.values())
+            *(
+                _found_through(tables, listing, held, recorded, missing)
+                for tables in sources.values()
+            )
         ):
             out.drifts.update(of_source.drifts)
             out.first.update(of_source.first)
@@ -140,6 +210,7 @@ async def _found_through(
     listing: Lister,
     held: Drifts,
     recorded: Mapping[ColumnKey, Listed],
+    missing: Missing | None,
 ) -> Found:
     from provisa.api.admin.introspect import SourceNotListable
 
@@ -155,14 +226,20 @@ async def _found_through(
                 "the columns of %s.%s could not be listed to check their types", *place[1:]
             )
             listed = {}
+        names = [c["column_name"] for c in _checked_of(table)]
+        if missing is not None:
+            if listed:
+                missing.columns(place, names, listed, recorded)
+            else:
+                await missing.table(place, names, recorded)
         if not listed:
             # No answer: an engine's listing of a source it cannot reach is empty.
             out.drifts.update({key: drift for key, drift in held.items() if key[:3] == place})
             continue
         for column in _checked_of(table):
             key = (*place, column["column_name"])
-            # A column its source no longer lists is the source's own error when it is read, and
-            # one listed untyped is stated no type to compare.
+            # A column its source no longer lists is the source's own error when it is read (and
+            # ``missing``'s to tell), and one listed untyped is stated no type to compare.
             now = listed.get(column["column_name"])
             if now is None:
                 continue
@@ -234,7 +311,7 @@ async def settle_column_drift(state: Any) -> None:
     """Ask the bound runtime's sources, record each type none is recorded of, keep what has
     drifted, and build the model again where that, or a column now known to be money, is not what it
     was built with."""
-    from provisa.api.admin.schema_query import resolve_available_columns_metadata
+    from provisa.api.admin.schema_query import offered_tables, resolve_available_columns_metadata
     from provisa.api.app import _rebuild_schemas
     from provisa.core import model_change
     from provisa.core.repositories.table import listed_types, record_first_listed
@@ -251,9 +328,14 @@ async def settle_column_drift(state: Any) -> None:
     down = {t["source_id"] for t in asked if driver_down(state, t["source_id"])}
     # With the tables asked: a source removed while they are listed is still of its kind.
     kinds = {t["source_id"]: state.source_types[t["source_id"]] for t in asked}
+    missing = Missing(offered_tables)
     now, first = await found(
-        asked, resolve_available_columns_metadata, runtime.column_drift, recorded, kinds
+        asked, resolve_available_columns_metadata, runtime.column_drift, recorded, kinds, missing
     )
+    # REQ-1387: what the engine lists of a source whose own driver is down is not its answer.
+    losses = {place: names for place, names in missing.found.items() if place[0] not in down}
+    async with state.model_db.acquire() as conn:
+        await source_loss.settle(conn, losses)
     # Such a source's types are recorded by the first check that finds its driver up.
     first = {key: listed for key, listed in first.items() if key[0] not in down}
     retyped = False
@@ -320,15 +402,19 @@ async def _check_one_at_a_time(state: Any) -> None:
 
 
 def start(state: Any) -> None:
-    """Check the bound runtime's columns after a build of its model, detached: no one waits."""
+    """Check the bound runtime's columns after a build of its model, detached: no one waits.
+    REQ-2006: not the deployment's on the sandbox tier, which answers no read of it. A source with
+    no driver of its own is listed by the engine, and a type this tier's engine gives a column,
+    recorded in the shared model, would have the deployment's own check find it drifted."""
     from provisa.core.connection_loop import spawn_background
+    from provisa.core.request_context import require_current_org
 
-    if _asked(state):
+    if runs_jobs_of(require_current_org()) and _asked(state):
         spawn_background(_check_one_at_a_time(state), name="column-drift")
 
 
 async def check_every_runtime() -> None:
-    """Check the columns of each org environment this process serves."""
+    """Check the columns of each org environment whose jobs this process runs (:func:`start`)."""
     from provisa.api.app import state
     from provisa.core.environments import PROD
     from provisa.core.request_context import (
@@ -341,6 +427,8 @@ async def check_every_runtime() -> None:
     for runtime in state.org_registry.runtimes():
         if runtime.model_db is None:
             continue  # dropped since listed
+        if not runs_jobs_of(runtime.org_id):
+            continue
         org = set_current_org(runtime.org_id)
         env = set_current_env(None if runtime.env == PROD else runtime.env)
         try:

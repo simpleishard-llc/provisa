@@ -35,6 +35,7 @@ from provisa.core.command_hints import (
 from provisa.core.schema_org import agents, tracked_functions, tracked_webhooks
 from provisa.security import sandbox_egress  # REQ-2006
 from provisa.api.admin.capabilities import require_capability_request
+from provisa.api.admin.contract_right import saving_a_command
 from provisa.api.engine_error_names import client_text
 
 if TYPE_CHECKING:
@@ -993,7 +994,8 @@ async def register_function(
             request, _conn, tracked_functions, body.name, body.kind, body.domainId
         )
         try:
-            await function_repo.upsert_function(_conn, func, return_schema=body.returnSchema)
+            async with saving_a_command(request, _conn):  # REQ-1003
+                await function_repo.upsert_function(_conn, func, return_schema=body.returnSchema)
         except TemplateColumnNotReturned as refused:
             raise _template_refused(refused) from refused
 
@@ -1084,7 +1086,8 @@ async def update_function(
         )
         _checked_function(name, _model_fields({**stored, **values}))
         try:
-            rowcount = await function_repo.update_function(conn, name, values)
+            async with saving_a_command(request, conn):  # REQ-1003
+                rowcount = await function_repo.update_function(conn, name, values)
         except TemplateColumnNotReturned as refused:
             raise _template_refused(refused) from refused
 
@@ -1258,25 +1261,26 @@ async def create_webhook(
         )
         from provisa.core.repositories import function as function_repo
 
-        await function_repo.save_webhook(
-            conn,
-            {
-                "name": body.name,
-                "url": body.url,
-                "method": body.method,
-                "timeout_ms": body.timeoutMs,
-                "returns": body.returns,
-                "inline_return_type": body.inlineReturnType,
-                "arguments": body.arguments,
-                "visible_to": _created_grant(request, body.visibleTo),
-                "domain_id": body.domainId,
-                "description": body.description,
-                "kind": body.kind,
-                "requires_approval": body.requiresApproval,  # REQ-209, REQ-1924
-                "hints": body.hints.model_dump(),  # REQ-2478
-                "freshness_contract": function_repo.stored_contract(body.freshnessContract),
-            },
-        )
+        async with saving_a_command(request, conn):  # REQ-1003
+            await function_repo.save_webhook(
+                conn,
+                {
+                    "name": body.name,
+                    "url": body.url,
+                    "method": body.method,
+                    "timeout_ms": body.timeoutMs,
+                    "returns": body.returns,
+                    "inline_return_type": body.inlineReturnType,
+                    "arguments": body.arguments,
+                    "visible_to": _created_grant(request, body.visibleTo),
+                    "domain_id": body.domainId,
+                    "description": body.description,
+                    "kind": body.kind,
+                    "requires_approval": body.requiresApproval,  # REQ-209, REQ-1924
+                    "hints": body.hints.model_dump(),  # REQ-2478
+                    "freshness_contract": function_repo.stored_contract(body.freshnessContract),
+                },
+            )
         # REQ-209: a webhook is exposed only after a steward approves it. Approval is tracked
         # via the creation_requests queue — a webhook is approved when its most recent
         # "webhook" request is executed. Registering or editing enqueues a fresh pending
@@ -1330,25 +1334,26 @@ async def update_webhook(request: Request, name: str, body: WebhookInput):  # RE
         await _refuse_unreachable_mask(conn, body.inlineReturnType)
         from provisa.core.repositories import function as function_repo
 
-        rowcount = await function_repo.update_webhook(
-            conn,
-            name,
-            dict(
-                url=body.url,
-                method=body.method,
-                timeout_ms=body.timeoutMs,
-                returns=body.returns,
-                inline_return_type=body.inlineReturnType,
-                arguments=body.arguments,
-                visible_to=body.visibleTo,
-                domain_id=body.domainId,
-                description=body.description,
-                kind=body.kind,
-                requires_approval=body.requiresApproval,  # REQ-209, REQ-1924
-                hints=body.hints.model_dump(),  # REQ-2478
-                freshness_contract=function_repo.stored_contract(body.freshnessContract),
-            ),
-        )
+        async with saving_a_command(request, conn):  # REQ-1003
+            rowcount = await function_repo.update_webhook(
+                conn,
+                name,
+                dict(
+                    url=body.url,
+                    method=body.method,
+                    timeout_ms=body.timeoutMs,
+                    returns=body.returns,
+                    inline_return_type=body.inlineReturnType,
+                    arguments=body.arguments,
+                    visible_to=body.visibleTo,
+                    domain_id=body.domainId,
+                    description=body.description,
+                    kind=body.kind,
+                    requires_approval=body.requiresApproval,  # REQ-209, REQ-1924
+                    hints=body.hints.model_dump(),  # REQ-2478
+                    freshness_contract=function_repo.stored_contract(body.freshnessContract),
+                ),
+            )
 
     if rowcount == 0:
         raise ApiError(404, "actions.webhook_not_found", f"Webhook '{name}' not found", name=name)

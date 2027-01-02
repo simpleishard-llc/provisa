@@ -210,8 +210,12 @@ CREATE TABLE IF NOT EXISTS data_products (
     created_by    TEXT,
     -- REQ-2180: how fresh every contract of the product promises its data, written once on the
     -- product: a read trails its source by at most this many seconds; NULL: each dataset's own.
-    freshness     INTEGER
+    freshness     INTEGER,
+    -- REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    -- wrote on it, in order, each {question, query}.
+    questions     JSONB NOT NULL DEFAULT '[]'
 );
+ALTER TABLE data_products ADD COLUMN IF NOT EXISTS questions JSONB NOT NULL DEFAULT '[]';
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS freshness INTEGER;
 ALTER TABLE data_products ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
@@ -417,6 +421,16 @@ ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_model TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS embedding_source_column TEXT;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS encrypted BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE table_columns ADD COLUMN IF NOT EXISTS rules_from JSONB;
+
+-- REQ-1387 (amended 2026-11-14): each registered table or column missing at its source, which the
+-- model keeps with its links, raised as a finding by Context Health until it is back. column_name
+-- '' is the table itself. Mirrors schema_org.source_losses.
+CREATE TABLE IF NOT EXISTS source_losses (
+    table_id    INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
+    column_name TEXT NOT NULL,
+    found_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (table_id, column_name)
+);
 
 -- Migration: add alias/description columns if missing
 DO $$ BEGIN
@@ -1450,8 +1464,10 @@ CREATE TABLE IF NOT EXISTS glossary_term_statements (
     UNIQUE (term_id, ordinal)
 );
 
--- REQ-2247: the catalogs a term was sourced from, one row a catalog: the catalog entry's id, the
+-- REQ-2247: the catalog terms a term was sourced from, one row each: the catalog entry's id, the
 -- catalog's own id for its term (an OpenMetadata entity id, a DataHub URN) and when it was taken.
+-- Several terms of one catalog may be merged into one term, and each keeps its row: it is the record
+-- of which term it became.
 CREATE TABLE IF NOT EXISTS glossary_term_sources (
     id          SERIAL PRIMARY KEY,
     term_id     INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
@@ -1459,8 +1475,15 @@ CREATE TABLE IF NOT EXISTS glossary_term_sources (
     catalog_ref TEXT NOT NULL,
     sourced_at  TIMESTAMPTZ NOT NULL,
     tenant_id   UUID,
-    UNIQUE (term_id, catalog)
+    CONSTRAINT glossary_term_sources_term_catalog_ref_key UNIQUE (term_id, catalog, catalog_ref)
 );
+-- The key was the term and the catalog alone, one catalog term a term; what it allowed this allows.
+ALTER TABLE glossary_term_sources DROP CONSTRAINT IF EXISTS glossary_term_sources_term_id_catalog_key;
+DO $$ BEGIN
+    ALTER TABLE glossary_term_sources ADD CONSTRAINT glossary_term_sources_term_catalog_ref_key
+        UNIQUE (term_id, catalog, catalog_ref);
+EXCEPTION WHEN duplicate_table THEN NULL;
+END $$;
 
 -- REQ-2178: the commands that carry a term out, linked by a steward. Kept apart from
 -- glossary_term_refs, which bind a term to data: this link grounds nothing. The command is held by
@@ -1933,6 +1956,15 @@ DO $$ BEGIN
         FOREIGN KEY (metric_name) REFERENCES metrics(name) ON DELETE CASCADE ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+-- REQ-2515: a property graph declared over the model (CREATE PROPERTY GRAPH), in one domain. It holds
+-- no data: its definition is its statement with every part written. Its name is the one SQL reads it
+-- by, its domain's SQL schema and its own. The domain it sits in is not removed while it stands.
+CREATE TABLE IF NOT EXISTS property_graphs (
+    name                TEXT PRIMARY KEY,
+    domain_id           TEXT NOT NULL REFERENCES domains(id),
+    definition          TEXT NOT NULL
+);
 
 -- REQ-2465: an agent, a named setup of the MCP server for one subject, in one domain. It names the
 -- other domains it works within, the roles granted its use, its featured commands and its skills; it

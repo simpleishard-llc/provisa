@@ -122,6 +122,7 @@ function answer(url: string, init?: RequestInit): Response {
     adopted = JSON.parse(String(init.body)) as Record<string, unknown>;
     return json({ entity: "pet", domain_id: "crm", table_name: "golden_pet", request: null });
   }
+  if (url.endsWith("/admin/entities/pet/golden/tags?domain_id=crm")) return json({ tags: [] });
   if (url === "/data/graphql") return json({ data: introspection() });
   if (url === "/data/graph-schema") return json(graphSchema());
   return new Response("not served here", { status: 404 });
@@ -150,6 +151,7 @@ it("links a golden record table adopted a moment before on every surface it is s
       domain_id: "crm",
       table_name: "golden_pet",
       refresh_interval: 300,
+      declined_tags: [],
     }),
   );
   await screen.findByTestId("entity-golden-7");

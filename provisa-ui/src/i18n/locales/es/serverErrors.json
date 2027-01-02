@@ -659,7 +659,8 @@
       "view_sql_from_metrics": "El SQL de la vista '{{view}}' se genera a partir de sus métricas: cámbielas, cambie qué métricas y dimensiones la componen o cree una vista propia que la lea",
       "golden_record_materialized": "La vista '{{view}}' contiene los registros maestros de la entidad '{{entity}}', por lo que sigue materializada; elimine la vista para dejar de adoptarlos",
       "tag_bad_copy_rule": "Copiar a columnas derivadas no puede ser {{rule}}",
-      "freshness_command_refused": "{{reason}}"
+      "freshness_command_refused": "{{reason}}",
+      "table_name_is_model_graph": "El nombre de tabla '{{table}}' está reservado: es el grafo propio del modelo registrado, que lee GRAPH_TABLE. Registre la tabla con otro nombre o alias."
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -791,7 +792,20 @@
       "_modelPartKept": "Los datos del modelo que esta sentencia escribió antes de fallar se conservan; lo que escribió en la sesión de grafo se ha deshecho.",
       "nested_too_deep": "La consulta está anidada a demasiada profundidad para que este motor la planifique. Cada salto de una ruta añade un nivel: dé a la ruta un límite de saltos, o uno menor.",
       "too_many_stages": "La consulta tiene más etapas de las que este motor ejecuta en una consulta. Cada salto de una ruta añade etapas: dé a la ruta un límite de saltos menor o indique menos tipos de relación.",
-      "relationship_kept_in_session": "La relación {{type}} se conservó solo en la sesión: {{reason}}"
+      "relationship_kept_in_session": "La relación {{type}} se conservó solo en la sesión: {{reason}}",
+      "export_over_limit": "Una exportación contiene como máximo {{limit}} nodos y relaciones, y esta tiene más. No se exportó nada. Acote lo que se exporta.",
+      "export_cut": "Una exportación es completa o no se hace, y esta respuesta no está completa: {{reason}} No se exportó nada.",
+      "export_empty": "No hay nada que exportar: no se encontró ningún nodo ni relación.",
+      "export_no_graph": "Esta consulta no devuelve ningún nodo, relación ni camino, así que no hay nada que exportar. Devuelva uno de ellos en una columna propia.",
+      "export_writes": "Esta sentencia modifica datos, y una exportación solo lee. Exporte una consulta que lea lo que escribió.",
+      "export_runs_command": "Esta consulta llama a un comando que no es una consulta, y una exportación solo lee. No se ejecutó nada. Exporte una consulta que no llame a ningún comando de ese tipo.",
+      "export_call_blocks": "Los bloques CALL independientes ejecutan una sentencia cada uno: exporte cada una por separado.",
+      "neo4j_unreachable": "No se puede conectar con Neo4j: {{error}}",
+      "neo4j_timed_out": "La solicitud a Neo4j agotó el tiempo de espera",
+      "neo4j_commit_unanswered": "La exportación terminó mientras Neo4j la guardaba, así que es posible que los datos se hayan guardado. Compruébelo en Neo4j antes de volver a exportar.",
+      "neo4j_auth_failed": "Falló la autenticación en Neo4j",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j rechazó la exportación y no se escribió nada: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Su derecho a aprobar relaciones no alcanza ningún dominio que toque esta solicitud ({{domains}})",

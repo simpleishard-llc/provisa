@@ -41,6 +41,9 @@ export function TermGroundedTo({ term }: { term: ListedGlossaryTerm }) {
           {groundedName(to)}
         </EntityLink>
       )}
+      <Text span size="xs" c="dimmed" data-testid={`${testId}-edge`}>
+        {t(`glossaryTab.groundingEdge_${to.edge_kind}`)}
+      </Text>
       {more !== "" && (
         <Text span size="xs" c="dimmed">
           {more}

@@ -22,21 +22,23 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import folded_identifier, registered_spelling
 from provisa.compiler.ontology_classes import class_view_key, is_class_table_id, member_value
+from provisa.core.domain_policy import MODEL_GRAPH
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.gql.translator import resolve_node_type
-from provisa.transpiler.graph_table import GraphTableRefused
-from provisa.transpiler.sqlglot_nodes import GraphLabel, GraphLabelOr, GraphName
-
-#: The graph ready made from the registered model: every table a node, every registered
-#: relationship an edge. It is looked up among graphs alone, so no table's name is ever read as it,
-#: nor it as a table's.
-MODEL_GRAPH = "provisa_graph"
+from provisa.gql.translator_union import attribute_type, union_type
+from provisa.transpiler.graph_table import GraphTableRefused, not_served
+from provisa.transpiler.sqlglot_nodes import (
+    GraphLabelAnd,
+    GraphLabelNot,
+    GraphLabelOr,
+    GraphName,
+)
 
 
 def written(identifiers: Iterable[exp.Expr]) -> str:
@@ -44,11 +46,18 @@ def written(identifiers: Iterable[exp.Expr]) -> str:
     return ".".join(i.name for i in identifiers)
 
 
-def refuse_other_graph(name: GraphName) -> None:
-    """Refuse a graph that is not there: the ready-made one is the only one there is."""
+def is_model_graph(name: GraphName) -> bool:
+    return name.args.get("db") is None and is_reserved(name.this)
+
+
+def is_reserved(name: exp.Expr) -> bool:
+    """Whether ``name`` is the model graph's, which no table and no declared graph may take."""
+    return registered_spelling(name, (MODEL_GRAPH,)) is not None
+
+
+def no_such_graph(name: GraphName) -> NoReturn:
+    """Refuse a graph that is not there, or that its reader may not know is."""
     parts = [name.args[part] for part in ("db", "this") if name.args.get(part) is not None]
-    if len(parts) == 1 and registered_spelling(parts[0], (MODEL_GRAPH,)):
-        return
     raise GraphTableRefused(
         f"there is no property graph {written(parts)!r}; the registered model is the graph "
         f"{MODEL_GRAPH}"
@@ -95,10 +104,12 @@ class NotInGraph(GraphTableRefused):
 @dataclass(frozen=True)
 class Kind:
     """What a node is a row of, by its node types: the table ``table``, the ontology Class
-    ``of_class``, or, with both, the table's rows that are in the Class."""
+    ``of_class``, or, with both, the table's rows that are in the Class. ``labels``: of a declared
+    graph, those of the table's labels a pattern names it by, none for every one."""
 
     table: str | None = None
     of_class: str | None = None
+    labels: frozenset[str] = frozenset()
 
     @property
     def read(self) -> str:
@@ -114,6 +125,18 @@ class Source:
 
     node_type: str
     prop: str
+
+
+def _any_of(label: exp.Expr | None) -> list[exp.Expr] | None:
+    """The labels an element of the model's graph may have any one of; None for any label at all. A
+    table has one label there, and a relationship one name, so no more is asked of them."""
+    if label is None:
+        return None
+    for kind, said in ((GraphLabelAnd, "conjunction (&)"), (GraphLabelNot, "negation (!)")):
+        if label.find(kind) is not None:
+            not_served(f"a label {said} over the graph {MODEL_GRAPH}")
+    options = label.expressions if isinstance(label, GraphLabelOr) else [label]
+    return None if any(not option.expressions for option in options) else options
 
 
 class Names:
@@ -204,9 +227,9 @@ class Names:
 
     def node_kinds(self, label: exp.Expr | None) -> list[Kind] | None:
         """What a node pattern's label expression admits; None where it names none."""
-        if label is None or (isinstance(label, GraphLabel) and not label.expressions):
+        options = _any_of(label)
+        if options is None:
             return None
-        options = label.expressions if isinstance(label, GraphLabelOr) else [label]
         found = [self._labelled(option) for option in options]
         if len(options) > 1:
             for option, types in zip(options, found, strict=True):
@@ -316,14 +339,45 @@ class Names:
             return columns[column]
         return name.name if nm.parameter_column(name.name) is not None else None
 
+    def node_types(self, held: list[Source]) -> tuple[exp.DataType | None, list[str | None]]:
+        """The one type the properties ``held`` have, None where they have none in common, and the
+        type each is registered as."""
+        common = [
+            union_type(p, [s.node_type for s in held if s.prop == p], self.graph)
+            for p in {s.prop for s in held}
+        ]
+        registered = [dict(self.graph.nodes[s.node_type].property_types).get(s.prop) for s in held]
+        return _agreed(common), registered
+
     # ---- edges
+
+    def same_relationships(
+        self, first: list[RelationshipMapping], second: list[RelationshipMapping]
+    ) -> list[RelationshipMapping]:
+        """What an edge both ``first`` and ``second`` admit may be."""
+        return [rm for rm in first if rm in second]
+
+    def edge_value(self, rm: RelationshipMapping, prop: str, ends: tuple[str, str]) -> exp.Expr:
+        """What the property ``prop`` of ``rm`` is, each column in it a property of the edge, or of
+        the one of its ``ends`` (the nodes at its source and target) it is qualified by."""
+        return exp.column(prop, quoted=True)
+
+    def edge_types(
+        self, held: list[tuple[RelationshipMapping, str]]
+    ) -> tuple[exp.DataType | None, list[str | None]]:
+        """:meth:`node_types` of the relationships' properties ``held``."""
+        common = [attribute_type(p, [rm for rm, q in held if q == p]) for p in {q for _, q in held}]
+        registered = [
+            dict(rm.via.attribute_types).get(prop) for rm, prop in held if rm.via is not None
+        ]
+        return _agreed(common), registered
 
     def relationships(self, label: exp.Expr | None) -> list[RelationshipMapping] | None:
         """The registered relationships an edge pattern's label expression admits; None where it
         names none."""
-        if label is None or (isinstance(label, GraphLabel) and not label.expressions):
+        options = _any_of(label)
+        if options is None:
             return None
-        options = label.expressions if isinstance(label, GraphLabelOr) else [label]
         found: list[RelationshipMapping] = []
         for option in options:
             said = option.expressions
@@ -356,3 +410,7 @@ class Names:
         columns = {rm.via.read_as(column): prop for prop, column in rm.via.attributes.items()}
         column = registered_spelling(name, columns)
         return None if column is None else columns[column]
+
+
+def _agreed(common: list[exp.DataType | None]) -> exp.DataType | None:
+    return common[0] if all(kind == common[0] for kind in common) else None

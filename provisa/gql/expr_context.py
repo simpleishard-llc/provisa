@@ -429,11 +429,8 @@ class TranslatorExprContext:
         lateral = self._t._call_var_to_lateral.get(name)
         if lateral is not None:
             return _col(name, lateral)
-        # An UNWIND-of-collect variable names the UNNEST column itself (``UNNEST(a) AS _uw0(node)``),
-        # so it stays a bare identifier — resolving it to the join alias would strip the name
-        # resolve_property needs to spell the map access (element_at(node, 'prop')).
-        if name in self._t._map_unwind_vars or name in self._over:
-            return exp.column(name)
+        if name in self._over:
+            return exp.column(name)  # a list's item, which its lambda names bare
         if name in self._t._nothing_vars:
             return exp.Null()  # an item of a list of nulls, or of none, the client gives
         alias, meta = self._t._var_table.get(name, (name, None))
@@ -505,6 +502,8 @@ class TranslatorExprContext:
             if self._as_node_type(name) is not None:
                 return self._json_node_property(obj, name, labels)
             return self._json_node_value(obj, name)
+        from provisa.gql.translator_union import not_a_joined_key
+
         keys = self._map_keys_of(obj)
         if keys is not None:
             if name in keys:
@@ -576,7 +575,9 @@ class TranslatorExprContext:
                     return exp.Null()
                 value = _anon(
                     "JSON_EXTRACT_SCALAR",
-                    exp.column(edge_properties_column(var), table=carried_in),
+                    exp.column(
+                        edge_properties_column(var), table=carried_in, quoted=carried_in is not None
+                    ),
                     exp.Literal.string(f"$.{name}"),
                 )
                 held = attribute_type(name, t._all_rels_mappings)
@@ -589,7 +590,7 @@ class TranslatorExprContext:
                     # The end's ``_id``, of its key's type where every table names it by one.
                     value = _anon(
                         "JSON_EXTRACT_SCALAR",
-                        exp.column(var, table=carried_in),
+                        t._value_column(var, carried_in),
                         exp.Literal.string(f"$.properties.{name}"),
                     )
                     held = None if None in t._keyed_ends[var] else key_type(ends, t._lm)
@@ -600,7 +601,7 @@ class TranslatorExprContext:
                     return exp.Null()
                 held = union_type(name, ends, t._lm)
                 path = exp.Literal.string(f"$.properties.{name}")
-                value = _anon("JSON_EXTRACT_SCALAR", exp.column(var, table=carried_in), path)
+                value = _anon("JSON_EXTRACT_SCALAR", t._value_column(var, carried_in), path)
                 if held is not None and held.is_type(exp.DataType.Type.JSON):
                     # A property held as one JSON value (values of several kinds): that value,
                     # null where the node has none.
@@ -609,7 +610,7 @@ class TranslatorExprContext:
                             exp.If(this=exp.Is(this=value, expression=exp.Null()), true=exp.Null())
                         ],
                         default=_anon(
-                            "JSON_EXTRACT", exp.column(var, table=carried_in), path.copy()
+                            "JSON_EXTRACT", t._value_column(var, carried_in), path.copy()
                         ),
                     )
                 return value if held is None else exp.Cast(this=value, to=held)
@@ -633,7 +634,7 @@ class TranslatorExprContext:
             info = t._var_table.get(var)
             if info and info[1] is not None:
                 return self._node_property(info[0], info[1], name, written)
-            return _col(name, info[0] if info else var)
+            return _col(not_a_joined_key(name), info[0] if info else var)
         if (
             isinstance(obj, exp.Column)
             and obj.table
@@ -674,7 +675,7 @@ class TranslatorExprContext:
             )
         # Nested/computed object: attach the property as a quoted member of the lowered object.
         table = obj.name if isinstance(obj, exp.Column) else None
-        return exp.column(name, table=table, quoted=True)
+        return exp.column(not_a_joined_key(name), table=table, quoted=True)
 
     @staticmethod
     def _node_property(
@@ -1574,7 +1575,7 @@ class TranslatorExprContext:
                 if var in t._cte_sources
                 else t._all_rels_var_alias.get(var, t._all_rels_alias)
             )
-            column = exp.column(var, table=table) if table else exp.column(var)
+            column = t._value_column(var, table)
             if var in t._value_rels:
                 identity = virtual.edge_identity(column)
             elif identity is None:
@@ -1755,7 +1756,9 @@ class TranslatorExprContext:
             if var in t._all_rels_node_vars:
                 # An end of a read of every relationship: the label its JSON names, none where it
                 # names none (a session node with no label).
-                label = _anon("JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.label"))
+                label = _anon(
+                    "JSON_EXTRACT_SCALAR", t._value_column(var), exp.Literal.string("$.label")
+                )
                 unlabelled = exp.EQ(
                     this=exp.Coalesce(this=label.copy(), expressions=[exp.Literal.string("")]),
                     expression=exp.Literal.string(""),
@@ -1913,7 +1916,7 @@ class TranslatorExprContext:
             return self._t._edge_properties(name)
         if name in self._t._all_rels_node_vars:
             # An end of a read of every relationship: the properties its value holds.
-            return _anon("JSON_EXTRACT", exp.column(name), exp.Literal.string("$.properties"))
+            return _anon("JSON_EXTRACT", t._value_column(name), exp.Literal.string("$.properties"))
         return self._properties_object(name)
 
     def _union_keys(self, var: str) -> exp.Expression:
@@ -2081,7 +2084,7 @@ class TranslatorExprContext:
             # A relationship of a read of every relationship (or a session hop): the end its
             # edge's JSON carries, its own start or end whichever way the pattern read it.
             key = "$.startNode" if start else "$.endNode"
-            return _anon("JSON_EXTRACT", exp.column(var), exp.Literal.string(key))
+            return _anon("JSON_EXTRACT", t._value_column(var), exp.Literal.string(key))
         raise NotImplementedError(f"endpoint of {var!r} unresolved")
 
     def _session_labels(self, var: str | None, info: tuple | None) -> exp.Expression | None:
@@ -2097,13 +2100,19 @@ class TranslatorExprContext:
                 return None
             # A node read as its JSON value: the labels it names, else the one its type is.
             named = exp.Cast(
-                this=_anon("JSON_EXTRACT", exp.column(var), exp.Literal.string("$.labels")),
+                this=_anon(
+                    "JSON_EXTRACT", self._t._value_column(var), exp.Literal.string("$.labels")
+                ),
                 to=exp.DataType.build("VARCHAR[]", dialect="postgres"),
             )
             own = exp.Array(
                 value_constructor=False,
                 expressions=[
-                    _anon("JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.label"))
+                    _anon(
+                        "JSON_EXTRACT_SCALAR",
+                        self._t._value_column(var),
+                        exp.Literal.string("$.label"),
+                    )
                 ],
             )
             return exp.Coalesce(this=named, expressions=[own])
@@ -2182,7 +2191,7 @@ class TranslatorExprContext:
                 return exp.true()
             if var in self._t._all_rels_node_vars:
                 row_label = _anon(
-                    "JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.label")
+                    "JSON_EXTRACT_SCALAR", self._t._value_column(var), exp.Literal.string("$.label")
                 )
             elif var is not None and (domain is not None or var in self._t._union_columns):
                 # Its union's row, or the WITH's carrying it.
@@ -2254,7 +2263,7 @@ class TranslatorExprContext:
             return node_json(alias, nm)
         if name in t._all_rels_rel_vars or name in t._all_rels_node_vars:
             # A node or relationship a union of relationships carries: its value, as it is.
-            return exp.column(name, table=t._all_rels_var_alias.get(name))
+            return t._value_column(name, t._all_rels_var_alias.get(name))
         return None
 
     def resolve_element_value(self, name: str) -> exp.Expression | None:
@@ -2379,7 +2388,10 @@ class TranslatorExprContext:
         # each value encoded to JSON, as a map literal's are, so a map of several types is one.
         for prop in node.properties:
             keys.append(exp.Literal.string(prop))
-            read = exp.column(node.var)
+            if self._is_map(node.var) or self._holds_json_map(node.var):
+                read = self.resolve_variable(node.var)  # a map's keys, read of its column
+            else:
+                read = exp.column(node.var)
             read.meta[WRITTEN] = True
             vals.append(_anon("to_json", self.resolve_property(read, prop)))
         if node.all_props and nm is not None:

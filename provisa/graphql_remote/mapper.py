@@ -556,7 +556,9 @@ def _map_query_field_as_table(  # REQ-308
     max_list_items: int,
     only: set[str] | None = None,
 ) -> dict:
-    """Map a single query field to a virtual-table entry."""
+    """Map a single query field to a virtual-table entry. ``type_fields`` are all the fields of
+    its type, those that are not columns (a relationship, a connection, one needing an argument)
+    included: what the endpoint still has (REQ-1387)."""
     _, ret_name = _unwrap_type(field["type"])
     return_type = _find_type(types, ret_name)
     from provisa.compiler.naming import apply_sql_name as _apply_sql_name
@@ -578,6 +580,7 @@ def _map_query_field_as_table(  # REQ-308
         "sql_name": _apply_sql_name(table_name),
         "field_name": field["name"],
         "gql_type_name": ret_name,
+        "type_fields": [f["name"] for f in (return_type or {}).get("fields") or []],
         "source_id": source_id,
         "columns": columns,
         "domain_id": domain_id,
@@ -628,6 +631,7 @@ def _map_connection_table(  # REQ-308
         "sql_name": _apply_sql_name(table_name),
         "field_name": root_field["name"],
         "gql_type_name": node_name,
+        "type_fields": [f["name"] for f in node_type.get("fields") or []],
         "source_id": source_id,
         "columns": _build_columns(
             node_type.get("fields") or [], types, max_object_depth, max_list_depth, max_list_items

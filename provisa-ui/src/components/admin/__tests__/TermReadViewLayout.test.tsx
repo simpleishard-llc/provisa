@@ -292,6 +292,7 @@ describe("a term's grounded columns", () => {
         alias: null,
         domain_id: "sales",
         text: true,
+        edge_kind: "ref",
       },
     ],
   };

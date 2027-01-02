@@ -13,12 +13,14 @@
 A catalog term (``CatalogTerm``, read by a ``CatalogReader``'s ``list_glossary``) becomes a Provisa term
 in one of two ways, the steward's choice:
 
-* ``create_drafts``: a draft term with the catalog's definition, a KIND_OF edge to each broader
-  term that exists in Provisa or is created in the same call, and its provenance (the catalog and
+* ``create_drafts``: a draft term with the catalog's definition and its provenance (the catalog and
   the time). A draft is not approved, so it goes through normal review (REQ-2144) and the Glossary
   shows it only once approved.
 * ``merge``: the catalog term is recorded on a chosen existing term as its provenance, and its
   definition fills the term's only when the term has none, as an ontology import's SAME_AS does.
+
+After either, ``link_broader`` adds the KIND_OF edges of the catalog's hierarchy, each when the
+second of its two terms is taken, whichever that is.
 
 Before either, ``candidates`` proposes the existing terms each catalog term may duplicate, by the
 ontology import's alignment (``align.propose``), so the steward can merge instead of duplicating.
@@ -29,7 +31,7 @@ The Syncing review lists them and applies the choice (``provisa.api.admin.syncin
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -132,18 +134,6 @@ async def candidates(
     ]
 
 
-async def _named_in(conn: Connection, name: str, domains: Collection[str]) -> list[int]:
-    """Every term ``name`` names for a term of ``domains``: a name is unique only within a domain
-    (REQ-1591), so those of the domains, else those of no domain. With no domains, every one."""
-    found = await glossary_repo.terms_named(conn, name.strip().lower())
-    if not domains:
-        return sorted(found)
-    return sorted(
-        [t for t, held in found.items() if held.intersection(domains)]
-        or [t for t, held in found.items() if not held]
-    )
-
-
 async def create_drafts(
     conn: Connection,
     terms: Sequence[CatalogTerm],
@@ -152,11 +142,10 @@ async def create_drafts(
     at: datetime,
     domains: Collection[str],
 ) -> dict[str, int]:
-    """Create a draft term for each catalog term, by name; each its definition, its KIND_OF
-    edges to the broader terms that exist in Provisa or are created here, and its provenance.
+    """Create a draft term for each catalog term, by name; each its definition and its provenance.
 
     A name a term already holds is refused (``create_abstract_term``): the steward merges
-    instead. A broader term in neither place is left unlinked; it is a term of its own to accept.
+    instead. Its broader terms are linked by :func:`link_broader`.
     """
     created: dict[str, int] = {}
     for term in terms:
@@ -167,13 +156,6 @@ async def create_drafts(
         await glossary_repo.add_term_source(
             conn, term_id, catalog=catalog, catalog_ref=term.ref, at=at
         )
-    # Linked once all exist, so a term may be listed before its broader one.
-    for term in terms:
-        for name in term.broader:
-            for broader_id in await _named_in(conn, name, domains):
-                # Two glossaries of a catalog may use one name; a term is never its own broader one.
-                if broader_id != created[term.name]:
-                    await glossary_repo.add_edge(conn, created[term.name], broader_id, "KIND_OF")
     return created
 
 
@@ -188,3 +170,50 @@ async def merge(
     if term.definition and not (found["definition"] or "").strip():
         await glossary_repo.set_definition(conn, into, term.definition)
     await glossary_repo.add_term_source(conn, into, catalog=catalog, catalog_ref=term.ref, at=at)
+
+
+@dataclass(frozen=True)
+class Hierarchy:
+    """A catalog's whole glossary hierarchy, by the catalog's ids: each (narrower, broader) pair,
+    and the Provisa term each term Provisa itself published there is, which is never taken."""
+
+    pairs: frozenset[tuple[str, str]]
+    published: Mapping[str, int]
+
+    @classmethod
+    def of(cls, terms: Sequence[CatalogTerm], published: Mapping[str, int]) -> Hierarchy:
+        return cls(frozenset((t.ref, b.ref) for t in terms for b in t.broader), published)
+
+
+async def link_broader(
+    conn: Connection, hierarchy: Hierarchy, *, catalog: str, taken: Collection[str]
+) -> None:
+    """Add the KIND_OF edge of every pair of ``hierarchy`` that the ``taken`` catalog terms, just
+    made drafts or merged, complete: both its terms are now in Provisa. Which Provisa term each is
+    comes from the record of what it became, never from its name.
+
+    A catalog term is taken once, so a pair is linked once, and a link a person removed afterwards
+    stays removed. So does one removed between the same two terms that an earlier pair linked (two
+    broader terms merged into one), and one a steward rejected. A retired term is linked to
+    nothing."""
+    statuses = await glossary_repo.term_statuses(conn)
+    became = {
+        ref: term_id
+        for ref, term_id in {
+            **hierarchy.published,
+            **await glossary_repo.terms_from_catalog(conn, catalog),
+        }.items()
+        if statuses.get(term_id) not in (None, "retired")
+    }
+    completed: set[tuple[int, int]] = set()
+    earlier: set[tuple[int, int]] = set()
+    for narrower, broader in hierarchy.pairs:
+        if narrower in became and broader in became:
+            into = completed if narrower in taken or broader in taken else earlier
+            into.add((became[narrower], became[broader]))
+    for narrower_id, broader_id in sorted(completed - earlier):
+        # Both may have been merged into one term, which is never its own broader one.
+        if narrower_id != broader_id and not await glossary_repo.edge_rejected(
+            conn, narrower_id, broader_id, "KIND_OF"
+        ):
+            await glossary_repo.add_edge(conn, narrower_id, broader_id, "KIND_OF")

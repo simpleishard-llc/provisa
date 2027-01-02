@@ -45,6 +45,11 @@ const ANSWERS: Record<string, unknown> = {
     counts: { lost: 2, gained: 1, new: 4 },
   },
   "/admin/context/tags/lost": { cutoff: "2026-10-01T00:00:00Z", count: 3, hidden: 3, losses: [] },
+  "/admin/context/source-losses": {
+    count: 2,
+    hidden: 1,
+    losses: [{ tableId: 9, tableRef: LONG_NAME, column: "breed", foundAt: "2026-10-02T00:00:00Z" }],
+  },
   "/admin/context/classification/awaiting": {
     tables: [{ tableId: 9, tableRef: LONG_NAME, awaiting: 3 }],
     hidden: 2,
@@ -131,6 +136,7 @@ export const COUNTS = [
   "health-drift-lost",
   "health-drift-gained",
   "health-drift-new",
+  "health-source-losses-total",
   "health-tags-lost-total",
   "health-classification-total",
   "health-documents-total",

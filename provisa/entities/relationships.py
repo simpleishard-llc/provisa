@@ -226,8 +226,10 @@ def pair_value(entity_name: str, first_ref: str, second_ref: str) -> str:
     return PAIR_SEPARATOR.join((entity_name, first_ref, second_ref))
 
 
-def relationship_id(entity_name: str, table_name: str) -> str:
-    return f"entity:{entity_name}:{table_name}"
+def relationship_id(entity_name: str, domain_id: str, table_name: str) -> str:
+    """The id of the relationship from the source table ``table_name`` of ``domain_id`` to
+    ``entity_name``'s hub. The UI matches it (``relationshipQueries.ts`` ``recordQuery``)."""
+    return f"entity:{entity_name}:{domain_id}:{table_name}"
 
 
 def source_relationship_id(entity_name: str, domain_id: str, table_name: str) -> str:
@@ -295,7 +297,7 @@ def generated_relationships(
         )
         out.append(
             GeneratedRelationship(
-                id=relationship_id(entity_name, s.table_name),
+                id=relationship_id(entity_name, s.domain_id, s.table_name),
                 source_table_id=s.table_id,
                 source_column=s.column_name,
                 target_table_id=hub_table_id,
