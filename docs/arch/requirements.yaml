@@ -9223,7 +9223,12 @@
     columns of one type. The table that holds the foreign key is always read under its own rules. The answer
     is the one the full read gives. (Amended 2027-01-01, as built): A Cypher request over HTTP, to /data/cypher
     or /data/query, takes its parameters in variables, as GraphQL and SQL do; null is none given. A Cypher
-    request that sends params, even an empty one, is refused with 400 naming both fields.'
+    request that sends params, even an empty one, is refused with 400 naming both fields. (Amended 2027-01-02,
+    maintainer: "Leave those tables out"): A NODE WITH NO LABEL LEAVES OUT TABLES WHOSE KEY IS HIDDEN. A
+    whole node returned from a pattern with no label, as in `MATCH (n) RETURN n`, answers with the nodes
+    of the tables whose key the role may see. A table whose key is hidden from the role is left out, as
+    SPARQL leaves it out, and no longer refuses the whole statement. A pattern that names the label of such
+    a table is still refused.'
   use_case: Graph-native users write Cypher against Provisa without learning GraphQL or SQL.
   code:
   - provisa/cypher/
