@@ -72,6 +72,20 @@ async function filteredView(page: Page) {
   return viewed;
 }
 
+/** The Ontology View as it opens, with every table it read drawn: the query it read, its answer. */
+async function wholeView(page: Page) {
+  const viewed = await nextRead(page, ontologyRead, async () => {
+    await page.goto("/context/ontology");
+    await expect(page.getByTestId("glossary-search")).toBeVisible({ timeout: 90_000 });
+    await page.getByTestId("glossary-ontology-toggle").click();
+  });
+  await expect(page.locator('[data-testid="ontology-stage"][data-ready]')).toBeVisible({
+    timeout: 60_000,
+  });
+  await includeEveryTable(page);
+  return viewed;
+}
+
 /** Whether ``q`` is the view's read ``viewed``, as written: the GraphQL page opens a handed query
  * prettified (as its Prettify button leaves it), so it runs the same operation in another layout. */
 const sameRead = (q: string, viewed: string) =>
@@ -382,6 +396,50 @@ test.describe("Open as query", () => {
     );
     for (const e of terms.flatMap((t) => t.edgesOut ?? []))
       expect(types, `edge ${e.relType}`).toContain(e.relType);
+  });
+
+  // REQ-2136 (amended 2026-11-28): wherever it opens as GraphQL it opens on each API, run at once,
+  // or says which part of the query that API has no request for.
+  for (const [api, route, served] of [
+    ["rest", "/openapi", "/data/rest/ontology/_terms"],
+    ["jsonapi", "/jsonapi", "/data/jsonapi/ontology/_terms"],
+    ["grpc", "/grpc", "/data/grpc/ON_Terms"],
+    ["odata", "/odata", "/data/odata/on_terms"],
+  ] as const)
+    test(`the whole view opens as its ${api} request, answered at once with its terms`, async ({
+      page,
+    }) => {
+      const viewed = await wholeView(page);
+      const terms = (viewed.data as { _terms: { name: string }[] })._terms;
+      expect(terms.length, "the view drew terms").toBeGreaterThan(0);
+      await page.getByTestId("ontology-open-as-query").click();
+      const item = page.getByTestId(`ontology-open-as-${api}`);
+      await expect(item, `${api} has a request for the view's query`).toBeEnabled({
+        timeout: 60_000,
+      });
+      const asked = page.waitForRequest((r: Request) => new URL(r.url()).pathname === served, {
+        timeout: 60_000,
+      });
+      await item.click();
+      await page.waitForURL(`**${route}*`, { timeout: 60_000 });
+      const response = await (await asked).response();
+      expect(response?.status(), await response?.text()).toBe(200);
+      const said = strings(await response?.json());
+      for (const t of terms.slice(0, 20)) expect(said, `term ${t.name}`).toContain(t.name);
+    });
+
+  test("the filtered view opens in OData by no request, naming the condition it has none for", async ({
+    page,
+  }) => {
+    // Unconnected off keeps the terms by their relationships, which OData's filter does not read.
+    await filteredView(page);
+    await page.getByTestId("ontology-open-as-query").click();
+    await expect(page.getByTestId("ontology-open-as-rest")).toBeEnabled({ timeout: 60_000 });
+    const odata = page.getByTestId("ontology-open-as-odata");
+    await expect(odata).toBeDisabled();
+    // A disabled entry takes no pointer: its reason is on what holds it.
+    await odata.locator("..").hover();
+    await expect(page.getByRole("tooltip").filter({ hasText: "edgesOut" })).toBeVisible();
   });
 
   test("its SQL opens formatted in a fresh SQL Explorer tab and runs at once", async ({ page }) => {

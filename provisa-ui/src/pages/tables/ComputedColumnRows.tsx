@@ -16,12 +16,13 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Badge, Button, Group, Table, Text, TextInput } from "@mantine/core";
 import { Pencil, X } from "lucide-react";
-import type { ComputedColumn } from "../../types/admin";
+import type { ComputedColumn, CopiedTag } from "../../types/admin";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { CodeEditorField } from "../../components/CodeEditorField";
 import { shownType } from "../../irTypes";
 import { TagControl } from "../../components/TagControl";
+import { CopiedTagsNote } from "./CopiedTagsField";
 import { CreateButton } from "../../components/CreateButton";
 
 /** The rows of a column table holding the computed columns. `width` is the table's column count;
@@ -38,7 +39,7 @@ export function ComputedColumnRows({
   computed: ComputedColumn[];
   /** The table whose columns these are, where each row shows and edits its tags as a stored
    * column's row does (REQ-2378). */
-  tagged?: { tableId: number; readOnly: boolean };
+  tagged?: { tableId: number; readOnly: boolean; copied?: CopiedTag[] | null };
   /** The places in ``computed`` of the columns the list's page holds (REQ-2367). */
   shown: number[];
   width: number;
@@ -85,6 +86,7 @@ export function ComputedColumnRows({
                   piiTerm={c.piiTerm}
                 />
               )}
+              {tagged && <CopiedTagsNote tags={tagged.copied} column={c.name} />}
             </Table.Td>
             {typed && (
               <Table.Td ff="monospace" data-testid={`computed-column-type-${c.name}`}>
