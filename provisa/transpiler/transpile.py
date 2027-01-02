@@ -540,6 +540,14 @@ _JSON_ITEMS = {
         "WHEN json_array_length({v}) IS NOT NULL THEN CAST({v} AS ARRAY(JSON)) "
         "ELSE ARRAY[{v}] END"
     ),
+    # Of a value the statement binds, which is written into it where each marker of the value
+    # stands (TrinoBackend.bound_physical): one marker, the value read by the name it is given.
+    "trino, bound": (
+        "element_at(transform(ARRAY[{v}], _held -> "
+        "CASE WHEN _held IS NULL THEN CAST(ARRAY[] AS ARRAY(JSON)) "
+        "WHEN json_array_length(_held) IS NOT NULL THEN CAST(_held AS ARRAY(JSON)) "
+        "ELSE ARRAY[_held] END), 1)"
+    ),
     "duckdb": (
         "CASE WHEN {v} IS NULL THEN CAST([] AS JSON[]) "
         "WHEN json_type(CAST({v} AS JSON)) = 'ARRAY' THEN CAST(CAST({v} AS JSON) AS JSON[]) "
@@ -550,11 +558,6 @@ _JSON_ITEMS = {
         "ELSE json_build_array({v}) END) WHERE NOT {v} IS NULL)"
     ),
 }
-#: Trino's, of a value the statement binds, which is written into the statement where each marker
-#: of it stands (``TrinoBackend.bound_physical``): one marker, its items read by the name it is given.
-_JSON_ITEMS["trino, bound"] = (
-    "element_at(transform(ARRAY[{v}], _held -> " + _JSON_ITEMS["trino"].format(v="_held") + "), 1)"
-)
 
 
 @functools.cache
@@ -863,7 +866,7 @@ def rewrite_prometheus_labels_for_trino(
     return tree
 
 
-def _is_json_object_text(node: object) -> bool:
+def _is_json_object_text(node: object) -> bool:  # object-ok: any argument a node holds
     """Whether ``node`` is a JSON object as Trino's JSON_OBJECT answers it, which is text, or that
     object where a condition holds and null elsewhere."""
     if isinstance(node, exp.Case):
