@@ -42,7 +42,8 @@ table for the operation (REQ-2074), in this order:
    given here decides admission; the source is not consulted, so where the source would compare
    differently (a case-insensitive collation, an implicit cast) the write is admitted or refused
    by this answer. A value supplied for an inet, a cidr or a macaddr is compared as an address,
-   not as its text (``address_values``, REQ-2171).
+   not as its text (``address_values``, REQ-2171); a test of one that is not evaluated here
+   refuses the write where the answer needs it, and not where the rest of the check gives it.
 
 A form that changes more than the operation it is written as (``INSERT OVERWRITE``, ``TRUNCATE ...
 CASCADE`` and the like: ``_FORMS_NOT_SERVED``) is served to no role: it is refused before any of
@@ -70,7 +71,9 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.address_values import (
     AddressUndecided,
+    AddressUnreadable,
     addresses_keyed,
+    answers,
     is_address,
     supplied_address,
 )
@@ -782,14 +785,13 @@ def _admit_row(
     label: str = "row filter",
 ) -> None:
     """Refuse a row the check would not admit, or whose admission cannot be decided here."""
-    outcome = _holds(_filter_over(check, gov, table_id, session_vars, supplied))
-    if outcome is None:
+    try:
+        outcome = _holds(_filter_over(check, gov, table_id, session_vars, supplied))
+    except _CheckUndecided as why:
         raise WriteNotAdmitted(
             f"{kind} {name!r}: role {gov.role_id!r}'s {label} on this table cannot be decided "
-            "before writing -- it reads a column the statement does not supply, or uses a "
-            "function or comparison that cannot be evaluated before the row is written. Supply "
-            "every column the check reads as a literal value."
-        )
+            f"before writing -- {why}."
+        ) from why
     if not outcome:
         raise WriteNotAdmitted(
             f"{kind} {name!r}: the row is outside role {gov.role_id!r}'s {label} on this table "
@@ -1007,11 +1009,15 @@ def _admit_new_values(
     _admit_row(gov, table_id, name, check, assignments, session_vars, kind="UPDATE of", label=label)
 
 
-def _holds(predicate: Rule) -> bool | None:
+class _CheckUndecided(ValueError):
+    """A check whose answer is not known before the write; its text says what is not."""
+
+
+def _holds(predicate: Rule) -> bool:
     """Whether a predicate that reads no column is true (False also for NULL: a filter that is
-    not true does not admit a row). None when it cannot be decided here — it still reads a
-    column or another table, or evaluating it failed for any reason — which every caller treats
-    as a refusal, never as true.
+    not true does not admit a row). :class:`_CheckUndecided` when it cannot be decided here — it
+    still reads a column or another table, or evaluating it failed for any reason — which every
+    caller treats as a refusal, never as true.
 
     The filter arrives as the governed read predicate (the stored filter text parsed as
     PostgreSQL, the dialect filters are written and governed in); it is evaluated as that tree by
@@ -1019,18 +1025,41 @@ def _holds(predicate: Rule) -> bool | None:
     and nothing is sent anywhere. A supplied address is compared as one, not as its text
     (``address_values``, REQ-2171)."""
     if predicate.find(exp.Column) is not None or predicate.find(exp.Select) is not None:
-        return None
+        raise _CheckUndecided(
+            "it reads another table, or a column the statement does not supply. Supply every "
+            "column the check reads as a literal value"
+        )
+    try:
+        keyed, why = addresses_keyed(predicate)
+    except AddressUnreadable as unreadable:
+        raise _CheckUndecided(str(unreadable)) from unreadable
+    found = answers(keyed, _evaluated)
+    if found == {True}:
+        return True
+    if True not in found:
+        return False
+    raise _CheckUndecided(why or _NOT_EVALUATED)
+
+
+_NOT_EVALUATED = (
+    "it uses a function or comparison that cannot be evaluated before the row is written"
+)
+
+
+def _evaluated(predicate: exp.Expr) -> bool | None:
+    """The answer of a predicate of values; :class:`AddressUndecided` where there is none."""
     from sqlglot.executor import execute  # noqa: PLC0415
 
     try:
-        predicate = addresses_keyed(predicate)
-    except AddressUndecided:
-        return None
-    try:
         result = execute(exp.select(exp.alias_(predicate.copy(), "admitted")))
-    except Exception:  # noqa: BLE001  # allow-blind-except: an evaluator failure of ANY kind (a function it lacks, a comparison between types, a planner error) must become "not decided", which refuses the write; letting one kind through would be a 500 on a statement the caller can fix, and none may ever admit
-        return None
-    return bool(result.rows) and result.rows[0][0] is True
+    except Exception as exc:  # noqa: BLE001  # allow-blind-except: an evaluator failure of ANY kind (a function it lacks, a comparison between types, a planner error) must become "not decided", which refuses the write; letting one kind through would be a 500 on a statement the caller can fix, and none may ever admit
+        raise AddressUndecided(_NOT_EVALUATED) from exc
+    if not result.rows:
+        return False
+    answer = result.rows[0][0]
+    if answer is None or isinstance(answer, bool):
+        return answer
+    raise AddressUndecided(_NOT_EVALUATED)  # no answer of a check
 
 
 def _supplied(value: exp.Expression, params: list | None) -> exp.Expression | None:

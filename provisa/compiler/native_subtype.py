@@ -918,6 +918,7 @@ _UNTOLD = "untold"
 _GIVES_ADDRESS = {
     "network": "cidr",
     "inet_merge": "cidr",
+    "macaddr8_set7bit": "macaddr8",
     "broadcast": "inet",
     "hostmask": "inet",
     "netmask": "inet",
@@ -1155,9 +1156,23 @@ class _Addresses(_ResultReads):
         name = _call_name(value) if isinstance(value, exp.Func) else ""
         if name in _GIVES_ADDRESS:
             return _GIVES_ADDRESS[name]
+        made = self._made_of_macs(value)
+        if made is not None:
+            return made
         if name in _READS_ADDRESS or isinstance(value, _NEVER_ADDRESS) or _writes_json(value):
             return None
         return _UNTOLD if not _of_known_type(type(value)) and self._reached(value) else None
+
+    def _made_of_macs(self, value: exp.Expr) -> str | None:
+        """The type of a MAC address made of others, which is theirs: its manufacturer's (``trunc``),
+        or its bits with those of a mask. None for any other value, and for one of its bits turned
+        (``~``), which ClickHouse turns in the text."""
+        if not isinstance(value, (exp.Trunc, exp.BitwiseAnd, exp.BitwiseOr)):
+            return None
+        of = [value.this] if isinstance(value, exp.Trunc) else list(value.iter_expressions())
+        made = self._joint([(self._subtype(o), _untyped(o)) for o in of])
+        is_mac = made not in (None, _UNTOLD) and SUBTYPES[made].semantics == "mac"
+        return made if is_mac else None
 
     def _reached(self, value: exp.Expr) -> bool:
         """Whether an address is among what ``value``, of no known type, is made of."""

@@ -213,7 +213,8 @@ def _value(node: exp.Expr) -> exp.Expr:
     return found[0].copy() if found is not None else node.copy()
 
 
-def _operation(node: exp.Expr) -> str:
+def operation_named(node: exp.Expr) -> str:
+    """What ``node`` does to a value, as a refusal names it: its operator, or its function."""
     if isinstance(node, OPERATORS):
         return _OPERATOR_NAMES[type(node)]
     if isinstance(node, exp.Ordered):
@@ -513,7 +514,7 @@ def _resolve_one(node: exp.Expr, marker: exp.Expr, subtype: str, dialect: str) -
     ):
         _each_operand(node, lambda value: value)
         return node
-    raise SubtypeOperationRefused(subtype, _operation(node), dialect)
+    raise SubtypeOperationRefused(subtype, operation_named(node), dialect)
 
 
 def _sorted_apart(tree: exp.Expr) -> exp.Expr:
@@ -575,6 +576,7 @@ __all__ = [
     "marked",
     "marked_read",
     "native_form",
+    "operation_named",
     "read_marker",
     "resolve_reads",
     "resolve_subtypes",
