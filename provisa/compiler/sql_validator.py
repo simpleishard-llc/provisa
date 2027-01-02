@@ -1507,46 +1507,36 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
                 # table_query_name) is served with the table to every role that reads it,
                 # as GraphQL serves it; the lowering answers it (sql_rewrite).
                 continue
-            if approved_join_key(col, gov_ctx):
-                # A registered relationship's join key in a nested SELECT's condition (a
-                # relationship field): read by the engine to join, never returned (REQ-603).
-                continue
+            said = None
             if not tbl_ref:
                 if _unqualified_refused(col, select, outputs, gov_ctx, around, in_view):
-                    violations.append(
-                        ValidationViolation(
-                            "V003",
-                            f"Column {col_name!r} is not visible to this role",
-                        )
+                    said = f"Column {col_name!r} is not visible to this role"
+            else:
+                named = _qualified_relation(col, gov_ctx, field_named or {}, around)
+                # Refuse when no governance data (key absent = fail closed) OR when the role's
+                # visible set exists and excludes this column (REQ-2226, REQ-039). A derived
+                # relation's own SELECT is checked where it is (_DERIVED).
+                refused = isinstance(named, int) and (
+                    named not in gov_ctx.visible_columns
+                    or (
+                        (vis := gov_ctx.visible_columns[named]) is not None
+                        and read_name(gov_ctx, named, col_name) not in vis
                     )
-                continue
-            named = _qualified_relation(col, gov_ctx, field_named or {}, around)
-            if named is None:
-                violations.append(
-                    ValidationViolation(
-                        "V003",
+                )
+                if named is None:
+                    said = (
                         f"Column {tbl_ref}.{col_name}: {tbl_ref!r} names no governed "
-                        "relation, so the column is not read",
+                        "relation, so the column is not read"
                     )
-                )
-                continue
-            # Refuse when no governance data (key absent = fail closed) OR when the role's
-            # visible set exists and excludes this column (REQ-2226, REQ-039). A derived
-            # relation's own SELECT is checked where it is (_DERIVED).
-            refused = isinstance(named, int) and (
-                named not in gov_ctx.visible_columns
-                or (
-                    (vis := gov_ctx.visible_columns[named]) is not None
-                    and read_name(gov_ctx, named, col_name) not in vis
-                )
-            )
-            if refused or (in_view and _may_read_hidden(col, around, gov_ctx, field_named or {})):
-                violations.append(
-                    ValidationViolation(
-                        "V003",
-                        f"Column {tbl_ref}.{col_name} is not visible to this role",
-                    )
-                )
+                elif refused or (
+                    in_view and _may_read_hidden(col, around, gov_ctx, field_named or {})
+                ):
+                    said = f"Column {tbl_ref}.{col_name} is not visible to this role"
+            # A registered relationship's join key in a nested SELECT's condition (a relationship
+            # field) is read by the engine to join, never returned (REQ-603). Asked only of a
+            # column that would be refused: it reads the SELECT's tables for each.
+            if said is not None and not approved_join_key(col, gov_ctx):
+                violations.append(ValidationViolation("V003", said))
         violations += _hidden_join_keys(select, am, gov_ctx)
     return violations
 
@@ -2193,31 +2183,20 @@ def _check_masked_in_predicate(  # REQ-040, REQ-263
                 if _names_no_relation(col, around):
                     violations.append(_no_relation_violation(col))
                     continue
-                if approved_join_key(col, gov_ctx):
-                    # A registered relationship's join condition: it relates the rows on the real
-                    # key and filters nothing of the role's own (REQ-603).
-                    continue
-                if _implied_value(col):
-                    continue
                 if tbl_ref:
-                    tid = am.get(tbl_ref)
-                    if tid is None:
-                        continue
-                    if _filters_plaintext(gov_ctx, tid, col_name):
-                        violations.append(
-                            ValidationViolation(
-                                "V005",
-                                f"Column {tbl_ref}.{col_name} is masked and may not appear in a WHERE or HAVING clause",
-                            )
-                        )
+                    filtered = tbl_ref in am and _filters_plaintext(gov_ctx, am[tbl_ref], col_name)
+                    written = f"{tbl_ref}.{col_name}"
                 else:
-                    for tid in am.values():
-                        if _filters_plaintext(gov_ctx, tid, col_name):
-                            violations.append(
-                                ValidationViolation(
-                                    "V005",
-                                    f"Column {col_name!r} is masked and may not appear in a WHERE or HAVING clause",
-                                )
-                            )
-                            break
+                    filtered = any(_filters_plaintext(gov_ctx, t, col_name) for t in am.values())
+                    written = repr(col_name)
+                # A registered relationship's join condition relates the rows on the real key and
+                # filters nothing of the role's own (REQ-603). Asked only of a masked column: it
+                # reads the SELECT's tables for each.
+                if filtered and not _implied_value(col) and not approved_join_key(col, gov_ctx):
+                    violations.append(
+                        ValidationViolation(
+                            "V005",
+                            f"Column {written} is masked and may not appear in a WHERE or HAVING clause",
+                        )
+                    )
     return violations

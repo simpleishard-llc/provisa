@@ -2583,7 +2583,7 @@ def _approved_keys(
     if not gov_ctx.join_keys:
         return needed, refs
     for col in list(tree.find_all(exp.Column)):
-        if not col.table or _inside_governed(col) or not approved_join_key(col, gov_ctx):
+        if not col.table or _inside_governed(col):
             continue
         select = col.find_ancestor(exp.Select)
         found = _table_node_in_scope(col.table, select, gov_ctx) if select is not None else None
@@ -2602,6 +2602,9 @@ def _approved_keys(
             and physical not in members
         ):
             continue  # the relation serves its real value as it is
+        # Asked last: it reads the SELECT's tables again for each column.
+        if not approved_join_key(col, gov_ctx):
+            continue
         needed.setdefault(id(tbl), set()).add(physical)
         refs.append((col, tbl, physical))
     return needed, refs
