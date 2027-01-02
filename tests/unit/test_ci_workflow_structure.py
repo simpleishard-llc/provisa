@@ -1629,6 +1629,7 @@ _RELEASE_ATTACH_ARTIFACTS = {
         "plugins-tarball",
         "docker-images-trino",
         "docker-images-trino-amd64",
+        "trino-tier-images-tarball",
         "obs-images-tarball",
         "demo-images-tarball",
         "core-images-tarball",

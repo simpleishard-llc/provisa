@@ -102,6 +102,7 @@ It holds no compose file and no container image.
 | `provisa-compose-<version>.tar.gz` | `~/.provisa/compose/` |
 | `provisa-trino-plugins-<version>.tar.gz` | `~/.provisa/compose/trino/plugins/` |
 | `provisa-trino-image-<version>.tar.gz` | `docker load` |
+| `provisa-trino-tier-images-<version>.tar.gz` (the Hive metastore, MinIO and its client) | `docker load` |
 | `provisa-core-images-arm64-<version>.sha256` and the assets it lists | `docker load` |
 | `provisa-obs-images-<version>.tar.gz` (Obs on Docker) | `docker load`, and `extensions/observability/docker-compose.observability.yml` (REQ-633) |
 | `provisa-demo-images-<version>.tar.gz` (Demo on Docker) | `docker load`, and `extensions/demo/docker-compose.demo.yml` (REQ-633) |
