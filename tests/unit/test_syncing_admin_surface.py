@@ -467,6 +467,17 @@ async def test_below_the_tier_an_export_schedule_cannot_be_changed(surface):
 
 
 @pytest.mark.asyncio
+async def test_below_the_tier_an_export_and_its_schedule_can_be_turned_off(surface):
+    """A lapsed plan must not keep an entry exporting because its schedule may not be cleared."""
+    surface.settings["catalogs"] = [_catalog(direction="export", export_cron="0 * * * *")]
+    surface.org(tier="standard")
+    await _put([_catalog(direction="import", export_cron="")])
+
+    (kept,) = surface.written["catalogs"]
+    assert (kept["direction"], kept["export_cron"]) == ("import", "")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("handler_name", ["publish_all", "publish_entry"])
 async def test_every_publish_refuses_an_unentitled_org(surface, handler_name):
     """REQ-1073: hiding the button is not the gate -- the endpoints are."""
