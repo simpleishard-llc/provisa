@@ -104,7 +104,7 @@ def test_a_generated_relationship_is_a_relationship_row_the_schema_build_reads()
         target_table_name="party", via_table_name="entity_links", naming_rules=[]
     )
     assert row["generated"] is True
-    assert row["id"] == "entity:party:crm:customers"
+    assert row["id"] == "entity:party:crm:customers:7"
     assert (row["source_table_id"], row["target_table_id"], row["via_table_id"]) == (
         7,
         HUB,
@@ -133,8 +133,8 @@ def test_two_domains_tables_of_one_name_each_have_their_own_relationship_id():
         owned=frozenset(),
     )
     assert {r.source_table_id: r.id for r in rels} == {
-        9: "entity:party:billing:accounts",
-        12: "entity:party:crm:accounts",
+        9: "entity:party:billing:accounts:9",
+        12: "entity:party:crm:accounts:12",
     }
 
 
@@ -164,7 +164,7 @@ def test_a_table_with_several_grounded_columns_relates_to_the_hub_once():
         owned=frozenset(),
     )
     assert [(r.id, r.source_column, r.via_type_value) for r in rels] == [
-        ("entity:lei:crm:gleif", "lei", "gleif.lei")
+        ("entity:lei:crm:gleif:11", "lei", "gleif.lei")
     ]
 
 
@@ -273,7 +273,7 @@ def test_the_reverse_runs_from_the_hub_to_the_source_through_the_same_links():
     # REQ-2281 (amended 2026-12-20, THE HUB REACHES ITS SOURCES).
     crm = {r.source_table_id: r for r in _gen()}[7]
     back = crm.reverse(
-        id="entity-source:party:crm:customers", alias="HAS_CUSTOMER", graphql_alias="customers"
+        id="entity-source:party:crm:customers:7", alias="HAS_CUSTOMER", graphql_alias="customers"
     )
     assert (back.source_table_id, back.source_column) == (HUB, "hub_key")
     assert (back.target_table_id, back.target_column) == (7, "email")

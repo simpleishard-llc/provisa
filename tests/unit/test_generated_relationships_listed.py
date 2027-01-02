@@ -78,6 +78,7 @@ async def model(control_plane, monkeypatch):
         await views.sync(conn)
         tables = await fetch_tables(conn)
 
+    assert (customers, accounts) == (CUSTOMERS_ID, ACCOUNTS_ID)
     monkeypatch.setattr(appmod.state, "model_db", db)
     monkeypatch.setattr(appmod.state, "tables", tables, raising=False)
     monkeypatch.setattr(appmod.state, "contexts", {}, raising=False)
@@ -117,22 +118,25 @@ async def _generated(field: str = "relationships") -> dict[str, Any]:
 
 
 VALUES = "entity-values:party"
-CUSTOMERS, CUSTOMERS_BACK = "entity:party:crm:customers", "entity-source:party:crm:customers"
-ACCOUNTS, ACCOUNTS_BACK = "entity:party:billing:accounts", "entity-source:party:billing:accounts"
+#: How each id names its source table: by domain, name and its own id, the model fixture's first two.
+CUSTOMERS_ID, ACCOUNTS_ID = 1, 2
+OF_CRM, OF_BILLING = f"crm:customers:{CUSTOMERS_ID}", f"billing:accounts:{ACCOUNTS_ID}"
+CUSTOMERS, CUSTOMERS_BACK = f"entity:party:{OF_CRM}", f"entity-source:party:{OF_CRM}"
+ACCOUNTS, ACCOUNTS_BACK = f"entity:party:{OF_BILLING}", f"entity-source:party:{OF_BILLING}"
 PARENT = "entity-edge:CHILD_OF:party:party:crm"
 #: REQ-2281 (amended 2026-12-25): the same source tables, and the hub, to the golden record.
 _GOLDEN = f"party:{served.golden_table('party').table_name}"
 GOLDEN, GOLDEN_BACK = f"entity-golden:{_GOLDEN}", f"entity-golden-source:{_GOLDEN}"
 #: REQ-2281 (amended 2026-12-20, CROSS-DOMAIN THROUGH OPTIONAL RELATIONSHIPS): the two domains'
 #: source tables to each other through their key map, and the two link tables it reads.
-CUSTOMERS_ACCOUNTS = "entity-cross:party:crm.customers:billing.accounts"
-ACCOUNTS_CUSTOMERS = "entity-cross:party:billing.accounts:crm.customers"
+CUSTOMERS_ACCOUNTS = f"entity-cross:party:{OF_CRM}:{OF_BILLING}"
+ACCOUNTS_CUSTOMERS = f"entity-cross:party:{OF_BILLING}:{OF_CRM}"
 LINKED = "entity-links:billing:crm"
 KEY_MAP = (served.PAIRS, served.pair_alias("billing", "crm"))
 CROSS = {CUSTOMERS_ACCOUNTS, ACCOUNTS_CUSTOMERS}
 HUB_ENDS = {GOLDEN, GOLDEN_BACK}
-CUSTOMERS_GOLDEN = {f"{GOLDEN}:crm:customers", f"{GOLDEN_BACK}:crm:customers"}
-ACCOUNTS_GOLDEN = {f"{GOLDEN}:billing:accounts", f"{GOLDEN_BACK}:billing:accounts"}
+CUSTOMERS_GOLDEN = {f"{GOLDEN}:{OF_CRM}", f"{GOLDEN_BACK}:{OF_CRM}"}
+ACCOUNTS_GOLDEN = {f"{GOLDEN}:{OF_BILLING}", f"{GOLDEN_BACK}:{OF_BILLING}"}
 OF_CUSTOMERS = {CUSTOMERS, CUSTOMERS_BACK, *CUSTOMERS_GOLDEN}
 OF_ACCOUNTS = {ACCOUNTS, ACCOUNTS_BACK, *ACCOUNTS_GOLDEN}
 EVERY = {VALUES, PARENT, *HUB_ENDS, *OF_CUSTOMERS, *OF_ACCOUNTS, *CROSS, LINKED}
@@ -157,18 +161,18 @@ async def test_each_kind_of_generated_relationship_is_listed_as_generated(
         PARENT: (hub, model.views[(served.EDGES, "crm")], hub),
         GOLDEN: (hub, None, golden),
         GOLDEN_BACK: (golden, None, hub),
-        f"{GOLDEN}:crm:customers": (model.customers, model.views[(served.LINKS, "crm")], golden),
-        f"{GOLDEN_BACK}:crm:customers": (
+        f"{GOLDEN}:{OF_CRM}": (model.customers, model.views[(served.LINKS, "crm")], golden),
+        f"{GOLDEN_BACK}:{OF_CRM}": (
             golden,
             model.views[(served.LINKS, "crm")],
             model.customers,
         ),
-        f"{GOLDEN}:billing:accounts": (
+        f"{GOLDEN}:{OF_BILLING}": (
             model.accounts,
             model.views[(served.LINKS, "billing")],
             golden,
         ),
-        f"{GOLDEN_BACK}:billing:accounts": (
+        f"{GOLDEN_BACK}:{OF_BILLING}": (
             golden,
             model.views[(served.LINKS, "billing")],
             model.accounts,

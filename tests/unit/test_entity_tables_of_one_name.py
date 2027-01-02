@@ -23,7 +23,7 @@ from sqlalchemy import insert, update
 from sqlglot import exp
 
 from provisa.core.schema_org import registered_tables, relationships
-from provisa.entities import groundings, store
+from provisa.entities import groundings, served, store
 from provisa.entities.build import Grounding, Lookup, referring_ref
 from provisa.entities.governance import (
     entity_value_sources,
@@ -288,3 +288,142 @@ def test_a_reader_of_a_referencing_column_alone_is_shown_no_broader_row(con, sta
     # Declared as an attribute of its own too, it is a source whose reader is shown them.
     declared.append(vis._fed(1, "crm", "pets", "code", "attribute"))
     assert broader in _told(con, declared, tables, "c", recorded)
+
+
+# -- the relationships each of two such tables has ---------------------------------------------
+
+_HUB_ID, _GOLDEN_ID = 101, 103
+
+
+def _people2(table_id: int, alias: str | None) -> dict:
+    """One domain's table stored as people2: another source's, or another schema's."""
+    return {
+        "id": table_id,
+        "source_id": f"s{table_id}",
+        "domain_id": "crm",
+        "schema_name": "public",
+        "table_name": "people2",
+        "alias": alias,
+    }
+
+
+_ONE_NAME = {1: _people2(1, None), 2: _people2(2, "old_people")}
+_BILLED = {**_people2(3, None), "domain_id": "billing", "table_name": "accounts"}
+
+
+def _one_name_relationships() -> list[dict]:
+    """What an entity both tables ground generates, and a billing table grounding it too."""
+    tables = {**_ONE_NAME, 3: _BILLED}
+    return served.relationships(
+        [{"name": "party"}],
+        [
+            {
+                "entity": "party",
+                "table_id": t["id"],
+                "table_name": t["table_name"],
+                "domain_id": t["domain_id"],
+                "column_name": "email",
+                "role": "identifier",
+                "owned": False,
+            }
+            for t in tables.values()
+        ],
+        registered=[],
+        naming_rules=[],
+        ids={
+            (served.HUB, "party"): _HUB_ID,
+            (served.GOLDEN, "party"): _GOLDEN_ID,
+            (served.LINKS, "crm"): _LINKS,
+            (served.LINKS, "billing"): _LINKS + 1,
+            (served.PAIRS, served.pair_alias("billing", "crm")): _LINKS + 2,
+        },
+        tables=tables,
+    )
+
+
+def _one_name_mentions() -> list[dict]:
+    """What a text column of each, naming one entity, generates: to its hub and to the view a
+    domain adopted its golden records as."""
+    return served.mention_relationships(
+        [
+            {
+                "table_id": t["id"],
+                "table_name": t["table_name"],
+                "domain_id": "crm",
+                "column_name": "note",
+                "entity": "party",
+                "source_ref": "people2.note",
+            }
+            for t in _ONE_NAME.values()
+        ],
+        [],
+        naming_rules=[],
+        ids={(served.HUB, "party"): _HUB_ID, (served.LINKS, "crm"): _LINKS},
+        tables=_ONE_NAME,
+        adopted=[served.GoldenView("party", _GOLDEN_ID, "crm", "golden_party", "golden_party")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("generated", "others"),
+    [
+        (_one_name_relationships, {_HUB_ID, _GOLDEN_ID, 3}),
+        (_one_name_mentions, {_HUB_ID, _GOLDEN_ID}),
+    ],
+    ids=["groundings", "mentions"],
+)
+def test_two_tables_of_one_name_in_one_domain_each_keep_their_relationships(generated, others):
+    """Neither replaces the other where relationships are held by id or by field name."""
+    rels = generated()
+    by_id = {r["id"]: r for r in rels}
+    by_field = {(r["source_table_id"], r["graphql_field"]): r for r in rels}
+    for held in (by_id, by_field):
+        ends = {(r["source_table_id"], r["target_table_id"]) for r in held.values()}
+        for table_id in _ONE_NAME:
+            assert {t for s, t in ends if s == table_id} == others
+            assert {s for s, t in ends if t == table_id} == others
+        assert len(held) == len(rels)
+
+
+def test_a_hub_reaches_each_of_two_tables_of_one_name_over_grpc():
+    """The proto holds a relationship's field name by its id, so two of one id took one field."""
+    from provisa.compiler import naming
+    from provisa.compiler.introspect import ColumnMetadata
+    from provisa.compiler.schema_gen import SchemaInput
+    from provisa.grpc.proto_gen import generate_proto
+
+    def table(row: dict, column: str) -> dict:
+        return {
+            **row,
+            "columns": [{"column_name": column, "visible_to": ["admin"]}],
+            "write_ops": [],
+            "write_returns_rows": False,
+            "write_refused_forms": [],
+        }
+
+    hub = {**_people2(_HUB_ID, "party"), "table_name": "party_hub"}
+    links = {**_people2(_LINKS, "links"), "table_name": "party_links"}
+    columns = {1: "email", 2: "email", _HUB_ID: "hub_key", _LINKS: "hub_key"}
+    rows = {**_ONE_NAME, _HUB_ID: hub, _LINKS: links}
+    naming.configure(gql="snake")
+    proto = generate_proto(
+        SchemaInput(
+            tables=[table(rows[i], c) for i, c in columns.items()],
+            relationships=[
+                r
+                for r in _one_name_relationships()
+                if {r["source_table_id"], r["target_table_id"]} <= {1, 2, _HUB_ID}
+            ],
+            column_types={
+                i: [ColumnMetadata(column_name=c, data_type="text", is_nullable=True)]
+                for i, c in columns.items()
+            },
+            naming_rules=[],
+            role={"id": "admin", "capabilities": [], "domain_access": ["*"]},
+            domains=[{"id": "crm", "description": "CRM"}],
+            source_types={r["source_id"]: "postgresql" for r in rows.values()},
+        )
+    )
+    [message] = [m for m in proto.split("message ") if m.startswith("Party {")]
+    fields = [line.split()[1:3] for line in message.splitlines() if "repeated" in line]
+    assert sorted(fields) == [["Old_people", "old_people"], ["People2", "people2"]], message

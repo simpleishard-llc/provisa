@@ -522,7 +522,7 @@ const ENTITIES_DOMAIN = "entities";
 /** What the query of the relationship ``id`` reads of its entity, where it is one a source table's
  * grounding generates: to the hub, or to a view of the entity's golden records (the served one, or
  * one a domain adopted). Told by its id, written for its entity, its target and its source table's
- * domain and name (provisa/entities/relationships.py relationship_id, served.py
+ * domain, name and id (provisa/entities/relationships.py table_part and relationship_id, served.py
  * golden_relationship_id). */
 function recordQuery(
   id: string,
@@ -531,17 +531,14 @@ function recordQuery(
   tables: readonly RelationshipQueryListed[],
 ): RecordQuery | null {
   const entities = tables.filter((tb) => tb.domainId === ENTITIES_DOMAIN && tb.alias !== null);
-  if (
-    entities.includes(target) &&
-    id === `entity:${target.alias}:${source.domainId}:${source.tableName}`
-  ) {
+  const from = `${source.domainId}:${source.tableName}:${source.id}`;
+  if (entities.includes(target) && id === `entity:${target.alias}:${from}`) {
     const golden = entities.find((tb) => tb.alias === `${target.alias}${GOLDEN_SUFFIX}`);
     return { source, hub: target, golden: golden ?? null };
   }
   if (!id.startsWith("entity-golden:")) return null;
   const hub = entities.find(
-    (tb) =>
-      id === `entity-golden:${tb.alias}:${target.tableName}:${source.domainId}:${source.tableName}`,
+    (tb) => id === `entity-golden:${tb.alias}:${target.tableName}:${from}`,
   );
   // A hub the caller is not listed leaves its columns out; the golden record is still read.
   return { source, hub: hub ?? null, golden: target };

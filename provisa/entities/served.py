@@ -554,7 +554,7 @@ def mention_relationships(
     Each view a domain ``adopted`` the entity's golden records as is related as the hub is, by the
     hub key its rows hold, so a domain reaches what its texts name within its own tables."""
     from provisa.entities.graph import MENTIONS
-    from provisa.entities.relationships import GeneratedRelationship
+    from provisa.entities.relationships import GeneratedRelationship, table_part
 
     grounded = {
         (s["table_id"], s["column_name"], s["entity"])
@@ -577,6 +577,18 @@ def mention_relationships(
             words = (*words, m["column_name"])
         return junction_field_name("column", "one-to-many", type_value="_".join(words))
 
+    # Two tables of one name in one domain would take one field of the hub back to them: one
+    # served under an alias is named for that too (two tables of a domain share no served name).
+    named_alike: dict[tuple[str, str, str], set[int]] = {}
+    for m in listed:
+        alike = (m["entity"], m["domain_id"], m["table_name"])
+        named_alike.setdefault(alike, set()).add(m["table_id"])
+
+    def table_words(m: Mapping[str, Any]) -> tuple[str, ...]:
+        alias = tables[m["table_id"]]["alias"]
+        alike = named_alike[(m["entity"], m["domain_id"], m["table_name"])]
+        return (m["table_name"], alias) if len(alike) > 1 and alias else (m["table_name"],)
+
     # Each entity's records: what its relationships' ids begin with, the table that holds them,
     # its name, and the words a field reaching it is named for.
     records: dict[str, list[tuple[str, str, int, str, str]]] = {
@@ -594,7 +606,8 @@ def mention_relationships(
     for m, (kind, key, record_id, record_name, words) in (
         (m, record) for m in listed for record in records[m["entity"]]
     ):
-        named = f"{key}:{m['domain_id']}:{m['table_name']}.{m['column_name']}"
+        table = table_part(m["domain_id"], m["table_name"], m["table_id"])
+        named = f"{key}:{table}:{m['column_name']}"
         forward = GeneratedRelationship(
             id=f"{kind}:{named}",
             source_table_id=m["table_id"],
@@ -614,7 +627,7 @@ def mention_relationships(
             id=f"{kind}ed-in:{named}",
             alias=MENTIONED_IN,
             graphql_alias=field(
-                m, "mentioned_in", domain_to_sql_name(m["domain_id"]).lower(), m["table_name"]
+                m, "mentioned_in", domain_to_sql_name(m["domain_id"]).lower(), *table_words(m)
             ),
         )
         for rel, target in ((forward, record_name), (back, m["table_name"])):
@@ -758,8 +771,8 @@ def golden_words(view: GoldenView, entities: Iterable[str]) -> str:
 
 
 def golden_relationship_id(view: GoldenView, *source: str) -> str:
-    """The id of the relationship reaching ``view`` from the source table ``source`` (its domain
-    and name), or from the hub where none is given."""
+    """The id of the relationship reaching ``view`` from the source table ``source``
+    (``relationships.table_part``), or from the hub where none is given."""
     return ":".join(("entity-golden", view.entity, view.table_name, *source))
 
 
@@ -790,7 +803,10 @@ def golden_relationships(
         golden_record_relationship_type,
     )
     from provisa.core.relationship_names import derive_graphql_alias
-    from provisa.entities.relationships import GeneratedRelationship, joins
+    from provisa.entities.relationships import GeneratedRelationship, joins, table_part
+
+    def part(table_id: int) -> str:
+        return table_part(domain_of[table_id], tables[table_id]["table_name"], table_id)
 
     held = list(registered)
     label = words.upper()
@@ -828,7 +844,7 @@ def golden_relationships(
     related = [
         replace(
             rel,
-            id=golden_relationship_id(view, domain_of[rel.source_table_id], table_name),
+            id=golden_relationship_id(view, part(rel.source_table_id)),
             target_table_id=view.table_id,
             alias=entity_relationship_type(words),
         )
@@ -837,7 +853,6 @@ def golden_relationships(
         and not any(
             joins(r, rel.source_table_id, rel.source_column, view.table_id, "hub_key") for r in held
         )
-        for table_name in (tables[rel.source_table_id]["table_name"],)
     ]
     fields = source_field_names(
         [(domain_of[r.source_table_id], tables[r.source_table_id]) for r in related], naming_rules
@@ -845,7 +860,7 @@ def golden_relationships(
     for rel, field in zip(related, fields, strict=True):
         table_name = tables[rel.source_table_id]["table_name"]
         back = rel.reverse(
-            id=golden_source_relationship_id(view, domain_of[rel.source_table_id], table_name),
+            id=golden_source_relationship_id(view, part(rel.source_table_id)),
             # Its own type, so a walk from the hub to its sources returns no golden record's.
             alias=f"{label}_{source_relationship_type(table_name)}",
             graphql_alias=field,
@@ -876,7 +891,7 @@ def cross_domain_relationships(
     domains hold a table of that name. Two tables a ``registered`` relationship already joins on
     the same columns are given none."""
     from provisa.compiler.naming import entity_relationship_type
-    from provisa.entities.relationships import cross_domain, joins
+    from provisa.entities.relationships import cross_domain, joins, table_part
 
     held = list(registered)
     listed = list(forward)
@@ -908,13 +923,16 @@ def cross_domain_relationships(
         for target, field in zip(reached, fields, strict=True):
             other = domain_of[target.source_table_id]
             table_name = tables[target.source_table_id]["table_name"]
-            here = f"{domain}.{tables[source.source_table_id]['table_name']}"
+            here = table_part(
+                domain, tables[source.source_table_id]["table_name"], source.source_table_id
+            )
+            there = table_part(other, table_name, target.source_table_id)
             out.append(
                 cross_domain(
                     entity_name,
                     source,
                     target,
-                    id=f"entity-cross:{entity_name}:{here}:{other}.{table_name}",
+                    id=f"entity-cross:{entity_name}:{here}:{there}",
                     alias=f"{label}_{source_relationship_type(table_name)}",
                     graphql_alias=field,
                     pair_table_id=ids[(PAIRS, pair_alias(domain, other))],
@@ -991,7 +1009,11 @@ def relationships(
     ``adopted`` the materialized views domains adopted the entities' golden records as, each
     related as the served golden record is (:func:`golden_relationships`). The source tables of
     two domains are related to each other (:func:`cross_domain_relationships`)."""
-    from provisa.entities.relationships import generated_relationships, source_relationship_id
+    from provisa.entities.relationships import (
+        generated_relationships,
+        source_relationship_id,
+        table_part,
+    )
 
     columns = list(sources)
     held = list(registered)
@@ -1055,7 +1077,10 @@ def relationships(
             table_name = tables[rel.source_table_id]["table_name"]
             rels.append(
                 rel.reverse(
-                    id=source_relationship_id(name, domain_of[rel.source_table_id], table_name),
+                    id=source_relationship_id(
+                        name,
+                        table_part(domain_of[rel.source_table_id], table_name, rel.source_table_id),
+                    ),
                     alias=source_relationship_type(table_name),
                     graphql_alias=field,
                 ).as_row(

@@ -101,8 +101,8 @@ async def test_a_row_that_is_no_entitys_mentions_what_its_text_names_and_is_reac
     async with model.db.acquire() as conn:
         await _names(conn, model.inquiries, "message", "pet")
     rels = await _mention_rels(model)
-    there = rels["entity-mention:pet:crm:inquiries.message"]
-    back = rels["entity-mentioned-in:pet:crm:inquiries.message"]
+    there = rels[f"entity-mention:pet:crm:inquiries:{model.inquiries}:message"]
+    back = rels[f"entity-mentioned-in:pet:crm:inquiries:{model.inquiries}:message"]
     assert len(rels) == 2
     hub, links = model.ids[(served.HUB, "pet")], model.ids[(served.LINKS, "crm")]
     assert [
@@ -126,8 +126,12 @@ async def test_a_text_mentions_the_golden_record_a_domain_adopted_too(model, mon
     async with model.db.acquire() as conn:
         await _names(conn, model.inquiries, "message", "pet")
     rels = await _mention_rels(model)
-    there = rels["entity-golden-mention:pet:crm.golden_pet:crm:inquiries.message"]
-    back = rels["entity-golden-mentioned-in:pet:crm.golden_pet:crm:inquiries.message"]
+    there = rels[
+        f"entity-golden-mention:pet:crm.golden_pet:crm:inquiries:{model.inquiries}:message"
+    ]
+    back = rels[
+        f"entity-golden-mentioned-in:pet:crm.golden_pet:crm:inquiries:{model.inquiries}:message"
+    ]
     assert len(rels) == 4  # with the hub's two; none for the entity the text does not name
     links = model.ids[(served.LINKS, "crm")]
     assert [
@@ -137,7 +141,7 @@ async def test_a_text_mentions_the_golden_record_a_domain_adopted_too(model, mon
         ("MENTIONS", model.inquiries, links, model.pets),
         ("MENTIONED_IN", model.pets, links, model.inquiries),
     ]
-    hubs = rels["entity-mention:pet:crm:inquiries.message"]
+    hubs = rels[f"entity-mention:pet:crm:inquiries:{model.inquiries}:message"]
     assert there["graphql_field"] != hubs["graphql_field"]
 
 

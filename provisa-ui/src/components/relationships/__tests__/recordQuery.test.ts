@@ -116,9 +116,9 @@ const related = (id: string, targetTableId: number): Relationship =>
     viaTypeValue: "users.name",
   });
 
-const TO_HUB = related("entity:customer:shop:users", 2);
-const TO_GOLDEN = related("entity-golden:customer:entity_golden__customer:shop:users", 3);
-const TO_ADOPTED = related("entity-golden:customer:golden_customer:shop:users", 5);
+const TO_HUB = related("entity:customer:shop:users:1", 2);
+const TO_GOLDEN = related("entity-golden:customer:entity_golden__customer:shop:users:1", 3);
+const TO_ADOPTED = related("entity-golden:customer:golden_customer:shop:users:1", 5);
 const EVERY = [USERS, HUB, GOLDEN, LINKS, ADOPTED];
 
 function sqlOf(rel: Relationship, tables = EVERY): string | undefined {
@@ -178,7 +178,7 @@ describe("Cypher of a relationship through a domain's entity link view (REQ-2252
   it("matches an adopted golden record's relationship back to its source table", () => {
     const back: Relationship = {
       ...TO_ADOPTED,
-      id: "entity-golden-source:customer:golden_customer:shop:users" as unknown as number,
+      id: "entity-golden-source:customer:golden_customer:shop:users:1" as unknown as number,
       sourceTableId: 5,
       targetTableId: 1,
       sourceColumn: "hub_key",
@@ -238,8 +238,22 @@ describe("the query of a source table's relationship to its entity", () => {
     const others = listed(6, "sales", "users", null, ["id", "name"]);
     const ofOthers = (id: string): Relationship => ({ ...related(id, 2), sourceTableId: 6 });
     const tables = [...EVERY, others];
-    expect(sqlOf(ofOthers("entity:customer:sales:users"), tables)).toContain("golden_email");
-    expect(sqlOf(ofOthers("entity:customer:shop:users"), tables)).toMatch(/^select \* from/);
+    expect(sqlOf(ofOthers("entity:customer:sales:users:6"), tables)).toContain("golden_email");
+    expect(sqlOf(ofOthers("entity:customer:shop:users:1"), tables)).toMatch(/^select \* from/);
+  });
+
+  it("tells a table from another of its name in its domain by the table's id", () => {
+    const twin = listed(6, "shop", "users", "old_users", ["id", "name"]);
+    const ofTwin = (id: string, to: number): Relationship => ({
+      ...related(id, to),
+      sourceTableId: 6,
+    });
+    const tables = [...EVERY, twin];
+    const golden = "entity-golden:customer:entity_golden__customer:shop:users";
+    expect(sqlOf(ofTwin("entity:customer:shop:users:6", 2), tables)).toContain("golden_email");
+    expect(sqlOf(ofTwin("entity:customer:shop:users:1", 2), tables)).toMatch(/^select \* from/);
+    expect(sqlOf(ofTwin(`${golden}:6`, 3), tables)).toContain("first_seen");
+    expect(sqlOf(ofTwin(`${golden}:1`, 3), tables)).not.toContain("first_seen");
   });
 
   it("is a star for a relationship no grounding generates", () => {

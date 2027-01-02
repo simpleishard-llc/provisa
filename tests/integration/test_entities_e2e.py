@@ -340,7 +340,8 @@ def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relatio
     listed = [
         r
         for r in _admin_graphql(
-            party, "{ relationships { id sourceTableName targetTableName generated } }"
+            party,
+            "{ relationships { id sourceTableName sourceTableId targetTableName generated } }",
         )["relationships"]
         if {r["sourceTableName"], r["targetTableName"]} & {"customers", "accounts"}
     ]
@@ -348,18 +349,22 @@ def test_a_query_reaches_both_sources_through_the_hub_with_no_registered_relatio
     # and (REQ-2281, amended 2026-12-25, THE GOLDEN RECORD IS SERVED) each source to the
     # entity's served golden record and back.
     golden = stored_name(GOLDEN, "party")
+    # Each id names its source table by domain, name and the table's own id.
+    table_ids = {r["sourceTableName"]: r["sourceTableId"] for r in listed}
+    crm = f"crm:customers:{table_ids['customers']}"
+    billing = f"billing:accounts:{table_ids['accounts']}"
     assert {r["id"] for r in listed if r["generated"]} == {
-        "entity:party:crm:customers",
-        "entity-source:party:crm:customers",
-        "entity:party:billing:accounts",
-        "entity-source:party:billing:accounts",
-        f"entity-golden:party:{golden}:crm:customers",
-        f"entity-golden-source:party:{golden}:crm:customers",
-        f"entity-golden:party:{golden}:billing:accounts",
-        f"entity-golden-source:party:{golden}:billing:accounts",
+        f"entity:party:{crm}",
+        f"entity-source:party:{crm}",
+        f"entity:party:{billing}",
+        f"entity-source:party:{billing}",
+        f"entity-golden:party:{golden}:{crm}",
+        f"entity-golden-source:party:{golden}:{crm}",
+        f"entity-golden:party:{golden}:{billing}",
+        f"entity-golden-source:party:{golden}:{billing}",
         # Amended 2026-12-20: each domain's table to the other's, both ways.
-        "entity-cross:party:crm.customers:billing.accounts",
-        "entity-cross:party:billing.accounts:crm.customers",
+        f"entity-cross:party:{crm}:{billing}",
+        f"entity-cross:party:{billing}:{crm}",
     }, listed
     registered = [r for r in listed if not r["generated"]]
     assert registered == [], registered

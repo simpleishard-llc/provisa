@@ -226,16 +226,23 @@ def pair_value(entity_name: str, first_ref: str, second_ref: str) -> str:
     return PAIR_SEPARATOR.join((entity_name, first_ref, second_ref))
 
 
-def relationship_id(entity_name: str, domain_id: str, table_name: str) -> str:
-    """The id of the relationship from the source table ``table_name`` of ``domain_id`` to
+def table_part(domain_id: str, table_name: str, table_id: int) -> str:
+    """What a generated relationship's id names a source table by. Two tables of one domain may be
+    registered under one name, told apart by source, schema and alias, so its own id ends it. The UI
+    matches it (``relationshipQueries.ts`` ``recordQuery``)."""
+    return f"{domain_id}:{table_name}:{table_id}"
+
+
+def relationship_id(entity_name: str, table: str) -> str:
+    """The id of the relationship from the source table ``table`` (:func:`table_part`) to
     ``entity_name``'s hub. The UI matches it (``relationshipQueries.ts`` ``recordQuery``)."""
-    return f"entity:{entity_name}:{domain_id}:{table_name}"
+    return f"entity:{entity_name}:{table}"
 
 
-def source_relationship_id(entity_name: str, domain_id: str, table_name: str) -> str:
-    """The id of the relationship from ``entity_name``'s hub to its source table ``table_name`` of
-    ``domain_id`` (:meth:`GeneratedRelationship.reverse`)."""
-    return f"entity-source:{entity_name}:{domain_id}:{table_name}"
+def source_relationship_id(entity_name: str, table: str) -> str:
+    """The id of the relationship from ``entity_name``'s hub to its source table ``table``
+    (:func:`table_part`; :meth:`GeneratedRelationship.reverse`)."""
+    return f"entity-source:{entity_name}:{table}"
 
 
 #: The order a table's grounded columns are chosen in to join it to the hub: the most decisive
@@ -297,7 +304,7 @@ def generated_relationships(
         )
         out.append(
             GeneratedRelationship(
-                id=relationship_id(entity_name, s.domain_id, s.table_name),
+                id=relationship_id(entity_name, table_part(s.domain_id, s.table_name, table_id)),
                 source_table_id=s.table_id,
                 source_column=s.column_name,
                 target_table_id=hub_table_id,
