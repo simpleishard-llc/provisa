@@ -694,6 +694,8 @@ class ScanBook:
 
     statuses: dict[str, ScanStatus] = field(default_factory=dict)
     tokens: dict[tuple[str, str], str] = field(default_factory=dict)
+    #: Of those domains, by entity, the ones that held an observation of it then.
+    observed: set[tuple[str, str]] = field(default_factory=set)
     #: REQ-2394: the entities whose store's keys this process has settled with the org's: a
     #: store may be a copy of another org's or environment's, whose keys it keeps.
     keyed: set[str] = field(default_factory=set)
@@ -1051,10 +1053,8 @@ async def clear_removed(
 
 
 async def _observed(store: EntityStore, entity_name: str, domain_id: str) -> bool:
-    """Whether the domain's observation table stands and holds a row of the entity."""
+    """Whether the domain's observation table, which stands, holds a row of the entity."""
     obs = obs_table(domain_id)
-    if not await store.exists(obs):
-        return False
     of_entity = eq(col("entity"), lit(entity_name))
     return bool(await store.read(select([num(1)], _node(store, obs), where=of_entity).limit(1)))
 
@@ -1064,18 +1064,23 @@ async def refresh_observations(
 ) -> bool:
     """Domain ``domain_id``'s observations of ``plan``'s entity, rebuilt when its signal moved or
     what they are built from changed (and on every call when a grounded table has no signal):
-    the part of a refresh that reads the domain's sources. True when they were rebuilt. Where none
-    of them is held, they are built whatever the signal says: an entity removed and restored had
-    its own taken out, by any worker (:func:`clear_removed`, :mod:`provisa.entities.removal`)."""
+    the part of a refresh that reads the domain's sources. True when they were rebuilt. Where the
+    store no longer holds what it was given, they are built whatever the signal says: an entity
+    removed and restored had its own taken out, by any worker (:func:`clear_removed`,
+    :mod:`provisa.entities.removal`)."""
     entity = plan.entity
     grounded = [g for g in plan.signalled if g.domain_id == domain_id]
     signal = await signals(domain_id, grounded)
     token = None if signal is None else f"{_fingerprint(plan, domain_id)}|{signal}"
     key = (entity.name, domain_id)
     same = token is not None and book.tokens.get(key) == token
-    if same and await _observed(store, entity.name, domain_id):
-        return False
     obs = obs_table(domain_id)
+    if (
+        same
+        and await store.exists(obs)
+        and (key not in book.observed or await _observed(store, entity.name, domain_id))
+    ):
+        return False
     # REQ-2281 (amended 2026-12-24): which columns identify a row is said by each crosswalk row,
     # so the sets its rows name now are read, and read against the model, before the rows are.
     crosswalks = [
@@ -1092,6 +1097,10 @@ async def refresh_observations(
         book.tokens.pop(key, None)
     else:
         book.tokens[key] = token
+        if await _observed(store, entity.name, domain_id):
+            book.observed.add(key)
+        else:  # a domain of alias lists alone has none
+            book.observed.discard(key)
     return True
 
 

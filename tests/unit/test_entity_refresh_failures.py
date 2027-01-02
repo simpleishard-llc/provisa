@@ -131,6 +131,11 @@ def tables(monkeypatch):
     from provisa.entities import store
 
     monkeypatch.setattr(store, "record_value_sources", record_value_sources)
+
+    async def none_removed(_state) -> set[str]:
+        return set()
+
+    monkeypatch.setattr(views, "_out_of_service", none_removed)
     book = _entity_tables.scan_book()
     # An earlier refresh failed with another error.
     book.statuses["party"] = ScanStatus(

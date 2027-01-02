@@ -61,6 +61,7 @@ class Service:
         self.plans: list[EntityPlan] = []
         self.removed: set[str] = set()  # the entities out of service
         self.book = ScanBook()
+        self.signals = Signals()
         self.keys = HubKeyring()
         registry = MVRegistry()
         views = [link_table("crm"), link_table("docs"), hub_table("company"), hub_table("party")]
@@ -127,7 +128,7 @@ def service(con, former, monkeypatch):  # noqa: F811
         return list(held.plans)
 
     async def signals_read(_state, _tagged):
-        return Signals()
+        return held.signals
 
     async def out_of_service(_state):
         return held.removed
@@ -232,6 +233,7 @@ def test_a_domain_is_searched_once_while_the_same_entities_feed_it(service):
 def test_an_entity_removed_and_restored_has_its_links_again(service):
     """REQ-2281: its rows left the domain's tables with it, and its sources' rows are as they were:
     their signal alone said nothing was to be read again, and it was resolved from nothing."""
+    service.signals.by_domain = {"crm": "wm:1"}
     service.plans = [_plan(COMPANY), _plan(PARTY)]
     service.refresh()
     links = _rows(service.con, service.store, link_table("crm"), "entity, hub_key, raw_value")
