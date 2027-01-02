@@ -59,6 +59,7 @@ class Service:
 
         self.con, self.store = engine, store
         self.plans: list[EntityPlan] = []
+        self.removed: set[str] = set()  # the entities out of service
         self.book = ScanBook()
         self.keys = HubKeyring()
         registry = MVRegistry()
@@ -128,6 +129,9 @@ def service(con, former, monkeypatch):  # noqa: F811
     async def signals_read(_state, _tagged):
         return Signals()
 
+    async def out_of_service(_state):
+        return held.removed
+
     async def recorded(*_args) -> None:
         return None
 
@@ -140,6 +144,7 @@ def service(con, former, monkeypatch):  # noqa: F811
     monkeypatch.setattr(_entity_tables, "signals_read", signals_read)
     monkeypatch.setattr(_entity_tables, "scan_book", lambda: held.book)
     monkeypatch.setattr(views, "entity_store", lambda _state, _reason: former)
+    monkeypatch.setattr(views, "_out_of_service", out_of_service)
     monkeypatch.setattr(views, "_org_keys", lambda _state: held.keys)
     monkeypatch.setattr(views, "_refresh", refresh_mv)
     token = current_org.set("acme")
@@ -222,3 +227,18 @@ def test_a_domain_is_searched_once_while_the_same_entities_feed_it(service):
     sent.clear()
     service.refresh()
     assert not [s for s in sent if "_" * 32 in s]
+
+
+def test_an_entity_removed_and_restored_has_its_links_again(service):
+    """REQ-2281: its rows left the domain's tables with it, and its sources' rows are as they were:
+    their signal alone said nothing was to be read again, and it was resolved from nothing."""
+    service.plans = [_plan(COMPANY), _plan(PARTY)]
+    service.refresh()
+    links = _rows(service.con, service.store, link_table("crm"), "entity, hub_key, raw_value")
+    service.plans, service.removed = [_plan(PARTY)], {"company"}
+    service.build(link_table("crm"))
+    assert "company" not in service.entities("crm") and "party" in service.entities("crm")
+    service.plans, service.removed = [_plan(COMPANY), _plan(PARTY)], set()
+    service.refresh()
+    again = _rows(service.con, service.store, link_table("crm"), "entity, hub_key, raw_value")
+    assert sorted(again, key=repr) == sorted(links, key=repr)

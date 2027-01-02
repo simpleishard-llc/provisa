@@ -2282,9 +2282,14 @@ async def _load_and_build(
     # it is checked against (tables, API endpoints) is loaded by the build above.
     # Both spellings of a config view: a ``views:`` / ``materialized_views:`` / materialized
     # relationship entry, and a table entry carrying ``view_sql`` with ``materialize: true``.
-    from provisa.mv.readable_inputs import config_table_views, require_views_readable
+    from provisa.mv.readable_inputs import (
+        config_table_views,
+        report_unreadable_entity_views,
+        require_views_readable,
+    )
 
     await require_views_readable(state, _config_views + config_table_views(state, raw_config))
+    await report_unreadable_entity_views(state)
 
     _mark("rebuild_schemas")
 
