@@ -9,7 +9,7 @@ use std::thread;
 use packstream_encoder::records::Unnumbered;
 
 use super::*;
-use crate::core::call::tests::{began, source, Next, Request};
+use crate::core::call::testing::{began, source, Next, Request};
 use crate::core::{Teller, Unwritten, Untold};
 
 const NOTHING: &[u8] = &[0, 3, 0xB1, 0x70, 0xA0, 0, 0];
