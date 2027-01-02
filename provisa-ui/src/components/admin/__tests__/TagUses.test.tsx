@@ -37,6 +37,7 @@ const tag = (id: string): Tag => ({
   reasonPolicy: "required",
   expiresPolicy: "optional",
   paramPolicy: "none",
+  copyToDerived: "never",
   sensitive: false,
   requiresCitation: false,
   required: false,

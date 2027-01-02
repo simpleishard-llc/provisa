@@ -36,6 +36,11 @@
     "paramPolicyDesc": "entity:customer のように、割り当てで値を指定するかどうか",
     "paramPolicy_none": "なし",
     "paramPolicy_required": "必須",
+    "copyToDerivedLabel": "派生列へのコピー",
+    "copyToDerivedDesc": "このタグが付いた列から作られたビュー列や計算列にも、タグを付けるかどうか。同じ値: 元の値をそのまま保持する場合のみ。すべての使用: 元の列から計算される場合は常に。作成者はタグを外せます。",
+    "copyToDerived_never": "しない",
+    "copyToDerived_same_values": "同じ値",
+    "copyToDerived_any_use": "すべての使用",
     "editValues": "{{id}} が受け付ける値を編集",
     "deleteValue": "{{value}} を削除",
     "noValues": "値はまだありません。割り当てる前に値を追加してください。",
@@ -45,8 +50,6 @@
     "policy_hidden": "非表示",
     "policy_optional": "任意",
     "policy_required": "必須",
-    "sensitiveLabel": "機密データ",
-    "sensitiveDesc": "このタグが付いた列は機密列です。隠し方の変更には sensitive_data 権限が必要です。この設定の切り替えには、すべてのドメインでその権限が必要です。",
     "requiredLabel": "必須",
     "requiredDesc": "「適用対象」に挙げた種類のすべてのオブジェクトに、このタグが必要です。付いていないオブジェクトは、タグレポートで欠落として表示されます。",
     "createButton": "タグを作成",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}（{{domains}}）",
     "templateSection": "テンプレート",
     "noMatch": "フィルターに一致するタグはありません",
-    "scope_domain": "ドメイン"
+    "scope_domain": "ドメイン",
+    "sensitiveLabel": "機密データ",
+    "sensitiveDesc": "このタグが付いた列は機密列です。隠し方の変更には sensitive_data 権限が必要です。この設定の切り替えには、すべてのドメインでその権限が必要です。"
   }
 }

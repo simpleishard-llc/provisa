@@ -20,6 +20,7 @@ import { Plus } from "lucide-react";
 import {
   adoptGoldenRecords,
   fetchGoldenRecords,
+  fetchGoldenTags,
   type EntityDetail,
   type GoldenRecords,
 } from "../../api/entities";
@@ -33,6 +34,8 @@ import { PanelSection } from "../../components/list/PanelBody";
 import { ModalLayout } from "../../components/modal/ModalLayout";
 import { notifySuccess } from "../../lib/notifySuccess";
 import { domainToSqlName, toSnakeCase } from "../../naming";
+import type { CopiedTag, DeclinedTag } from "../../types/admin";
+import { CopiedTagsField } from "../tables/CopiedTagsField";
 
 /** A materialized view's own default, in seconds (TableInput.mv_refresh_interval). */
 const REFRESH_SECONDS = 300;
@@ -57,7 +60,25 @@ function AdoptForm({
   const [name, setName] = useState(`golden_${toSnakeCase(domainToSqlName(entity))}`);
   const [interval, setInterval] = useState<number | string>(REFRESH_SECONDS);
   const [problem, setProblem] = useState<string | null>(null);
+  const [tags, setTags] = useState<CopiedTag[]>([]);
+  const [tagsProblem, setTagsProblem] = useState<string | null>(null);
+  const [declined, setDeclined] = useState<DeclinedTag[]>([]);
   const required = useRequiredFields({ domain, name, interval });
+  useEffect(() => {
+    if (domain === null) return;
+    let current = true;
+    fetchGoldenTags(entity, domain).then(
+      (answer) => {
+        if (!current) return;
+        setTags(answer.tags);
+        setTagsProblem(null);
+      },
+      (e) => current && setTagsProblem(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [entity, domain]);
 
   const save = async () => {
     if (!required.validate() || domain === null) return;
@@ -68,6 +89,9 @@ function AdoptForm({
         domain_id: domain,
         table_name: name.trim(),
         refresh_interval: Number(interval),
+        declined_tags: declined
+          .filter((d) => tags.some((x) => x.column === d.column && x.tagId === d.tagId))
+          .map((d) => ({ column: d.column, tag_id: d.tagId })),
       });
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
@@ -116,6 +140,14 @@ function AdoptForm({
           />
         </FormField>
       </FieldGroup>
+      {domain !== null && (
+        <CopiedTagsField
+          tags={tags}
+          problem={tagsProblem}
+          declined={declined}
+          onChange={setDeclined}
+        />
+      )}
       {domain !== null && requestDomains.includes(domain) && <MaterializeRequestAlert />}
       <FormFooter
         onSave={save}

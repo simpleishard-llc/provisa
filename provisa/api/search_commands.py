@@ -172,12 +172,13 @@ _TERM_LISTS = (
 async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) -> list[dict]:
     """Business-ontology term lookup (REQ-1387): the vocabulary an agent may see.
 
-    Matches term names and definitions among approved terms on a path to data and defined drafts
-    on a path holding an approved term; each hit carries its status, grounding, physical refs,
-    experts and its paths down to data, an undefined term on them an anonymous hop, and its links
-    that conduct no grounding (REQ-2385) with the other term's grounding. ``commands`` are those
-    that carry it out and that the role may call (REQ-2178), by the names ``list_commands`` gives
-    them; an approved term with one is found whether or not it is on a path to data.
+    Matches term names and definitions among approved terms, whether or not any data is tied to
+    them, and defined drafts on a path to data holding an approved term; each hit carries its status,
+    grounding, physical refs, experts and its paths down to data, an undefined term on them an
+    anonymous hop, and its links that conduct no grounding (REQ-2385) with the other term's
+    grounding. ``commands`` are those that carry it out and that the role may call (REQ-2178), by
+    the names ``list_commands`` gives them. An approved term no data is tied to has grounding ``not_grounded`` and no refs, bindings
+    or paths.
     """
     from provisa.api.catalog_commands import list_commands
     from provisa.api.mcp.tools import require_role

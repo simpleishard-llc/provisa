@@ -18,6 +18,16 @@
     "statementsImported_other": "{{count}} 件のステートメントをインポートしました。",
     "errorsSuffix_one": "（{{count}} 件のエラー: {{first}}）",
     "errorsSuffix_other": "（{{count}} 件のエラー: {{first}}）",
-    "keptAsText": "Neo4j に対応する型がないため、テキストとして保存: {{names}}"
+    "keptAsText": "Neo4j に対応する型がないため、テキストとして保存: {{names}}",
+    "what": "エクスポートする対象",
+    "drawn": "描画中のもの",
+    "query": "このクエリ",
+    "session": "自分のセッション",
+    "queryLabel": "クエリ",
+    "queryHint": "サーバーがクエリを再実行し、描画の有無にかかわらず結果全体をエクスポートします。",
+    "sessionHint": "セッションのノードとリレーションシップ、およびセッションがタグ付け、変更、または関連付けたモデルノード。",
+    "cancel": "キャンセル",
+    "cancelled": "エクスポートをキャンセルしました。",
+    "exportCancelled": "エクスポートをキャンセルしました。Neo4j がすでに保存を始めていた場合、データが保存された可能性があります。"
   }
 }

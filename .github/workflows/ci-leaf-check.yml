@@ -646,6 +646,7 @@ jobs:
               "core_images_amd64_manifest_name": "provisa-core-images-amd64-v1.2.3-alpha.45.sha256",
               "trino_image_name": "provisa-trino-image-v1.2.3-alpha.45.tar.gz",
               "trino_image_amd64_name": "provisa-trino-image-amd64-v1.2.3-alpha.45.tar.gz",
+              "trino_tier_images_name": "provisa-trino-tier-images-v1.2.3-alpha.45.tar.gz",
               "plugins_name": "provisa-trino-plugins-v1.2.3-alpha.45.tar.gz",
           }
           # Both ways: an output the action gives that is not expected fails as one that is missing.

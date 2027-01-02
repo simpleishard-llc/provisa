@@ -40,7 +40,8 @@ from provisa.compiler.sql_where import text_cast
 from provisa.core.ir_types import to_ir
 
 _LIKE_ESCAPE = "!"
-_KINDS = {
+#: The kind of value a property of each Edm type is compared with (expression.Literal.kind).
+KINDS = {
     "Edm.Binary": "binary",
     "Edm.Boolean": "boolean",
     "Edm.Date": "date",
@@ -149,7 +150,7 @@ class _Condition:
             # A column the role cannot see is unknown, as one that does not exist is.
             raise _invalid(f"no property {node.name!r} of {self.entity.name}")
         sql = exp.column(found.column, quoted=True)
-        return _Typed(sql, _KINDS[found.type.name], found.data_type)
+        return _Typed(sql, KINDS[found.type.name], found.data_type)
 
     def _name(self, node: Name) -> _Typed:
         """A column as a value: served as a string, it must also be one to the engine holding it."""

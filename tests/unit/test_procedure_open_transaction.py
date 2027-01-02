@@ -17,23 +17,27 @@ servers are in tests/integration/test_procedure_open_transaction.py."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import socket
 import struct
+import sys
 import threading
-from collections.abc import Iterator
-from types import SimpleNamespace
+from collections.abc import Awaitable, Callable, Iterator
+from types import FrameType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
-from provisa.api.errors import ApiError
 from provisa.api.admin.introspect import DiscoveredRoutine
+from provisa.api.errors import ApiError
+from provisa.core import request_deadline
 from provisa.core.procedure import ProcedureParameter
 from provisa.executor.drivers.jdbc_source import JdbcSourceDriver
 from provisa.executor.drivers.mysql import MySQLDriver
 from provisa.executor.drivers.mysql_rust import MySQLRustDriver
+from provisa.executor.drivers.row_load import RowLoad
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.executor.pool import SourcePool
 from provisa.otel_compat import MemoryUdfTraceSink
@@ -184,12 +188,14 @@ class _Transactions:
         self.open = 0
         self.held: list[str] = []
         self.saved: list[str] = []
+        self.ran: list[str] = []
         self.autocommit = True
         self.closed = False
         self.dead = False
 
     def run(self, text: str) -> int | None:
         """``text`` run; the one number it answers, None for a statement with no rows."""
+        self.ran.append(text)
         if self.dead:
             raise self.failure("the connection is lost")
         if "leaves" in text or "fails" in text:
@@ -324,6 +330,15 @@ class _JavaConnection:
     def setAutoCommit(self, on: bool) -> None:
         self._manual = not on
 
+    def getMetaData(self):
+        if self._session.closed:
+            raise RuntimeError("the connection is closed")
+        none = SimpleNamespace(next=lambda: False, close=lambda: None)
+        return SimpleNamespace(supportsTransactions=lambda: True, getSchemas=lambda: none)
+
+    def commit(self) -> None:
+        assert self._manual
+
     def rollback(self) -> None:
         if not self._manual:
             raise RuntimeError("rollback() under autocommit")
@@ -340,6 +355,9 @@ class _JdbcCursor(_OdbcCursor):
         self._statement = SimpleNamespace(
             getMoreResults=lambda: False, getUpdateCount=lambda: -1, cancel=lambda: None
         )
+
+    def executemany(self, text, _rows):
+        self._session.run(text)
 
     def callproc(self, name, values):
         self._session.run(name)
@@ -402,6 +420,203 @@ async def test_jdbc_a_connection_that_cannot_say_is_closed():
         await driver.call_procedure(_call("tsql", "dies"))
     assert "is lost" not in str(told.value)
     assert session.closed
+
+
+class _DbApiConnection:
+    """jpype.dbapi2's Connection: once closed it refuses every call, close() too."""
+
+    def __init__(self, session: _Transactions) -> None:
+        self._session = session
+        self._jcx = _JavaConnection(session)
+
+    def _validate(self) -> None:
+        if self._session.closed:
+            raise RuntimeError("the connection is closed")
+
+    def cursor(self) -> _JdbcCursor:
+        self._validate()
+        return _JdbcCursor(self._session)
+
+    def close(self) -> None:
+        self._validate()
+        self._session.closed = True
+
+
+class _Opens:
+    """What opens a jdbc: URL's connections: each one's session, and what each was opened with."""
+
+    def __init__(self) -> None:
+        self.sessions: list[_Transactions] = []
+        self.asked: list[tuple] = []
+        self.refusals: list[Exception] = []
+        self.meanwhile: Callable[[], None] = lambda: None
+
+    def __call__(self, *settings: str) -> _DbApiConnection:
+        self.asked.append(settings)
+        if self.refusals:
+            raise self.refusals.pop()
+        session = _Transactions(RuntimeError)
+        self.sessions.append(session)
+        self.meanwhile()
+        return _DbApiConnection(session)
+
+
+@pytest.fixture
+def opens(monkeypatch) -> _Opens:
+    from provisa.jdbc_source import jdbc
+
+    opened = _Opens()
+    monkeypatch.setattr(jdbc, "connect", opened)
+    monkeypatch.setattr(jdbc, "start_jvm", lambda: None)
+    monkeypatch.setattr(jdbc, "refuse_where_not_allowed", lambda: None)
+    return opened
+
+
+async def _closed_by_a_call() -> JdbcSourceDriver:
+    """A connected driver whose one connection could not say what a procedure left open."""
+    driver = JdbcSourceDriver()
+    driver.configure(
+        {
+            "url": "jdbc:sqlserver://h",
+            "sql_dialect": "tsql",
+            "jdbc_driver_jar": "d.jar",
+            "jdbc_driver_class": "a.Driver",
+        }
+    )
+    await driver.connect("", 0, "", "u", "p")
+    with pytest.raises(RuntimeError, match="SECRET"):
+        await driver.call_procedure(_call("tsql", "dies"))
+    return driver
+
+
+async def _streamed(driver: JdbcSourceDriver) -> None:
+    await (await driver.open_stream(_insert(driver))).close()
+
+
+async def _loaded(driver: JdbcSourceDriver) -> None:
+    pools = SourcePool()
+    await pools.add_driver("s1", driver, "tsql", made_at=0)
+    await driver.load(
+        RowLoad(
+            "shop",
+            "t",
+            ["a"],
+            [(1,)],
+            lower=lambda insert: pools.lowered("s1", insert),
+            style=driver.bind_style,
+        )
+    )
+
+
+_NEXT: dict[str, Callable[[JdbcSourceDriver], Awaitable[object]]] = {
+    "execute": lambda driver: driver.execute(_insert(driver)),
+    "open_stream": _streamed,
+    "call_procedure": lambda driver: driver.call_procedure(_call("tsql", "commits")),
+    "load": _loaded,
+    "metadata": lambda driver: driver.schema_names(),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("following", _NEXT)
+async def test_jdbc_the_statement_after_a_closed_connection_opens_one(opens, following):
+    driver = await _closed_by_a_call()
+    assert len(opens.sessions) == 1  # opened by the next statement, not before it
+    await _NEXT[following](driver)
+    await driver.execute(_insert(driver))
+    assert opens.asked == [("jdbc:sqlserver://h", "d.jar", "a.Driver", "u", "p")] * 2
+    assert [s.closed for s in opens.sessions] == [True, False]
+    ran = [text for s in opens.sessions for text in s.ran]
+    assert len([text for text in ran if "dies" in text]) == 1
+    await driver.close()
+    assert opens.sessions[1].closed
+
+
+@pytest.mark.asyncio
+async def test_jdbc_statements_waiting_on_a_closed_connection_open_one_between_them(opens):
+    driver = await _closed_by_a_call()
+    together = threading.Barrier(6)
+
+    def run(following: str) -> None:
+        together.wait(30)
+        asyncio.run(_run(following))
+
+    async def _run(following: str) -> None:
+        await _NEXT[following](driver)
+
+    await asyncio.gather(
+        *(asyncio.to_thread(run, f) for f in ["execute", "open_stream", "metadata"] * 2)
+    )
+    assert len(opens.sessions) == 2
+
+
+@pytest.mark.asyncio
+async def test_jdbc_a_stream_that_waited_for_the_call_reads_the_new_connection(opens):
+    """It was asked for while the connection it would have read was still open."""
+    driver = await _closed_by_a_call()
+    await driver.execute(_insert(driver))
+    dying = opens.sessions[1]
+    started, go_on = threading.Event(), threading.Event()
+    run = dying.run
+
+    def held(text: str) -> int | None:
+        if "dies" in text:
+            started.set()
+            assert go_on.wait(30)
+        return run(text)
+
+    dying.run = held  # type: ignore[method-assign]
+    call = asyncio.create_task(driver.call_procedure(_call("tsql", "dies")))
+    assert await asyncio.to_thread(started.wait, 30)
+    stream = asyncio.create_task(asyncio.to_thread(asyncio.run, _streamed(driver)))
+    while not stream.done() and not _waits_for_its_turn():
+        await asyncio.sleep(0.01)
+    go_on.set()
+    with pytest.raises(RuntimeError, match="SECRET"):
+        await call
+    await stream
+    assert opens.sessions[2].saved == [_INSERT]
+
+
+def _waits_for_its_turn() -> bool:
+    """Whether a thread is inside the wait for the source's one connection."""
+    for frame in sys._current_frames().values():
+        at: FrameType | None = frame
+        while at is not None:
+            if at.f_code is request_deadline.take_turn.__code__:
+                return True
+            at = at.f_back
+    return False
+
+
+@pytest.mark.asyncio
+async def test_jdbc_a_connection_that_does_not_open_is_told_and_tried_by_the_next(opens):
+    driver = await _closed_by_a_call()
+    opens.refusals.append(RuntimeError("the server is away"))
+    with pytest.raises(RuntimeError, match="the server is away"):
+        await driver.call_procedure(_call("tsql", "commits"))
+    assert len(opens.asked) == 2  # asked once by the failed statement
+    await driver.execute(_insert(driver))
+    assert opens.sessions[1].saved == [_INSERT]
+
+
+@pytest.mark.asyncio
+async def test_jdbc_a_source_closed_after_its_connection_was_opens_nothing(opens):
+    driver = await _closed_by_a_call()
+    await driver.close()
+    assert not driver.is_connected
+    with pytest.raises(RuntimeError, match="not connected"):
+        await driver.schema_names()
+    assert len(opens.sessions) == 1
+
+
+@pytest.mark.asyncio
+async def test_jdbc_a_source_closed_as_its_connection_opens_keeps_none(opens):
+    driver = await _closed_by_a_call()
+    opens.meanwhile = lambda: asyncio.run(driver.close())
+    with pytest.raises(RuntimeError, match="not connected"):
+        await driver.execute(_insert(driver))
+    assert [s.closed for s in opens.sessions] == [True, True]
 
 
 # -- what the caller of the command reads -----------------------------------------------------------

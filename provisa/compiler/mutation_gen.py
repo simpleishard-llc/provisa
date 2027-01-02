@@ -28,6 +28,7 @@ import sqlglot.expressions as exp
 from graphql import DocumentNode, FieldNode, OperationDefinitionNode, SelectionSetNode
 
 
+from provisa.compiler.conditional_selection import is_emptied
 from provisa.compiler.hasura_dialect import compiled_field, table_hasura
 from provisa.compiler.naming import (
     active_gql_convention,
@@ -666,8 +667,10 @@ def compile_mutation(  # REQ-031, REQ-032, REQ-033, REQ-036, REQ-037
                 compiled = compile_update(sel, table, variables, ctx)
             else:
                 compiled = compile_delete(sel, table, variables, ctx)
-            # A Provisa mutation answers under its field's name, as it always has.
-            results.append(replace(compiled, response_key=sel.name.value))
+            # A Provisa mutation answers under its field's name, as it always has: its count, or
+            # the response with no field of one whose every selection was left out.
+            answer = "response" if is_emptied(sel) else compiled.answer
+            results.append(replace(compiled, response_key=sel.name.value, answer=answer))
 
     # Reject cross-source mutations
     source_ids = {r.source_id for r in results}

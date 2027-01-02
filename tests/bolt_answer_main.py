@@ -27,12 +27,14 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from provisa.bolt import answer, kept, session
+from provisa.core import trace_scope
 from provisa.gql import assembler
 from provisa.pgwire import _pipeline
 from tests import kept_reads_main
 
 _from_rows = [False]
 _keeps = [False]
+_late = [False]
 _counted: collections.Counter[str] = collections.Counter()
 _read = answer.read
 _from_cursor = answer._from_cursor
@@ -81,6 +83,27 @@ def _counted_kept(self: Any, message: bytes) -> Any:
     return answered, failure
 
 
+class _Ahead(threading.local):
+    """How far ahead this thread finds the clock by which the debug-trace windows age."""
+
+    by = 0.0
+
+
+_ahead = _Ahead()
+_clock = trace_scope._monotonic
+_keep_read = kept.Ran.keep
+
+
+async def _kept_when_told(self: kept.Ran, *args: Any) -> None:
+    _ahead.by = trace_scope.SNAPSHOT_TTL_SECONDS if _late[0] else 0.0
+    try:
+        await _keep_read(self, *args)
+    finally:
+        _ahead.by = 0.0
+
+
+trace_scope._monotonic = lambda: _clock() + _ahead.by
+kept.Ran.keep = _kept_when_told  # type: ignore[method-assign]
 kept.adapter = _adapter_when_told
 kept.observe = _observed_when_told
 session.BoltSession._run_kept = _counted_kept  # type: ignore[method-assign]
@@ -109,9 +132,11 @@ assembler.assemble_rows = _counted_assemble
 
 async def _bolt(request: Request) -> JSONResponse:
     """``{"rows": true}``: answer from rows; false: from batches. ``{"keep": true}``: keep reads,
-    and answer from them; without it, neither. The counts since the last call."""
+    and answer from them; without it, neither. ``{"late": true}``: the debug-trace windows a read
+    was served under have passed their time once it is to be kept. The counts since the last call."""
     told = await request.json()
     _from_rows[0], _keeps[0] = told["rows"], told.get("keep", False)
+    _late[0] = told.get("late", False)
     counts = dict(_counted)
     _counted.clear()
     return JSONResponse(counts)

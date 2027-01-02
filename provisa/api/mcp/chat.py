@@ -88,7 +88,7 @@ from provisa.api.mcp import (
 )
 from provisa.api.mcp.code_upload import UPLOAD_CODE
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
-from provisa.api.mcp.polly_pages import EXPLORE, EXPLORE_PAGES
+from provisa.api.mcp.polly_pages import BUILD_AGENTS, EXPLORE, EXPLORE_PAGES
 from provisa.api.mcp.polly_person import Person, person_of, profile, rights_held
 from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, Guide, about, whole
 from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
@@ -2140,7 +2140,8 @@ def _guide() -> Guide:
     """The guidance and the names that decide its sections: every tool, and every admin query and
     mutation whose name is not also an ordinary word (createSource, not tables)."""
     fields = {f for kind in ("query", "mutation") for f in admin_api.root_fields(kind)}
-    return Guide(_GUIDANCE, _TOOL_NAMES | {f for f in fields if f != f.lower()} | {EXPLORE})
+    actions = {f for f in fields if f != f.lower()}
+    return Guide(_GUIDANCE, _TOOL_NAMES | actions | {EXPLORE, BUILD_AGENTS})
 
 
 _ANSWER_HERE = (
@@ -2283,6 +2284,8 @@ def _system_prompt(
         available |= person.queries | person.mutations
         if person.explores():
             available |= {EXPLORE}
+        if person.builds_agents():
+            available |= {BUILD_AGENTS}
         system = f"{_guidance_for(available)}\n\n{profile(person)}"
         if not person.explores():
             system = f"{system}\n\n{_CANNOT_EXPLORE}"

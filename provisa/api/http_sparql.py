@@ -130,7 +130,7 @@ class ObservedSparql(ObservedStatement):
             # environment's glossary is its own schema's (keep_answered checks the org again).
             kept_reads.check_deployment(state)
             org_id = require_current_org()
-            kept_reads.check_org(state, org_id, state.roles[role_id], role_id)
+            kept_reads.check_org(state, org_id, state.roles[role_id], role_id, began=self.began)
             if not serving_for(self).glossary_holds(org_id, glossary_read()):
                 raise kept_reads.Pythons("the glossary has changed since it was planned")
 

@@ -42,6 +42,7 @@ from typing import Any
 from rdflib import OWL, RDF, RDFS, SKOS, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import DCTERMS
 
+from provisa.core.glossary import retired_successors
 from provisa.ontology_import import kept
 from provisa.ontology_import.parse import CALCULATION_METHOD, PROVISA
 
@@ -93,7 +94,7 @@ def _predicate(rel_type: str, declared: set[str]) -> URIRef | None:
 
 def graph_of(
     terms: Sequence[Mapping[str, Any]],
-    edges: Iterable[tuple[int, int, str]],
+    edges: Sequence[tuple[int, int, str]],
     statements: Mapping[int, list[dict[str, Any]]],
     successors: Mapping[int, str | None],
 ) -> Exported:
@@ -121,7 +122,7 @@ def graph_of(
             leave_out("term with no IRI")
             continue
         iris[term["id"]] = URIRef(term["iri"])
-    retired = {term["id"] for term in terms if term["status"] == "retired"}
+    retired = retired_successors(terms, edges)
     for term in terms:
         subject = iris.get(term["id"])
         if subject is None:
@@ -145,14 +146,16 @@ def graph_of(
         if term["id"] in retired:
             graph.set((subject, OWL.deprecated, Literal(True)))
             graph.remove((subject, DCTERMS.isReplacedBy, None))
-    for source, target, rel_type in edges:
-        if rel_type == "REPLACES" and target in retired:
-            if target in iris and source in successors:
+    for term_id, named in retired.items():
+        for source in named:
+            if term_id in iris and source in successors:
                 successor = successors[source]
                 if successor:
-                    graph.add((iris[target], DCTERMS.isReplacedBy, URIRef(successor)))
+                    graph.add((iris[term_id], DCTERMS.isReplacedBy, URIRef(successor)))
                 else:
                     leave_out("successor with no IRI")
+    for source, target, rel_type in edges:
+        if rel_type == "REPLACES" and target in retired:
             continue
         if source not in iris or target not in iris:
             continue

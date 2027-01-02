@@ -72,7 +72,7 @@ vi.mock("../api/admin", async (orig) => ({
     // REQ-1327: the org's sample size and remote row limit, which the Domains tab edits.
     sampling: { default_sample_size: 100 },
     graphql_remote: { max_rows: 1000 },
-    federation: { enabled: false, subgraph_name: "provisa", role: null },
+    federation: { enabled: false, subgraph_name: "provisa", sdl_role: null },
     otel: {
       endpoint: "http://otel-collector:4317",
       service_name: "provisa",
