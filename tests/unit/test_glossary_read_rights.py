@@ -133,6 +133,7 @@ async def test_the_term_list_names_only_a_grounding_its_caller_is_served(model):
         "domain_id": "sales",
         "column_name": "id",
         "column_alias": None,
+        "edge_kind": "ref",
     }
     assert (await _listed(hidden))["grounded_to"] is None
     assert (await _listed(loose))["grounded_to"] is None

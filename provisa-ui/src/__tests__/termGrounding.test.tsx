@@ -43,7 +43,10 @@ vi.mock("../components/graph3d/OntologyGraph", async (importOriginal) => ({
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
   listTermTables: async (termId: number) =>
-    (api.grounded.get(termId) ?? []).map((id) => TABLES.find((t) => t.table_id === id)),
+    (api.grounded.get(termId) ?? []).map((id) => ({
+      ...TABLES.find((t) => t.table_id === id),
+      edge_kind: "class",
+    })),
   groundTermTable: async (termId: number, tableId: number) => {
     api.calls.push(`ground ${termId} ${tableId}`);
     if (api.refuse) throw new Error(api.refuse);
@@ -242,7 +245,7 @@ describe("a term's Grounded in tables", () => {
     api.grounded.set(1, [10, 11]);
     render(<GlossaryGroundedTables termId={1} canEdit={false} onChanged={vi.fn()} />);
     expect(await screen.findByTestId("glossary-grounded-tables-list")).toHaveTextContent(
-      "sales.customers, sales.orders",
+      "sales.customers class, sales.orders class",
     );
     expect(screen.queryByTestId("glossary-grounded-tables-select")).toBeNull();
   });
