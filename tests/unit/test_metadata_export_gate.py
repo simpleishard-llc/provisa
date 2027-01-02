@@ -181,7 +181,8 @@ async def test_a_run_to_an_entry_whose_export_is_off_is_refused_before_a_snapsho
 
     monkeypatch.setattr(publishing, "org_snapshot", _no_snapshot)
     org("premium")
-    org.configured["catalogs"] = [_ATLAS, {**_ATLAS, "id": "atlas-in", "direction": "import"}]
+    imports_only = {**_ATLAS, "id": "atlas-in", "direction": "import", "export_cron": ""}
+    org.configured["catalogs"] = [_ATLAS, imports_only]
 
     with pytest.raises(SyncDirectionOff, match="'atlas-in' does not export"):
         await publishing.publish_snapshot(ORG_ID, only="atlas-in", trigger="schedule")
