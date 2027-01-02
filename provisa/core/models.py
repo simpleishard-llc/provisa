@@ -1291,6 +1291,10 @@ TAG_PARAM_POLICIES = ("none", "required")
 #: reading of its own (``natural_language``: scanned for every entity). A stored tag never does.
 SYSTEM_TAG_PARAM_POLICIES = (*TAG_PARAM_POLICIES, "optional")
 
+# REQ-1375 (amended 2026-12-30, A TAG SAYS WHETHER IT IS COPIED TO DERIVED COLUMNS): never; onto
+# a column holding a source column's values unchanged; or onto any column computed from one.
+TAG_COPY_RULES = ("never", "same_values", "any_use")
+
 TAG_PARAM_SEPARATOR = ":"
 
 
@@ -1384,6 +1388,15 @@ class Tag(BaseModel):  # REQ-1373, REQ-1375
     # REQ-2208 (A TAG IS OFFERED BY DOMAIN): offered for assignment, and assignable, only on objects
     # of these domains, and required only there; empty = every domain, as a source's.
     allowed_domains: list[str] = Field(default_factory=list)
+    # REQ-1375: whether a column derived from one carrying the tag is given it (TAG_COPY_RULES).
+    copy_to_derived: str = "never"
+
+    @field_validator("copy_to_derived")
+    @classmethod
+    def _known_copy_rule(cls, v: str) -> str:
+        if v not in TAG_COPY_RULES:
+            raise ValueError(f"copy_to_derived must be one of {TAG_COPY_RULES}")
+        return v
 
 
 # REQ-1375: the system tags are code-defined intrinsics — present in EVERY install, never
@@ -1436,6 +1449,7 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         reason_policy="required",  # REQ-2145: a column marked pii by hand says why
         expires_policy="hidden",  # pii does not lapse
         sensitive=True,  # REQ-1943: set, and locked -- a system tag is never redefined
+        copy_to_derived="any_use",  # REQ-1375: what is computed from it may still tell it
     ),
     Tag(
         id="deprecated",
@@ -1477,6 +1491,7 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         ),
         applies_to=["column"],
         is_system=True,
+        copy_to_derived="same_values",  # REQ-1375: a value computed from it identifies nothing
         reason_policy="hidden",  # the tag states its own purpose
         expires_policy="hidden",  # a declaration about the column, not a countdown
     ),
@@ -2589,6 +2604,9 @@ class Table(
     # REQ-1375, REQ-2282: the tags its source supplies for the table that were removed from it
     # (Column.removed_source_tags for a column's).
     removed_source_tags: list[str] = Field(default_factory=list)
+    # REQ-1375 (amended 2026-12-30): by derived column (a view's, or a calculated one), the tags of
+    # its sources it was given that were taken off it.
+    removed_copied_tags: dict[str, list[str]] = Field(default_factory=dict)
     description: str | None = None  # GraphQL type description
     cache_ttl: int | None = None  # overrides source-level; None = inherit; -1 never expires
     # REQ-1907: operator-set role -> TTL seconds. A reader's effective TTL on this table is

@@ -2298,8 +2298,8 @@ export interface CompileResult {
    * ``sparql_error`` saying why there is none. */
   compiled_sparql?: string | null;
   sparql_error?: string | null;
-  /** REQ-062: the same read on each API served from GraphQL. */
-  apis: Pick<SqlConversion, "grpc" | "jsonapi" | "rest">;
+  /** REQ-062, REQ-2136: the same read on each API served from GraphQL. */
+  apis: ServedRequests;
 }
 
 /** One thing an answer says about itself (REQ-1350), as the server sends it. */
@@ -2782,6 +2782,11 @@ export interface SqlConversion {
   mcp: SqlEquivalent<McpCall>;
   cypher: SqlEquivalent;
   sparql: SqlEquivalent;
+}
+
+/** REQ-062, REQ-2136: a GraphQL root field as the same read on each API served from GraphQL. */
+export interface ServedRequests extends Pick<SqlConversion, "grpc" | "jsonapi" | "rest"> {
+  odata: SqlEquivalent;
 }
 
 export async function convertSql(sqlText: string, role: string): Promise<SqlConversion> {

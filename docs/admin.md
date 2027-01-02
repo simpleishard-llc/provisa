@@ -525,7 +525,7 @@ The left panel lists every registered table in the `ops` domain, sorted by alias
 
 A tag is a named label you apply to an object of the model: a source, domain, table, column, relationship, command, command output column, data product, glossary term, row rule, role, metric or agent, or a library document or one of its sections. It records what obligation the object carries, who is responsible for it and what state it is in. Each assignment can hold a reason, a cited policy section, an expiry and a parameter.
 
-**Ad hoc workflows.** A workflow tag is an ordered set of steps, each carrying an assignee. Assigning the tag to an object puts the object at the first step. The assignee completes it and the object moves to the next. Steps record who acted, when and a note, so the history is the workflow's audit trail. Example: a `pending-steward-review` workflow with two steps, `open` then `reviewed`. Apply it to every table that lacks a domain owner. The Tags report shows each table at its current step and flags the overdue ones.
+**Decision record.** Each assignment keeps its reason, its purpose, who made it and when, a date to review it by and a date it ends. The tag's definition says whether a reason and an end date are hidden, optional or required. Example: a `pending-steward-review` tag that requires a reason. Apply it to every table that lacks a domain owner, and take it off when one is named. The Tags report lists the tables still waiting and flags the assignments past their end date.
 
 **Policy traceability.** A tag's definition can cite the library document section that justifies the tag's existence, and each assignment can cite why that tag belongs on a particular object. When the cited section's text changes after the citation was made, the citation is flagged for review. Example: a `customer-data` governance tag whose definition cites section 2.1 of your data classification policy. Assign it to `customers.email`. When section 2.1 is revised, `meta.tag_citations` marks that citation as `drifted`, and `meta.policy_coverage` lists every column and table that falls under that policy clause.
 
@@ -533,9 +533,25 @@ A tag is a named label you apply to an object of the model: a source, domain, ta
 
 **Finding tables by tag.** On the Tables and Views pages, type `tag:NAME` in the filter box to list the tables that carry a tag: `tag:fact`, `tag:entity_links`, `tag:pii`. It finds the tags Provisa derives and the ones people assign, on the table or on any of its columns. Put `-` in front to leave those tables out, and `or` between two items to accept either. The tag menu beside the box writes this text for you. Choose a tag to add it and choose it again to take it out. **Not generated** adds `-tag:entity_links -tag:library`, which leaves out the views Provisa generates.
 
+### Copying a tag to derived columns
+
+A view's column or a calculated column is made from other columns. A tag that applies to columns says whether such a column gets the tag from the column it is made from. Set it in **Copy to derived columns** on the tag:
+
+| Value | The derived column gets the tag |
+|---|---|
+| Never | Not at all. This is the default for your own tags. |
+| Same values | When it holds the source column's values unchanged. |
+| Any use | Whenever it is computed from the source column. |
+
+Three built-in tags show the range. `pii` is copied on any use, `identifier` only with the same values, and `natural_language` never. You cannot change the setting on a built-in tag.
+
+The tag is copied once, when the column is made or gains a source. The form lists each tag it will copy, with the source column, in its **Columns** section, and the form that adopts golden records lists them too. Whoever makes the column can untick a tag there before saving, and it then stays off. Once saved, a copied tag is removed like any other: on a tag with the Sensitive data option that needs the `sensitive_data` right.
+
+An adopted golden record gets `identifier` on the columns its entity declares as identifiers, and `pii` from the columns that feed it. Changing the setting affects columns made from then on. On a tag with the Sensitive data option, changing it needs the `sensitive_data` right in every domain.
+
 ### Tags report
 
-Use `tags_report` to monitor workflow progress, track development state and find objects where required tags are missing or citations have drifted.
+Use `tags_report` to follow open reviews, track development state and find objects where required tags are missing or citations have drifted.
 
 `tags_report` has one row for each tag on each object. It also has a row for each required tag missing from an object of a kind the tag applies to. Polly and MCP clients read the same rows from the meta table `meta.tag_instances`. The report covers tags that someone assigned, tags a column inherits from its glossary term, tags Provisa derives from an object's registered state, and the library sections each of them cites. Attestations, gates and the people behind each tag are not in it, and it shows the present state only.
 

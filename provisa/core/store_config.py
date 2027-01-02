@@ -299,9 +299,31 @@ def _removed_source_tags(
     )
 
 
-def _table(row: dict[str, Any], class_term: str | None, removed: SuppliedTags) -> dict[str, Any]:
+def _removed_copied_tags(
+    row: dict[str, Any], held: set[tuple[int, str | None, str]]
+) -> dict[str, list[str]]:  # REQ-1375
+    """The tags derived columns of the table ``row`` were given of their sources that they no
+    longer have. ``held`` as :func:`_removed_source_tags` takes it."""
+    from provisa.mv.source_tags import removed
+
+    of_table = [(c, tag) for table_id, c, tag in held if table_id == int(row["id"]) and c]
+    return removed(row["copied_tags"], of_table)
+
+
+def _table(
+    row: dict[str, Any],
+    class_term: str | None,
+    removed: SuppliedTags,
+    removed_copied: dict[str, list[str]],
+) -> dict[str, Any]:
     fields = _fields(
-        Table, {**row, "class_term": class_term, "removed_source_tags": list(removed.table)}
+        Table,
+        {
+            **row,
+            "class_term": class_term,
+            "removed_source_tags": list(removed.table),
+            "removed_copied_tags": removed_copied,
+        },
     )
     if fields.get("view_metrics") is not None:
         # REQ-1318: registration stores a metrics view's declaration and the SQL it compiles to;
@@ -623,8 +645,11 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         }
         rls_rules.append(_written(RLSRule.model_validate(rule)))
 
+    from provisa.mv.source_tags import given
+
     tag_assignments = []
     held_tags: set[tuple[int, str | None, str]] = set()
+    copied = {(t["id"], c.column, c.tag_id) for t in tables for c in given(t["copied_tags"])}
     for row in await tag_repo.list_assignments(conn):
         if row["object_type"] in ("table", "column"):
             held_tags.add((int(row["table_id"]), row["column_name"], base_tag_id(row["tag_id"])))
@@ -633,8 +658,10 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         # REQ-2141 (FIRST REGISTRATION TAGS): a tag the model applied, or the table's source
         # supplied (REQ-1375 SOURCE-SUPPLIED TAGS), is applied again by its table's first
         # registration, so the configuration carries only a person's, and names each of the
-        # source's that was removed (``removed_source_tags``).
-        if row["tag_origin"] in (MODEL, SOURCE):
+        # source's that was removed (``removed_source_tags``). One a derived column was given of
+        # its sources is carried: its source may have lost it since (REQ-1375).
+        at = (row["table_id"], row["column_name"], row["tag_id"])
+        if row["tag_origin"] in (MODEL, SOURCE) and at not in copied:
             continue
         fields = _fields(TagAssignment, row)
         fields.pop("table_id", None)  # a serial: the configuration names the table by table_ref
@@ -695,7 +722,12 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
         "glossary_terms": await _glossary_terms(conn, name_of),
         "tables": [
             _named_by_member(
-                _table(t, class_terms.get(int(t["id"])), _removed_source_tags(t, held_tags)),
+                _table(
+                    t,
+                    class_terms.get(int(t["id"])),
+                    _removed_source_tags(t, held_tags),
+                    _removed_copied_tags(t, held_tags),
+                ),
                 t,
                 by_id,
             )

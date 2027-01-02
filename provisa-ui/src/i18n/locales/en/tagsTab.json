@@ -36,6 +36,11 @@
     "paramPolicyDesc": "Whether an assignment names a value, as in entity:customer",
     "paramPolicy_none": "None",
     "paramPolicy_required": "Required",
+    "copyToDerivedLabel": "Copy to derived columns",
+    "copyToDerivedDesc": "Whether a view column or calculated column made from one with this tag gets the tag too. Same values: only when it holds the source's values unchanged. Any use: whenever it is computed from the source. Its creator can take the tag off.",
+    "copyToDerived_never": "Never",
+    "copyToDerived_same_values": "Same values",
+    "copyToDerived_any_use": "Any use",
     "editValues": "Edit the values {{id}} accepts",
     "deleteValue": "Remove {{value}}",
     "noValues": "No values yet. Add one before making an assignment.",
@@ -45,8 +50,6 @@
     "policy_hidden": "Hidden",
     "policy_optional": "Optional",
     "policy_required": "Required",
-    "sensitiveLabel": "Sensitive data",
-    "sensitiveDesc": "A column with this tag is a sensitive column. Changing how it is hidden needs the sensitive_data right. Turning this on or off needs that right in every domain.",
     "requiredLabel": "Required",
     "requiredDesc": "Every object of the kinds in Applies to must carry this tag. One without it shows as missing in the tags report.",
     "createButton": "Create tag",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}, in {{domains}}",
     "templateSection": "Template",
     "noMatch": "No tags match the filter",
-    "scope_domain": "Domain"
+    "scope_domain": "Domain",
+    "sensitiveLabel": "Sensitive data",
+    "sensitiveDesc": "A column with this tag is a sensitive column. Changing how it is hidden needs the sensitive_data right. Turning this on or off needs that right in every domain."
   }
 }
