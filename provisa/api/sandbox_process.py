@@ -161,7 +161,8 @@ async def _waits(org_id: str, line: str) -> dict[str, int | None] | None:
 
 async def claim(demo: str) -> str | None:
     """The sandbox whose process the supervisor started ahead for this open of ``demo``
-    (sandbox_supervisor.Supervisor.start_ahead), now this open's; None when it started none."""
+    (sandbox_supervisor.Supervisor.start_ahead) or keeps for the next one (``keep_next``), now this
+    open's; None when there is neither."""
     async with _supervisor_client() as client:
         answer = await client.post(f"/ahead/{demo}")
     if answer.status_code != 200:
@@ -237,21 +238,28 @@ async def open_here(request: Request) -> dict[str, Any]:
     """Finish the open of the sandbox this process was started for: its DuckDB file was written and
     closed by its template's process a moment ago. Its visitor's token, None for a named sandbox,
     and its stages here with the seconds each took, for the open's one line in the log."""
+    from provisa.api import build_after_answer
     from provisa.api.demo_sandbox import OpenTimes, finish_in_own_process
+    from provisa.api.demo_templates import preload_embedding_models
+    from provisa.api.sandbox_tier import SANDBOX_DEMO_ENV
 
     if not supervised():
         raise ApiError(404, "sandbox.not_found", "Not found")
     _require_key(request)
     body = await request.json()
     require_own_process(body["org_id"])
-    with OpenTimes() as times:
+    demo = _demo_of(body)
+    with OpenTimes() as times, build_after_answer.after_an_open():
         token = await finish_in_own_process(
-            _demo_of(body),
+            demo,
             body["org_id"],
             body["person"],
             body["kind"],
             body["carried"],
         )
+    if os.environ.get(SANDBOX_DEMO_ENV) == "":
+        # Started before any open, it learns its demo from this one.
+        preload_embedding_models(demo)
     return {"token": token, "stages": times.stages}
 
 

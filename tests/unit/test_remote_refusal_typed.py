@@ -57,8 +57,18 @@ _REGISTERED = {
     "source_id": "graphql-demo",
     "cache_ttl": 300,
     "columns": [
-        {"column_name": "id", "data_type": "integer", "gql_selection": None},
-        {"column_name": "first_name", "data_type": "varchar", "gql_selection": None},
+        {
+            "column_name": "id",
+            "data_type": "integer",
+            "gql_selection": None,
+            "missing_at_source": False,
+        },
+        {
+            "column_name": "first_name",
+            "data_type": "varchar",
+            "gql_selection": None,
+            "missing_at_source": False,
+        },
     ],
 }
 

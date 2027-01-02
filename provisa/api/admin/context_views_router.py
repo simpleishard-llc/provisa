@@ -17,6 +17,8 @@
   detected on (an accepted decision).
 * ``GET /admin/context/tags/lost`` -- the tag losses confirmed this period (REQ-2145), for Context
   Health's Tags lost card.
+* ``GET /admin/context/source-losses`` -- the registered tables and columns missing at their source
+  (REQ-1387), for Context Health's Missing at source card.
 * ``GET /admin/context/coverage`` -- the ontology coverage of the non-technical columns in four
   states (REQ-1387, COVERAGE STATES), for Context Health's Coverage card.
 
@@ -445,6 +447,45 @@ async def tags_lost(request: Request, domains: Annotated[list[str] | None, Query
         "losses": named,
         "hidden": hidden,
     }
+
+
+@router.get("/source-losses")
+async def source_losses(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """REQ-1387 (amended 2026-11-14, A SOURCE LOSS IS A FINDING): the tables and columns in service
+    that are missing at their source, on tables of the navbar's selected ``domains``, each with
+    when it was first found; ``column`` is null for a table missing whole. One the caller reads
+    is named, the rest counted in ``hidden``; ``count`` is both. It is no longer listed once its
+    source has it again, or once a person takes it out of the model."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.core.repositories import source_loss
+
+    reader = reader_for_request(request)
+    selected = selection(domains)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        rows = await source_loss.listed(cast("Connection", conn), health_tables())
+    named: list[dict] = []
+    hidden = 0
+    for r in rows:
+        if not in_view(selected, {r.domain_id}):
+            continue
+        column = None if r.column_name == source_loss.WHOLE_TABLE else r.column_name
+        if not reader.column(r.table_id, column):
+            hidden += 1
+            continue
+        named.append(
+            {
+                "tableId": r.table_id,
+                "tableRef": _table_ref(r),
+                "column": column,
+                "foundAt": r.found_at.isoformat(),
+            }
+        )
+    return {"count": len(named) + hidden, "losses": named, "hidden": hidden}
 
 
 def uncovered_named(

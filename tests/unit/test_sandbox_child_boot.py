@@ -147,3 +147,122 @@ def test_a_sandbox_child_takes_no_boot_lock_and_runs_no_deployment_boot(child):
     assert outcome == app_mod.BOOT_LEFT_TO_THE_TIER
     # The per-worker half ran: this process is connected to the tier's control plane.
     assert app_mod.state.admin_db is not None
+
+
+_CONFIG = """
+sources: []
+domains: []
+tables: []
+roles:
+  - id: clerk
+    description: Reads what it is granted
+    capabilities: [query_development]
+    domain_access: ["*"]
+"""
+
+
+@pytest.fixture
+def booted(child, control_plane, tmp_path, monkeypatch):
+    """The child booted on a deployment whose configuration file was applied at its start and whose
+    org holds the roles the tests name; with every schema build asked for recorded by its org."""
+    import asyncio
+    import contextlib
+
+    from provisa.core.config_loader import load_control_plane
+    from provisa.core.config_location import config_path_str
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    app_mod, _called = child
+    config = tmp_path / "config.yaml"
+    config.write_text(_CONFIG)
+    monkeypatch.setenv("PROVISA_CONFIG", str(config))
+    state = app_mod.state
+    state.org_id = "default"
+    for name in ("config", "raw_config", "seed_config", "hot_manager"):
+        monkeypatch.setattr(state, name, getattr(state, name))
+
+    built: list[str] = []
+
+    async def _rebuild(*_args, **_kwargs) -> bool:
+        from provisa.core.request_context import require_current_org
+
+        built.append(require_current_org())
+        return False
+
+    monkeypatch.setattr(app_mod, "_rebuild_schemas", _rebuild)
+
+    @contextlib.contextmanager
+    def bound():
+        token = set_current_org("default")
+        try:
+            yield
+        finally:
+            reset_current_org(token)
+
+    platform_url = load_control_plane(config_path_str()).resolved_platform_url()
+    with bound():
+        asyncio.run(app_mod._boot(logging.getLogger("test"), None, platform_url))
+    return app_mod, built, bound
+
+
+def _add_role(model_db, role_id: str) -> None:
+    import asyncio
+
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import roles
+
+    async def _write() -> None:
+        async with model_db.acquire() as conn:
+            await conn.execute_core(
+                insert(roles).values(
+                    id=role_id,
+                    description="Runs the platform",
+                    capabilities=["cross_org"],
+                    domain_access=[],
+                )
+            )
+
+    asyncio.run(_write())
+
+
+def test_a_sandbox_child_builds_no_schema_of_the_deployments_org(booted):
+    """The deployment org's schema is its own processes' to build: a child built it in full at
+    every start, 65-76 s of each on the hosted tier, and served nothing from it."""
+    _app_mod, built, _bound = booted
+    assert built == []
+
+
+def test_a_sandbox_child_reads_platform_rights_from_the_deployments_roles(booted, control_plane):
+    """Who is a platform administrator is still read from the deployment org's stored roles."""
+    import asyncio
+
+    app_mod, _built, _bound = booted
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import roles
+
+    async def _stored() -> set[str]:
+        async with control_plane.org("default").acquire() as conn:
+            return {row[0] for row in (await conn.execute_core(select(roles.c.id))).fetchall()}
+
+    stored = asyncio.run(_stored())
+    assert stored and set(app_mod.state.platform_roles) == stored
+    assert all(
+        role["acting_chain"][0] == role_id for role_id, role in app_mod.state.platform_roles.items()
+    )
+
+
+def test_a_role_saved_in_the_deployments_org_reaches_a_running_child(booted, control_plane):
+    """The config watcher loads the roles again when that org's model changes, and builds nothing."""
+    import asyncio
+
+    from provisa.api import model_reload
+    from provisa.core import config_watch
+
+    app_mod, built, bound = booted
+    _add_role(control_plane.org("default"), "platform_operator")
+    with bound():
+        asyncio.run(config_watch.check(model_reload.targets()))
+    assert app_mod.state.platform_roles["platform_operator"]["capabilities"] == ["cross_org"]
+    assert built == []
