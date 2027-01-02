@@ -14,6 +14,7 @@
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
 import { selectedDomainsQuery } from "./selectedDomains";
 import { changesTables } from "./servedTables";
+import type { CopiedTag } from "../types/admin";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -503,9 +504,22 @@ export interface GoldenRecords {
 export const fetchGoldenRecords = (name: string) =>
   call<GoldenRecords>("fetchGoldenRecords", `/admin/entities/${encodeURIComponent(name)}/golden`);
 
+/** REQ-1375: the tags adopting the records in the domain would put on their columns. */
+export const fetchGoldenTags = (name: string, domain: string) =>
+  call<{ tags: CopiedTag[] }>(
+    "fetchGoldenTags",
+    `/admin/entities/${encodeURIComponent(name)}/golden/tags?domain_id=${encodeURIComponent(domain)}`,
+  );
+
 export const adoptGoldenRecords = (
   name: string,
-  body: { domain_id: string; table_name: string; refresh_interval: number },
+  body: {
+    domain_id: string;
+    table_name: string;
+    refresh_interval: number;
+    /** The tags left off: `fetchGoldenTags` lists them. */
+    declined_tags: { column: string; tag_id: string }[];
+  },
 ) =>
   changesTables(
     call<{

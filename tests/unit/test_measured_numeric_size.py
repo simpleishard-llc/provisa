@@ -369,7 +369,8 @@ async def test_a_configuration_carries_whether_the_size_is_declared(org_plane, d
     async with org_plane.acquire() as conn:
         row = await table_repo.get_by_name(conn, "pg", "public", "hosts")
     assert row is not None
-    exported = store_config._table(row, None, SuppliedTags())  # no tag of its source's removed
+    # No tag of its source's removed, and none that was copied to it.
+    exported = store_config._table(row, None, SuppliedTags(), {})
     await _stored(org_plane, _ratio(not declared))
     imported = await _stored(org_plane, Table.model_validate(exported))
     assert size_measured(imported["data_type"], imported["native_type"]) is not declared

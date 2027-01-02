@@ -38,7 +38,7 @@ vi.mock("../../../api/entityInstances", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entityInstances")>()),
   ...hubApi,
 }));
-const golden = vi.hoisted(() => ({ adoptGoldenRecords: vi.fn() }));
+const golden = vi.hoisted(() => ({ adoptGoldenRecords: vi.fn(), fetchGoldenTags: vi.fn() }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
   ...golden,
@@ -393,6 +393,7 @@ describe("the golden record", () => {
     await opened({ ...BOB, golden: { ...BOB.golden, views: [], domains: ["sales"] } });
     expect(screen.getByTestId("entity-record-not-adopted")).toBeInTheDocument();
     golden.adoptGoldenRecords.mockResolvedValue({});
+    golden.fetchGoldenTags.mockResolvedValue({ tags: [] });
     api.fetchEntityRecord.mockResolvedValue(BOB);
     await userEvent.click(screen.getByTestId("entity-golden-adopt"));
     expect(await screen.findByTestId("golden-name")).toHaveValue("golden_customer");
@@ -402,6 +403,7 @@ describe("the golden record", () => {
       domain_id: "sales",
       table_name: "golden_customer",
       refresh_interval: 300,
+      declined_tags: [],
     });
   });
 
