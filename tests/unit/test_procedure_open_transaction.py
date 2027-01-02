@@ -26,9 +26,11 @@ import threading
 from collections.abc import Awaitable, Callable, Iterator
 from types import FrameType, SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
+from provisa.api.admin.introspect import DiscoveredRoutine
 from provisa.api.errors import ApiError
 from provisa.core import request_deadline
 from provisa.core.procedure import ProcedureParameter
@@ -622,13 +624,24 @@ async def test_jdbc_a_source_closed_as_its_connection_opens_keeps_none(opens):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["fails", "leaves"])
-async def test_the_caller_of_the_command_is_told_by_a_refusal(mysql, name):
+async def test_the_caller_of_the_command_is_told_by_a_refusal(mysql, name, monkeypatch):
+    listed = DiscoveredRoutine(
+        schema_name="shop",
+        routine_name=name,
+        kind="mutation",
+        returns_setof=False,
+        procedure=(ProcedureParameter("a", "in", "int"),),
+    )
+    monkeypatch.setattr(
+        "provisa.api.admin.introspect.native_routines", AsyncMock(return_value=[listed])
+    )
     async with _connected(MySQLRustDriver, mysql) as driver:
         pool = SourcePool()
         await pool.add_driver("s1", driver, "mysql", made_at=0)
         state = SimpleNamespace(
             roles={"ops": {"id": "ops", "capabilities": []}},
             source_pools=pool,
+            source_types={"s1": "mysql"},
             udf_trace_sink=MemoryUdfTraceSink(),
             minted_sessions=[],
         )
