@@ -265,6 +265,28 @@ def test_the_build_declares_that_a_built_call_may_be_any_node(tmp_path: Path) ->
         _SCRIPT._func_answers_any_node(tmp_path)
 
 
+def test_the_build_declares_that_a_connector_may_answer_any_node(tmp_path: Path) -> None:
+    """``and_`` of one operand answers that operand: ``select.where(subquery)``, which a DuckDB
+    MERGE's check is written with, was refused as no Condition. Read from the installed sqlglot,
+    so a release that declares them otherwise fails here and not in the night's build."""
+    alone = exp.Subquery(this=exp.select("a"))
+    assert not isinstance(alone, exp.Condition)
+    assert [type(f(alone)) for f in (exp.and_, exp.or_, exp.xor)] == [exp.Subquery] * 3
+    path = tmp_path / "expressions" / "core.py"
+    path.parent.mkdir()
+    shutil.copy(Path(sqlglot.__file__).parent / "expressions" / "core.py", path)
+    _SCRIPT._connectors_answer_any_node(tmp_path)
+    declared = {
+        node.name: ast.unparse(node.returns)
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.FunctionDef) and node.returns is not None
+    }
+    assert [declared[name] for name in ("and_", "or_", "xor")] == ["Expr"] * 3
+    assert "cast(Condition" not in path.read_text()
+    with pytest.raises(SystemExit, match="and_, or_ and xor are not declared"):
+        _SCRIPT._connectors_answer_any_node(tmp_path)
+
+
 def test_the_build_reads_an_imported_stub_for_its_types_only(tmp_path: Path) -> None:
     """mypy reports what it finds in an imported stub unless told to follow stubs as it follows
     sources: protoc's FlightSql_pb2.pyi, imported far below the parsers, failed every build."""
