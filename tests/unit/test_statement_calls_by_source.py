@@ -358,6 +358,7 @@ def test_a_commands_name_runs_no_function_of_another_source(server, counted, sur
         "SELECT longest(regexp_matches('abcd', '(.)(.)(.)(.)', 'g')) AS c FROM sales.orders",
         "SELECT adds(tall(ROW(2)), 2) AS c FROM sales.orders WHERE id = 2",
         "SELECT adds(tall(m), 3) AS c FROM sales.paired",
+        "SELECT 3 + tall(unnest(ARRAY[m])) AS c FROM sales.paired",
     ],
 )
 def test_the_command_is_called_on_its_own_source(server, counted, surface, sql):
@@ -403,6 +404,7 @@ def test_an_argument_is_cast_by_no_function_of_the_source(server, counted, surfa
             "SELECT adds(a => p) AS c FROM sales.paired",
             "SELECT twice(unnest(ARRAY[p])) AS c FROM sales.paired",
             "SELECT tall(f) AS c FROM sales.paired",
+            "SELECT tall(unnest(ARRAY[f])) AS c FROM sales.paired",
             "SELECT tall(p) AS c FROM sales.paired",
         ],
     )
@@ -667,6 +669,9 @@ def test_every_sql_surface_runs_the_command_alone(server, counted, surface):
     assert accepted and "4" in said, said
 
 
+_REGIONS = "WHERE { ?o <http://calls.test/vocab/sales/orders#region> ?v }"
+
+
 def _sparql(boot, role: str, text: str) -> tuple[bool, str]:
     request = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}/data/sparql",
@@ -717,7 +722,7 @@ def test_a_command_called_by_name_is_the_registered_function(server, counted, su
         ),
         pytest.param(
             lambda s: _sparql(
-                s, "org_admin", "SELECT (<http://calls.test/tally>(?v) AS ?c) WHERE { ?o ?p ?v }"
+                s, "org_admin", f"SELECT (<http://calls.test/tally>(?v) AS ?c) {_REGIONS}"
             ),
             id="sparql",
         ),
@@ -734,8 +739,8 @@ def test_no_other_language_names_a_function_that_is_no_command(server, counted, 
 
 def test_sparql_answers_a_query_that_calls_no_function(server):
     """Sent as the refused one above is, so what is refused there is the function."""
-    accepted, said = _sparql(server, "org_admin", "SELECT ?v WHERE { ?o ?p ?v }")
-    assert accepted, said
+    accepted, said = _sparql(server, "org_admin", f"SELECT ?v {_REGIONS}")
+    assert accepted and "west" in said, said
 
 
 #: A call of each engine's own that reads it.

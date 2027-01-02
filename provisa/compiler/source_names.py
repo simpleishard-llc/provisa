@@ -167,6 +167,13 @@ def _may_return_rows(node: exp.Expr) -> bool:
     )
 
 
+def _of_one_type(array: exp.Expr, said: str) -> exp.Expr:
+    """``array`` where it is of the array type ``said``, and refused where it is of another: the
+    larger of it and an empty one, which are to be of one type."""
+    empty = of_type(exp.Literal.string("{}"), said)
+    return exp.Anonymous(this="array_larger", expressions=[array, empty])
+
+
 def given_as(value: exp.Expr, said: str | None, both_ways: bool = False) -> exp.Expr:
     """``value`` as one of the type the catalog spells ``said``, where PostgreSQL gives it for one
     unasked, as it does a function's argument; refused by it where only a written cast would, which
@@ -181,10 +188,13 @@ def given_as(value: exp.Expr, said: str | None, both_ways: bool = False) -> exp.
         # No CASE holds a function that returns rows; the elements of an array are brought to one
         # type too, and two arrays joined are.
         if said.endswith("[]"):
-            return of_type(exp.Paren(this=exp.DPipe(this=value, expression=untold)), said)
-        held = exp.Paren(this=exp.Array(expressions=[value, untold]))
+            joined = exp.Paren(this=exp.DPipe(this=value, expression=untold))
+            return of_type(_of_one_type(joined, said) if both_ways else joined, said)
+        held: exp.Expr = exp.Array(expressions=[value, untold])
+        if both_ways:
+            held = _of_one_type(held, f"{said}[]")
         first = exp.Literal.number(0)  # as sqlglot counts
-        return of_type(exp.Bracket(this=held, expressions=[first]), said)
+        return of_type(exp.Bracket(this=exp.Paren(this=held), expressions=[first]), said)
     one = exp.Case(ifs=[exp.If(this=exp.true(), true=value)], default=untold)
     if not both_ways:
         return of_type(one, said)
