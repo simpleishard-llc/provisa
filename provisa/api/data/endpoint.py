@@ -39,7 +39,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse as StarletteJSONResponse, Response
-from graphql import GraphQLSyntaxError, OperationType
+from graphql import GraphQLError, GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -56,6 +56,8 @@ from provisa.cache import encoded
 from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
 from provisa.compiler.hints import extract_graphql_hints
+from provisa.compiler.conditional_selection import selected, selects_nothing
+from provisa.compiler.left_out import NotAvailable
 from provisa.compiler.parser import GraphQLValidationError, coerce_variable_defaults, parse_query
 from provisa.compiler.sql_gen import SampleRefused, compile_query
 from provisa.executor import stats as _qs_mod
@@ -515,9 +517,11 @@ async def _answer_graphql(
             if text == request.query
             else parse_query(schema, text, ctx=ctx)
         )
+        values = coerce_variable_defaults(of_text, variables)
+        of_text = selected(of_text, values)
         return (
             _build_directives_with_legacy(text, of_text, extract_graphql_hints(text)),
-            compile_query(of_text, ctx, coerce_variable_defaults(of_text, variables)),
+            compile_query(of_text, ctx, values),
         )
 
     plan_request = PlanRequest(
@@ -563,8 +567,13 @@ async def _answer_graphql(
                 headers={"Allow": "POST"},
             )
 
-        directives = _build_directives_with_legacy(request.query, document, _legacy_hints)
+        # What @skip and @include leave out is out of every step below.
         effective_variables = coerce_variable_defaults(document, request.variables)
+        try:
+            document = selected(document, effective_variables)
+        except GraphQLError as e:
+            raise GraphQLDocumentError([e.message]) from e
+        directives = _build_directives_with_legacy(request.query, document, _legacy_hints)
 
         if fed is not None:
             fed_read = _federation.federation_read(document, effective_variables, fed)
@@ -1643,6 +1652,8 @@ async def _handle_query(
     command_sels: list = []
     if plan is not None:
         prepared = plan.prepared_copies()
+    elif selects_nothing(document):
+        return JSONResponse(content={"data": {}}, headers=build_cache_headers(None))
     else:
         # REQ-1365: the meta domain's resolve(uri, as_of, as_recorded) dereferences a semantic
         # address through the one pipeline.
@@ -1725,6 +1736,9 @@ async def _handle_query(
                     )
         except SampleRefused as exc:
             raise GraphQLDocumentError([str(exc)]) from exc
+        except NotAvailable as exc:
+            # REQ-2426: what @skip left is a relationship left out for the reader alone.
+            raise GraphQLDocumentError([exc.message]) from exc
         if not command_sels and not prepared:
             raise ApiError(400, "data.no_query_fields", "No query fields found")
 

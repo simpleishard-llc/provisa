@@ -409,6 +409,7 @@ async def _compile_on_surface(
     """:func:`compile_query` on ``surface``, the model it was built for being the one read."""
     from provisa.api.data.endpoint_convert import answer_of
     from provisa.compiler.graphql_to_api import api_requests
+    from provisa.compiler.conditional_selection import selected, selects_nothing
     from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
         GraphQLValidationError,
@@ -418,7 +419,7 @@ async def _compile_on_surface(
     from provisa.compiler.sql_gen import compile_query as _compile_query
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.security.rights import has_capability, Capability
-    from graphql import GraphQLSyntaxError
+    from graphql import GraphQLError, GraphQLSyntaxError
 
     schema = surface.schema
     ctx = surface.context
@@ -437,6 +438,12 @@ async def _compile_on_surface(
         raise ValueError(str(e))
 
     effective_variables = coerce_variable_defaults(document, variables)
+    try:
+        document = selected(document, effective_variables)
+    except GraphQLError as e:
+        raise ValueError(e.message) from e
+    if selects_nothing(document):
+        return []  # every root field was left out: there is no statement to show
     # The statement is shown and run as SQL: its rows are the answer (REQ-2405).
     compiled_queries = _compile_query(
         document, ctx, effective_variables, flat=flat_sql, row_ids=False

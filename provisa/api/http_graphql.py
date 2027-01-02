@@ -1280,6 +1280,7 @@ class Binding:
         alike (:func:`_spells`)."""
         from graphql import parse
 
+        from provisa.compiler.conditional_selection import selected
         from provisa.compiler.params import ValueUse, recorded_uses
         from provisa.compiler.parser import coerce_variable_defaults
         from provisa.compiler.sql_gen import compile_query
@@ -1301,7 +1302,7 @@ class Binding:
             variables = coerce_variable_defaults(text, variables)
             with recorded_uses() as uses:
                 try:
-                    fields = compile_query(text, ctx, variables)
+                    fields = compile_query(selected(text, variables), ctx, variables)
                 except (ValueError, TypeError):
                     return None
             if any(
