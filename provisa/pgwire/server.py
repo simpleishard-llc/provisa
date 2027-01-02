@@ -768,6 +768,8 @@ def _status_of(statement: ClientStatement, result: Any, plan: Any) -> str:
     temp = getattr(plan, "temp", None) if plan is not None else None
     if temp is not None:
         return _TEMP_TAGS.get(temp.kind) or _write_tag(statement, result)
+    if plan is not None and getattr(plan, "makes", None) is not None:
+        return "CREATE TABLE"  # REQ-1926: CREATE TABLE ... AS SELECT
     from provisa.api import property_graphs
     from provisa.compiler.definitions import definition_kind
 
@@ -1259,7 +1261,7 @@ def _undescribed_read_shape(plan: Any, shape: Any) -> list[tuple[str, str]] | No
     SELECT it is planned as, and for a write (a RETURNING write's rows keep the engine's typing)."""
     if shape is not None or plan is None or plan.result_shape is None:
         return None
-    if plan.temp is not None or plan.writes_tables:
+    if plan.temp is not None or plan.makes is not None or plan.writes_tables:
         return None
     return plan.result_shape.wire_typed()
 
@@ -1354,11 +1356,13 @@ def _infer_row_bvtype(rows: list[Any], col_idx: int) -> BVType:
         if isinstance(v, decimal.Decimal):
             return BVType.DECIMAL
         if isinstance(v, datetime.datetime):
-            return BVType.TIMESTAMP
+            return BVType.TIMESTAMP if v.tzinfo is None else BVType.TIMESTAMPTZ
         if isinstance(v, datetime.date):
             return BVType.DATE
         if isinstance(v, datetime.time):
             return BVType.TIME
+        if isinstance(v, (bytes, bytearray, memoryview)):
+            return BVType.BYTES
         if isinstance(v, CalendarText):  # a date or timestamp past Python's calendar (REQ-2171)
             return _sql_type_to_bvtype(v.ir_type)
         if isinstance(v, list):

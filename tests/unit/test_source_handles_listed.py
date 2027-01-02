@@ -50,6 +50,7 @@ _TAKEN_FOR = {
     ("logs/kept.py", "_reader", _GOVERNING),
     ("pgwire/_pipeline.py", "handles", _PLAN),
     ("pgwire/copy_handler.py", "_insert_rows", _GIVEN),
+    ("pgwire/table_from_query.py", "make", _GOVERNING),
     ("qdrant/contract.py", "plan", _GOVERNING),
 }
 

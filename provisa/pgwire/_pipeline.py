@@ -466,6 +466,9 @@ class _Plan:
     # REQ-615: what the statement does to a temporary table of its session with the rows this
     # plan's governed SELECT gives (provisa.compiler.temp_tables.Action). None for every other.
     temp: Any = field(default=None)
+    # REQ-1926: the table a CREATE TABLE ... AS SELECT makes of the rows this plan's governed
+    # SELECT gives (provisa.pgwire.table_from_query.Placed). None for every other.
+    makes: Any = field(default=None)
     # REQ-544 (amended 2026-09-30): the request's response-cache OPT-IN (`-- @provisa cache=true`
     # / `cache_ttl=N`; GraphQL @cached on its own endpoint). False — the default — means the plan
     # neither reads nor writes the response cache. cache_ttl is the request's chosen entry
@@ -2733,13 +2736,16 @@ async def _govern_and_route(
     parsed: Callable[[], Any] | None = None,
     approved: bool = False,
     approval_rules: Mapping[int, Any] | None = None,
+    may_create: bool = False,
 ) -> _Plan:
     """The top of the ONE pipeline: govern, route, then bind the org's tier ceilings (REQ-1044).
 
     ``serve_cached`` / ``wire_formats`` / ``route_hint`` / ``building``: see
     :func:`route_governed`. ``approved`` / ``approval_rules``: see :func:`_route_bounded`.
     ``product_statement`` / ``model_statement`` / ``names_written`` / ``relation_argument`` /
-    ``parsed``: see :func:`govern_statement`."""
+    ``parsed``: see :func:`govern_statement`. ``may_create`` (REQ-1926): the statement is a
+    client's own, sent over a surface whose CREATE TABLE ... AS SELECT makes a table
+    (``compiler.table_from_query``); everywhere else one is refused as every definition is."""
     from provisa.api.app import state
 
     from provisa.core.statement_warnings import collecting
@@ -2794,6 +2800,7 @@ async def _govern_and_route(
             parsed=parsed,
             approved=approved,
             approval_rules=approval_rules,
+            may_create=may_create,
         )
     plan.warnings = list(found)
     return await _capped(plan, state)
@@ -2816,15 +2823,16 @@ def _sql_pre_key(
     wire_formats: list[int] | None,
 ) -> Any:
     """The pre-key of a SQL request (``request_prekey``), or None for a statement on a session's
-    temporary table, or one with a GRAPH_TABLE (REQ-2515): the tables it reads are not in its text,
-    so whether their window is open (REQ-2066) and which domains it reaches are told as it is
-    governed, each time. Its rows are still answered from the response cache, by its joins."""
+    temporary table, one that creates a table (REQ-1926), or one with a GRAPH_TABLE (REQ-2515): the
+    tables it reads are not in its text, so whether their window is open (REQ-2066) and which
+    domains it reaches are told as it is governed, each time. Its rows are still answered from the response cache, by its joins."""
     from provisa.compiler import temp_tables
+    from provisa.compiler.table_from_query import opens_as_table
     from provisa.core.request_context import session_vars_for
     from provisa.gql import pgq
     from provisa.pgwire import request_prekey
 
-    if temp_tables.action_of(sql) is not None or pgq.mentions(sql):
+    if temp_tables.action_of(sql) is not None or opens_as_table(sql) or pgq.mentions(sql):
         return None
     view = ModelView(state, role_id, sql)
     _session_vars = session_vars if session_vars is not None else session_vars_for(view.role)
@@ -2869,9 +2877,11 @@ async def _govern_and_route_planned(
     parsed: Callable[[], Any] | None = None,
     approved: bool = False,
     approval_rules: Mapping[int, Any] | None = None,
+    may_create: bool = False,
+    creates: Any = None,
 ) -> _Plan:  # REQ-262, REQ-263, REQ-264, REQ-266, REQ-267, REQ-272, REQ-1120, REQ-1159, REQ-1163
     """Govern, then route: the two stages of the one pipeline, run back to back. ``parsed``: see
-    :func:`govern_statement`."""
+    :func:`govern_statement`. ``creates``: see :func:`route_governed`."""
     if explain is not None:
         parsed = _refuse_explained_write(sql, parsed)
     from provisa.compiler import temp_tables
@@ -2892,6 +2902,31 @@ async def _govern_and_route_planned(
         )
         plan.temp = _temp
         return plan
+    if may_create and explain is None:
+        from provisa.compiler.table_from_query import table_from_query
+
+        # REQ-1926: a client's CREATE TABLE ... AS SELECT is planned the same way, its table
+        # created, filled and registered at the terminal (provisa.pgwire.table_from_query). Who
+        # may, and where, is asked first: a refused one reads nothing.
+        _asked = table_from_query(sql)
+        if _asked is not None:
+            from provisa.api.app import state
+            from provisa.pgwire.table_from_query import admitted, recorded_whole
+
+            if deliver is not None and not deliver.over_threshold:
+                raise ValueError("a statement that creates a table is not delivered")
+            _placed = await admitted(_asked, sql, state, role_id)
+            with recorded_whole(sql):
+                plan = await _govern_and_route_planned(
+                    _asked.select,
+                    role_id,
+                    session_vars=session_vars,
+                    as_of=as_of,
+                    params=params,
+                    creates=_placed,
+                )
+            plan.makes = _placed
+            return plan
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
     if params and "=>" in sql:  # REQ-913: walk-test, only a named argument takes a bound time
         sql, params, parsed = _bind_travel_params(sql, params, parsed)
@@ -2930,6 +2965,7 @@ async def _govern_and_route_planned(
             wire_formats=wire_formats,
             route_hint=route_hint,
             building=building,
+            creates=creates,
         )
 
 
@@ -4258,7 +4294,9 @@ async def _route_bounded(
         # A step of one already asked for was asked for with it.
         remembered, asked = False, approved
         if not approved:
-            governed, remembered, asked = await _approved(governed, state, how.get("building"))
+            governed, remembered, asked = await _approved(
+                governed, state, how.get("building"), how.get("creates")
+            )
         elif approval_rules:
             governed = await _narrowed_by_approval(governed, approval_rules, state, step=True)
         # REQ-1386: a write its route refuses (one reading another source with no key to carry it).
@@ -4281,7 +4319,7 @@ async def _route_bounded(
 
 
 async def _approved(
-    governed: "_Governed", state: Any, building: str | None
+    governed: "_Governed", state: Any, building: str | None, creates: Any = None
 ) -> tuple["_Governed", bool, bool]:
     """``governed`` as the approval hook lets it run, its filter applied (REQ-203), whether the
     hook answered from what it remembered, and whether it was asked at all (REQ-204); raises
@@ -4298,6 +4336,7 @@ async def _approved(
         memo=governed.memo,
         session_vars=governed.session_vars,
         building=building,
+        creates=creates,
     )
     if rules:
         governed = await _narrowed_by_approval(governed, rules, state)
@@ -5334,6 +5373,7 @@ async def route_governed(
     wire_formats: list[int] | None = None,
     route_hint: str | None = None,
     building: str | None = None,
+    creates: Any = None,
     approval_asked: bool,
 ) -> _Plan:
     """Stage two of the one pipeline: bind the statement's parameter values, optimize, route and
@@ -5346,6 +5386,9 @@ async def route_governed(
 
     ``building``: the id of the view the statement is the build of, which answers none of it
     (``mv.view_reinject``).
+
+    ``creates`` (REQ-1926): the table a CREATE TABLE ... AS SELECT makes of the statement's rows
+    (``pgwire.table_from_query.Placed``), which its audit record names as written.
 
     ``serve_cached`` (REQ-1897, amended 2026-10-01): the caller's terminal serves a Route.CACHE
     plan (``cached_result`` / ``_execute_plan``). The response cache is then read HERE, before any
@@ -5410,6 +5453,9 @@ async def route_governed(
     _audit = begin_audit(
         sql, role_id, _parsed_input, gov_ctx, state.model_stamp, kept=governed.memo
     )
+    if creates is not None and _audit is not None:
+        _enforced = _audit.enforced() if callable(_audit.enforced) else _audit.enforced
+        _audit.enforced = {**_enforced, "write": creates.written(governed.tree.named_selects)}
 
     # REQ-863 pipeline order: governance → post-governance optimization → routing.
     # Lower the ONE accepted reference model — the semantic domain.table the catalog
@@ -6897,6 +6943,7 @@ async def finalize_audit(
     cache_entry: Any = None,
     cache_statement: int = 0,
     defer_to_drain: bool = False,
+    created: bool = False,
 ) -> None:
     """Write ``plan``'s audit row (REQ-074/REQ-1386). Idempotent per plan.
 
@@ -6915,11 +6962,16 @@ async def finalize_audit(
     socketserver worker, Flight SQL, airport) never reach ``_execute_plan`` — they drain the
     engine's SYNC terminal themselves — so they call this at their own terminal instead. The
     idempotence guard means a plan that takes either path is audited exactly once.
+
+    ``created`` (REQ-1926): the table a CREATE TABLE ... AS SELECT makes is made. Until then the
+    terminal that read its rows has not served the statement, and a 200 records nothing.
     """
     if plan.audit_written:
         return
     if cache_hit:
         commit_start(plan.audit)  # REQ-2410: a kept answer ran nothing, and is given once recorded
+    if plan.makes is not None and status_code == 200 and not created:  # noqa: PLR2004 - HTTP OK
+        return
     plan.audit_written = True
     from provisa.audit.pipeline import outcome_recorded_above, write_audit
 
@@ -7049,18 +7101,32 @@ def statement_budget(surface: str) -> float:
 
 async def _execute_plan_bound(plan: _Plan, state: Any) -> QueryResult:
     """``_execute_plan`` once the request deadline is settled: the org's secrets, the terminal,
-    then what the statement does to a temporary table of its session with the rows (REQ-615)."""
+    then what the statement does to a temporary table of its session with the rows (REQ-615), or
+    the table it makes of them (REQ-1926)."""
     try:
-        result = await _execute_plan_with_secrets(plan, state)
+        result = await _rows_put_to_use(plan, state)
     except BaseException as exc:
         # REQ-2410: the log holds that this statement started, so it gets its outcome wherever it
         # failed: waking its engine and landing what it reads come before the terminal's own
-        # record. One the terminal has recorded is not written again.
-        if plan.audit is not None and plan.audit.start is not None:
+        # record. One the terminal has recorded is not written again. REQ-1386: and a statement
+        # that makes a table ends when its table is made, or with what stopped that.
+        if plan.audit is not None and (plan.audit.start is not None or plan.makes is not None):
             from provisa.audit.pipeline import failed_status
 
+            if plan.makes is not None:
+                plan.row_count = None  # its rows were read, and no table holds them
             await finalize_audit(plan, failed_status(exc), state)
         raise
+    if plan.makes is not None:
+        await finalize_audit(plan, 200, state, created=True)
+    return result
+
+
+async def _rows_put_to_use(plan: _Plan, state: Any) -> QueryResult:
+    """The rows the terminal gives, done with what the statement does with them: a temporary
+    table of its session written (REQ-615), a table made (REQ-1926), or answered as they are."""
+    try:
+        result = await _execute_plan_with_secrets(plan, state)
     finally:
         if plan.scratch:
             from provisa.api.data.materialization import drop_scratch
@@ -7071,6 +7137,11 @@ async def _execute_plan_bound(plan: _Plan, state: Any) -> QueryResult:
         from provisa.pgwire.temp_exec import apply
 
         return await apply(plan.temp, result, state, plan.role_id)
+    if plan.makes is not None:
+        from provisa.pgwire.table_from_query import make
+
+        assert plan.role_id is not None  # a client's statement is planned for its role
+        return await make(plan.makes, plan, result, state, plan.role_id)
     return result
 
 
@@ -7190,6 +7261,8 @@ def streams_from_terminal(plan: _Plan, *, applies_columns: bool = False) -> bool
     are applied as its rows stream where the terminal serves them through
     :func:`serve_stream_through_cache` (``applies_columns``); anywhere else, by the pipeline
     terminal."""
+    if plan.makes is not None:
+        return False  # REQ-1926: its rows fill the table it creates, in the pipeline terminal
     if plan.two_step is not None:
         return False  # REQ-2001: its rows are read, then written, by the pipeline terminal
     if plan.code_write is not None:
@@ -8880,6 +8953,7 @@ async def execute_sql_batch(
     buffered: bool = False,
     params: list | None = None,
     answered: Callable[[_Plan, QueryResult], None] | None = None,
+    may_create: bool = False,
 ) -> QueryResult:
     """Govern + execute a (possibly multi-statement) SQL batch through the ONE pipeline, returning the
     LAST statement's result (psql/JDBC batch semantics).
@@ -8898,7 +8972,7 @@ async def execute_sql_batch(
     matching the single-statement surface behaviour.
 
     ``answered`` (REQ-2404): told each statement's plan and result once it has run; a registered
-    command's, which no plan answers, never."""
+    command's, which no plan answers, never. ``may_create``: see :func:`_govern_and_route`."""
     outcomes = await _run_batch(
         sql,
         role_id,
@@ -8910,6 +8984,7 @@ async def execute_sql_batch(
         params=params,
         each=False,
         answered=answered,
+        may_create=may_create,
     )
     if not outcomes:
         return QueryResult(rows=[], column_names=[])
@@ -8927,6 +9002,7 @@ async def execute_sql_batch_each(
     deliver: Delivery | None = None,
     buffered: bool = False,
     params: list | None = None,
+    may_create: bool = False,
 ) -> list[StatementOutcome]:
     """:func:`execute_sql_batch`, answered one outcome per statement: each statement governed,
     routed and executed in order, in the one temp session, by the same loop. A statement that
@@ -8942,6 +9018,7 @@ async def execute_sql_batch_each(
         buffered=buffered,
         params=params,
         each=True,
+        may_create=may_create,
     )
 
 
@@ -8957,6 +9034,7 @@ async def _run_batch(
     params: list | None,
     each: bool,
     answered: Callable[[_Plan, QueryResult], None] | None = None,
+    may_create: bool,
 ) -> list[StatementOutcome]:
     from provisa.compiler.sql_rewrite import split_sql_statements
 
@@ -8988,6 +9066,7 @@ async def _run_batch(
         params=params,
         each=each,
         told=answered,
+        may_create=may_create,
     )
     if temp_tables.current() is not None:
         return await run()
@@ -9016,6 +9095,7 @@ async def _run_statements(
     params: list | None,
     each: bool,
     told: Callable[[_Plan, QueryResult], None] | None,
+    may_create: bool,
 ) -> list[StatementOutcome]:
     from provisa.core.statement_warnings import collecting_apart
     from provisa.pgwire.function_call import maybe_invoke_registered_function
@@ -9042,6 +9122,7 @@ async def _run_statements(
             deliver=deliver if answered else None,
             buffered=buffered and answered,
             serve_cached=True,  # REQ-1897: this function executes at the chokepoint, which serves it
+            may_create=may_create,
         )
         result = await _execute_plan(plan, state)
         # REQ-1961: the caller writes the rows without the plan; it types each registered
@@ -9080,6 +9161,7 @@ async def govern_batch_final_plan(
     deliver: Delivery | None,
     as_of: str | None = None,
     parsed: Callable[[], Any] | None = None,
+    may_create: bool = False,
 ) -> _Plan:
     """Govern+execute all but the LAST statement of a batch, and return the governed+stamped plan for
     the last statement — for Arrow/streaming surfaces (Flight SQL, airport) that render the final
@@ -9091,7 +9173,8 @@ async def govern_batch_final_plan(
     request's as-of time, a validated SQL timestamp literal (``mv.bitemporal.parse_as_of``): every
     statement of the batch reads bitemporal views as of it (REQ-1163). ``parsed``: the reading of
     ``sql``'s tree as written where it arrived (REQ-913): see :func:`govern_statement`; handed on
-    only when the batch is that one statement, its text unchanged."""
+    only when the batch is that one statement, its text unchanged. ``may_create``: see
+    :func:`_govern_and_route`."""
     from provisa.compiler.sql_rewrite import split_sql_statements
 
     if state is None:
@@ -9104,7 +9187,12 @@ async def govern_batch_final_plan(
         parsed = None
     for stmt in statements[:-1]:
         plan = await _govern_and_route(
-            stmt, role_id, session_vars=session_vars, serve_cached=True, as_of=as_of
+            stmt,
+            role_id,
+            session_vars=session_vars,
+            serve_cached=True,
+            as_of=as_of,
+            may_create=may_create,
         )
         await _execute_plan(plan, state)
     return await _govern_and_route(
@@ -9115,6 +9203,7 @@ async def govern_batch_final_plan(
         deliver=deliver,
         as_of=as_of,
         parsed=parsed,
+        may_create=may_create,
     )
 
 
@@ -9127,6 +9216,7 @@ async def govern_batch_final_plan_with_fn(
     serve_cached: bool = False,
     deliver: Delivery | None,
     as_of: str | None = None,
+    may_create: bool = False,
 ) -> _Plan | QueryResult:
     """``govern_batch_final_plan`` with the registered-function check folded into the SAME
     coroutine (REQ-1887). ``statement``: the batch, read where it arrived (REQ-913): the check
@@ -9158,6 +9248,7 @@ async def govern_batch_final_plan_with_fn(
         deliver=deliver,
         as_of=as_of,
         parsed=statement.reading(statement.text),
+        may_create=may_create,
     )
 
 
@@ -9718,6 +9809,7 @@ async def _approval_stage(
     session_vars: dict[str, str] | None = None,
     building: str | None = None,
     kept: bool = False,
+    creates: Any = None,
 ) -> tuple[dict[int, Any] | None, bool, bool]:  # REQ-203, REQ-204, REQ-913
     """The ABAC approval hook, the one stage every statement goes through, read or write: after
     governance, before its cached answer is looked up and before it is routed. It is asked only
@@ -9737,7 +9829,10 @@ async def _approval_stage(
     ``columns`` are given too. ``memo``: the governed statement's own, where which tables it reads is
     kept.
     ``building``: the view whose stored rows the statement makes. ``kept``: rows given as values
-    are read from what Provisa keeps of the tables, not written to them."""
+    are read from what Provisa keeps of the tables, not written to them. ``creates`` (REQ-1926): the
+    table a CREATE TABLE ... AS SELECT makes of the rows ``tree`` reads. The statement is asked for
+    as the mutation it is, with that table among its tables by the name it will have at its source,
+    for it has no id yet; its source covers it as it covers the source's other tables."""
     if not _asks_approval(state):
         return None, False, False
     from provisa.audit.context import asking_user
@@ -9769,13 +9864,16 @@ async def _approval_stage(
 
         tables |= tables_copied_behind(tables, view_map or {}, state, gov_ctx)
         memo["approval_tables"] = tables
+    source_of = {t["id"]: t.get("source_id") for t in state.tables}
+    if creates is not None:
+        tables = {*tables, creates.at}  # never the memo's own set, which a plain read shares
+        source_of[creates.at] = creates.source_id
     if not tables:
         return None, False, False
-    source_of = {t["id"]: t.get("source_id") for t in state.tables}
     hooked_tables = {str(t): on for t, on in (state.table_approval_hooks or {}).items()}
     hooked_sources = state.source_approval_hooks or {}
 
-    def _covered(ids: set[int]) -> bool:
+    def _covered(ids: set[Any]) -> bool:
         return should_check(
             [str(t) for t in ids],
             sorted({source_of[t] for t in ids if source_of.get(t)}),
@@ -9787,10 +9885,13 @@ async def _approval_stage(
     if not _covered(tables):
         return None, False, False
     # No tree: a bulk load's rows, or kept ones read.
-    writes = not kept if tree is None else is_write(tree)
+    writes = not kept if tree is None else creates is not None or is_write(tree)
     if columns is None:
         assert tree is not None  # only rows given as values have none, and their columns are given
-        written = columns_written(tree, gov_ctx) if writes else []
+        if creates is not None:
+            written = governed_tree.named_selects
+        else:
+            written = columns_written(tree, gov_ctx) if writes else []
         columns = list(dict.fromkeys([*written, *columns_read(governed_tree)]))
     operation = "mutation" if writes else "query"
     resp = await state.approval_hook.evaluate(
@@ -9826,6 +9927,8 @@ async def _approval_stage(
                 )
             except FilterNotApplicable as unheld:
                 refused = str(unheld)
+            if creates is not None and rules and creates.at in rules:
+                refused = "its filter cannot be applied to a table the statement creates"
     if refused is not None:
         await write_denial(  # REQ-1386
             sql,
@@ -11159,6 +11262,7 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
         as_of=as_of,
         parsed=statement.reading(statement.text),
         names_written=statement.names_written(),
+        may_create=True,  # REQ-1926: a client's statement over pgwire
     )
     return await reporting_generated(plan, _state)  # REQ-2167
 
@@ -11239,13 +11343,14 @@ async def describe_pgwire_statement(  # REQ-589
         return _Described(_function_call_shape(call[0], state), None)
     from provisa.api import property_graphs
     from provisa.compiler import temp_tables
+    from provisa.compiler.table_from_query import table_from_query
 
     if property_graphs.statement_of(statement) is not None:
         return _Described([], None)  # REQ-2515: it answers no rows; its Execute changes the model
 
-    if temp_tables.action_of(sql) is not None:
-        # REQ-615: a statement that writes a temporary table of the session answers no rows;
-        # its Execute governs the rows it takes (govern_pgwire_plan).
+    if temp_tables.action_of(sql) is not None or table_from_query(sql) is not None:
+        # REQ-615, REQ-1926: a statement that writes a temporary table of the session, or creates
+        # a table, answers no rows; its Execute governs the rows it takes (govern_pgwire_plan).
         return _Described([], None)
 
     await _wake_before_governing(state)

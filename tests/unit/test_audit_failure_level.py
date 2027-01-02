@@ -1269,7 +1269,8 @@ def test_a_statement_that_fails_before_its_terminal_has_its_outcome(monkeypatch,
 
     monkeypatch.setattr(_pipeline, "_execute_plan_with_secrets", fails)
     monkeypatch.setattr(_pipeline, "finalize_audit", finalize)
-    plan = SimpleNamespace(audit=SimpleNamespace(start=object() if started else None), scratch=[])
+    audit = SimpleNamespace(start=object() if started else None)
+    plan = SimpleNamespace(audit=audit, scratch=[], makes=None)
     with pytest.raises(ConnectionError):
         asyncio.run(_pipeline._execute_plan_bound(plan, None))  # type: ignore[arg-type]  # noqa: SLF001
     assert ended == ([500] if started else [])

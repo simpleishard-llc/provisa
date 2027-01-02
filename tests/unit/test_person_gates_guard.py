@@ -159,7 +159,7 @@ EXEMPT: dict[tuple[str, str], str] = {
 }
 
 
-def _tree(fn: Any) -> ast.AST:
+def _tree(fn: Any) -> ast.Module:
     """``fn``'s source, from the file its module was loaded from. The path in its code is where it was
     compiled, which for a test module may be another checkout (pytest reuses a copied .pyc as it is).
     Source that cannot be read or parsed raises: a handler nobody read has not kept the rule."""
@@ -220,15 +220,55 @@ def _rights_named(call: ast.Call, scope: dict[str, Any]) -> set[str]:
     return named
 
 
-@functools.cache
-def _facts(fn: Any) -> SimpleNamespace:
-    """What ``fn``'s own body does, and the functions of ours it calls."""
-    facts = SimpleNamespace(reads=False, gated=False, right=False, calls=())
-    tree = _tree(fn)
-    scope = {**fn.__globals__, **_imported(tree)}
+def _opt_ins(tree: ast.Module) -> set[str]:
+    """The parameters of the function ``tree`` holds that are False unless its caller says so. Of a
+    lambda, none: it holds no ``if`` statement for one to open."""
+    fn = tree.body[0]
+    if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return set()
+    spoken = [*fn.args.posonlyargs, *fn.args.args]
+    given = len(fn.args.defaults)
+    defaulted = [
+        *(zip(spoken[-given:], fn.args.defaults, strict=True) if given else ()),
+        *zip(fn.args.kwonlyargs, fn.args.kw_defaults, strict=True),
+    ]
+    return {a.arg for a, d in defaulted if isinstance(d, ast.Constant) and d.value is False}
+
+
+def _asks_for(test: ast.expr, flags: set[str]) -> bool:
+    """Whether ``test`` holds only where one of ``flags`` is set: the flag, or an ``and`` with it."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And):
+        return any(_asks_for(part, flags) for part in test.values)
+    return isinstance(test, ast.Name) and test.id in flags
+
+
+def _parted(tree: ast.AST, flags: set[str]) -> tuple[list[ast.AST], list[ast.Module]]:
+    """The nodes of ``tree``, and apart from them the body of each ``if`` that one of ``flags``
+    opens."""
+    nodes: list[ast.AST] = []
+    asked: list[ast.Module] = []
+    waiting = [tree]
+    while waiting:
+        node = waiting.pop()
+        nodes.append(node)
+        if isinstance(node, ast.If) and _asks_for(node.test, flags):
+            asked.append(ast.Module(body=node.body, type_ignores=[]))
+            waiting.extend([node.test, *node.orelse])
+        else:
+            waiting.extend(ast.iter_child_nodes(node))
+    return nodes, asked
+
+
+def _path_facts(
+    tree: ast.AST, scope: dict[str, Any], flags: set[str], judges_rights: bool
+) -> SimpleNamespace:
+    """What ``tree`` does and the functions of ours it calls; in ``asked``, the same of each part
+    that runs only for a caller that sets one of ``flags``."""
+    facts = SimpleNamespace(reads=False, gated=False, calls=(), asked=())
+    nodes, asked = _parted(tree, flags)
     calls = []
-    for node in ast.walk(tree):
-        facts.reads = facts.reads or _reads_caller(node)
+    for node in nodes:
+        facts.reads = facts.reads or (not judges_rights and _reads_caller(node))
         if not isinstance(node, ast.Call):
             continue
         callee = None
@@ -242,41 +282,60 @@ def _facts(fn: Any) -> SimpleNamespace:
                     callee = getattr(owner, name, None)
         else:
             continue
-        facts.gated = facts.gated or name in PERSON_GATES
-        if name in NAMED_GATES or (
-            name in RIGHT_GATES
-            and (rights := _rights_named(node, scope))
-            and not rights & PUBLIC_READ_RIGHTS
+        if (
+            name in PERSON_GATES
+            or name in NAMED_GATES
+            or (
+                name in RIGHT_GATES
+                and (rights := _rights_named(node, scope))
+                and not rights & PUBLIC_READ_RIGHTS
+            )
         ):
-            facts.right = True
+            facts.gated = True
         if inspect.isfunction(callee) and (callee.__module__ or "").startswith("provisa"):
             calls.append(inspect.unwrap(callee))
-    facts.calls = tuple(calls)
-    if (getattr(fn, "__module__", "") or "").startswith(RIGHTS_MODULES):
-        facts.reads = False
+    facts.calls = tuple(dict.fromkeys(calls))
+    facts.asked = tuple(_path_facts(part, scope, flags, judges_rights) for part in asked)
     return facts
+
+
+@functools.cache
+def _facts(fn: Any) -> SimpleNamespace:
+    """What ``fn``'s own body does, and the functions of ours it calls."""
+    tree = _tree(fn)
+    judges_rights = (getattr(fn, "__module__", "") or "").startswith(RIGHTS_MODULES)
+    scope = {**fn.__globals__, **_imported(tree)}
+    return _path_facts(tree, scope, _opt_ins(tree), judges_rights)
+
+
+def _judged(facts: SimpleNamespace, name: str, depth: int) -> tuple[bool, str | None]:
+    """Whether a gate is asked, and where none is, the function that reads the caller's user id. A
+    gate in a part that runs only for a caller that asks for it answers for that part alone."""
+    if facts.gated:
+        return True, None
+    reader = name if facts.reads else None
+    for callee in facts.calls if depth else ():
+        gated, inner = _judged_fn(callee, depth - 1)
+        if gated:
+            return True, None
+        reader = reader or inner
+    for part in facts.asked:
+        reader = reader or _judged(part, name, depth)[1]
+    return False, reader
+
+
+@functools.cache
+def _judged_fn(fn: Any, depth: int) -> tuple[bool, str | None]:
+    return _judged(_facts(fn), f"{fn.__module__}.{fn.__qualname__}", depth)
 
 
 def verdict(*roots: Any) -> str | None:
     """Why the handler made of ``roots`` (itself and its dependencies) breaks the rule: the
     function that reads the caller's user id. None when it keeps to it."""
-    seen: set[Any] = set()
-    level = [inspect.unwrap(r) for r in roots]
-    reader: str | None = None
-    for _ in range(_DEPTH):
-        deeper = []
-        for fn in level:
-            if fn in seen:
-                continue
-            seen.add(fn)
-            facts = _facts(fn)
-            if facts.gated or facts.right:
-                return None
-            if facts.reads and reader is None:
-                reader = f"{fn.__module__}.{fn.__qualname__}"
-            deeper.extend(facts.calls)
-        level = deeper
-    return reader
+    judged = [_judged_fn(inspect.unwrap(root), _DEPTH - 1) for root in roots]
+    if any(gated for gated, _ in judged):
+        return None
+    return next((reader for _, reader in judged if reader is not None), None)
 
 
 def _dependencies(dependant: Any) -> list[Any]:
@@ -380,6 +439,42 @@ def test_the_gates_that_answer_the_rule():
     assert verdict(asks_the_person) is None
     assert verdict(holds_a_right) is None
     assert verdict(holds_a_visitors_right) is not None
+
+
+def test_a_gate_only_an_opt_in_reaches_answers_for_that_part_alone():
+    """A pipeline every read runs through, one part of which asks for a right of the callers that set
+    a flag (CREATE TABLE ... AS SELECT, REQ-1926): a read through it has asked for nothing."""
+    from provisa.api.admin.capabilities import require_capability_request
+
+    def read(request: Any, *, may_create: bool = False, explain: Any = None) -> dict:
+        if may_create and explain is None:
+            require_capability_request(request, "table_registration")
+            return {"made_by": request.state.identity.user_id}
+        return {"read_by": request.state.identity.user_id}
+
+    def only_the_gated_part_reads(request: Any, may_create: bool = False) -> dict:
+        if may_create:
+            require_capability_request(request, "table_registration")
+            return {"made_by": request.state.identity.user_id}
+        return {}
+
+    def asks_it_of_everyone_else(request: Any, may_create: bool = False) -> dict:
+        if may_create:
+            return {}
+        else:
+            require_capability_request(request, "table_registration")
+        return {"by": request.state.identity.user_id}
+
+    def asks_it_of_nobody_opting_in(request: Any, may_create: bool = False) -> dict:
+        if may_create:
+            return {"made_by": request.state.identity.user_id}
+        return {}
+
+    named = verdict(read)
+    assert named is not None and named.endswith("read")
+    assert verdict(only_the_gated_part_reads) is None
+    assert verdict(asks_it_of_everyone_else) is None
+    assert verdict(asks_it_of_nobody_opting_in) is not None
 
 
 def test_no_listed_entry_is_stale(app):  # noqa: F811

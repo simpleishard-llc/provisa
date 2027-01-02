@@ -394,6 +394,7 @@ async def test_run_sql_routes_through_govern_and_route(state, monkeypatch):
         deliver=None,
         buffered=True,  # REQ-1224: an MCP tool result is buffered
         serve_cached=True,  # REQ-1897: the batch executes at the chokepoint, which serves a hit
+        may_create=False,  # REQ-1926: an agent's statement creates no table
     )
     assert result["columns"] == ["id", "name"]
     assert result["rows"] == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
@@ -459,6 +460,7 @@ async def test_run_sql_composed_command_routes_to_pipeline(state, monkeypatch):
         deliver=None,
         buffered=True,  # REQ-1224: an MCP tool result is buffered
         serve_cached=True,  # REQ-1897: the batch executes at the chokepoint, which serves a hit
+        may_create=False,  # REQ-1926: an agent's statement creates no table
     )
 
 
