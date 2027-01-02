@@ -155,9 +155,9 @@ async def test_disabling_a_trigger_needs_no_role(cfg_path):
 # --- the uploaded config -------------------------------------------------------------------------
 
 
-def _upload(role: str, enabled: bool = True) -> bytes:
+def _upload(role: str, enabled: bool = True) -> dict:
     trigger = {"id": "t1", "cron": "0 2 * * *", "sql": _WRITE, "role": role, "enabled": enabled}
-    return yaml.dump({"scheduled_triggers": [trigger]}).encode()
+    return {"scheduled_triggers": [trigger]}
 
 
 def test_an_uploaded_config_adding_a_trigger_needs_its_role(cfg_path):

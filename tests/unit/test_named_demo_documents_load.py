@@ -23,7 +23,12 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.api import demo_context
-from provisa.core.config_loader import apply_config, parse_config_dict, read_config_with_includes
+from provisa.core.config_loader import (
+    _operators_own,
+    apply_config,
+    parse_config_dict,
+    read_config_with_includes,
+)
 from tests.unit.test_demo_class_grounding import (  # noqa: F401 - fixtures
     _REPO,
     demo_environment,
@@ -83,7 +88,9 @@ async def test_a_named_demo_s_documents_load_cited_by_all_its_manifest_names(
         monkeypatch.setenv(variable, value)
     monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(home))
     async with plane.acquire() as conn:
-        await apply_config(parse_config_dict(read_config_with_includes(home / "config.yaml")), conn)
+        # The deployment's own file, loaded as its operator's (REQ-1003).
+        declared = parse_config_dict(read_config_with_includes(home / "config.yaml"))
+        await apply_config(declared, conn, contract_right=_operators_own)
 
     async def refresh(document_id, before):
         return None
