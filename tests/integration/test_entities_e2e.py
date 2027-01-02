@@ -56,6 +56,7 @@ _ROLES = [
     "org_admin",
     "crm_reader",
     "crm_alone",
+    "crm_entities",
     "billing_reader",
     "both_reader",
     "joiner",
@@ -103,6 +104,7 @@ def _model() -> dict:
                     _user("steward", ["org_admin"]),
                     _user("carla", ["crm_reader"]),
                     _user("cora", ["crm_alone"]),
+                    _user("cleo", ["crm_entities"]),
                     _user("beth", ["both_reader"]),
                     _user("tom", ["crm_reader", "billing_reader"]),
                     _user("bill", ["billing_reader"]),
@@ -129,6 +131,12 @@ def _model() -> dict:
                 "id": "crm_alone",
                 "capabilities": [*_READS, "catalog_read"],
                 "domain_access": ["crm"],
+            },
+            {
+                "description": "Reads the crm and Entities domains, and the catalog.",
+                "id": "crm_entities",
+                "capabilities": [*_READS, "catalog_read"],
+                "domain_access": ["crm", "entities"],
             },
             {
                 "description": "Reads the billing domain.",
@@ -240,14 +248,15 @@ def _sql(boot, user: str, role: str, statement: str) -> list[dict]:
     return _call(boot, user, role, "POST", "/data/sql", {"sql": statement})["data"]["sql"]
 
 
-def _pgwire(boot, user: str) -> psycopg.Connection:
-    """A connection of ``user``, who holds one role."""
+def _pgwire(boot, user: str, role: str) -> psycopg.Connection:
+    """A connection of ``user`` acting as ``role``; one naming no role acts as the default."""
     return psycopg.connect(
         host="127.0.0.1",
         port=boot.ports["pgwire"],
         user=user,
         password=_PASSWORD,
         dbname="provisa",
+        options=f"-c provisa.role={role}",
         autocommit=True,
         connect_timeout=30,
     )
@@ -573,7 +582,7 @@ def test_no_catalog_lists_a_reader_of_one_domain_the_other(
         ("cora", "crm_alone", "customers", ("billing", "accounts", "entity_pairs")),
         ("bill", "billing_reader", "accounts", ("crm", "customers", "entity_pairs")),
         # It reads the hub as well, whose relationships lead to both domains' tables.
-        ("carla", "crm_reader", "customers", ("billing", "accounts", "entity_pairs")),
+        ("cleo", "crm_entities", "customers", ("billing", "accounts", "entity_pairs")),
     ],
 )
 def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_other(
@@ -589,7 +598,7 @@ def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_othe
     names = _sql(party, user, role, "SELECT object_id, surface, name FROM meta.model_names")
     assert _told(names, hidden) == []
     assert "SAME_ENTITY_AS" not in {n["name"] for n in names}
-    with _pgwire(party, user) as conn:
+    with _pgwire(party, user, role) as conn:
         listed = conn.execute(
             "SELECT table_schema, table_name FROM information_schema.tables"
         ).fetchall()
