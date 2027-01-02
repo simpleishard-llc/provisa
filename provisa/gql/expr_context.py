@@ -429,13 +429,8 @@ class TranslatorExprContext:
         lateral = self._t._call_var_to_lateral.get(name)
         if lateral is not None:
             return _col(name, lateral)
-        # An UNWIND-of-collect variable names the UNNEST column itself (``UNNEST(a) AS _uw0(node)``),
-        # so it stays a bare identifier — resolving it to the join alias would strip the name
-        # resolve_property needs to spell the map access (element_at(node, 'prop')).
         if name in self._over:
             return exp.column(name)  # a list's item, which its lambda names bare
-        if name in self._t._map_unwind_vars:
-            return exp.column(name, quoted=True)
         if name in self._t._nothing_vars:
             return exp.Null()  # an item of a list of nulls, or of none, the client gives
         alias, meta = self._t._var_table.get(name, (name, None))
