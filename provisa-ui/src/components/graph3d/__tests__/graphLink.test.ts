@@ -14,7 +14,7 @@
 import { describe, expect, it } from "vitest";
 import type { LinkSettings } from "../graphLink";
 import { clearGraphView, isStep, linkText, readGraphState, writeGraphState } from "../graphLink";
-import { ONTOLOGY_SCOPE } from "../graphModel";
+import { PRODUCT_MAP_SCOPE } from "../graphModel";
 
 const ONE: LinkSettings = {
   preset: "taxonomy",
@@ -60,7 +60,7 @@ const there = (settings: LinkSettings, focus: string[], ticked: string[] | "ever
   const params = new URLSearchParams("product=c360");
   writeGraphState(params, { settings, focus, search: "" }, ticked, false);
   // As an address carries it.
-  return readGraphState(new URLSearchParams(params.toString()), ONTOLOGY_SCOPE);
+  return readGraphState(new URLSearchParams(params.toString()), PRODUCT_MAP_SCOPE);
 };
 
 describe("a graph's link", () => {
@@ -76,7 +76,7 @@ describe("a graph's link", () => {
   });
 
   it("states nothing it does not name", () => {
-    expect(readGraphState(new URLSearchParams("graph=term:1&term=2"), ONTOLOGY_SCOPE)).toEqual({
+    expect(readGraphState(new URLSearchParams("graph=term:1&term=2"), PRODUCT_MAP_SCOPE)).toEqual({
       link: { settings: {}, focus: null, ticked: null },
       refused: [],
     });
