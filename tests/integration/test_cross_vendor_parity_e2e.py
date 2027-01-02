@@ -352,9 +352,14 @@ def _dbx_teardown(rt):
     from tests.integration.databricks_uc import drop_catalog
 
     catalog = _to_catalog_name(_DBX_SRC)
+
+    def _drop_catalog() -> None:
+        with rt.borrowed() as conn:
+            drop_catalog(conn, catalog)
+
     run_every(
         [
-            (f"drop catalog {catalog}", lambda: drop_catalog(rt.connection, catalog)),
+            (f"drop catalog {catalog}", _drop_catalog),
             ("close the runtime", rt.close),
         ]
     )
