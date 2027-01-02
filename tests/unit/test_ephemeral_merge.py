@@ -323,3 +323,58 @@ def test_a_merge_of_a_node_already_bound_is_refused(monkeypatch):
     s.run("CREATE (:A)")
     with pytest.raises(CypherParseError, match="Variable `a` already declared"):
         s.run("MATCH (a) MERGE (a)")
+
+
+# --- a variable the last WITH dropped (REQ-2176) -------------------------------------------------
+
+
+@pytest.mark.parametrize("read", ["(p:Person)", "(p)"])
+def test_a_merge_of_values_unwound_after_a_with_dropped_their_node(monkeypatch, read):
+    # The WITH added after the UNWIND carried p, which the statement's own WITH had dropped.
+    s = Session(monkeypatch, _PEOPLE)
+    statement = f"MATCH {read} WITH collect(p.id) AS ids UNWIND ids AS x MERGE (n:Temp {{k: x}})"
+    assert s.run(statement).nodes == 2
+    assert s.run(statement).nodes == 0
+    assert _values(s.run("MATCH (n:Temp) RETURN n.k")) == [(1,), (2,)]
+
+
+def test_a_merge_after_an_unwind_carries_what_the_last_with_keeps():
+    merge = merge_of(
+        "MATCH (p:Person) WITH collect(p.id) AS ids UNWIND ids AS x MERGE (n:Temp {k: x})"
+    )
+    assert merge is not None and merge.read == (
+        "MATCH (p:Person) WITH collect(p.id) AS ids UNWIND ids AS x WITH ids, x "
+        "OPTIONAL MATCH (n:Temp) WHERE n.k = x RETURN n AS _v_n, x AS _n0_0"
+    )
+
+
+def test_a_merge_after_an_unwind_carries_all_that_with_star_keeps(monkeypatch):
+    s = Session(monkeypatch, _PEOPLE)
+    statement = "MATCH (p:Person) WITH * UNWIND [1, 2] AS x MERGE (n:Temp {k: p.id * 10 + x})"
+    assert s.run(statement).nodes == 4
+    assert s.run(statement).nodes == 0
+    assert _values(s.run("MATCH (n:Temp) RETURN n.k")) == [(11,), (12,), (21,), (22,)]
+
+
+@pytest.mark.parametrize(
+    ("write", "made"),
+    [
+        ("MERGE (p:Temp {k: x})", (2, 0)),
+        ("CREATE (p:Temp {k: x})", (2, 0)),
+        (
+            "MERGE (p:Temp {k: x})-[:T]->(:Other {k: x})",
+            (4, 2),
+        ),
+    ],
+)
+def test_a_name_a_with_dropped_may_be_written_anew(monkeypatch, write, made):
+    s = Session(monkeypatch, _PEOPLE)
+    done = s.run(f"MATCH (p:Person) WITH p.id AS x {write}")
+    assert (done.nodes, done.relationships) == made
+    assert _values(s.run("MATCH (n:Temp) RETURN n.k")) == [(1,), (2,)]
+
+
+def test_an_on_create_set_reading_a_variable_a_with_dropped_is_refused(monkeypatch):
+    s = Session(monkeypatch, _PEOPLE)
+    with pytest.raises(CypherParseError, match="Variable `p` not defined"):
+        s.run("MATCH (p:Person) WITH p.id AS x MERGE (n:Temp {k: x}) ON CREATE SET n.v = p.name")
