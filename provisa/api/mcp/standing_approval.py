@@ -392,7 +392,7 @@ def reading_of(state: Any, role: str) -> Reading:
     from provisa.mv.view_read import tables_copied_behind, views_behind
 
     gov = _governance(state, role)
-    views = state.view_sql_map or {}  # None: the model has no view
+    views = state.view_sql_map
 
     def with_behind(read: Set[int]) -> Set[int]:
         found = read | views_behind(read, views, state, gov)
