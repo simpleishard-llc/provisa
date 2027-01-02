@@ -492,6 +492,7 @@ def ending_note(reason: str | None, replaced_by: tuple[str, ...] = ()) -> str:  
     and its successor only when a person named one."""
     parts = [ENDING_PREFIX]
     if reason:
+        reason = " ".join(reason.split())  # one paragraph, so a note ends where it says
         parts.append(reason if reason.endswith((".", "!", "?")) else f"{reason}.")
     if replaced_by:
         parts.append(f"Replaced by {', '.join(replaced_by)}.")
@@ -503,6 +504,14 @@ def noted(note: str | None, description: str) -> str:  # REQ-1387
     if note is None:
         return description
     return f"{note}\n\n{description}" if description else note
+
+
+def unnoted(text: str) -> str:  # REQ-1387, REQ-2247
+    """``text`` as a catalog holds it without the note of an ending (:func:`noted`): the note is
+    Provisa's own, so it is no edit made in the catalog."""
+    if not text.startswith(ENDING_PREFIX):
+        return text
+    return text.partition("\n\n")[2]
 
 
 @dataclass
