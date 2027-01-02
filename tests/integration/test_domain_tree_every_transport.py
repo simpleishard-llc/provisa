@@ -398,13 +398,13 @@ _WRITES = {
     ),
     "cypher_http": (
         _write_cypher,
-        "MATCH (n:Orders) SET n.region = 'moved'",
-        "MATCH (n:Orders) DELETE n",
+        "MATCH (n:Orders) WHERE n.id > 0 SET n.region = 'moved'",
+        "MATCH (n:Orders) WHERE n.id > 0 DELETE n",
     ),
     "bolt": (
         _write_bolt,
-        "MATCH (n:Orders) SET n.region = 'moved'",
-        "MATCH (n:Orders) DELETE n",
+        "MATCH (n:Orders) WHERE n.id > 0 SET n.region = 'moved'",
+        "MATCH (n:Orders) WHERE n.id > 0 DELETE n",
     ),
     "graphql": (
         _write_graphql,
