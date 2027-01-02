@@ -21893,7 +21893,12 @@
   feature: neo4j-compatibility-export
   priority: SHOULD
   type: behavioral
-  description: 'Neo4j export endpoint accepts graph nodes and edges via POST /data/neo4j-export, including target URL, credentials, database, and node/edge lists. (Amended 2026-12-30, ONE BUILDER OF THE STATEMENTS: the server writes the statements of the direct export and of the script a person downloads, POST /data/neo4j-export/script, so both write the same graph. An edge carries its id, without which the request is refused with 422, its properties and the labels of its two ends.)'
+  description: 'Neo4j export endpoint accepts graph nodes and edges via POST /data/neo4j-export, including
+    target URL, credentials, database, and node/edge lists. (Amended 2026-12-30, ONE BUILDER OF THE STATEMENTS:
+    the server writes the statements of the direct export and of the script a person downloads, POST /data/neo4j-export/script,
+    so both write the same graph. An edge carries its id, without which the request is refused with 422,
+    its properties and the labels of its two ends.) (Amended 2027-01-02, lead, as built:) The direct export
+    and the script need the query_development right, and a role without it is refused by name.'
   use_case: Provisa users can export subgraphs queried via Cypher to external Neo4j servers for analysis, backup, or integration with other tools.
   code:
   - provisa/api/rest/cypher_router.py
@@ -22019,7 +22024,8 @@
   priority: MUST
   type: constraint
   description: Connection errors to Neo4j return HTTP 502; timeouts return 504; authentication failures
-    return 401.
+    return 401. (Amended 2027-01-02, lead, as built:) A refusal by the remote server is given as its status
+    with fixed words of our own.
   use_case: Clients can distinguish transient (502, 504) from permanent (401) failures and retry or fix
     credentials appropriately.
   code:
@@ -22042,8 +22048,9 @@
   feature: neo4j-compatibility-export
   priority: SHOULD
   type: behavioral
-  description: 'Neo4j export endpoint returns {imported: N, errors: [...]} structure, allowing partial
-    success where some statements fail while others succeed.'
+  description: 'Neo4j export endpoint returns {imported: N, errors: [...]} structure, allowing partial success
+    where some statements fail while others succeed. (Amended 2027-01-02, lead, as built:) Of the remote
+    server''s errors only those whose code starts with Neo. are passed on.'
   use_case: Clients can detect which nodes/edges failed to import and retry or log them without treating
     the entire export as a failure.
   code:
@@ -41667,7 +41674,35 @@
     a provider that can be asked again is asked at each use; for one that cannot (OIDC, Keycloak, SAML),
     the roles mirrored from the owner''s last sign-in hold only until that sign-in expires, after which
     the token is refused by name until the owner signs in again. A role removed at the provider therefore
-    stops applying at the next re-read or at that expiry. (Amended 2026-11-30, maintainer accepts recommended option) On an instance with no auth provider the caller is the unsecured dev principal, which has no account. The profile dialog offers it no account actions (no personal access tokens, no Leave org, no Delete my account, no name Save) and fetches nothing for them. (Amended 2026-12-14, maintainer, relayed by another session; WITHIN 5 SECONDS) A revoked token is rejected for new calls no later than 5 seconds after it is revoked, as REQ-2404 amended this day says, and not necessarily on the very next call. (Amended 2026-12-15 by the lead, recommended option applied, OWNER RIGHTS FOLLOW THE TOKEN''S SCOPES:) An environment owner''s rights reach a scope-narrowed token only as far as its scopes reach: a right the token''s scopes do not include is not given by ownership, on HTTP, MCP and every other surface alike. A session served prod carries no environment owner rights. (Amended 2026-12-15 by the lead, recommended option applied, A TOKEN NEVER OUTLIVES ITS OWNER''S RIGHTS:) The owner rights a scope-narrowed token carries are what its scopes reach AND what its owner holds at the time of each request: a right the owner has since lost (ownership, membership, pin or role) is not carried by the token, whatever its scopes say. (Amended 2026-12-24, lead''s decision while the maintainer had asked for no questions; open to their review: A TOKEN ENDS WITH ITS OWNER''S SIGN-IN ONLY WHERE THE PROVIDER SUPPLIED WHAT IT READS WITH:) For a provider that cannot be asked again (OIDC, OAuth, Keycloak, SAML), a personal access token is refused by name after its owner''s last sign-in has ended when the provider supplies the owner''s roles, or when that sign-in carried a list; an empty list is a list. Otherwise it keeps working until it expires or is revoked, or its owner loses the role in Provisa. An owner with no recorded sign-in signs in once first. Where a sign-in carries no issue time, the token ends with it. (Amended 2026-12-24, lead.) WHAT A TOKEN TAKES FROM ITS OWNER''S SIGN-IN. Where the roles or lists of an access token''s owner come only with a sign-in, the token uses those of the owner''s latest sign-in, until that sign-in ends; then it is refused by name until the owner signs in again. An earlier sign-in that said the same and ends later keeps the token working; one that said something else does not. Where the account can be asked, a list it has narrowed applies at once, and one it has widened or replaced since the sign-in refuses the token until the owner signs in. A change of issuer, role claim or list claim makes the sign-ins read before it unknown.'
+    stops applying at the next re-read or at that expiry. (Amended 2026-11-30, maintainer accepts recommended
+    option) On an instance with no auth provider the caller is the unsecured dev principal, which has no
+    account. The profile dialog offers it no account actions (no personal access tokens, no Leave org, no
+    Delete my account, no name Save) and fetches nothing for them. (Amended 2026-12-14, maintainer, relayed
+    by another session; WITHIN 5 SECONDS) A revoked token is rejected for new calls no later than 5 seconds
+    after it is revoked, as REQ-2404 amended this day says, and not necessarily on the very next call. (Amended
+    2026-12-15 by the lead, recommended option applied, OWNER RIGHTS FOLLOW THE TOKEN''S SCOPES:) An environment
+    owner''s rights reach a scope-narrowed token only as far as its scopes reach: a right the token''s scopes
+    do not include is not given by ownership, on HTTP, MCP and every other surface alike. A session served
+    prod carries no environment owner rights. (Amended 2026-12-15 by the lead, recommended option applied,
+    A TOKEN NEVER OUTLIVES ITS OWNER''S RIGHTS:) The owner rights a scope-narrowed token carries are what
+    its scopes reach AND what its owner holds at the time of each request: a right the owner has since lost
+    (ownership, membership, pin or role) is not carried by the token, whatever its scopes say. (Amended
+    2026-12-24, lead''s decision while the maintainer had asked for no questions; open to their review:
+    A TOKEN ENDS WITH ITS OWNER''S SIGN-IN ONLY WHERE THE PROVIDER SUPPLIED WHAT IT READS WITH:) For a provider
+    that cannot be asked again (OIDC, OAuth, Keycloak, SAML), a personal access token is refused by name
+    after its owner''s last sign-in has ended when the provider supplies the owner''s roles, or when that
+    sign-in carried a list; an empty list is a list. Otherwise it keeps working until it expires or is revoked,
+    or its owner loses the role in Provisa. An owner with no recorded sign-in signs in once first. Where
+    a sign-in carries no issue time, the token ends with it. (Amended 2026-12-24, lead.) WHAT A TOKEN TAKES
+    FROM ITS OWNER''S SIGN-IN. Where the roles or lists of an access token''s owner come only with a sign-in,
+    the token uses those of the owner''s latest sign-in, until that sign-in ends; then it is refused by
+    name until the owner signs in again. An earlier sign-in that said the same and ends later keeps the
+    token working; one that said something else does not. Where the account can be asked, a list it has
+    narrowed applies at once, and one it has widened or replaced since the sign-in refuses the token until
+    the owner signs in. A change of issuer, role claim or list claim makes the sign-ins read before it unknown.
+    (Amended 2027-01-02, lead, as built:) A person''s password and personal access tokens are changed or
+    made from a sign-in: a request that carries a token is refused by name (auth.sign_in_needed). A demo
+    sandbox visitor''s tokens are the exception.'
   use_case: Allows programmatic clients (Python/Node scripts, BI tools, ETL pipelines) to authenticate
     against all Provisa protocols using the same role/scope model as browser auth, eliminating the need
     for separate credential management per client type.
@@ -41716,6 +41751,7 @@
   - provisa-client/provisa_client/client.py
   - provisa-ui/src/components/PersonalAccessTokens.tsx
   tests:
+  - tests/unit/test_account_credentials_by_sign_in.py
   - tests/integration/test_personal_access_tokens.py
   - tests/unit/test_auth_surface_conformance.py
   - tests/unit/test_bolt_auth.py
