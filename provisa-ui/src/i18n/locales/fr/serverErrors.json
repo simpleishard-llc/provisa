@@ -791,7 +791,20 @@
       "_modelPartKept": "Les données du modèle écrites par cette instruction avant son échec sont conservées ; ce qu'elle a écrit dans la session de graphe est annulé.",
       "nested_too_deep": "La requête est trop profondément imbriquée pour que ce moteur la planifie. Chaque saut d'un chemin ajoute un niveau : donnez au chemin une limite de sauts, ou une limite plus basse.",
       "too_many_stages": "La requête comporte plus d'étapes que ce moteur n'en exécute en une requête. Chaque saut d'un chemin ajoute des étapes : donnez au chemin une limite de sauts plus basse ou nommez moins de types de relation.",
-      "relationship_kept_in_session": "La relation {{type}} n'a été conservée que dans la session : {{reason}}"
+      "relationship_kept_in_session": "La relation {{type}} n'a été conservée que dans la session : {{reason}}",
+      "export_over_limit": "Un export contient au plus {{limit}} nœuds et relations, et celui-ci en a davantage. Rien n'a été exporté. Restreignez ce qui est exporté.",
+      "export_cut": "Un export est complet ou n'est pas fait, et cette réponse n'est pas complète : {{reason}} Rien n'a été exporté.",
+      "export_empty": "Il n'y a rien à exporter : aucun nœud ni aucune relation n'a été trouvé.",
+      "export_no_graph": "Cette requête ne renvoie ni nœud, ni relation, ni chemin : il n'y a donc rien à exporter. Renvoyez l'un d'eux dans sa propre colonne.",
+      "export_writes": "Cette instruction modifie des données, et un export ne fait que lire. Exportez une requête qui lit ce qu'elle a écrit.",
+      "export_runs_command": "Cette requête appelle une commande qui n'est pas une requête, et un export ne fait que lire. Rien n'a été exécuté. Exportez une requête qui n'appelle aucune commande de ce type.",
+      "export_call_blocks": "Les blocs CALL indépendants exécutent chacun une instruction : exportez chacune séparément.",
+      "neo4j_unreachable": "Connexion à Neo4j impossible : {{error}}",
+      "neo4j_timed_out": "La requête à Neo4j a expiré",
+      "neo4j_commit_unanswered": "L'export s'est terminé pendant que Neo4j l'enregistrait : les données ont donc peut-être été enregistrées. Vérifiez dans Neo4j avant d'exporter à nouveau.",
+      "neo4j_auth_failed": "L'authentification auprès de Neo4j a échoué",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j a rejeté l'export, et rien n'a été écrit : {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Votre droit d'approuver des relations n'atteint aucun domaine concerné par cette demande ({{domains}})",

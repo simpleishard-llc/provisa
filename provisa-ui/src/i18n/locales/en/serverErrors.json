@@ -791,7 +791,20 @@
       "_modelPartKept": "The model data this statement wrote before it failed is kept; what it wrote in the graph session is undone.",
       "nested_too_deep": "The query is nested too deeply for this engine to plan. Each hop of a path adds a level: give the path a hop limit, or a lower one.",
       "too_many_stages": "The query has more stages than this engine runs in one query. Each hop of a path adds stages: give the path a lower hop limit, or name fewer relationship types.",
-      "relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}"
+      "relationship_kept_in_session": "The relationship {{type}} was kept in the session only: {{reason}}",
+      "export_over_limit": "An export holds at most {{limit}} nodes and relationships, and this one has more. Nothing was exported. Narrow what is exported.",
+      "export_cut": "An export is whole or not made, and this answer is not whole: {{reason}} Nothing was exported.",
+      "export_empty": "There is nothing to export: no node or relationship was found.",
+      "export_no_graph": "This query returns no node, relationship or path, so there is nothing to export. Return one of them in a column of its own.",
+      "export_writes": "This statement changes data, and an export only reads. Export a query that reads what it wrote.",
+      "export_runs_command": "This query calls a command that is not a query, and an export only reads. Nothing was run. Export a query that calls no such command.",
+      "export_call_blocks": "Independent CALL blocks run one statement each: export each on its own.",
+      "neo4j_unreachable": "Cannot connect to Neo4j: {{error}}",
+      "neo4j_timed_out": "Neo4j request timed out",
+      "neo4j_commit_unanswered": "The export ended while Neo4j was storing it, so the data may have been stored. Look in Neo4j before you export it again.",
+      "neo4j_auth_failed": "Neo4j authentication failed",
+      "neo4j_refused": "Neo4j HTTP {{http_status}}: {{error}}",
+      "neo4j_rejected": "Neo4j rejected the export, and nothing was written: {{error}}"
     },
     "requests": {
       "approver_outside_domains": "Your right to approve relationships does not reach a domain this request touches ({{domains}})",
