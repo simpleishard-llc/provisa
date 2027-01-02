@@ -174,6 +174,7 @@
     ["provisa/api/metadata_export/workbook.py", "build_workbook", "format", "a report of the model, not a query's rows"],
     ["provisa/api/model_reload.py", "_connection", "json", "a record of Provisa's own, not an answer"],
     ["provisa/api/model_reload.py", "other_databases", "json", "a record of Provisa's own, not an answer"],
+    ["provisa/api/odata/request.py", "_Writer._expansion", "joined", "the text of an OData request's $expand, not its answer"],
     ["provisa/api/odata/router.py", "_read", "json", "a delivery's handle or an empty page; its rows are the Rust encoder's"],
     ["provisa/api/otel_setup.py", "_SpanRecords.start", "json", "a record of Provisa's own, not an answer"],
     ["provisa/api/rest/cypher_router.py", "_session_write", "json", "a write's counters"],

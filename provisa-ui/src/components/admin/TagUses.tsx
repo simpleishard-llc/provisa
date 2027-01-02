@@ -9,16 +9,17 @@
 // permission from the copyright holder.
 
 import { useState } from "react";
-import { Group, Stack, Text } from "@mantine/core";
+import { Group, Stack, Table, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { ContextPlace, ContextTagUse } from "../../api/contextViews";
+import type { Tag } from "../../types/admin";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { EntityLink, EntityPageLink } from "../EntityLink";
 import { listedColumns, tableInSource } from "../contextPlaceTexts";
 import { ColumnsByTable } from "../detail/ColumnsByTable";
 import { FilterInput } from "./FilterInput";
 import { matchesQuery } from "../../lib/searchItems";
-import { placeSource } from "../../lib/tagUseSummary";
+import { dependentsSummary, placeSource, whereAppliedSummary } from "../../lib/tagUseSummary";
 
 // REQ-2208 (amended 2026-11-26): the Tags list shows one line per tag with counts; the detail panel
 // lists where it is applied and what depends on it, grouped and collapsible, each name a link.
@@ -212,5 +213,66 @@ export function TagDependents({ tagId, use }: { tagId: string; use: ContextTagUs
         </Collapsibles>
       )}
     </Stack>
+  );
+}
+
+/** The open tag's context read, once loaded: a tag the read does not hold is a defect. */
+function tagUse(tag: Tag, uses: Map<string, ContextTagUse>): ContextTagUse {
+  const use = uses.get(tag.id);
+  if (use === undefined) throw new Error(`tag ${tag.id} is missing from the context read`);
+  return use;
+}
+
+/** REQ-2259, REQ-2208: the panel's Where applied and Depends on it, on the Context Tags page. */
+export function TagUsesRead({ tag, uses }: { tag: Tag; uses: Map<string, ContextTagUse> | null }) {
+  if (uses === null) return null;
+  const use = tagUse(tag, uses);
+  return (
+    <>
+      <TagWhereApplied tagId={tag.id} use={use} />
+      <TagDependents tagId={tag.id} use={use} />
+    </>
+  );
+}
+
+/** REQ-2259, REQ-2208: a tag's tables, columns and domains and what depends on it, on the
+ * Context Tags page, one line each: the counts; the panel names them. A derived tag is computed off each table's
+ * registration and never assigned, so it is applied nowhere by name. */
+export function ContextColumns({
+  tag,
+  uses,
+}: {
+  tag: Tag;
+  uses: Map<string, ContextTagUse> | null;
+}) {
+  const { t } = useTranslation();
+  if (uses === null) {
+    return (
+      <>
+        <Table.Td />
+        <Table.Td />
+      </>
+    );
+  }
+  const use = tagUse(tag, uses);
+  return (
+    <>
+      <Table.Td data-testid={`tags-where-summary-${tag.id}`}>
+        <Text
+          size="xs"
+          c={use.usages.length + use.domains.length + use.hiddenUsages === 0 ? "dimmed" : undefined}
+        >
+          {whereAppliedSummary(use, t)}
+        </Text>
+      </Table.Td>
+      <Table.Td data-testid={`tags-dependents-summary-${tag.id}`}>
+        <Text
+          size="xs"
+          c={use.rowFilters + use.classificationKinds.length === 0 ? "dimmed" : undefined}
+        >
+          {dependentsSummary(use, t)}
+        </Text>
+      </Table.Td>
+    </>
   );
 }

@@ -353,6 +353,9 @@ registered_tables = Table(
     # REQ-1375, REQ-2282: the tags the source supplied, {table: [...], columns: {name: [...]}}:
     # one no longer held was removed. NULL: none recorded (schema.sql).
     Column("source_tags", JSON(none_as_null=True)),
+    # REQ-1375 (amended 2026-12-30): the tags its derived columns were given of their sources, and
+    # which sources (provisa.mv.source_tags, schema.sql). NULL: none recorded.
+    Column("copied_tags", JSON(none_as_null=True)),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since
@@ -867,6 +870,8 @@ tags = Table(
     # REQ-2208 (A TAG IS OFFERED BY DOMAIN): offered on objects of these domains, as a source's
     # allowed_domains; empty = every domain.
     Column("allowed_domains", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-1375: whether a derived column is given it (models.TAG_COPY_RULES).
+    Column("copy_to_derived", Text, nullable=False, server_default="never"),
     # REQ-2248: deleting it retires it, as a term is retired: why, who, when (schema.sql).
     *_retirement(),
     Column("tenant_id", Uuid),
@@ -881,6 +886,10 @@ tags = Table(
     CheckConstraint(
         "param_policy IN ('none', 'required')",
         name="tags_param_policy_check",
+    ),
+    CheckConstraint(
+        "copy_to_derived IN ('never', 'same_values', 'any_use')",
+        name="tags_copy_to_derived_check",
     ),
 )
 

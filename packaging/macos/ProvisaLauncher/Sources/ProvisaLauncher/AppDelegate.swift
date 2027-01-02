@@ -16,8 +16,8 @@ import SwiftUI
         return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".provisa")
     }
 
-    private static var sentinel: URL { installBase.appendingPathComponent(".first-launch-complete") }
-    private static var configFile: URL { installBase.appendingPathComponent("config.yaml") }
+    private static var sentinel: URL { InstalledRelease.sentinel(in: installBase) }
+    private static var configFile: URL { InstalledRelease.configFile(in: installBase) }
 
     func applicationDidFinishLaunching(_: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -26,7 +26,7 @@ import SwiftUI
             // A completed install may carry a config written by an earlier release whose
             // shape predates keys the current CLI requires (e.g. `runtime:`), which makes
             // `provisa start` hang. Surface that instead of silently starting a broken config.
-            if let (old, new) = staleConfig() {
+            if let (old, new) = InstalledRelease.toUpgrade(in: Self.installBase, bundle: bundleVersion()) {
                 promptStaleConfig(old: old, new: new)
             } else {
                 activateMenuBar()
@@ -57,35 +57,12 @@ import SwiftUI
         return v.isEmpty ? nil : v
     }
 
-    /// The `version:` stamped into config.yaml, or nil if the file has no such key
-    /// (a config written before the version stamp existed — i.e. an earlier release).
-    private func configVersion() -> String? {
-        guard let text = try? String(contentsOf: Self.configFile, encoding: .utf8) else { return nil }
-        for line in text.split(whereSeparator: \.isNewline) {
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.hasPrefix("version:") {
-                return String(t.dropFirst("version:".count)).trimmingCharacters(in: .whitespaces)
-            }
-        }
-        return nil
-    }
-
-    /// Returns (old, new) when an existing config was written by a different release than
-    /// this bundle; nil when it matches, is absent, or the bundle carries no version (dev build).
-    private func staleConfig() -> (old: String, new: String)? {
-        guard let new = bundleVersion() else { return nil }
-        guard FileManager.default.fileExists(atPath: Self.configFile.path) else { return nil }
-        let old = configVersion()
-        if old == new { return nil }
-        return (old: old ?? "an earlier release", new: new)
-    }
-
     private func promptStaleConfig(old: String, new: String) {
         NSApp.setActivationPolicy(.regular)
         let alert = NSAlert()
         alert.messageText = "Configuration from an earlier release"
         alert.informativeText = """
-        Provisa found a configuration written by \(old). This version is \(new). \
+        Provisa found a configuration last used with \(old). This version is \(new). \
         A configuration from an earlier release may not start correctly.
 
         Overwrite it with updated settings, or keep your current one?
@@ -99,13 +76,13 @@ import SwiftUI
             try? FileManager.default.removeItem(at: Self.configFile)
             showSetupWizard()   // regenerates config.yaml via first-launch.sh
         } else {
-            updateKeepingConfig()
+            updateKeepingConfig(release: new)
         }
     }
 
     /// Keep Current: this release's files and images, with config.yaml left as it is.
-    private func updateKeepingConfig() {
-        let update = KeepCurrentUpdate(installDir: Self.installBase)
+    private func updateKeepingConfig(release: String) {
+        let update = KeepCurrentUpdate(installDir: Self.installBase, release: release)
         // windowWillClose handles activateMenuBar() and setActivationPolicy
         let close: () -> Void = { [weak self] in self?.setupWindow?.close() }
         update.onDone = close
@@ -215,6 +192,57 @@ extension AppDelegate: NSWindowDelegate {
     }
 }
 
+// MARK: - Installed release
+
+/// The release an install is at. Keep Current leaves config.yaml as it is, `version:` included, so
+/// the release it upgraded the install to is kept in the sentinel, which a new setup makes again
+/// empty.
+enum InstalledRelease {
+    static func sentinel(in installDir: URL) -> URL {
+        installDir.appendingPathComponent(".first-launch-complete")
+    }
+
+    static func configFile(in installDir: URL) -> URL {
+        installDir.appendingPathComponent("config.yaml")
+    }
+
+    /// Returns (old, new) when a completed install is at a different release than the app's
+    /// (`bundle`); nil when it matches, has no config, or the app carries no version (dev build).
+    static func toUpgrade(in installDir: URL, bundle: String?) -> (old: String, new: String)? {
+        guard let new = bundle else { return nil }
+        guard FileManager.default.fileExists(atPath: configFile(in: installDir).path) else { return nil }
+        // By design, an install that Keep Current never upgraded has an empty sentinel, and its
+        // config names the release that set it up.
+        let old = upgraded(in: installDir) ?? configVersion(in: installDir)
+        if old == new { return nil }
+        return (old: old ?? "an earlier release", new: new)
+    }
+
+    /// Called once the upgrade to `release` has succeeded.
+    static func record(_ release: String, in installDir: URL) throws {
+        try Data(release.utf8).write(to: sentinel(in: installDir), options: .atomic)
+    }
+
+    private static func upgraded(in installDir: URL) -> String? {
+        guard let text = try? String(contentsOf: sentinel(in: installDir), encoding: .utf8) else { return nil }
+        let release = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return release.isEmpty ? nil : release
+    }
+
+    /// The `version:` stamped into config.yaml, or nil if the file has no such key
+    /// (a config written before the version stamp existed — i.e. an earlier release).
+    private static func configVersion(in installDir: URL) -> String? {
+        guard let text = try? String(contentsOf: configFile(in: installDir), encoding: .utf8) else { return nil }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("version:") {
+                return String(t.dropFirst("version:".count)).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return nil
+    }
+}
+
 // MARK: - Keep Current
 
 /// Brings a completed install to this release without touching its settings: first-launch.sh, which
@@ -233,12 +261,14 @@ final class KeepCurrentUpdate: ObservableObject {
     var onDone: () -> Void = {}
 
     private let installDir: URL
+    private let release: String
     private let cli: URL
     private let runner = ScriptRunner()
     private var watching: Set<AnyCancellable> = []
 
-    init(installDir: URL, cli: URL = URL(fileURLWithPath: "/usr/local/bin/provisa")) {
+    init(installDir: URL, release: String, cli: URL = URL(fileURLWithPath: "/usr/local/bin/provisa")) {
         self.installDir = installDir
+        self.release = release
         self.cli = cli
     }
 
@@ -294,6 +324,12 @@ final class KeepCurrentUpdate: ObservableObject {
 
     private func started(status: Int32, log: URL) {
         if status == 0 {
+            do {
+                try InstalledRelease.record(release, in: installDir)
+            } catch {
+                phase = .failed("The update could not be recorded: \(error.localizedDescription)")
+                return
+            }
             phase = .done
             onDone()
             return

@@ -4240,20 +4240,9 @@ async def _rebuild_schemas_impl(
 
         _assignment_rows = await _tag_repo.list_assignments(_pg)
         if state.config is not None:
-            from provisa.core.models import Tag as _Tag, TagAssignment as _TagAssignment
+            from provisa.core.models import TagAssignment as _TagAssignment
 
-            state.config.tags = [
-                _Tag(
-                    id=r["id"],
-                    description=r["description"],
-                    applies_to=list(r["applies_to"] or []),
-                    is_system=bool(r["is_system"]),
-                    reason_policy=r["reason_policy"],
-                    expires_policy=r["expires_policy"],
-                    param_policy=r["param_policy"],  # REQ-1467
-                )
-                for r in await _tag_repo.list_all(_pg)
-            ]
+            state.config.tags = [_tag_repo.as_model(r) for r in await _tag_repo.list_all(_pg)]
             state.config.tag_assignments = [
                 _TagAssignment(
                     tag_id=r["tag_id"],

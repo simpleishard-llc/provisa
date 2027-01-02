@@ -18603,7 +18603,27 @@
     2026-11-10, THE ENGINE RELEASE BUILDS THE BUNDLES:) Maintainer 2026-11-10: the pgwire connector bundles,
     including the files they share, are built, signed and published by the calcite engine release, which
     holds the signing key and repository credentials, for every supported platform. Provisa builds no bundle;
-    it reads the bundles the engine release published at the engine version it pins. (Amended 2026-11-22 by the maintainer. Installs that stage DuckDB extensions on first launch fetch the provisa-duckdb-ext packages from the release''s own package index on GitHub Pages (https://kenstott.github.io/provisa/simple/), added to pip as an extra index; the machine''s configured index still serves third-party packages. Nothing is fetched from PyPI. No installer carries extensions as a separate release asset: the macOS DMG split of extension files into their own asset and its first-launch restore are removed, so every installer works the same.) (Amended 2026-11-27, maintainer decision relayed by the repo-move session. The package index is https://pkgs.provisa.dev/simple/, a domain of its own, so its address does not depend on the repository owner; it replaces https://kenstott.github.io/provisa/simple/ named in the 2026-11-22 amendment, which now redirects there.) (Amended 2026-12-01, maintainer, supersedes the 2026-11-22 and 2026-11-27 amendments that name the Pages wheel index and say nothing is fetched from PyPI) Every Python package an install fetches comes from PyPI (pypi.org and files.pythonhosted.org), plus the PyTorch CPU index on Linux. No GitHub release asset, Pages index or pkgs.provisa.dev index is used by pip. An airgapped install mirrors PyPI, as enterprise registries such as Artifactory do. (Amended 2026-12-08, lead, accepted recommendation from the image-maven-429 report) Each pgwire bundle a build or install fetches from Maven is verified against a SHA-256 pinned in the repository beside the engine version pin, never against a .sha256 fetched from the repository it came from; a bundle with no pin is refused before it is requested, and a mismatch fails. The engine version bump sets the version and every bundle digest together, from the published artifacts.'
+    it reads the bundles the engine release published at the engine version it pins. (Amended 2026-11-22
+    by the maintainer. Installs that stage DuckDB extensions on first launch fetch the provisa-duckdb-ext
+    packages from the release''s own package index on GitHub Pages (https://kenstott.github.io/provisa/simple/),
+    added to pip as an extra index; the machine''s configured index still serves third-party packages. Nothing
+    is fetched from PyPI. No installer carries extensions as a separate release asset: the macOS DMG split
+    of extension files into their own asset and its first-launch restore are removed, so every installer
+    works the same.) (Amended 2026-11-27, maintainer decision relayed by the repo-move session. The package
+    index is https://pkgs.provisa.dev/simple/, a domain of its own, so its address does not depend on the
+    repository owner; it replaces https://kenstott.github.io/provisa/simple/ named in the 2026-11-22 amendment,
+    which now redirects there.) (Amended 2026-12-01, maintainer, supersedes the 2026-11-22 and 2026-11-27
+    amendments that name the Pages wheel index and say nothing is fetched from PyPI) Every Python package
+    an install fetches comes from PyPI (pypi.org and files.pythonhosted.org), plus the PyTorch CPU index
+    on Linux. No GitHub release asset, Pages index or pkgs.provisa.dev index is used by pip. An airgapped
+    install mirrors PyPI, as enterprise registries such as Artifactory do. (Amended 2026-12-08, lead, accepted
+    recommendation from the image-maven-429 report) Each pgwire bundle a build or install fetches from Maven
+    is verified against a SHA-256 pinned in the repository beside the engine version pin, never against
+    a .sha256 fetched from the repository it came from; a bundle with no pin is refused before it is requested,
+    and a mismatch fails. The engine version bump sets the version and every bundle digest together, from
+    the published artifacts. (Amended 2027-01-01, as built): THE DESKTOP APP ASKS ABOUT AN UPGRADE ONCE
+    PER RELEASE. It records the release it last upgraded the install to, and asks again only when it is
+    opened as another release, an older one included.'
   use_case: Fully airgapped bundle lets enterprises in no-internet environments install and run Provisa
     from local media.
   code:
@@ -33178,15 +33198,29 @@
   feature: commands-and-functions-scheduled-triggers
   priority: SHOULD
   type: behavioral
-  description: Extend the APScheduler-backed ScheduledTrigger (provisa/core/models.py:640) to support
-    execution of a user-supplied SQL statement on its cron schedule, not only webhook POST. When a trigger
-    fires, the SQL statement executes against the federated engine. [SUPERSEDED by REQ-1926, 2026-10-03
-    -- a scheduled statement may not create tables; a snapshot or archive is an INSERT ... SELECT into
-    a declared table. Kept here for history; do not implement against it.] This enables scheduled CTAS
-    snapshot/archive patterns (REQ-996). [END SUPERSEDED BLOCK] (Amended 2026-10-03, A SCHEDULED STATEMENT
-    WRITES TO EXISTING TABLES ONLY:) A scheduled statement may not create a table (REQ-1926). It may only
-    insert into, update or delete from existing registered tables, through the one write admission (REQ-1925),
-    acting as the trigger's role. A snapshot or an archive is an INSERT ... SELECT into a declared table. (Amended 2026-10-05, per-org triggers:) A scheduled trigger belongs to the org whose model holds it and runs bound to that org, with that org's roles and data; it never runs in another org. Triggers are stored in the org's model store (REQ-1919), versioned and branchable like every other definition, and are never written to the shared config file. Their job ids carry the org (`<id>:org_<org>`), so two orgs may use the same trigger id; creating, deleting, enabling or replacing a trigger touches only the caller's org's triggers. Triggers declared in the deployment's config file are loaded into the deployment org's model store when the config is read (origin config), so the deployment org's are stated at load, not defaulted when they fire. Only an org's prod triggers are scheduled; an environment's triggers are definitions that run once promoted to prod.
+  description: 'Extend the APScheduler-backed ScheduledTrigger (provisa/core/models.py:640) to support execution
+    of a user-supplied SQL statement on its cron schedule, not only webhook POST. When a trigger fires,
+    the SQL statement executes against the federated engine. [SUPERSEDED by REQ-1926, 2026-10-03 -- a scheduled
+    statement may not create tables; a snapshot or archive is an INSERT ... SELECT into a declared table.
+    Kept here for history; do not implement against it.] This enables scheduled CTAS snapshot/archive patterns
+    (REQ-996). [END SUPERSEDED BLOCK] (Amended 2026-10-03, A SCHEDULED STATEMENT WRITES TO EXISTING TABLES
+    ONLY:) A scheduled statement may not create a table (REQ-1926). It may only insert into, update or delete
+    from existing registered tables, through the one write admission (REQ-1925), acting as the trigger''s
+    role. A snapshot or an archive is an INSERT ... SELECT into a declared table. (Amended 2026-10-05, per-org
+    triggers:) A scheduled trigger belongs to the org whose model holds it and runs bound to that org, with
+    that org''s roles and data; it never runs in another org. Triggers are stored in the org''s model store
+    (REQ-1919), versioned and branchable like every other definition, and are never written to the shared
+    config file. Their job ids carry the org (`<id>:org_<org>`), so two orgs may use the same trigger id;
+    creating, deleting, enabling or replacing a trigger touches only the caller''s org''s triggers. Triggers
+    declared in the deployment''s config file are loaded into the deployment org''s model store when the
+    config is read (origin config), so the deployment org''s are stated at load, not defaulted when they
+    fire. Only an org''s prod triggers are scheduled; an environment''s triggers are definitions that run
+    once promoted to prod. (Amended 2027-01-01, as built): WHOEVER STORES AN ENABLED TRIGGER HOLDS THE ROLE
+    IT RUNS AS, whatever stores it: the form, the enable toggle, a configuration import or its dry run,
+    a configuration upload with the files it includes, and an environment''s merge, pull, deploy, undo,
+    redo and approval, for SQL and command triggers alike. Otherwise the whole load is refused with 403
+    and nothing of it is kept. A trigger already stored and unchanged, or a disabled one, asks nobody; the
+    operator''s own start-up seeds ask nobody.'
   use_case: Scheduled CTAS (CREATE TABLE ... AS SELECT) is the primary derived pattern from one-time CTAS
     (REQ-996), enabling snapshot and archive tables that update on a regular schedule without requiring
     external ETL orchestrators or manual user intervention. Users express scheduled snapshots as declarative
@@ -46770,7 +46804,121 @@
   feature: glossary-tags-ontology-tags
   priority: MUST
   type: constraint
-  description: 'System tags are predefined and immutable: exactly three system tags with fixed semantics and scopes, never deletable or redefinable. `technical` (scope: column ONLY — prunes columns from a published table''s export; at table level the Data Product flag itself is the export control, and a second inverted switch for the same outcome would be a contradictory state), `pii` ([SUPERSEDED by REQ-2145, 2026-10-23 -- pii also goes on a Property term. Kept here for history; do not implement against it.] scope: column; [END SUPERSEDED BLOCK] exported as provisa_pii classification; future masking-policy hook), `deprecated` (scope: source, table/view, column, relationship; UI warning; exports to each catalog''s NATIVE deprecation construct — DataHub deprecation aspect, Atlan DEPRECATED certificate status, Atlas provisa_deprecated classification). User-created tags are annotation-only and never acquire behavior or system semantics. Future system tags require behavior-driving justification; vocabulary-only tags belong in user registry. Tag assignments carry optional `reason` (why the tag is on the object) and `expires_on` (ISO date when assignment stops being intended) as TYPED columns, enabling management reporting queries (e.g. overdue removals: expires_on < today). For the `deprecated` system tag, `reason` is REQUIRED at assignment time (mutation refuses without it, schema.tag_reason_required) and `expires_on` is the planned removal date. Deprecation projects outward through every consumer: GraphQL SDL emits @deprecated(reason: "<reason> (removal: <date>)") directive (column deprecation on object field, table deprecation on root query field, relationship deprecation on navigational field); DataHub gets reason as deprecation aspect note and date as native decommissionTime (epoch millis); Atlan gets both in certificateStatusMessage; Atlas carries reason/expiresOn as typed classification attributes. UI: assigning a tag opens inline reason/date form (check-then-apply); pill tooltips show tag description + reason + planned removal; deprecated pills with past expires_on render visually louder (overdue). Per-tag field policies: every registry tag declares reason_policy and expires_policy, each one of hidden|optional|required (default optional). The assign mutation enforces them — required refuses absence, hidden refuses presence — and the picker UI shows/demands the fields accordingly. System-tag policies are fixed in code: deprecated = reason required + expiry optional; technical = reason hidden + expiry hidden; pii = expiry hidden. The former hardcoded "deprecated requires reason" rule is now just the deprecated tag''s policy. Management reporting: tags and tag_assignments are exposed as meta-domain tables (tags_meta unions the code-defined system tags in so the visible registry is complete; tag_assignments_meta), and a tag_expiry meta view lists every assignment with an expires_on, deriving status expired|expiring at query time. All are queryable through every governed surface (SQL/pgwire for BI, GraphQL, Cypher) under role + domain access. Portable-bootstrap parity: the non-PG (SQLite/MySQL) schema path additively reconciles missing columns from the SQLAlchemy metadata (equivalent of schema.sql''s ALTER ADD COLUMN IF NOT EXISTS blocks), so metadata-declared columns reach existing database files. (Amended 2026-10-23, PII SCOPE:) [SUPERSEDED by REQ-2523, 2026-12-30 -- a tag that reaches what is beneath it goes on any container and any term. Kept here for history; do not implement against it.] The scope of `pii` is column and Property term (REQ-2145), never source, table, Class or Concept; [END SUPERSEDED BLOCK] a column carries pii assigned to it or through the term it means. A direct column assignment of pii requires a reason. (Amended 2026-12-05, maintainer, ONE MODEL-APPLIED SYSTEM TAG:) The identifier tag (REQ-2141 KEYS AND IDENTIFIERS) is the first system tag applied by the model rather than only by a person: table sync applies it to derived soft identifiers with origin model, a person may remove it, the removal is recorded and sticks, and adding it back reverses the removal. Every other system tag is still assigned only by a person. (Amended 2026-12-08, maintainer, TECHNICAL CHECKS, PROFILER AND INTERNAL TABLES: "the checks and profiler columns (and tables) should all be tagged as technical (which you could also do with meta, ops, etc.)") The technical tag may also be applied to a table [this supersedes the column-only scope stated above for technical]. [SUPERSEDED 2026-12-08, maintainer: "I assume this is something the source connector logic knows (not provisa)" -- SOURCE-SUPPLIED TAGS below; internal domains are covered by TECHNICAL DOMAINS. Kept here for history; do not implement against it.] Every data-quality checker table (REQ-1443), every table of a Data Profiler source (REQ-1934) and every table of an internal domain (meta, ontology, ops; entities is not one here, REQ-2141 ENTITY HUBS), and each of their columns, is tagged technical with origin model when it is registered, [END SUPERSEDED BLOCK] the same way first registration applies the technical tag (REQ-2141 FIRST REGISTRATION TAGS); a person may remove it and the removal sticks. (Amended 2026-12-08, maintainer: "also extend the technical tag to tables", "so an entire table is excluded from the ontology") A table tagged technical, by a person or by the model, is excluded from the ontology whole: table sync derives no term from it or its columns, no term is grounded in it, and the glossary, Ontology page, Ontology View and ontology export never show it; its data is still queryable through SPARQL and every other query surface as before (maintainer 2026-12-08: this is about the ontology). Removing the tag brings the table back at its next table sync. The Tags UI and the tag assignment API offer technical on a table as well as a column. (Amended 2026-12-08, maintainer, TECHNICAL DOMAINS, recommended option accepted) The technical tag may also be applied to a domain. Every table of a technical domain is technical by membership, with no tag written on each table, so a table registered there later is covered; it is excluded from the ontology like a technical table and stays queryable through every query surface. The system domains meta, ontology and ops carry the technical tag built in and immutable, which replaces any fixed list of excluded domains in code. A person may tag their own domain technical (a staging or raw landing domain) and remove it. A table of a technical domain may be brought back into the ontology by removing technical from that table, and the removal sticks. (Amended 2026-12-08, maintainer, SOURCE-SUPPLIED TAGS: "the general idea is that a source on table registration ought to be able to add tags") A source connector may supply tags for the tables and columns it registers, as part of the source contract: Provisa applies them at the table''s first registration with origin source, recorded as the source''s, and a person may remove one and the removal sticks, like the model''s first-registration tags. A later sync neither re-applies nor removes them. Which tables are technical is the connector''s knowledge, not Provisa''s: the data-quality checker (REQ-1443) and Data Profiler (REQ-1934) sources supply technical for their tables and columns, and Provisa has no list of checker or profiler tables of its own. A source may supply only tags that exist; an unknown tag is refused at registration, naming the source and the tag. (Amended 2026-12-08, maintainer: "code resolvers should be able to add a tags=1,2,3 in its @table metadata") A code source (Python REQ-1993, Go REQ-2200 and every other code source type) supplies its tags this way: a function''s @table metadata may name tags (tags=a,b,c), and they are that table''s source-supplied tags, applied at its first registration under the same rules. (Amended 2026-12-09, lead, recommended option accepted) A code table''s @table tags are applied the first time Provisa reads that table''s code: admin registration, which already prepares the code and checks its manifest, applies them at first registration; a table registered from config by the seed or a rebuild gets them once, the first time its source is prepared (attach or first read), with origin source. The seed and the rebuild never prepare code, so boot never installs a code source''s dependencies. (Amended 2026-12-14, A REMOVED SOURCE TAG STAYS REMOVED THROUGH EXPORT AND IMPORT:) An export names, on the table or column, each tag that the source supplied and a person removed (removed_source_tags), and a first registration from that configuration leaves those tags off. A table registered before the server recorded what its source supplied has nothing to name. (Amended 2026-12-15 by the maintainer, A TAG STATES THE COLUMN TYPES IT FITS:) A tag definition may name the column types it applies to, as type families (text, number, date and time, boolean and so on). A tag that names them is offered only on a column of one of those types: the tag picker leaves it out elsewhere, and an assignment to a column of another type is refused by name at save, by the API and by the config loader alike. A tag that names none fits every column, as before. The types are shown and edited with the tag''s other settings. (Amended 2026-12-30, maintainer: "i think when creating a derivation it makes sense to copy certain tags - the creator can always undo it." and "perhaps we should make that a tag property - copy on views", and "Build it" to the rule below, A TAG SAYS WHETHER IT IS COPIED TO DERIVED COLUMNS:) (1) A tag that applies to columns has the setting Copy to derived columns: Never, it stays where it was put; Same values, it is copied where the new column holds the source column''s values unchanged; Any use, it is copied to any column computed from it. Built in and fixed: pii is Any use, identifier is Same values, natural_language and every other built-in tag is Never. The definer of an organization''s own tag chooses; Never is the default. Changing it on a sensitive tag needs sensitive_data in every domain, as the Sensitive data option does. A change holds for columns derived from then on, and adds or removes nothing on existing ones. (2) It covers the columns of views, materialized views and adopted golden records, and a table''s calculated columns. (3) Of several sources, an Any use tag is copied if any source column has it, on itself or through its term, with a reason that names the source column; a Same values tag is not copied to a computed column. (4) The form shows each copied tag with its source column before saving, and the creator may take any of them off there, whatever their rights; after saving, removing a sensitive tag needs sensitive_data (REQ-1943). A tag taken off stays off. (5) A column that later gains a source is given that source''s tags once. Existing views are given nothing on upgrade, only when a later change gives a column a new source. (6) That natural_language stands on one column, usually of a base table, is advice and is not enforced: it is never copied, and a person may add it elsewhere. A tag copied this way is applied by Provisa; every other assignment stays as stated above. (Amended 2026-12-30, maintainer:) A tag also says who can see it, REQ-2522. (Amended 2026-12-30, maintainer:) A tag also says whether it reaches what is beneath the container or term it is put on, REQ-2523.'
+  description: 'System tags are predefined and immutable: exactly three system tags with fixed semantics
+    and scopes, never deletable or redefinable. `technical` (scope: column ONLY — prunes columns from a
+    published table''s export; at table level the Data Product flag itself is the export control, and a
+    second inverted switch for the same outcome would be a contradictory state), `pii` ([SUPERSEDED by REQ-2145,
+    2026-10-23 -- pii also goes on a Property term. Kept here for history; do not implement against it.]
+    scope: column; [END SUPERSEDED BLOCK] exported as provisa_pii classification; future masking-policy
+    hook), `deprecated` (scope: source, table/view, column, relationship; UI warning; exports to each catalog''s
+    NATIVE deprecation construct — DataHub deprecation aspect, Atlan DEPRECATED certificate status, Atlas
+    provisa_deprecated classification). User-created tags are annotation-only and never acquire behavior
+    or system semantics. Future system tags require behavior-driving justification; vocabulary-only tags
+    belong in user registry. Tag assignments carry optional `reason` (why the tag is on the object) and
+    `expires_on` (ISO date when assignment stops being intended) as TYPED columns, enabling management reporting
+    queries (e.g. overdue removals: expires_on < today). For the `deprecated` system tag, `reason` is REQUIRED
+    at assignment time (mutation refuses without it, schema.tag_reason_required) and `expires_on` is the
+    planned removal date. Deprecation projects outward through every consumer: GraphQL SDL emits @deprecated(reason:
+    "<reason> (removal: <date>)") directive (column deprecation on object field, table deprecation on root
+    query field, relationship deprecation on navigational field); DataHub gets reason as deprecation aspect
+    note and date as native decommissionTime (epoch millis); Atlan gets both in certificateStatusMessage;
+    Atlas carries reason/expiresOn as typed classification attributes. UI: assigning a tag opens inline
+    reason/date form (check-then-apply); pill tooltips show tag description + reason + planned removal;
+    deprecated pills with past expires_on render visually louder (overdue). Per-tag field policies: every
+    registry tag declares reason_policy and expires_policy, each one of hidden|optional|required (default
+    optional). The assign mutation enforces them — required refuses absence, hidden refuses presence — and
+    the picker UI shows/demands the fields accordingly. System-tag policies are fixed in code: deprecated
+    = reason required + expiry optional; technical = reason hidden + expiry hidden; pii = expiry hidden.
+    The former hardcoded "deprecated requires reason" rule is now just the deprecated tag''s policy. Management
+    reporting: tags and tag_assignments are exposed as meta-domain tables (tags_meta unions the code-defined
+    system tags in so the visible registry is complete; tag_assignments_meta), and a tag_expiry meta view
+    lists every assignment with an expires_on, deriving status expired|expiring at query time. All are queryable
+    through every governed surface (SQL/pgwire for BI, GraphQL, Cypher) under role + domain access. Portable-bootstrap
+    parity: the non-PG (SQLite/MySQL) schema path additively reconciles missing columns from the SQLAlchemy
+    metadata (equivalent of schema.sql''s ALTER ADD COLUMN IF NOT EXISTS blocks), so metadata-declared columns
+    reach existing database files. (Amended 2026-10-23, PII SCOPE:) [SUPERSEDED by REQ-2523, 2026-12-30
+    -- a tag that reaches what is beneath it goes on any container and any term. Kept here for history;
+    do not implement against it.] The scope of `pii` is column and Property term (REQ-2145), never source,
+    table, Class or Concept; [END SUPERSEDED BLOCK] a column carries pii assigned to it or through the term
+    it means. A direct column assignment of pii requires a reason. (Amended 2026-12-05, maintainer, ONE
+    MODEL-APPLIED SYSTEM TAG:) The identifier tag (REQ-2141 KEYS AND IDENTIFIERS) is the first system tag
+    applied by the model rather than only by a person: table sync applies it to derived soft identifiers
+    with origin model, a person may remove it, the removal is recorded and sticks, and adding it back reverses
+    the removal. Every other system tag is still assigned only by a person. (Amended 2026-12-08, maintainer,
+    TECHNICAL CHECKS, PROFILER AND INTERNAL TABLES: "the checks and profiler columns (and tables) should
+    all be tagged as technical (which you could also do with meta, ops, etc.)") The technical tag may also
+    be applied to a table [this supersedes the column-only scope stated above for technical]. [SUPERSEDED
+    2026-12-08, maintainer: "I assume this is something the source connector logic knows (not provisa)"
+    -- SOURCE-SUPPLIED TAGS below; internal domains are covered by TECHNICAL DOMAINS. Kept here for history;
+    do not implement against it.] Every data-quality checker table (REQ-1443), every table of a Data Profiler
+    source (REQ-1934) and every table of an internal domain (meta, ontology, ops; entities is not one here,
+    REQ-2141 ENTITY HUBS), and each of their columns, is tagged technical with origin model when it is registered,
+    [END SUPERSEDED BLOCK] the same way first registration applies the technical tag (REQ-2141 FIRST REGISTRATION
+    TAGS); a person may remove it and the removal sticks. (Amended 2026-12-08, maintainer: "also extend
+    the technical tag to tables", "so an entire table is excluded from the ontology") A table tagged technical,
+    by a person or by the model, is excluded from the ontology whole: table sync derives no term from it
+    or its columns, no term is grounded in it, and the glossary, Ontology page, Ontology View and ontology
+    export never show it; its data is still queryable through SPARQL and every other query surface as before
+    (maintainer 2026-12-08: this is about the ontology). Removing the tag brings the table back at its next
+    table sync. The Tags UI and the tag assignment API offer technical on a table as well as a column. (Amended
+    2026-12-08, maintainer, TECHNICAL DOMAINS, recommended option accepted) The technical tag may also be
+    applied to a domain. Every table of a technical domain is technical by membership, with no tag written
+    on each table, so a table registered there later is covered; it is excluded from the ontology like a
+    technical table and stays queryable through every query surface. The system domains meta, ontology and
+    ops carry the technical tag built in and immutable, which replaces any fixed list of excluded domains
+    in code. A person may tag their own domain technical (a staging or raw landing domain) and remove it.
+    A table of a technical domain may be brought back into the ontology by removing technical from that
+    table, and the removal sticks. (Amended 2026-12-08, maintainer, SOURCE-SUPPLIED TAGS: "the general idea
+    is that a source on table registration ought to be able to add tags") A source connector may supply
+    tags for the tables and columns it registers, as part of the source contract: Provisa applies them at
+    the table''s first registration with origin source, recorded as the source''s, and a person may remove
+    one and the removal sticks, like the model''s first-registration tags. A later sync neither re-applies
+    nor removes them. Which tables are technical is the connector''s knowledge, not Provisa''s: the data-quality
+    checker (REQ-1443) and Data Profiler (REQ-1934) sources supply technical for their tables and columns,
+    and Provisa has no list of checker or profiler tables of its own. A source may supply only tags that
+    exist; an unknown tag is refused at registration, naming the source and the tag. (Amended 2026-12-08,
+    maintainer: "code resolvers should be able to add a tags=1,2,3 in its @table metadata") A code source
+    (Python REQ-1993, Go REQ-2200 and every other code source type) supplies its tags this way: a function''s
+    @table metadata may name tags (tags=a,b,c), and they are that table''s source-supplied tags, applied
+    at its first registration under the same rules. (Amended 2026-12-09, lead, recommended option accepted)
+    A code table''s @table tags are applied the first time Provisa reads that table''s code: admin registration,
+    which already prepares the code and checks its manifest, applies them at first registration; a table
+    registered from config by the seed or a rebuild gets them once, the first time its source is prepared
+    (attach or first read), with origin source. The seed and the rebuild never prepare code, so boot never
+    installs a code source''s dependencies. (Amended 2026-12-14, A REMOVED SOURCE TAG STAYS REMOVED THROUGH
+    EXPORT AND IMPORT:) An export names, on the table or column, each tag that the source supplied and a
+    person removed (removed_source_tags), and a first registration from that configuration leaves those
+    tags off. A table registered before the server recorded what its source supplied has nothing to name.
+    (Amended 2026-12-15 by the maintainer, A TAG STATES THE COLUMN TYPES IT FITS:) A tag definition may
+    name the column types it applies to, as type families (text, number, date and time, boolean and so on).
+    A tag that names them is offered only on a column of one of those types: the tag picker leaves it out
+    elsewhere, and an assignment to a column of another type is refused by name at save, by the API and
+    by the config loader alike. A tag that names none fits every column, as before. The types are shown
+    and edited with the tag''s other settings. (Amended 2026-12-30, maintainer: "i think when creating a
+    derivation it makes sense to copy certain tags - the creator can always undo it." and "perhaps we should
+    make that a tag property - copy on views", and "Build it" to the rule below, A TAG SAYS WHETHER IT IS
+    COPIED TO DERIVED COLUMNS:) (1) A tag that applies to columns has the setting Copy to derived columns:
+    Never, it stays where it was put; Same values, it is copied where the new column holds the source column''s
+    values unchanged; Any use, it is copied to any column computed from it. Built in and fixed: pii is Any
+    use, identifier is Same values, natural_language and every other built-in tag is Never. The definer
+    of an organization''s own tag chooses; Never is the default. Changing it on a sensitive tag needs sensitive_data
+    in every domain, as the Sensitive data option does. A change holds for columns derived from then on,
+    and adds or removes nothing on existing ones. (2) It covers the columns of views, materialized views
+    and adopted golden records, and a table''s calculated columns. (3) Of several sources, an Any use tag
+    is copied if any source column has it, on itself or through its term, with a reason that names the source
+    column; a Same values tag is not copied to a computed column. (4) The form shows each copied tag with
+    its source column before saving, and the creator may take any of them off there, whatever their rights;
+    after saving, removing a sensitive tag needs sensitive_data (REQ-1943). A tag taken off stays off. (5)
+    A column that later gains a source is given that source''s tags once. Existing views are given nothing
+    on upgrade, only when a later change gives a column a new source. (6) That natural_language stands on
+    one column, usually of a base table, is advice and is not enforced: it is never copied, and a person
+    may add it elsewhere. A tag copied this way is applied by Provisa; every other assignment stays as stated
+    above. (Amended 2026-12-30, maintainer:) A tag also says who can see it, REQ-2522. (Amended 2026-12-30,
+    maintainer:) A tag also says whether it reaches what is beneath the container or term it is put on,
+    REQ-2523. (Amended 2027-01-01, as built): A COPIED TAG DOES NOT NAME ITS SOURCE IN ITS REASON. In point
+    3 above the reason is a fixed text; the source columns are held beside it and shown only where what
+    the reader may not see is hidden, so a tag never tells a reader of a column they cannot see. Where several
+    sources carry one tag with different parameters, the parameter of the first source by address is used.'
   use_case: System tags drive governed behavior (metadata filtering, classification, deprecation warnings); user tags remain advisory, preventing accidental behavior acquisition and maintaining governance integrity. Settled tag set provides clear governance surface across all metadata exporters. Typed reason/expiration metadata supports audit trails, lifecycle management, and integration with downstream catalog decommissioning workflows. Per-tag policies enable fine-grained governance while reducing hardcoded rules. Management reporting through meta views makes tag lifecycle queryable by all consumers (BI, exporters, auditing). Cross-database schema compatibility ensures bootstrap consistency across deployments.
   code:
   - provisa/core/schema.sql
@@ -98971,7 +99119,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     and alias; a source mask its owner removed is not put back. A column the adopter drops while it is kept
     empty counts as left out. A view with no recorded columns waits only where its own SQL does not give
     a column it holds; otherwise the missing column is retired and returns with its settings. Columns kept
-    that the caller is not served are counted, never named.'
+    that the caller is not served are counted, never named. (Amended 2027-01-01, as built): AN ADOPTED VIEW
+    TAKES THE TAGS OF WHAT ITS ENTITY GAINS. When an entity gains a source or a column, the view adopted
+    from it is given the tags that are copied to derived columns (REQ-1375), once; a tag taken off the view
+    stays off.'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches both sources through the hub with no registered relationship, a role that can read only the first domain sees one reference and a count of one more, and a link a steward excluded is shown to nobody after the next refresh. (Amended 2026-12-07, maintainer, ANY TERM KIND:) Any term may be made an entity, whatever OWL role it derives: a Class, a Property or an abstract Concept. A Property grounded across many Classes (the name of a person, carried by customers, employees and contacts) is still an entity, its instances being the values its grounded columns hold. Make an entity is never restricted to Class terms. (Amended 2026-12-07, maintainer, ATTRIBUTES FROM THE TERM:) An entity need not have attributes. Its attributes are never declared on the entity; they come from its term. An entity whose term is a Property or a Concept has none. An entity whose term is a Class has that Class''s attributes: the columns of the Class''s definition tables other than its keys and identifiers, each named by the Property term grounded in it where there is one. An entity that spans Properties and Classes has the union of the attributes of its Classes. Survivorship stays per attribute (most complete by default, a steward may change it). The attribute role on an entity grounding stated earlier in this requirement is superseded. (Amended 2026-12-07, maintainer accepted the recommended option, LOCATOR SOURCES:) A table an identity relationship joins to an entity''s source tables is also a source of the entity, with role locator, when its joining column holds a reference to a term in the entity''s kind-of closure: its rows are located through that relationship and linked by that column, and it observes no value of its own. Billing''s accounts.customer_id stays linked to the customer this way, through IS_CUSTOMER.
 
 
