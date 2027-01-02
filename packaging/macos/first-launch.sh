@@ -11,7 +11,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # holding the app is where files placed beside the installer are.
 BUNDLE_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 RESOURCES="${BUNDLE_DIR}/Contents/Resources"
-IMAGES_DIR="${RESOURCES}/images"
 PROVISA_HOME="${PROVISA_INSTALL_DIR:-${HOME}/.provisa}"
 SENTINEL="${PROVISA_HOME}/.first-launch-complete"
 
@@ -35,62 +34,24 @@ err()  { printf "${RED}[provisa]${NC} %s\n" "$*" >&2; }
 # macOS ships /bin/bash 3.2 (ScriptRunner invokes /bin/bash), which lacks the
 # ${var,,} lowercase expansion — use this helper instead.
 _lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
-# ── Copy images into provisa home for VM access ───────────────────────────────
+# ── Stage this release's images ──────────────────────────────────────────────
+# A directory of image tarballs (images, obs-images, demo-images) records two things: .version, the
+# release its files are from, written once they are all there, and .loaded, written once Docker has
+# them all. One of another release, or with no .version, is emptied and staged again: an upgrade
+# must not run the old release's images.
+images_staged() { [ -f "$1/.version" ] && [ "$(cat "$1/.version")" = "$PROVISA_VERSION" ]; }
+images_loaded() { images_staged "$1" && [ -f "$1/.loaded" ]; }
+
+# The Trino engine image is its own release asset; the core images are one asset each. Called plainly,
+# never in a condition, where bash would go on past a failed copy.
 stage_images() {
   local staged="${PROVISA_HOME}/images"
-  if [ -d "$staged" ] && [ "$(ls -A "$staged" 2>/dev/null)" ]; then
-    return 0
-  fi
-  mkdir -p "$staged"
-
-  # 1. Sibling .images next to the .app (running directly from mounted DMG)
-  local bundle_parent
-  bundle_parent="$(dirname "$BUNDLE_DIR")"
-  local src=""
-  for candidate in "${bundle_parent}/images" "${bundle_parent}/.images"; do
-    if [ -d "$candidate" ] && ls "$candidate"/*.tar.gz &>/dev/null 2>&1; then
-      src="$candidate"
-      break
-    fi
-  done
-
-  # 2. Scan mounted DMG volumes (user dragged .app to Applications but DMG still open)
-  if [ -z "$src" ]; then
-    for vol_images in /Volumes/*/images /Volumes/*/.images; do
-      if [ -d "$vol_images" ] && ls "$vol_images"/*.tar.gz &>/dev/null 2>&1; then
-        src="$vol_images"
-        break
-      fi
-    done
-  fi
-
-  # 3. Fallback: images embedded inside the bundle (not typical in Option C)
-  if [ -z "$src" ] && [ -d "$IMAGES_DIR" ] && ls "$IMAGES_DIR"/*.tar.gz &>/dev/null 2>&1; then
-    src="$IMAGES_DIR"
-  fi
-
-  if [ -z "$src" ]; then
-    # Slim base: core images aren't bundled in the DMG. Acquire the core image assets
-    # (local-first beside the installer for airgap, else download). This is the Trino/
-    # Docker tier's image source; the native tier never reaches here.
-    local version="${PROVISA_VERSION:-}"
-    if [ -z "$version" ] && command -v provisa &>/dev/null; then
-      version="$(provisa version 2>/dev/null | head -1 | awk '{print $NF}')" || version=""
-    fi
-    # The Trino engine ships as its own release asset. Same staging dir; the loader takes
-    # every tarball it finds there. First: acquire_addon skips a non-empty destination.
-    acquire_addon "Trino engine image" "provisa-trino-image-${version}.tar.gz" "$staged" "y"
-    acquire_core_images "$version" "$staged" || exit 1
-    if [ ! "$(ls -A "$staged" 2>/dev/null)" ]; then
-      err "Core images unavailable. Place provisa-core-images-arm64-*.sha256, the assets it lists and provisa-trino-image-*.tar.gz beside the installer and re-run."
-      exit 1
-    fi
-    return 0
-  fi
-
-  info "Staging images to ${staged}..."
-  cp "$src"/*.tar.gz "$staged/"
+  if images_staged "$staged"; then return 0; fi
+  unpack_release_asset "Trino engine image" "provisa-trino-image-${PROVISA_VERSION}.tar.gz" "$staged"
+  acquire_core_images "$PROVISA_VERSION" "$staged"
+  printf '%s' "$PROVISA_VERSION" > "${staged}/.version"
 }
+
 # ── Put a release asset's files in a directory (local-first, else download) ───
 # Empties <dir> and extracts this release's asset <filename> into it: the copy beside the installer
 # (_core_asset_local), which needs no network, else one downloaded from the release. Exits, naming
@@ -452,10 +413,11 @@ download_release_asset() {
 acquire_addon() {
   local label="$1" filename="$2" dest_dir="$3" selected="$4"
 
-  if [ -d "$dest_dir" ] && [ "$(ls -A "$dest_dir" 2>/dev/null)" ]; then
+  if images_staged "$dest_dir"; then
     info "${label} already present — skipping."
     return 0
   fi
+  rm -rf "$dest_dir"
   mkdir -p "$dest_dir"
 
   local src="" cand
@@ -474,6 +436,7 @@ acquire_addon() {
   if [ -n "$src" ]; then
     info "Extracting ${label} from ${src} (offline)..."
     tar -xzf "$src" -C "$dest_dir"
+    printf '%s' "$PROVISA_VERSION" > "${dest_dir}/.version"
     ok "${label} extracted."
     return 0
   fi
@@ -501,6 +464,7 @@ acquire_addon() {
     local tmp="${PROVISA_HOME}/${filename}"
     if download_release_asset simpleishard-llc/provisa "$version" "$filename" "$tmp"; then
       tar -xzf "$tmp" -C "$dest_dir"; rm -f "$tmp"
+      printf '%s' "$PROVISA_VERSION" > "${dest_dir}/.version"
       ok "${label} downloaded and extracted."
     else
       err "Download failed. Place ${filename} beside the installer and re-run."
@@ -761,6 +725,39 @@ load_images() {
     info "  docker load $(basename "$f")"
     docker load -i "$f" >/dev/null
   done
+  touch "${dir}/.loaded"
+}
+
+# ── Upgrade the Docker tier of a completed install ───────────────────────────
+# Once per release: the images, compose files and plugins the install runs are replaced by this
+# release's. The images are fetched before the compose files change, so a launch that stops for a
+# missing one leaves a stack that still starts. Containers and volumes are not touched.
+upgrade_docker_tier() {
+  local dirs="images" exts="" ext dir
+  if [ -f "${PROVISA_HOME}/extensions/observability/docker-compose.observability.yml" ]; then
+    exts="observability"; dirs="$dirs obs-images"
+  fi
+  if [ -f "${PROVISA_HOME}/extensions/demo/docker-compose.demo.yml" ]; then
+    exts="$exts demo"; dirs="$dirs demo-images"
+  fi
+  for dir in $dirs; do
+    if images_loaded "${PROVISA_HOME}/${dir}"; then continue; fi
+    require_docker
+    if [ "$dir" = images ]; then
+      stage_images
+    elif ! images_staged "${PROVISA_HOME}/${dir}"; then
+      unpack_release_asset "The ${dir}" "provisa-${dir}-${PROVISA_VERSION}.tar.gz" "${PROVISA_HOME}/${dir}"
+      printf '%s' "$PROVISA_VERSION" > "${PROVISA_HOME}/${dir}/.version"
+    fi
+  done
+  stage_compose
+  stage_trino_plugins
+  for ext in $exts; do
+    cp "${PROVISA_HOME}/compose/docker-compose.${ext}.yml" "${PROVISA_HOME}/extensions/${ext}/"
+  done
+  for dir in $dirs; do
+    if ! images_loaded "${PROVISA_HOME}/${dir}"; then load_images "${PROVISA_HOME}/${dir}"; fi
+  done
 }
 
 # ── Install CLI symlink ───────────────────────────────────────────────────────
@@ -788,14 +785,7 @@ main() {
     # stays on the old release until this restages it (no-op when the versions already match).
     # The Docker tier's files may have to be downloaded: before the app is replaced.
     if grep -q '^runtime: docker' "${PROVISA_HOME}/config.yaml"; then
-      stage_compose
-      stage_trino_plugins
-      local ext
-      for ext in observability demo; do
-        if [ -f "${PROVISA_HOME}/extensions/${ext}/docker-compose.${ext}.yml" ]; then
-          cp "${PROVISA_HOME}/compose/docker-compose.${ext}.yml" "${PROVISA_HOME}/extensions/${ext}/"
-        fi
-      done
+      upgrade_docker_tier
     fi
     install_to_applications
     if [ -d "${PROVISA_HOME}/venv" ]; then
