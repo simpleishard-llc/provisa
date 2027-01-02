@@ -4550,8 +4550,8 @@ async def _rebuild_schemas_impl(
         tracked_functions, tracked_webhooks = await _load_tracked_functions_and_webhooks(
             conn, tables, domains
         )
-        # REQ-1677, REQ-2155: child-precedence RLS -- a role's own rule for a table (REQ-1679: or
-        # an action) stands, else its parents' rules ORed.
+        # REQ-1677, REQ-2155: a role's own rule for a table (REQ-1679: or an action) AND the OR of
+        # what its parents resolve, their rules on the domains above the table's among them.
         # REQ-1384: one predicate per (role, table) — the table's own or its domain's rule,
         # AND-ed with every rule on a tag the table carries and (REQ-1363) with the rule on every
         # domain above the table's. Resolved here so the governance
