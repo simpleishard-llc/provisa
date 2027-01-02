@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: fff7dc15-7400-4169-8ec7-73d876343661
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -555,6 +556,116 @@ def lean(
     )
 
 
+# ── One form: a CTE of triples for each relationship of the query ─────────────────────────────
+
+
+class Triples:
+    """A relationship of the query as (from key, relationship id, to key), one arm for each type it
+    may be; of several, with the types. ``text``: both engines' keys of every type in one text
+    column; else a column for each type of key, the other's holding a constant."""
+
+    def __init__(self, g: Graph, rels: list[int], text: bool = False):
+        self.g, self.rels, self.text = g, rels, text
+        self.several = len(rels) > 1
+        self.split = self.several and not text
+
+    def _place(self, t: int, key: str, side: str) -> str:
+        if not self.several:
+            return f"{key} AS {side}"
+        if self.text:
+            return f"{t} AS {side}t, CAST({key} AS TEXT) AS {side}"
+        number, word = ("CAST(0 AS BIGINT)", key) if t in self.g.text else (key, "CAST('' AS TEXT)")
+        return f"{t} AS {side}t, {number} AS {side}, {word} AS {side}x"
+
+    def cte(self, name: str, how: str) -> str:
+        arms = []
+        for k in self.rels:
+            a, b = self.g.rels[k]
+            kind = f"{k} AS rt, " if self.several else ""
+            arms.append(
+                f"SELECT {self._place(a, 'src', 'f')}, {kind}id AS r, {self._place(b, 'dst', 't')}"
+                f" FROM g.{self.g.name}.e{k}"
+            )
+        return f"{name} AS {how}(" + "\n  UNION ALL ".join(arms) + ")"
+
+    def columns(self, side: str) -> list[str]:
+        """The columns that say which node is at ``side`` (f: from, t: to)."""
+        if not self.several:
+            return [side]
+        return [f"{side}t", side, f"{side}x"] if self.split else [f"{side}t", side]
+
+    def same(self, left: str, side: str, right: str, other: str) -> str:
+        pairs = zip(self.columns(side), self.columns(other))
+        return " AND ".join(f"{left}.{a} = {right}.{b}" for a, b in pairs)
+
+    def node(self, t: int, alias: str, triple: str, side: str) -> str:
+        """That ``triple``'s ``side`` is the row of node type ``t`` read as ``alias``."""
+        if not self.several:
+            return f"{triple}.{side} = {alias}.id"
+        if self.text:
+            return f"{triple}.{side}t = {t} AND {triple}.{side} = CAST({alias}.id AS TEXT)"
+        column = f"{side}x" if t in self.g.text else side
+        return f"{triple}.{side}t = {t} AND {triple}.{column} = {alias}.id"
+
+    def any_node(self) -> str:
+        """Every node of the graph, placed as a triple's ``t`` side is, with its key as text."""
+        return " UNION ALL ".join(
+            f"SELECT {self._place(t, 'id', 't')}, CAST(id AS TEXT) AS id FROM g.{self.g.name}.n{t}"
+            for t in range(self.g.types)
+        )
+
+    def apart(self, left: str, right: str) -> str:
+        if not self.several:
+            return f"{left}.r <> {right}.r"
+        return f"NOT ({left}.rt = {right}.rt AND {left}.r = {right}.r)"
+
+
+def walked(held: Triples, hops: int | None, start: str, end: int | None, how: str) -> str:
+    """The lean recursion over one CTE of triples."""
+    h1, h2, below = (", 1 AS h", ", w.h + 1", f" WHERE w.h < {hops}") if hops else ("", "", "")
+    node = f"g.{held.g.name}.n"
+    stands = ", ".join(f"r.{c}" for c in held.columns("t"))
+    to = (
+        f"{node}{end} AS b ON {held.node(end, 'b', 'w', 't')}"
+        if end is not None
+        else f"({held.any_node()}) AS b ON {held.same('b', 't', 'w', 't')}"
+    )
+    return (
+        f"WITH RECURSIVE {held.cte('hop', how)},\nw AS (\n  SELECT a.id AS s, {stands}{h1}"
+        f" FROM {node}0 AS a JOIN hop AS r ON {held.node(0, 'a', 'r', 'f')} WHERE {start}\n"
+        f"  UNION\n  SELECT w.s, {stands}{h2} FROM w JOIN hop AS r"
+        f" ON {held.same('r', 'f', 'w', 't')}{below}\n)\n"
+        f'SELECT DISTINCT w.s AS "a.id", b.id AS "b.id" FROM w JOIN {to}'
+    )
+
+
+def joined(hops: list[Triples], start: str, end: str, distinct: bool, how: str = "") -> str:
+    """A query written hop by hop: a CTE of triples a relationship, joined on the nodes they share.
+    A node's table is read for its start's condition and where its end is asked for."""
+    g = hops[0].g
+    node, last = f"g.{g.name}.n", len(hops)
+    sql = "WITH " + ",\n".join(h.cte(f"r{n}", how) for n, h in enumerate(hops, 1))
+    sql += (
+        '\nSELECT DISTINCT a.id AS "a.id", b.id AS "b.id"' if distinct else "\nSELECT count(*) AS n"
+    )
+    sql += f" FROM {node}0 AS a JOIN r1 ON {hops[0].node(0, 'a', 'r1', 'f')}"
+    for n in range(2, last + 1):
+        on = [hops[n - 1].same(f"r{n}", "f", f"r{n - 1}", "t")]
+        on += [
+            hops[n - 1].apart(f"r{n}", f"r{m}")
+            for m in range(1, n)
+            if hops[m - 1].rels == hops[n - 1].rels
+        ]
+        sql += f" JOIN r{n} ON {' AND '.join(on)}"
+    if distinct or end:
+        sql += (
+            f" JOIN ({hops[-1].any_node()}) AS b ON {hops[-1].same('b', 't', f'r{last}', 't')}"
+            if hops[-1].several
+            else f" JOIN {node}0 AS b ON {hops[-1].node(0, 'b', f'r{last}', 't')}"
+        )
+    return sql + " WHERE " + " AND ".join(c for c in (start, end, "a.id > 0") if c)
+
+
 def rows_a_step(engine: Any, sql: str, form: str) -> Any:
     """How many rows each step of the walk ``sql`` adds."""
     defined = sql[: sql.rindex("\n)\n") + 3]
@@ -616,6 +727,13 @@ def test_distinct_ends(engine, graphs, say, name, hops, starts):
     if plain["d"] == plain["c"]:
         del plain["d"]  # no chain is written for it
     plain["b"] = lean(g, rels, hops, start, 0)
+    triples = Triples(g, rels)
+    plain["triples"] = walked(triples, hops, start, 0, "")
+    plain["triples, NOT MATERIALIZED"] = walked(triples, hops, start, 0, "NOT MATERIALIZED ")
+    if not one:
+        plain["triples, NOT MATERIALIZED, keys as text"] = walked(
+            Triples(g, rels, text=True), hops, start, 0, "NOT MATERIALIZED "
+        )
     plain["b with a node table"] = lean(g, rels, hops, start, 0, rule=True)
     if not one:
         plain["b, a column a type"] = lean(g, rels, hops, start, 0, columns=True)
@@ -635,6 +753,9 @@ def test_distinct_ends_of_a_walk_with_no_bound(engine, graphs, say, name, starts
     forms = {
         "b": summed(lean(g, rels, None, STARTS[starts], 0)),
         "b with a node table": summed(lean(g, rels, None, STARTS[starts], 0, rule=True)),
+        "triples, NOT MATERIALIZED": summed(
+            walked(Triples(g, rels), None, STARTS[starts], 0, "NOT MATERIALIZED ")
+        ),
     }
     cell = {"part": "no bound", "graph": name, "starts": starts}
     compared(engine, say, cell, forms, g.ends(_walks(starts, g), None, 0), CAP_S)
@@ -650,6 +771,9 @@ def test_distinct_ends_of_any_type(engine, graphs, say, name, hops, starts):
         "a": summed(provisas(query, model(g), engine, "a")),
         "now": summed(provisas(query, model(g), engine)),
         "b": summed(lean(g, list(range(len(g.rels))), hops, start, None)),
+        "triples, NOT MATERIALIZED": summed(
+            walked(Triples(g, list(range(len(g.rels)))), hops, start, None, "NOT MATERIALIZED ")
+        ),
     }
     cell = {"part": "any type", "graph": name, "hops": hops, "starts": starts}
     compared(engine, say, cell, forms, g.ends(_walks(starts, g), hops, None), CAP_S)
@@ -667,6 +791,9 @@ def test_many_relationships(engine, graphs, say, name, hops, starts):
         forms[form] = summed(provisas(query, lm, engine, form))
         written[form] = round((time.perf_counter() - at) * 1000)
     forms["b"] = summed(lean(g, rels, hops, start, 1))
+    forms["triples, NOT MATERIALIZED"] = summed(
+        walked(Triples(g, rels), hops, start, 1, "NOT MATERIALIZED ")
+    )
     forms["b, a column a type"] = summed(lean(g, rels, hops, start, 1, columns=True))
     cell = {"part": "scale", "graph": name, "hops": hops, "starts": starts}
     say(**cell, engine=engine.name, written_ms=written)
@@ -729,7 +856,7 @@ def hop_engine(request, graphs):
     with tempfile.TemporaryDirectory() as temp:
         made = Duck(temp) if request.param == "duckdb" else Pg(request.param, settings=_PG_CAPS)
         try:
-            for name in ("even1", "hub1"):
+            for name in ("even1", "hub1", "even6", "hub6"):
                 made.load(graphs[name])
             yield made
         finally:
@@ -793,8 +920,11 @@ def hop_forms(engine, g, rels, start, end, distinct) -> dict[str, str]:
     a = provisas(query, model(g, sorted(set(rels))), engine)
     begins = start or "a.id > 0"
     forms = {"a": a, "b": in_ctes(a), "c": stepped(g, rels, begins, end, distinct, False)}
+    each = [Triples(g, [k]) for k in rels]
+    forms["triples"] = joined(each, start, end, distinct)
     if engine.kind == "duckdb":
         forms["b, NOT MATERIALIZED"] = in_ctes(a, "NOT MATERIALIZED ")
+        forms["triples, NOT MATERIALIZED"] = joined(each, start, end, distinct, "NOT MATERIALIZED ")
     if distinct:
         forms["c, each node once"] = stepped(g, rels, begins, end, distinct, True)
     return {f: summed(s) if distinct else s for f, s in forms.items()}
@@ -823,6 +953,31 @@ def test_hop_by_hop(hop_engine, graphs, say, name, hops, starts, types, asked):
         figures, answer = timed(hop_engine, once, HOP_CAP_S)
         say(**cell, engine=hop_engine.name, form="c, each node once", **figures)
     compared(hop_engine, say, cell, forms, None, HOP_CAP_S)
+
+
+@pytest.mark.parametrize("asked", ["routes", "ends"])
+@pytest.mark.parametrize("starts", ["one", "many"])
+@pytest.mark.parametrize("hops", [2, 3, 4])
+@pytest.mark.parametrize("name", ["even6", "hub6"])
+def test_hop_by_hop_of_any_type(hop_engine, graphs, say, name, hops, starts, asked):
+    """Each relationship any of thirteen types, its nodes' keys integers and, of one type, text."""
+    g = graphs[name]
+    start, distinct = STARTS[starts], asked == "ends"
+    via = "".join(f"-->({'b' if n == hops else f'x{n}'})" for n in range(1, hops + 1))
+    what = "DISTINCT a.id, b.id" if distinct else "count(*) AS n"
+    at = time.perf_counter()
+    a = provisas(f"MATCH (a:N0){via} WHERE {start} RETURN {what}", model(g), hop_engine)
+    written_ms = round((time.perf_counter() - at) * 1000)
+    forms = {"a": a}
+    for text in (False, True):
+        each = [Triples(g, list(range(len(g.rels))), text)] * hops
+        kept = "keys as text" if text else "a column a type of key"
+        forms[f"triples, {kept}"] = joined(each, start, "", distinct, "NOT MATERIALIZED ")
+    cell = {"part": "hop by hop, any type", "graph": name, "hops": hops, "starts": starts}
+    forms = {f: summed(q) if distinct else q for f, q in forms.items()}
+    compared(
+        hop_engine, say, {**cell, "asked": asked}, forms, None, HOP_CAP_S, written_ms=written_ms
+    )
 
 
 @pytest.mark.parametrize("hops", [2, 4, 5, 6])
@@ -954,7 +1109,11 @@ def test_what_ends_it_on_duckdb(graphs, say, tmp_path, limit, what):
     edges.write_text("src,dst\n" + "".join(f"{s},{d}\n" for s, d in graphs["even1"].edges[0]))
     asked = [str(edges), _EXPLODING[what].format("edges"), *_DUCK_LIMITS[limit]]
     ran = subprocess.run(
-        [sys.executable, __file__, json.dumps(asked)], capture_output=True, text=True, timeout=180
+        [sys.executable, __file__, json.dumps(asked)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[2])},
     )
     figures = (
         json.loads(ran.stdout.splitlines()[-1])
