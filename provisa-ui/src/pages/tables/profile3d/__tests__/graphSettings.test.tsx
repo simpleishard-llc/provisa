@@ -15,7 +15,12 @@
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, renderHook, screen, waitFor } from "../../../../test-utils/render";
-import { bindStorageScope, getStored, setStored, storageScope } from "../../../../lib/browserStorage";
+import {
+  bindStorageScope,
+  getStored,
+  setStored,
+  storageScope,
+} from "../../../../lib/browserStorage";
 import {
   chosenNow,
   restoreSettings,
@@ -43,6 +48,9 @@ vi.mock("../../../../components/graph3d/graphScene", () => ({
         "focus",
         "setFlat",
         "setArcs",
+        "watchView",
+        "readerView",
+        "showView",
       ])
         calls[m] = vi.fn();
       Object.assign(this, calls);

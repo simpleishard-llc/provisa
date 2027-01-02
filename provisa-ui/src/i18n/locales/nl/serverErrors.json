@@ -1315,6 +1315,9 @@
       "term_not_offered": "Geen actieve term die u kunt kiezen heet {{type}}.",
       "separate_taken": "Er bestaat al een term met de naam {{name}}.",
       "bad_choice": "Kies een bestaande term, of een aparte, voor een type naam dat in tekst is gevonden."
+    },
+    "text_scan": {
+      "bad_interval": "De tijd tussen scans is een geheel aantal minuten van 1 tot en met {{most}}."
     }
   }
 }

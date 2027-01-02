@@ -1315,6 +1315,9 @@
       "term_not_offered": "Aucun terme en service que vous pouvez choisir ne se nomme {{type}}.",
       "separate_taken": "Un terme nommé {{name}} existe déjà.",
       "bad_choice": "Choisissez un terme existant, ou un terme distinct, pour un type de nom trouvé dans le texte."
+    },
+    "text_scan": {
+      "bad_interval": "Le temps entre les analyses est un nombre entier de minutes de 1 à {{most}}."
     }
   }
 }

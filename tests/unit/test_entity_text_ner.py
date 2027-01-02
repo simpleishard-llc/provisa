@@ -159,6 +159,10 @@ def test_an_unknown_handling_or_type_is_refused_by_name():
         ({"types": {"animal": {"handling": ADD}}}, "unknown_type"),
         ({"placement": "moon"}, "unknown_placement"),
         ({"budget": {"server": 0}}, "bad_budget"),
+        ({"interval_minutes": 0}, "bad_interval"),
+        ({"interval_minutes": 2.5}, "bad_interval"),
+        ({"interval_minutes": True}, "bad_interval"),
+        ({"interval_minutes": 525_601}, "bad_interval"),
     ):
         with pytest.raises(SettingRefused) as refused:
             parse_settings(block, ["company"])
@@ -180,6 +184,14 @@ def test_a_narrowed_tag_uses_only_the_types_whose_entities_it_names():
     assert owned.widened(frozenset({"text_person"})) == {"text_person", "contact"}
     assert owned.widened(None) is None
     assert settings.used(frozenset({"product"})) == {}
+
+
+def test_how_often_a_scan_runs_changes_nothing_it_finds():
+    """A new interval so makes no text be scanned again."""
+    assert parse_settings(None, []).interval_minutes == 5
+    hourly = parse_settings({"interval_minutes": 60}, [])
+    assert hourly.interval_minutes == 60
+    assert hourly.fingerprint == parse_settings(None, []).fingerprint
 
 
 def test_the_settings_fingerprint_follows_each_types_handling_and_entity():

@@ -1315,6 +1315,9 @@
       "term_not_offered": "No term in service that you can choose is named {{type}}.",
       "separate_taken": "A term named {{name}} already exists.",
       "bad_choice": "Choose an existing term, or a separate one, for a type of name found in text."
+    },
+    "text_scan": {
+      "bad_interval": "The time between scans is a whole number of minutes from 1 to {{most}}."
     }
   }
 }

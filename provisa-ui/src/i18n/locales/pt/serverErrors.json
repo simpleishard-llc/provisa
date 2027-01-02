@@ -1315,6 +1315,9 @@
       "term_not_offered": "Nenhum termo em serviço que você possa escolher se chama {{type}}.",
       "separate_taken": "Já existe um termo chamado {{name}}.",
       "bad_choice": "Escolha um termo existente, ou um separado, para um tipo de nome encontrado no texto."
+    },
+    "text_scan": {
+      "bad_interval": "O tempo entre varreduras é um número inteiro de minutos de 1 a {{most}}."
     }
   }
 }

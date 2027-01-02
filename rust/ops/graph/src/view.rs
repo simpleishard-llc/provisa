@@ -2,6 +2,8 @@
 // between them. It is the graph itself and which label sets and types are chosen: no array of the
 // graph is copied to choose.
 
+use crate::led::Led;
+use crate::run::{Run, Stopped};
 use crate::Graph;
 
 #[derive(Clone, Debug)]
@@ -75,7 +77,11 @@ impl View {
         if at.as_ref().map_or(count, |_| chosen as usize) > i32::MAX as usize {
             return Err(format!("an algorithm runs over at most {} nodes", i32::MAX));
         }
-        let mut out = Joined { starts: vec![0], targets: Vec::new(), counts: Vec::new() };
+        let mut out = Joined {
+            starts: vec![0],
+            targets: Vec::new(),
+            counts: Vec::new(),
+        };
         if self.sets.is_none() && self.types.is_none() {
             out.targets.reserve(links.targets.len());
             out.counts.reserve(links.targets.len());
@@ -106,11 +112,30 @@ impl View {
             out.targets.extend(some.iter().map(|(target, _)| *target));
             out.counts.extend(some.iter().map(|(_, times)| *times));
             let end = i32::try_from(out.targets.len());
-            out.starts.push(end.map_err(|_| {
-                format!("an algorithm runs over at most {} pairs of joined nodes", i32::MAX)
-            })?);
+            out.starts
+                .push(end.map_err(|_| format!("an algorithm runs over at most {} pairs of joined nodes", i32::MAX))?);
         }
         Ok(out)
+    }
+
+    /// Its relationships as the algorithms walk them, in the order of the nodes led to.
+    pub fn led(&self, run: &Run) -> Result<Led, Stopped> {
+        let links = &self.graph.links;
+        let nodes: Vec<u32> = self.nodes().map(|i| i as u32).collect();
+        let mut at = vec![LEFT_OUT; self.graph.nodes.ids.len()];
+        for (position, node) in nodes.iter().enumerate() {
+            at[*node as usize] = position as u32;
+        }
+        Led::of(nodes.len(), run, |position, some| {
+            let node = nodes[position] as usize;
+            for link in links.starts[node] as usize..links.starts[node + 1] as usize {
+                let chosen = self.types.as_ref().is_none_or(|t| t[links.type_of[link] as usize]);
+                let target = at[links.targets[link] as usize];
+                if chosen && target != LEFT_OUT {
+                    some.push(target);
+                }
+            }
+        })
     }
 }
 
@@ -126,7 +151,8 @@ mod tests {
         let kinds = ["R".to_string(), "S".to_string()];
         let from = [10, 10, 10, 10, 11, 13, 14];
         let to = [13, 11, 13, 13, 11, 14, 10];
-        b.relate(&from, &to, &kinds, &[0, 0, 1, 0, 0, 1, 0], Orientation::Natural).unwrap();
+        b.relate(&from, &to, &kinds, &[0, 0, 1, 0, 0, 1, 0], Orientation::Natural)
+            .unwrap();
         b.finish(vec![]).unwrap()
     }
 

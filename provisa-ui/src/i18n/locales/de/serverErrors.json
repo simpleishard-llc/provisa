@@ -1315,6 +1315,9 @@
       "term_not_offered": "Kein aktiver Begriff, den Sie wählen können, heißt {{type}}.",
       "separate_taken": "Ein Begriff namens {{name}} existiert bereits.",
       "bad_choice": "Wählen Sie für einen Typ von im Text gefundenen Namen einen vorhandenen oder einen eigenen Begriff."
+    },
+    "text_scan": {
+      "bad_interval": "Die Zeit zwischen Scans ist eine ganze Zahl von Minuten von 1 bis {{most}}."
     }
   }
 }

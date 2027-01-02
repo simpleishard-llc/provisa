@@ -408,6 +408,12 @@ async def list_entities(conn: "Connection") -> list[dict]:
     return [await _with_live_canonical(conn, _entity_row(r)) for r in rows]
 
 
+async def retired_names(conn: "Connection") -> set[str]:
+    """The name of every entity out of service."""
+    rows = await conn.execute_core(select(entities.c.name).where(entities.c.retired.is_(True)))
+    return set(rows.scalars().all())
+
+
 async def resolve_no_longer_against(conn: "Connection", name: str, *, by: str | None) -> None:
     """REQ-2282: entity ``name`` has left service, so no type of name found in text resolves
     against it in the org's ``text_scan`` setting, which names entities in service alone."""

@@ -1315,6 +1315,9 @@
       "term_not_offered": "沒有您可以選擇的名為 {{type}} 的有效詞語。",
       "separate_taken": "名為 {{name}} 的詞語已存在。",
       "bad_choice": "請為文字中發現的名稱類型選擇現有詞語或獨立的詞語。"
+    },
+    "text_scan": {
+      "bad_interval": "掃描間隔是 1 到 {{most}} 之間的整數分鐘。"
     }
   }
 }

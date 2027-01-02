@@ -77,6 +77,7 @@ from provisa.core.ir_types import (
     interval_value,
 )
 from provisa.core.pg_money import cash_in
+from provisa.core.pg_session import UNDO, taken_by
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import RowLoad
@@ -1107,10 +1108,12 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         weakref.WeakValueDictionary()
     )
 
-    def __init__(self, use_pgbouncer: bool = False, *, wipe: str | None = None) -> None:
-        """``wipe``: SQL sent as each connection is given back, by whichever path read on it, to
-        undo what a statement may have left there; the next reader's statement follows it."""
-        self._wipe = wipe
+    def __init__(self, use_pgbouncer: bool = False, *, undo: Sequence[str] = ()) -> None:
+        """``undo``: the statements sent together as each connection is given back, by whichever
+        path read on it, to undo what a statement may have left there; the next reader's statement
+        follows them."""
+        self._undo = undo
+        self._wipe: str | None = None  # those of them the server takes (connect)
         self._pool: ConnectionPool[psycopg.Connection[Any]] | None = None
         # Who lends the pool's connections: it holds the ones no request uses (REQ-2404).
         self._lender: pgexec.Lender[_Held] | None = None
@@ -1174,10 +1177,26 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         try:
             # min_pool connections open now, so an unreachable source fails at registration.
             pool.wait(timeout=self._ACQUIRE_TIMEOUT)
+            # None behind PgBouncer, which may run them on another session than the statement's.
+            if self._undo and not self._use_pgbouncer:
+                self._wipe = self._undone_by(pool)
         except BaseException:
             pool.close()
             raise
         self._use(pool)
+
+    def _undone_by(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> str | None:
+        """The statements of ``_undo`` ``pool``'s server takes (``taken_by``), sent together from now
+        on. A refusal that is none of its exceptions fails the connect."""
+        with pool.connection() as conn:
+            taken = taken_by(
+                pool.name,
+                self._undo,
+                lambda statement: conn.execute(_q(statement)),
+                psycopg.Error,
+                lambda refused: refused.sqlstate,
+            )
+        return "; ".join(taken) or None
 
     def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
         """Lend ``pool``'s connections."""
@@ -1354,13 +1373,16 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
 
         from provisa.pgwire.pg_passthrough import BorrowedPgConnection
 
-        # The passthrough reads the socket itself, and would read a wipe's answer as its own. The
-        # pool that wipes is the engine's for lent reads; its passthrough has another.
-        assert self._wipe is None
         shield = request_deadline.shielded()
         with shield.lock:  # until the caller holds the release (the returned object)
             shield.settle()
             held = self._lend()
+            # The passthrough reads the socket itself, and would read a wipe's answer as its own.
+            held.session.settle()
+            while held.session.discarded:  # lost while idle; one just opened has no wipe to take
+                self._release(held, None)
+                held = self._lend()
+                held.session.settle()
             conn = held.conn
 
             def _release(discard: bool) -> None:
@@ -1585,3 +1607,10 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
     @property
     def is_connected(self) -> bool:
         return self._pool is not None
+
+
+def source_driver() -> PostgreSQLDriver:  # REQ-2404
+    """The driver of a source: each connection is given back as it was opened, whatever the source's
+    own functions did to its session (a view's body, a cast, a row policy may call one, which no
+    statement says)."""
+    return PostgreSQLDriver(undo=UNDO)

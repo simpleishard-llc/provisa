@@ -90,3 +90,9 @@ async def test_yugabytedb_bulk_load_is_whole_or_not_at_all(pool):  # REQ-586
     await load_and_fail(
         pool, _SID, "public", "widgets", ("id", "name"), ["not a number", "x"], count=25_000
     )
+
+
+async def test_yugabytedb_connection_is_lent_as_it_was_opened(pool):  # REQ-2404
+    from tests.integration.session_state_checks import lent_as_it_was_opened
+
+    await lent_as_it_was_opened(pool, _SID)

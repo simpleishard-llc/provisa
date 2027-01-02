@@ -1315,6 +1315,9 @@
       "term_not_offered": "没有您可以选择的名为 {{type}} 的有效术语。",
       "separate_taken": "名为 {{name}} 的术语已存在。",
       "bad_choice": "请为文本中发现的名称类型选择现有术语或单独的术语。"
+    },
+    "text_scan": {
+      "bad_interval": "扫描间隔是 1 到 {{most}} 之间的整数分钟。"
     }
   }
 }
