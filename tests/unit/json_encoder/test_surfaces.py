@@ -454,6 +454,38 @@ def test_jsonapi_req1929_ids(includes, keys, base_keys):
         )
 
 
+def test_jsonapi_position_ids_of_paths_sharing_a_name():
+    """Two include paths ending in one relationship name: each position id says its path."""
+    cols = [
+        C("status"),
+        C("item_id", "items", "one-to-many"),
+        C("part_id", "items.detail", "one-to-many"),
+        C("cust_id", "customer", "many-to-one"),
+        C("cust_name", "customer.detail", "one-to-many"),
+    ]
+    t, plan = joined_table(project(orders(), cols), cols)
+    assert (
+        jsonapi(
+            t,
+            plan,
+            base_keys=(),
+            includes=("items.detail", "customer.detail"),
+            include_keys={
+                "items": ["item_id"],
+                "items.detail": [],
+                "customer": ["cust_id"],
+                "customer.detail": [],
+            },
+            include_names={
+                "items.detail": ("detail", {"part_id": "part_ref"}),
+                "customer.detail": ("detail", {"cust_name": "name"}),
+            },
+            page_size=1000,
+        )
+        == "ok"
+    )
+
+
 def test_jsonapi_position_id_escapes_parent():
     """The parent id's ':' and '\\' are escaped in a position id."""
     t = pa.table({"k": ["a:b", "c\\d", "e"], "item": pa.array([1, 2, 3], pa.int64())})

@@ -461,11 +461,13 @@ fn links(out: &mut Vec<u8>, a: &JsonApi, has_next: bool) {
 }
 
 /// One `?include=` path: the path, its type (its last relationship's physical name), and the
-/// paths one relationship further along it.
+/// paths one relationship further along it. `shared`: another path ends in the same name, so its
+/// resources are of the same type.
 struct IncNode {
     path: String,
     name: String,
     children: Vec<usize>,
+    shared: bool,
 }
 
 /// An included type's resources, first seen first, each with its id and its relationships to
@@ -492,7 +494,7 @@ fn include_nodes(includes: &[String]) -> (Vec<IncNode>, Vec<usize>) {
             let idx = match nodes.iter().position(|n| n.path == path) {
                 Some(i) => i,
                 None => {
-                    nodes.push(IncNode { path: path.clone(), name: seg.to_string(), children: Vec::new() });
+                    nodes.push(IncNode { path: path.clone(), name: seg.to_string(), children: Vec::new(), shared: false });
                     let i = nodes.len() - 1;
                     match parent {
                         Some(p) => nodes[p].children.push(i),
@@ -504,31 +506,38 @@ fn include_nodes(includes: &[String]) -> (Vec<IncNode>, Vec<usize>) {
             parent = Some(idx);
         }
     }
+    for i in 0..nodes.len() {
+        nodes[i].shared = nodes.iter().enumerate().any(|(j, n)| j != i && n.name == nodes[i].name);
+    }
     (nodes, roots)
 }
 
 /// An included resource's id by position (REQ-1929): a one-to-many include whose target
 /// declares no primary key names each child by its parent's id and its position among that
 /// parent's included resources (`<parent>:<n>`, each `:` and `\` in the parent's id escaped), so
-/// children sharing a foreign key, or a position under different parents, stay distinct.
-fn position_id(parent: &[u8], n: usize) -> Vec<u8> {
+/// children sharing a foreign key, or a position under different parents, stay distinct. Where
+/// another path ends in the same relationship name, parents of two types may share an id, so the
+/// path comes first (`<path>:<parent>:<n>`).
+fn position_id(path: Option<&str>, parent: &[u8], n: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(parent.len() + 4);
-    for &b in parent {
-        if b == b'\\' || b == b':' {
-            out.push(b'\\');
+    for part in path.map(str::as_bytes).into_iter().chain([parent]) {
+        for &b in part {
+            if b == b'\\' || b == b':' {
+                out.push(b'\\');
+            }
+            out.push(b);
         }
-        out.push(b);
+        out.push(b':');
     }
-    out.push(b':');
     out.extend_from_slice(n.to_string().as_bytes());
     out
 }
 
 /// An included resource's id: its id columns' text; with none, its position under `parent`;
 /// with no id columns given, its `id` column.
-fn included_id(t: &Tree, io: u32, keys: Option<&Vec<String>>, parent: &[u8], n: usize) -> Res<Vec<u8>> {
+fn included_id(t: &Tree, io: u32, keys: Option<&Vec<String>>, path: Option<&str>, parent: &[u8], n: usize) -> Res<Vec<u8>> {
     match keys {
-        Some(k) if k.is_empty() => Ok(position_id(parent, n)),
+        Some(k) if k.is_empty() => Ok(position_id(path, parent, n)),
         Some(k) => resource_id(t, io, k),
         None => {
             let mut s = Vec::new();
@@ -574,7 +583,7 @@ fn extract_included(t: &mut Tree, o: u32, oid: &[u8], at: &[usize], nodes: &[Inc
             if let Some((_, map)) = names {
                 io = Renamer { t: &mut *t }.rename_obj(io, map);
             }
-            let rid = included_id(t, io, keys, oid, n)?;
+            let rid = included_id(t, io, keys, node.shared.then_some(node.path.as_str()), oid, n)?;
             let child_links = extract_included(t, io, &rid, &node.children, nodes, a, buckets)?;
             let mut ident = Vec::new();
             identifier(&mut ident, node.name.as_bytes(), &rid)?;
