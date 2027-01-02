@@ -548,6 +548,7 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
     async def _engine_loops() -> None:
         if state.federation_engine.is_connected():
+            from provisa.entities.removal import RemovedTables
             from provisa.mv.refresh import reclamation_loop
 
             # REQ-1882: long-lived loops that touch the engine/control plane run on their own
@@ -566,6 +567,7 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
                     functools.partial(_swept_registries, state, shared_engine),
                     should_run=_holder.holds,
                     engine_serving=_engine_serving,
+                    removed_entities=RemovedTables(state).sweep,
                 ),
                 name="mv-reclamation",
             )

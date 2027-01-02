@@ -17,6 +17,9 @@ asked for are read outward from the start, a step at a time, through the Cypher 
 caller, so a path holds only nodes and relationships the caller may read, each as a statement
 answers it. The paths are then worked out in memory. No read is cut: where a node has more
 relationships than the role's row cap answers, the call is refused by name.
+
+The searches over what was read run in Rust (rust/ops/graph, ``steps.rs``), which knows a node and a
+step by its number.
 """
 
 # Requirements: REQ-2448, REQ-2168
@@ -24,24 +27,29 @@ relationships than the role's row cap answers, the call is refused by name.
 from __future__ import annotations
 
 import asyncio
-import heapq
-import itertools
 import math
-from collections import defaultdict, deque
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
+import numpy as np
+
+from provisa._encoders import graph as compiled
 from provisa.api.errors import ApiError
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 from provisa.graph_analytics import nodes
+from provisa.graph_analytics.algorithms import LARGEST
+from provisa.graph_analytics.arrays import off_the_loop
 from provisa.graph_analytics.path_values import path_of
 from provisa.graph_analytics.projection import caller_graph_now, configured, quoted, read
 
 _OUT, _IN = "out", "in"
 #: Nodes whose relationships one statement reads.
 _BATCH = 500
+#: The most steps a walk counts to: no path that passes each node once is as long.
+_MOST_STEPS = 2**32 - 1
 
 
 @dataclass(frozen=True)
@@ -217,6 +225,29 @@ class Reading:
         )
 
 
+class Walked:
+    """The steps read, as the searches take them: each step and each node by its number."""
+
+    def __init__(self, reading: Reading) -> None:
+        self._steps = [step for out in reading.steps.values() for step in out]
+        self.nodes = list(reading.nodes)
+        self.number = {node: i for i, node in enumerate(self.nodes)}
+        self.search = compiled.Steps(
+            len(self.nodes),
+            np.array([self.number[s.start] for s in self._steps], dtype=np.uint32),
+            np.array([self.number[s.end] for s in self._steps], dtype=np.uint32),
+        )
+
+    def costs(self, cost: Callable[[Step], float]) -> np.ndarray:
+        return np.array([cost(step) for step in self._steps], dtype=np.float64)
+
+    def paths(self, found: tuple[bytearray, bytearray]) -> list[list[Step]]:
+        """The steps of each path a search answered."""
+        ends = np.frombuffer(found[0], dtype=np.int64).tolist()
+        steps = [self._steps[i] for i in np.frombuffer(found[1], dtype=np.uint32).tolist()]
+        return [steps[first:end] for first, end in zip([0, *ends], ends)]
+
+
 def _read_under(node: dict[str, Any]) -> list[str]:
     """The labels a relationship of ``node`` may name it by: a session node's own, ``""`` for one
     with none; a model node's one, which its graph identity starts with."""
@@ -370,39 +401,20 @@ def _tree_verdicts(
     return verdict
 
 
-def _tree(
-    starts: list[int],
-    steps: dict[int, list[Step]],
-    verdict: Callable[[int, int], Verdict],
-    most: float,
-    breadth: bool,
-) -> Iterator[tuple[int, list[Step]]]:
-    """The path to each node the walk answers, each node walked to once: its start and steps."""
-    reached: set[int] = set()
-    waiting: deque[Iterator[tuple[int, tuple[Step, ...]]]] = deque(
-        [iter([(start, ()) for start in starts])]
-    )
-    while waiting:
-        # Breadth first, the paths found first go on first; depth first, the one found last.
-        branch = waiting[0] if breadth else waiting[-1]
-        found = next(branch, None)
-        if found is None:
-            if breadth:
-                waiting.popleft()
-            else:
-                waiting.pop()
-            continue
-        start, walked = found
-        node = walked[-1].end if walked else start
-        if node in reached:
-            continue
-        reached.add(node)
-        answered, goes_on = verdict(node, len(walked))
-        if answered:
-            yield start, list(walked)
-        if goes_on and len(walked) < most:
-            onward = [(start, (*walked, step)) for step in steps[node]]
-            waiting.append(iter(onward))
+def _told(walked: Walked, starts: list[int], verdict: Callable[[int, int], Verdict]) -> bytes:
+    """Each node's verdicts as ``compiled.Steps.tree`` reads them. Past the start the depth changes
+    none, ``minLevel`` being at most 1."""
+    begun = set(starts)
+
+    def bits(node: int) -> int:
+        answered, goes_on = verdict(node, 1)
+        told = 4 * answered + 8 * goes_on
+        if node in begun:
+            answered, goes_on = verdict(node, 0)
+            told += answered + 2 * goes_on
+        return told
+
+    return bytes(bits(node) for node in walked.nodes)
 
 
 async def spanning_tree(args: dict, state: Any, role: str) -> list[dict]:
@@ -430,67 +442,26 @@ async def spanning_tree(args: dict, state: Any, role: str) -> list[dict]:
     while frontier and depth < most:
         onward = [n for n in frontier if verdict(n, depth)[1]]
         frontier, depth = await reading.expand(onward), depth + 1
-    found = await asyncio.to_thread(
-        lambda: list(
-            itertools.islice(
-                _tree(starts, reading.steps, verdict, most, bool(config["bfs"])),
-                None if limit == -1 else limit,
-            )
-        )
+    walked = await asyncio.to_thread(Walked, reading)
+    told = await asyncio.to_thread(_told, walked, starts, verdict)
+    froms, paths = await off_the_loop(
+        lambda: walked.search.tree(
+            [walked.number[start] for start in starts],
+            told,
+            None if bound == -1 else min(bound, _MOST_STEPS),
+            None if limit == -1 else min(limit, LARGEST),
+            not config["bfs"],
+        ),
+        walked.search,
     )
+    begun = [walked.nodes[i] for i in np.frombuffer(froms, dtype=np.uint32).tolist()]
+    found = list(zip(begun, walked.paths(paths), strict=True))
     if not found and config["optional"]:
         return [{"path": None}]
     return [{"path": reading.path(start, steps)} for start, steps in found]
 
 
 # --- apoc.algo ---------------------------------------------------------------------------------------
-
-
-def _to_end(
-    steps: dict[int, list[Step]], end: int, cost: Callable[[Step], float]
-) -> dict[int, float]:
-    """The least cost from each node that reaches ``end`` to it."""
-    into: dict[int, list[Step]] = defaultdict(list)
-    for out in steps.values():
-        for step in out:
-            into[step.end].append(step)
-    least: dict[int, float] = {}
-    queue = [(0.0, end)]
-    while queue:
-        so_far, node = heapq.heappop(queue)
-        if node in least:
-            continue
-        least[node] = so_far
-        for step in into[node]:
-            if step.start not in least:
-                heapq.heappush(queue, (so_far + cost(step), step.start))
-    return least
-
-
-def _cheapest(
-    steps: dict[int, list[Step]], start: int, end: int, cost: Callable[[Step], float], count: int
-) -> list[tuple[float, list[Step]]]:
-    """The ``count`` paths of least cost from ``start`` to ``end``, no node in one twice. A path
-    begun is taken up in the order of what it costs at the least once it reaches ``end``."""
-    least = _to_end(steps, end, cost)
-    if start not in least:
-        return []
-    order = itertools.count()
-    queue: list[tuple[float, int, float, tuple[Step, ...]]] = [(least[start], 0, 0.0, ())]
-    out: list[tuple[float, list[Step]]] = []
-    while queue and len(out) < count:
-        _, _, so_far, walked = heapq.heappop(queue)
-        node = walked[-1].end if walked else start
-        if node == end:
-            out.append((so_far, list(walked)))
-            continue
-        passed = {start, *(s.end for s in walked)}
-        for step in steps.get(node, ()):
-            if step.end in least and step.end not in passed:
-                spent = so_far + cost(step)
-                queued = (spent + least[step.end], -next(order), spent, (*walked, step))
-                heapq.heappush(queue, queued)
-    return out
 
 
 def _weigher(procedure: str, prop: str, otherwise: Any) -> Callable[[Step], float]:
@@ -546,45 +517,18 @@ async def dijkstra(args: dict, state: Any, role: str) -> list[dict]:
                     changed.add(step.end)
         bound = spent.get(end, math.inf) if count == 1 else math.inf
         frontier = {n for n in changed if n != end and spent[n] < bound}
-    found = await asyncio.to_thread(_cheapest, reading.steps, start, end, cost, count)
-    return [{"path": reading.path(start, steps), "weight": weight} for weight, steps in found]
-
-
-def _simple(steps: dict[int, list[Step]], start: int, end: int, most: int) -> Iterator[list[Step]]:
-    """Every path from ``start`` to ``end`` of at most ``most`` relationships, no node in one
-    twice."""
-    hops = _to_end(steps, end, lambda _step: 1.0)
-    walked: list[Step] = []
-    passed = {start}
-
-    def onward(node: int) -> Iterator[Step]:
-        return iter(
-            [
-                s
-                for s in steps.get(node, ())
-                if s.end in hops and len(walked) + 1 + hops[s.end] <= most
-            ]
+    walked = await asyncio.to_thread(Walked, reading)
+    costs = await asyncio.to_thread(walked.costs, cost)
+    first, last = walked.number[start], walked.number[end]
+    weights, found = await off_the_loop(
+        lambda: walked.search.cheapest(costs, first, last, min(count, LARGEST)), walked.search
+    )
+    return [
+        {"path": reading.path(start, steps), "weight": weight}
+        for weight, steps in zip(
+            np.frombuffer(weights, dtype=np.float64).tolist(), walked.paths(found), strict=True
         )
-
-    if start == end:
-        yield []
-        return
-    branches = [onward(start)]
-    while branches:
-        step = next(branches[-1], None)
-        if step is None:
-            branches.pop()
-            if walked:
-                passed.discard(walked.pop().end)
-            continue
-        if step.end in passed:
-            continue
-        if step.end == end:
-            yield [*walked, step]
-            continue
-        walked.append(step)
-        passed.add(step.end)
-        branches.append(onward(step.end))
+    ]
 
 
 async def all_simple_paths(args: dict, state: Any, role: str) -> list[dict]:
@@ -601,12 +545,14 @@ async def all_simple_paths(args: dict, state: Any, role: str) -> list[dict]:
     reached = {start, end}
     for _ in range(most):
         await reading.expand(frontier)
-        found = dict.fromkeys(s.end for n in frontier for s in reading.steps[n])
-        frontier = [n for n in found if n not in reached]
+        ends = dict.fromkeys(s.end for n in frontier for s in reading.steps[n])
+        frontier = [n for n in ends if n not in reached]
         reached.update(frontier)
         if not frontier:
             break
-    paths = await asyncio.to_thread(
-        lambda: sorted(_simple(reading.steps, start, end, most), key=len)
+    walked = await asyncio.to_thread(Walked, reading)
+    first, last = walked.number[start], walked.number[end]
+    found = await off_the_loop(
+        lambda: walked.search.simple(first, last, min(most, LARGEST)), walked.search
     )
-    return [{"path": reading.path(start, steps)} for steps in paths]
+    return [{"path": reading.path(start, steps)} for steps in walked.paths(found)]

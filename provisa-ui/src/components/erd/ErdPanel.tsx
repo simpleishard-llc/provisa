@@ -325,6 +325,7 @@ export function ErdPanel({
         preset="layered"
         testId="erd"
         exportName="erd"
+        remember={`erd.${place}`}
         exportData={exportData}
         options={graphOptions}
         collapsed={collapsedGroups}

@@ -21,6 +21,8 @@ import random
 from typing import Any
 
 from provisa.graph_analytics import modes, relationship_modes
+from provisa.graph_analytics.catalog import Relationships
+from tests.unit.gds_graphs import by_node
 
 type Node = tuple[int, tuple[str, ...], dict[str, Any]]
 type Relationship = tuple[int, int, str]
@@ -118,6 +120,12 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def _joined(held: Relationships) -> list[tuple[int, int, float | None]]:
+    sources, targets = held.sources.tolist(), held.targets.tolist()
+    values = [None] * len(sources) if held.values is None else held.values.tolist()
+    return list(zip(sources, targets, values, strict=True))
+
+
 def answers(chosen: Any, undirected: bool) -> dict[str, Any]:
     """Every answer over one graph: ``chosen(node labels, relationship types)`` is what an
     algorithm runs over."""
@@ -141,12 +149,17 @@ def answers(chosen: Any, undirected: bool) -> dict[str, Any]:
                     )
                     found = algorithm.compute(call)
                     said = (
-                        [found.values, found.summary, found.beside, found.mutates]
+                        [
+                            by_node(graph, found.values),
+                            found.summary,
+                            {column: by_node(graph, of) for column, of in found.beside.items()},
+                            None if found.mutates is None else by_node(graph, found.mutates),
+                        ]
                         if module is modes
                         else [
-                            found.rows,
+                            found.rows(),
                             [[w.nodes, w.kind, w.costs] for w in found.walks or ()],
-                            found.relationships,
+                            _joined(found.relationships),
                             found.summary,
                         ]
                     )

@@ -100,3 +100,9 @@ async def test_a_yugabytedb_function_is_called_as_the_command_registers_it(pool)
         await call_source_functions(pool, _SID)
     finally:
         await _seed(DROPPED)
+
+
+async def test_yugabytedb_connection_is_lent_as_it_was_opened(pool):  # REQ-2404
+    from tests.integration.session_state_checks import lent_as_it_was_opened
+
+    await lent_as_it_was_opened(pool, _SID)

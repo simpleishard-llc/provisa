@@ -86,6 +86,7 @@ const textApi = vi.hoisted(() => ({
     ],
     placement: "server",
     budget: 200,
+    interval_minutes: 5,
     entities: ["party"],
     can_edit: false,
   })),
