@@ -104,12 +104,9 @@ async def _as(monkeypatch, held, role: str, capabilities: list[str], reach: list
     )
     import provisa.api.admin.schema_query  # noqa: F401
 
-    async def pool():
-        return _Pool(held)
-
     monkeypatch.setattr("provisa.api.admin.catalog_scope.catalog_scope", lambda info: scope)
     monkeypatch.setattr("provisa.api.admin.schema_query.catalog_scope", lambda info: scope)
-    monkeypatch.setattr("provisa.api.admin.schema_mutation_ops._get_pool", pool)
+    monkeypatch.setattr(appmod.state, "model_db", _Pool(held), raising=False)
     return rows, scope
 
 
