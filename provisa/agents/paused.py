@@ -14,21 +14,26 @@ A paused answer is resumed by the browser sending the conversation again (REQ-18
 answer had said and read until then is one row here, and the browser is given a mark that names it,
 in the place of the assistant turn it stands for: a client of the chat's format sends the mark back
 as it would the turn. The row is read by any worker, for the same person, role and agent only, and
-only while the role reads each table as it did. The browser sends the mark again with every later
-question, so a row is kept until it has gone unused for :data:`IDLE`."""
+only while the role reads each table the answer read as it did. The browser sends the mark again
+with every later question, so a row is kept until it has gone unused for :data:`IDLE`."""
 
 # Requirements: REQ-2469, REQ-1850
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, insert, update
 
+from provisa.audit.context import TablesRead
 from provisa.core.schema_org import paused_agent_answers
+
+if TYPE_CHECKING:
+    from provisa.api.mcp.standing_approval import Reading
 
 #: The type of the one content block that stands for the rounds kept.
 MARK = "kept_answer"
@@ -48,12 +53,34 @@ class NotKept(ValueError):
         )
 
 
+def _of_those_read(reading: Reading, read: TablesRead) -> str:
+    """``reading.read_as``, of the tables ``read`` alone and those their rows come from. Of every
+    table where it cannot be said which were: a command's rows name none, and a table registered
+    since the turn began has no name in ``reading`` (REQ-2469)."""
+    known = set(reading.ids.values())
+    if read.any_table or not read.ids <= known:
+        return reading.read_as
+    ids = reading.with_behind(read.ids)
+    if not ids <= known:
+        return reading.read_as
+    whole = json.loads(reading.read_as)
+    tables = {name: how for name, how in whole["tables"].items() if reading.ids[name] in ids}
+    return json.dumps({**whole, "tables": tables}, sort_keys=True)
+
+
 async def held(
-    state: Any, event: dict, *, person: str, role: str, agent: str, read_as: str
+    state: Any,
+    event: dict,
+    *,
+    person: str,
+    role: str,
+    agent: str,
+    reading: Reading,
+    read: TablesRead,
 ) -> dict:
     """``event``, a paused answer, with its rounds kept here for ``person`` and the mark in their
-    place. ``read_as`` is how ``role`` read every table as the turn began
-    (``standing_approval.reads_as_every``). The rows unused for :data:`IDLE` are deleted."""
+    place. ``reading`` is how ``role`` read its tables as the turn began, and ``read`` those the
+    answer read. The rows unused for :data:`IDLE` are deleted."""
     from provisa.encryption.runtime import encryption_service
     from provisa.security.redaction import note_live_credential
 
@@ -68,7 +95,7 @@ async def held(
         "before": event["prior_messages"],
         "said": event["assistant_content"],
         "results": event["server_tool_results"],
-        "read_as": read_as,
+        "read_as": await asyncio.to_thread(_of_those_read, reading, read),
     }
     async with state.tenant_db.acquire() as conn:
         await conn.execute_core(delete(paused_agent_answers).where(_t.used_at < now - IDLE))
@@ -110,23 +137,33 @@ def marks(messages: list[dict]) -> set[str]:
 
 
 def _reads_the_same(then: str, now: str) -> bool:
-    """Whether every table read ``then`` is read the same ``now``; one registered since was not
-    read. Each is what ``standing_approval.reads_as_every`` says."""
+    """Whether every table kept as read ``then`` is read the same ``now``, a statement of how every
+    table is read (``standing_approval.reads_as_every``)."""
     before, after = json.loads(then), json.loads(now)
     return before["role"] == after["role"] and (before["tables"].items() <= after["tables"].items())
 
 
 async def restored(
-    state: Any, messages: list[dict], *, person: str, role: str, agent: str, read_as: str
+    state: Any,
+    messages: list[dict],
+    *,
+    person: str,
+    role: str,
+    agent: str,
+    reading: Reading,
+    read: TablesRead,
 ) -> list[dict]:
     """``messages`` as the model is sent them: each mark replaced by the rounds it stands for, and
-    their results put before the browser's own in the turn that follows it."""
+    their results put before the browser's own in the turn that follows it. What those rounds read
+    is added to ``read``: the answer that goes on from them may say any of it again."""
     refs = marks(messages)
     if not refs:
         return messages
     kept = await _kept(state, refs, person=person, role=role, agent=agent)
-    if not all(_reads_the_same(rounds["read_as"], read_as) for rounds in kept.values()):
+    if not all(_reads_the_same(rounds["read_as"], reading.read_as) for rounds in kept.values()):
         raise NotKept()
+    for rounds in kept.values():
+        read.ids.update(reading.ids[name] for name in json.loads(rounds["read_as"])["tables"])
     out: list[dict] = []
     results: list[Any] = []
     for message in messages:

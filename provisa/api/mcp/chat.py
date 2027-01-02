@@ -94,6 +94,7 @@ from provisa.api.mcp.prompt_guide import CUT, TABLE_EDITOR, Guide, about, whole
 from provisa.api.mcp.sql_quoting import is_sample, quote_identifiers
 from provisa.api.mcp.statement_changes import refuse_change, refuse_changing_arguments
 from provisa.llm.client import openai_tool_reasoning
+from provisa.audit.context import noting_tables_read
 from provisa.nl.scope import Scope
 from provisa.nl.sql_group_by import PIVOT_GUIDANCE
 from provisa.core.org_secrets import (
@@ -2766,6 +2767,30 @@ def _row_summary(call: dict, result: Any) -> dict | None:
     return summary
 
 
+#: The tools of an agent whose every row is a governed statement's, run here, or a command's: what
+#: they read is noted as they run (``audit.context.noting_tables_read``, REQ-2469).
+_NOTES_ITS_READS = frozenset({"run_sql", "offer_download"})
+#: Those that answer no row of any table: what the catalog says, the agent's own and the person's
+#: files.
+_READS_NO_ROWS = frozenset(
+    {
+        "list_schemas",
+        "list_tables",
+        "describe_table",
+        "describe_role",
+        "list_commands",
+        "graphql_field_names",
+        "cypher_field_names",
+        "search_catalog",
+        "list_glossary_terms",
+        "read_attachment",
+        mcp_address.SKILL_TOOL,
+        chat_page.UPDATE_RESULTS,
+        approvals.ASK,
+    }
+)
+
+
 def _as_agent(
     agent: AgentTurn,
     state: Any,
@@ -2815,7 +2840,13 @@ def _as_agent(
             # REQ-2471: before every step of a run a trigger started, those of an agent it calls
             # among them (REQ-2478). NoApproval is not the model's to read: it ends the turn.
             await standing_approval.still_acts(state)
+        # REQ-2469: a tool not known to note what it read may have read any table.
+        if call["name"] not in _NOTES_ITS_READS and call["name"] not in _READS_NO_ROWS:
+            agent.read.any_table = True
         with (
+            noting_tables_read(agent.read)
+            if call["name"] in _NOTES_ITS_READS
+            else contextlib.nullcontext(),
             mcp_address.serving(agent.served),
             selected_domains.within(None, named=mcp_address.DOMAINS_NAMED),
             # REQ-2478: whatever it is asked, or reads, the turn calls only what the agent names.
@@ -5021,7 +5052,7 @@ async def run_chat(
     # with a set of rights reads the admin API's own checks for it.
     person = await asyncio.to_thread(person_of, state, role, request)
     # REQ-1850: an agent's paused answer goes on with what is kept of it, by who, as what and with
-    # whom it is asked, and by how the role reads as the turn begins.
+    # whom it is asked, and by how the role reads, as the turn begins, the tables it read.
     asking: dict[str, Any] | None = None
     if (
         agent is not None
@@ -5032,7 +5063,8 @@ async def run_chat(
             "person": agent.reader,
             "role": role,
             "agent": agent.name,
-            "read_as": await asyncio.to_thread(standing_approval.reads_as_every, state, role),
+            "reading": await asyncio.to_thread(standing_approval.reading_of, state, role),
+            "read": agent.read,
         }
         messages = await paused.restored(state, messages, **asking)
     # A reply that was stopped or failed before it said anything comes back as a blank assistant

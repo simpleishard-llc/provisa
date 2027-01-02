@@ -53,6 +53,7 @@ from provisa.api.governed_model import governed_on
 from provisa.api.org_runtime import sources_read as _sources_read
 from provisa.api.role_surface import built_surface
 from provisa.audit.pipeline import PendingAudit
+from provisa.audit.context import note_plan_read
 from provisa.audit.start import commit_start
 from provisa.core import handed_failure, read_live, source_indexes
 from provisa.core.domain_policy import trusted_mark
@@ -646,6 +647,7 @@ def require_governed_plan(plan: "_Plan") -> None:
             "ungoverned plan rejected: missing/invalid pipeline stamp — every executed plan MUST be "
             "produced by the one governed pipeline (_govern_and_route / _govern_and_route_compiled)"
         )
+    note_plan_read(plan)  # REQ-2469
     commit_start(plan.audit)
 
 

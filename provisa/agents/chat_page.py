@@ -64,6 +64,7 @@ from provisa.agents.contract import (
 )
 from provisa.agents.mcp_address import SKILL_TOOL, ServedAgent
 from provisa.agents.plan import PlanStep, is_fixed, model_named
+from provisa.audit.context import TablesRead
 
 UPDATE_RESULTS = "update_results"
 
@@ -286,6 +287,8 @@ class AgentTurn:
     #: The image each command returned in this answer, the last one of each. Its bytes are kept
     #: here and never pass through the model (REQ-2478).
     pictures: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: The tables this answer read, and those the answers it goes on from had (REQ-2469).
+    read: TablesRead = field(default_factory=TablesRead)
     #: The values of its ask this turn was started with, each checked against the contract; None
     #: for a message of its chat, which carries none. An agent with a fixed plan runs it for them
     #: (REQ-2479).

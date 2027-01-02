@@ -325,3 +325,52 @@ def note_approval(remembered: bool) -> None:
         outcome = _current_request_audit.get()
         if outcome is not None:
             outcome.approval_remembered = True
+
+
+# ---------------------------------------------------------------------------------------------
+# What tables the work of a block read: an agent's answer is gone on with only while its role reads
+# them as it did (provisa.agents.paused, REQ-2469).
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass
+class TablesRead:
+    """The registered tables some work read, by id."""
+
+    ids: set[int] = field(default_factory=set)
+    #: Something was read that names no tables (a command's rows): any table may be behind it.
+    any_table: bool = False
+
+
+_tables_read: ContextVar[TablesRead | None] = ContextVar("provisa_tables_read", default=None)
+
+
+@contextmanager
+def noting_tables_read(into: TablesRead) -> Iterator[None]:
+    """The block's reads are noted on ``into``."""
+    token = _tables_read.set(into)
+    try:
+        yield
+    finally:
+        _tables_read.reset(token)
+
+
+def note_plan_read(plan: Any) -> None:
+    """``plan``, a governed statement's, is about to run: the tables it reads, those a row rule
+    reads and the views it was expanded from among them (``served_plan.tables_read``)."""
+    read = _tables_read.get()
+    if read is None:
+        return
+    from provisa.pgwire.served_plan import tables_read
+
+    read.ids.update(tables_read(plan))
+    # REQ-2469: a plan whose route did not record them says nothing of what else it reads.
+    if plan.read_table_ids is None or plan.views_expanded is None:
+        read.any_table = True
+
+
+def note_command_run() -> None:
+    """A command is about to run: what its code reads is told by no plan."""
+    read = _tables_read.get()
+    if read is not None:
+        read.any_table = True

@@ -649,6 +649,9 @@ async def invoke_command(
 ) -> tuple[list[dict], ActionEnforcement | None]:
     """:func:`invoke_tracked_function`, also answering what governance applied to the rows
     (``None`` when the command declares no column contract). The admin test call reports it."""
+    from provisa.audit.context import note_command_run
+
+    note_command_run()  # REQ-2469
     fn = state.tracked_functions.get(name)
     if fn:
         args = await _approved(name, fn, args, state, role_id)

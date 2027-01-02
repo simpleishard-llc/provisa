@@ -9,7 +9,7 @@
 # permission from the copyright holder.
 
 """An agent's answer that pauses for a person's browser goes on with all it had said and read, which
-the server keeps for that person, role and agent, while the role reads each table as it did.
+the server keeps for that person, role and agent, while the role reads each table it read as it did.
 
 The model and the data are faked, on both vendor paths; what is kept is in a control plane."""
 
@@ -25,14 +25,18 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import sqlglot
 from sqlalchemy import select, update
 
 from provisa.agents import paused
-from provisa.api.mcp import chat as chat_mod, standing_approval
+from provisa.api.mcp import chat as chat_mod, standing_approval, tools as mcp_tools
 from provisa.api.mcp.polly_person import Person
+from provisa.audit.context import TablesRead, note_command_run, note_plan_read
 from provisa.core.db import init_schema
 from provisa.core.schema_org import paused_agent_answers
+from provisa.security.masking import MaskingRule, MaskType
 from tests.pg_control_plane import SCHEMA_SQL
+from tests.unit import test_agent_review6_req2471 as model_of_two_domains
 from tests.unit.test_agents_chat_page import (
     _a_configured_vendor_key,  # noqa: F401 - autouse
     DRIVERS,
@@ -46,6 +50,12 @@ from tests.unit.test_mcp_chat import _developer_state
 QUESTION = {"role": "user", "content": "How are sales?"}
 CHOICE = ("present_choice", {"question": "Which?", "options": ["a", "b"], "mode": "single"})
 STATEMENT = SALES[1]["sql"]
+#: The registered tables the statements read, by id.
+IDS = {"sales.orders": 1, "sales.drivers": 2, "sales.new": 3}
+
+
+#: As the product has it: ``desk`` stands another in its place.
+_REAL_READING_OF = standing_approval.reading_of
 
 
 def _reads(**tables: str) -> str:
@@ -53,13 +63,28 @@ def _reads(**tables: str) -> str:
     return json.dumps({"role": "analyst", "tables": {"sales.orders": "whole", **tables}})
 
 
+def _reading(reads: str) -> standing_approval.Reading:
+    return standing_approval.Reading(reads, IDS, lambda ids: ids)
+
+
 @pytest.fixture
-def desk(control_plane, monkeypatch):
+def desk(control_plane, monkeypatch, data):  # noqa: F811
     """``say(messages, ...)``: one request of a person who holds the chat right alone, its events.
-    ``db`` is the organization's state store and ``reads`` how the role reads its tables."""
+    ``db`` is the organization's state store and ``reads`` how the role reads its tables. A
+    statement's plan notes the tables it names, as the pipeline does."""
     monkeypatch.setattr(Person, "explores", lambda _self: False)
     held = SimpleNamespace(reads=_reads(), db=control_plane.org(holds="state"))
-    monkeypatch.setattr(standing_approval, "reads_as_every", lambda _state, _role: held.reads)
+    monkeypatch.setattr(standing_approval, "reading_of", lambda _state, _role: _reading(held.reads))
+    answered = mcp_tools.run_sql
+
+    async def run_sql(state, role, sql, **given):
+        ids = tuple(
+            IDS[f"{t.db}.{t.name}"] for t in sqlglot.parse_one(sql).find_all(sqlglot.exp.Table)
+        )
+        note_plan_read(SimpleNamespace(table_ids=ids, read_table_ids=ids, views_expanded=()))
+        return await answered(state, role, sql, **given)
+
+    monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
 
     async def say(
         messages: list[dict],
@@ -150,7 +175,8 @@ async def test_the_turns_are_those_the_answer_had(model, data, desk):  # noqa: F
         person="ada",
         role="analyst",
         agent="sales_desk",
-        read_as=desk.reads,
+        reading=_reading(desk.reads),
+        read=TablesRead(),
     )
     assert [m["role"] for m in whole] == ["user", "assistant", "user", "assistant", "user"]
     ran = [c["name"] for m in whole if m["role"] == "assistant" for c in _calls(m["content"])]
@@ -262,7 +288,13 @@ async def test_it_can_be_resumed_twice_and_on_two_workers_at_once(
     async def restored() -> list[dict]:
         state = SimpleNamespace(tenant_db=control_plane.org(holds="state"))
         return await paused.restored(
-            state, talk, person="ada", role="analyst", agent="sales_desk", read_as=desk.reads
+            state,
+            talk,
+            person="ada",
+            role="analyst",
+            agent="sales_desk",
+            reading=_reading(desk.reads),
+            read=TablesRead(),
         )
 
     first, second = await asyncio.gather(restored(), restored())
@@ -287,6 +319,113 @@ async def test_a_right_changed_since_ends_it_and_a_table_added_does_not(
         model.script("The north leads.")
         with pytest.raises(paused.NotKept):
             await desk.say(talk)
+
+
+async def _goes_on(model: Any, desk: Any, talk: list[dict]) -> bool:  # noqa: F811
+    """Whether ``talk`` is gone on with as the role reads its tables now."""
+    begun = model.script("The north leads.")
+    try:
+        await desk.say(talk)
+    except paused.NotKept:
+        assert begun == {}, "no model is asked"
+        return False
+    return True
+
+
+async def test_a_table_it_did_not_read_changes_nothing(model, data, desk):  # noqa: F811
+    desk.reads = _reads(**{"sales.drivers": "whole"})
+    model.script([SALES, CHOICE])
+    talk = [QUESTION, *_resumed(await desk.say([QUESTION]))]
+    for drivers in ({"sales.drivers": "one column more"}, {}):
+        desk.reads = _reads(**drivers)
+        assert await _goes_on(model, desk, talk)
+    desk.reads = _reads(**{"sales.orders": "a row rule", "sales.drivers": "whole"})
+    assert not await _goes_on(model, desk, talk)
+
+
+async def test_an_answer_that_read_no_table_is_ended_by_none(model, data, desk):  # noqa: F811
+    model.script([CHOICE])
+    talk = [QUESTION, *_resumed(await desk.say([QUESTION]))]
+    desk.reads = json.dumps({"role": "analyst", "tables": {}})
+    assert await _goes_on(model, desk, talk)
+
+
+async def test_a_later_pause_holds_what_the_earlier_rounds_read(model, data, desk):  # noqa: F811
+    """Its words may say again what they read, and a client may send its mark alone."""
+    desk.reads = _reads(**{"sales.drivers": "whole"})
+    model.script([SALES, CHOICE])
+    talk = [QUESTION, *_resumed(await desk.say([QUESTION]))]
+    model.script([DRIVERS, CHOICE])
+    alone = [QUESTION, *_resumed(await desk.say(talk))]
+    assert await _goes_on(model, desk, alone)
+    desk.reads = _reads(**{"sales.orders": "a row rule", "sales.drivers": "whole"})
+    assert not await _goes_on(model, desk, alone)
+
+
+@pytest.mark.parametrize("by", ["a statement", "a tool"])
+async def test_what_a_command_read_may_be_any_table(
+    model,  # noqa: F811
+    data,  # noqa: F811
+    desk,
+    monkeypatch,
+    by,
+):
+    """Its rows name no table, whether a statement calls it or the model does."""
+    desk.reads = _reads(**{"sales.drivers": "whole"})
+    if by == "a statement":
+        plain = mcp_tools.run_sql
+
+        async def run_sql(*args, **given):
+            note_command_run()
+            return await plain(*args, **given)
+
+        monkeypatch.setattr(mcp_tools, "run_sql", run_sql)
+        asked = SALES
+    else:
+        asked = ("call_command", {"name": "sales.stock", "arguments": {}})
+    model.script([asked, CHOICE])
+    talk = [QUESTION, *_resumed(await desk.say([QUESTION]))]
+    assert await _goes_on(model, desk, talk)
+    desk.reads = _reads(**{"sales.drivers": "one column less"})
+    assert not await _goes_on(model, desk, talk)
+
+
+@pytest.mark.parametrize("change", ["column of another", "row rule", "mask", "column"])
+async def test_what_ends_it_as_governance_reads_the_tables(
+    model,  # noqa: F811
+    data,  # noqa: F811
+    desk,
+    monkeypatch,
+    change,
+):
+    """The role's real reading: a column added to a table the answer did not read leaves the
+    conversation going, and a row rule, a mask or a column of the table it read ends it."""
+    two, role = model_of_two_domains, model_of_two_domains.ROLE
+    now = two._real_state()
+    now.view_sql_map, now.entity_link_inputs, now.entity_value_inputs = {}, [], {}
+    real = _REAL_READING_OF
+    monkeypatch.setattr(standing_approval, "reading_of", lambda _s, _r: real(now, role))
+    monkeypatch.setitem(IDS, "sales.orders", 1)
+    model.script([SALES, CHOICE])
+    talk = [QUESTION, *_resumed(await desk.say([QUESTION]))]
+    assert await _goes_on(model, desk, talk)
+    before = real(now, role).read_as
+    if change == "row rule":
+        rules = {1: sqlglot.parse_one("amount < 10")}
+        now.rls_contexts = {role: two.RLSContext(rules=rules, domain_rules={}, action_rules={})}
+    elif change == "mask":
+        mask = MaskingRule(mask_type=MaskType.constant, value=1)
+        now.masking_rules = {(1, role): {"amount": (mask, "integer")}}
+    else:
+        at = 0 if change == "column" else 3
+        tables = list(two.TABLES)
+        added = two._column("note", scope="public")
+        tables[at] = {**tables[at], "columns": [*tables[at]["columns"], added]}
+        monkeypatch.setattr(two, "TABLES", tables)
+        now = two._real_state()
+        now.view_sql_map, now.entity_link_inputs, now.entity_value_inputs = {}, [], {}
+    assert real(now, role).read_as != before
+    assert await _goes_on(model, desk, talk) is (change == "column of another")
 
 
 async def test_an_answer_that_names_no_reader_does_not_pause(model, data, desk):  # noqa: F811

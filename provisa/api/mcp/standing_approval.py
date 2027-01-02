@@ -25,11 +25,11 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping, Set
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from provisa.agents import approvals
 from provisa.agents.approvals import Action, Approval, ModelVersion, Standing
@@ -375,6 +375,30 @@ def reads_as_every(state: Any, role: str) -> str:
     no one table (its closing words, a question, a command), whose words may quote any of them
     (REQ-2471, review 4)."""
     return _reads_as_of(_governance(state, role), None, _values(state, role))
+
+
+class Reading(NamedTuple):
+    """How a role reads every table it reads (:func:`reads_as_every`), and the id of the table
+    each name is of, read from one governance context. ``with_behind``: tables by id, and those
+    their rows come from: behind a view answered from its stored rows, or copied to an entity's."""
+
+    read_as: str
+    ids: Mapping[str, int]
+    with_behind: Callable[[Set[int]], Set[int]]
+
+
+def reading_of(state: Any, role: str) -> Reading:
+    """``role``'s :class:`Reading` now."""
+    from provisa.mv.view_read import tables_copied_behind, views_behind
+
+    gov = _governance(state, role)
+    views = state.view_sql_map or {}  # None: the model has no view
+
+    def with_behind(read: Set[int]) -> Set[int]:
+        found = read | views_behind(read, views, state, gov)
+        return found | tables_copied_behind(found, views, state, gov)
+
+    return Reading(_reads_as_of(gov, None, _values(state, role)), dict(gov.table_map), with_behind)
 
 
 def model_now(state: Any) -> ModelVersion:
