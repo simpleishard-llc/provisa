@@ -24,6 +24,10 @@ else (:func:`hold_function_ddl`), and a transaction that locks a row of one befo
 itself (:func:`hold_model`): of two writers the second waits holding nothing the first still needs.
 Taken after the written row, the stamp had two writers each hold what the other waited for.
 
+A plane made new is given its model before any process reads it or any editor its objects, so the
+transaction copying the model in advances each stamp once, by the rows it wrote
+(:func:`filling_new_plane`), and its objects are at version 0.
+
 Kinds, and where their row lives:
 
 * ``model`` — the tenant plane (one per org and environment): the governed model and its rules.
@@ -58,9 +62,11 @@ Kinds, and where their row lives:
 from __future__ import annotations
 
 import zlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Select, func, select, text, update
+from sqlalchemy import MetaData, Select, func, select, text, update
 
 from provisa.core import database, object_version
 
@@ -283,6 +289,8 @@ _INSTALL_LOCK_KEY = 0x50524F5649534134
 
 _PG_FUNCTION = "advance_config_stamp"
 _PG_HOLD_FUNCTION = "hold_config_stamp"
+#: The schema being given its model by :func:`filling_new_plane`, for its transaction alone.
+_PG_NEW_PLANE = "provisa.new_plane"
 
 
 def _install_lock_key(schema: str) -> int:
@@ -325,6 +333,7 @@ def trigger_function_body() -> str:
         "DECLARE kinds text[] := ARRAY[TG_ARGV[0]]; ignored text[]; first text[]; later text; "
         f"{object_version.TRIGGER_DECLARATIONS}"
         "BEGIN "
+        f"IF current_setting('{_PG_NEW_PLANE}', true) = TG_TABLE_SCHEMA THEN RETURN NULL; END IF; "
         f"IF TG_ARGV[0] = '{ACCESS}' AND TG_OP = 'UPDATE' THEN "
         f"ignored := CASE TG_TABLE_NAME {ignored(BOOKKEEPING)} ELSE ARRAY[]::text[] END; "
         "IF (to_jsonb(OLD) - ignored) IS NOT DISTINCT FROM (to_jsonb(NEW) - ignored) THEN "
@@ -518,6 +527,32 @@ async def hold_model(conn: "Connection") -> None:
 
     await conn.execute_core(
         select(stamps.c.stamp).where(stamps.c.kind == MODEL).with_for_update(key_share=True)
+    )
+
+
+class _Written:
+    """How many rows a copy into a new plane wrote."""
+
+    rows = 0
+
+
+@asynccontextmanager
+async def filling_new_plane(conn: "Connection", schema: str) -> AsyncIterator[_Written]:
+    """``conn``'s transaction copies a whole model into ``schema``, made new for it: its rows
+    advance no stamp one by one, and every stamp the triggers advance moves at the end, by the
+    ``rows`` the caller counted. Each of a demo sandbox's 3,500 rows updated the same stamp rows
+    again, in one transaction that had to keep every version of them: most of the copy's time
+    (REQ-2006)."""
+    from provisa.core.schema_org import config_stamp as stamps
+
+    await conn.execute_core(select(func.set_config(_PG_NEW_PLANE, schema, True)))
+    written = _Written()
+    yield written
+    await conn.execute_core(select(func.set_config(_PG_NEW_PLANE, "", True)))
+    plane = stamps.to_metadata(MetaData(), schema=schema)
+    kinds = {*TENANT_TABLES.values(), BUILD}
+    await conn.execute_core(
+        update(plane).where(plane.c.kind.in_(kinds)).values(stamp=plane.c.stamp + written.rows)
     )
 
 
