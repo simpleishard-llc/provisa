@@ -13,7 +13,7 @@
 One row per run: the entry, the direction, how it was started (``schedule``, ``manual``, or ``change``, an
 Export of a change as it happens), its outcome (``ok`` or ``failed``), and the error of a run that failed.
 Of an Import, what it applied and what it held, each a list of ``{kind, object, reason_code, params}``; of an
-Export, what it published as ``{kind, count}`` and what the catalog rejected as ``{object, message}``, in the
+Export, what it published as ``{kind, count}`` and what the catalog rejected as ``{object, reason}``, in the
 same two columns. The entry's page shows each direction's last run, whichever server ran it.
 """
 

@@ -757,7 +757,8 @@ async def _record_publish(
             trigger=run.trigger,
             outcome=catalog_sync_run.OK if result.ok else catalog_sync_run.FAILED,
             applied=[{"kind": kind, "count": n} for kind, n in result.published.items()],
-            held=[{"object": e.asset.fqn(), "message": e.message} for e in result.errors],
+            # The catalog's own words, as they came: the page's read tells them (client_value).
+            held=[{"object": e.asset.fqn(), "reason": e.message} for e in result.errors],
             started_at=run.started_at,
             error=entry_error,
         )

@@ -218,7 +218,7 @@ def _export_run_view(entry: CatalogConnection, run: Any) -> dict[str, Any]:
         "published": published,
         "total_published": sum(published.values()),
         "errors": client_value(
-            [{"asset": item["object"], "message": item["message"]} for item in run.held]
+            [{"asset": item["object"], "message": item["reason"]} for item in run.held]
         ),
         "trigger": run.trigger,
         "started_at": run.started_at.isoformat(),
