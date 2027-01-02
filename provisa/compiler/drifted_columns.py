@@ -8,12 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Reads of a column whose type at its source is no longer the one recorded, refused (REQ-2320).
+"""Reads of a column whose type at its source is no longer the one recorded, refused (REQ-2320),
+and of one missing at its remote source (``missing_at_source``, REQ-1387).
 
 ``provisa.api.column_drift`` finds such a column and the build marks its row (``drifted_to``).
 Every statement in physical names that references one is refused by the column's name."""
 
-# Requirements: REQ-2320
+# Requirements: REQ-2320, REQ-1387
 
 from __future__ import annotations
 
@@ -26,14 +27,16 @@ from provisa.compiler.native_nested import reads_any, resolve_column, scope_of
 from provisa.core.json_refusal import JsonColumnDrift
 
 #: What a drifted column is refused with: its table, its name, its source's type as recorded and as
-#: it is now.
-Drifted = tuple[str, str, str, str]
+#: it is now -- None: the source no longer has the column (REQ-1387).
+Drifted = tuple[str, str, str | None, str | None]
 #: (schema, physical table) lowercased -> {column name as emitted SQL spells it, lowercased: ...}.
 DriftedColumns = dict[tuple[str, str], dict[str, Drifted]]
 
 
 def drifted(table_name: str, column: Mapping[str, Any]) -> Drifted | None:
     """What ``column``, a row of ``table_name``, is refused with; None where it has not drifted."""
+    if column.get("missing_at_source"):
+        return (table_name, column["column_name"], column["listed_type"], None)
     current = column.get("drifted_to")
     if current is None:
         return None

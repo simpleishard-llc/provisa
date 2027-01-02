@@ -136,7 +136,12 @@ class _Deployment:
         with serving(_ORG, env):
             row = _runtime_row("openapi")
             row["mapping"], row["path"] = {}, str(self.apis[env].spec)
-            column = {"column_name": "id", "native_filter_type": None, "gql_selection": None}
+            column = {
+                "column_name": "id",
+                "native_filter_type": None,
+                "gql_selection": None,
+                "missing_at_source": False,
+            }
             self.state.environments[env] = SimpleNamespace(
                 source_types={_SOURCE: "openapi"},
                 source_catalogs={_SOURCE: _catalog(env)},

@@ -1478,7 +1478,9 @@ async def _mat_gql_remote_table(
     )
 
     col_dicts = with_registered_columns(
-        list(gql_tbl.get("columns", [])), _registered_selections(registration)
+        list(gql_tbl.get("columns", [])),
+        _registered_selections(registration),
+        [c["column_name"] for c in registration["columns"] if c["missing_at_source"]],  # REQ-1387
     )
     if extra_selections:
         _existing_names = {c["name"] for c in col_dicts}

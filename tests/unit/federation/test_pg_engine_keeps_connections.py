@@ -28,6 +28,7 @@ import pytest
 import provisa.federation.pg_runtime as pg_runtime
 from provisa.federation.pg_runtime import PgFederationRuntime
 from tests.bound_statements import pg
+from tests.embedded_pg import own_database
 
 _AT_ONCE = 5
 _ROUNDS = 4
@@ -176,6 +177,59 @@ def test_an_arrow_connection_given_back_carries_no_session_state(engine: _Engine
     again = pool.getconn()
     assert again is con and _executed(again, _STATE) == fresh
     pool.putconn(again)
+
+
+@pytest.mark.parametrize("arrow", [False, True], ids=["rows", "arrow"])
+def test_a_seed_set_on_a_connection_ends_when_it_is_given_back(engine: _Engine, arrow) -> None:
+    pool = engine.runtime._get_adbc_pool() if arrow else engine.runtime._read_pool
+    drawn, sessions = [], set()
+    for _ in range(4):
+        con = pool.getconn()
+        _executed(con, "SELECT setseed(0.5)")
+        drawn.append(_executed(con, "SELECT random()")[0])
+        pool.putconn(con)
+        con = pool.getconn()
+        pid, number = _executed(con, "SELECT pg_backend_pid(), random()")
+        sessions.add(pid)
+        drawn.append(number)
+        pool.putconn(con)
+    assert len(sessions) == 1
+    assert len(set(drawn[::2])) == 1  # the seed's own
+    assert len(set(drawn[1::2])) == 4
+    con = pool.getconn()
+    _executed(con, "SELECT setseed(0.5)")
+    follow = {_executed(con, "SELECT random()")[0] for _ in range(200)}
+    pool.putconn(con)
+    assert follow.isdisjoint(drawn[1::2])
+
+
+@pytest.mark.parametrize("read", [_rows, _arrow])
+def test_an_engine_with_no_way_to_end_a_seed_keeps_its_connection(embedded_postgres, read) -> None:
+    """A server before 13 has no gen_random_uuid(): it is sent the statements it takes."""
+    with own_database(embedded_postgres, "older") as database:
+        admin = psycopg2.connect(embedded_postgres.dsn(database))
+        admin.autocommit = True
+        _executed(
+            admin,
+            "SET allow_system_table_mods = on",
+            "ALTER FUNCTION pg_catalog.gen_random_uuid() RENAME TO gone_uuid",
+        )
+        admin.close()
+        older = _Engine(embedded_postgres.dsn(database))
+        try:
+            assert len({read(older.runtime)() for _ in range(6)}) == 1
+            pool = older.runtime._get_adbc_pool() if read is _arrow else older.runtime._read_pool
+            con = pool.getconn()
+            fresh = _executed(con, _STATE)
+            _executed(con, *_LEAVES[:-1])
+            pool.putconn(con)
+            con = pool.getconn()
+            assert _executed(con, _STATE) == fresh
+            pool.putconn(con)
+            rows = older.runtime.run_sync(pg("SELECT CAST('2026-12-14' AS DATE) AS d")).rows
+            assert rows == [(datetime.date(2026, 12, 14),)]
+        finally:
+            older.runtime.close()
 
 
 def test_dates_are_read_again_where_the_database_writes_another_style(embedded_postgres) -> None:

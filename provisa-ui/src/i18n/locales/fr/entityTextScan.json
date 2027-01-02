@@ -35,6 +35,8 @@
     },
     "budgetLabel": "Budget",
     "budgetHelp": "Textes réanalysés par cycle.",
+    "intervalLabel": "Minutes entre les analyses",
+    "intervalHelp": "Fréquence de démarrage d'une analyse. La page Déclencheurs indique quand la dernière a eu lieu et quand la prochaine est prévue.",
     "saved": "Paramètre d'analyse de texte enregistré",
     "scanNow": "Analyser maintenant"
   }

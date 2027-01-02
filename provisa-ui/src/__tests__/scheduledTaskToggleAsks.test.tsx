@@ -24,6 +24,7 @@ const tasks = [
     name: "Stock desk",
     firesOn: "schedule",
     cronExpression: "*/5 * * * *",
+    everyMinutes: null,
     onTable: null,
     onEvent: null,
     webhookUrl: null,

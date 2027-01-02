@@ -138,6 +138,16 @@ neighbour never touches the box.
   drawn at the readable zoom from its top (and, wider than the canvas, its left) and scrolls: the wheel scrolls it down, Shift with
   the wheel or a trackpad's sideways swipe across (at its end the page scrolls); a pinch or the
   wheel with Ctrl or Cmd held zooms about the pointer.
+- A page's own diagram (the ERD of the Tables, Views, Relationships, Schema and Entities pages, and
+  the Ontology page's graph) is given `remember`, the name its view is remembered as. It opens as
+  the fit control shows it (`fitWhole`), or in the view its reader left this drawing in
+  (`viewMemory.ts`): the zoom, and the canvas's centre as an offset from the node nearest it, so a
+  canvas of another size, whose groups may be packed otherwise, shows the same node. Only a view the reader made is remembered (a zoom, a scroll, a
+  drag of the canvas, the fit control), per viewer in the browser, with what was drawn: another
+  drawing (a filter, a changed model, a saved layout) opens whole. Reset view is the whole, and
+  forgets. An item focused when the view was left is marked again without moving the view; any other
+  is brought into view. The Ontology page's 3D graph remembers its camera the same way
+  (`graph3d/useCameraMemory.ts`). Any other graph opens by `fitClear` every time.
 - A graph's focus is the node it is about, given as `opensOn`. A term's graph has its term as
   focus. A graph with a focus opens at the fit's zoom and is then moved so the focus is in view.
   Reset view does the same. `showFocus` makes the move and `focusShift` is its rule (REQ-2239).
@@ -190,7 +200,7 @@ neighbour never touches the box.
   drawn and how it is arranged stays in the view's toolbar; Rotate, Grid and Reset view are not
   toolbar buttons in 3D. A 3D view's legend stands beside the stack, not under it. The ontology
   explorer's lane diagram keeps its toolbar Reset view: it folds every table back as well as
-  fitting (`fitClear`), where the stack's fit fits the whole image (`fitWhole`).
+  fitting, and forgets a remembered view; the stack's fit only fits the whole image (`fitWhole`).
 - One legend, top-right (clear of the application's floating buttons at the bottom-right): the
   types drawn, each a band swatch, icon and name; then, where nodes have a `standing`, a source's
   solid box and a reference's outline with a dashed line.

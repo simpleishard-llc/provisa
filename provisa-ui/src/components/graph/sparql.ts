@@ -15,6 +15,7 @@
 // ontology its classes as nodes, with subClassOf, domains and ranges as edges), a SELECT's and an
 // ASK's rows a table, a SELECT whose rows hold triples also drawable as a graph.
 
+import { stableHash } from "../../lib/stableHash";
 import type { FrameData, FrameStatement, GEdge, GNode } from "./graph-model";
 
 /** The role's vocabulary (GET /data/sparql/vocabulary). */
@@ -65,9 +66,7 @@ export function termName(iri: string, prefixes: Record<string, string>): string 
 
 /** The datatypes of a numeric column (provisa.sparql_query.vocabulary.xsd_of). */
 const NUMERIC_DATATYPES = new Set(
-  ["integer", "decimal", "double", "float"].map(
-    (d) => `http://www.w3.org/2001/XMLSchema#${d}`,
-  ),
+  ["integer", "decimal", "double", "float"].map((d) => `http://www.w3.org/2001/XMLSchema#${d}`),
 );
 
 /** The predicates of a class's columns and the Property terms they bind, by name. */
@@ -265,7 +264,10 @@ export function shownLiteral(
 /** The prefixes a query declares for itself, each by its namespace. */
 export const queryPrefixes = (query: string): Record<string, string> =>
   Object.fromEntries(
-    [...query.matchAll(/\bPREFIX\s+([A-Za-z_][\w-]*)?:\s*<([^>]*)>/gi)].map((m) => [m[1] ?? "", m[2]]),
+    [...query.matchAll(/\bPREFIX\s+([A-Za-z_][\w-]*)?:\s*<([^>]*)>/gi)].map((m) => [
+      m[1] ?? "",
+      m[2],
+    ]),
   );
 
 /** What the viewer has changed of the prefixes: a prefix's namespace, or null where it is removed. */
@@ -490,7 +492,8 @@ export function withPrefixes(
  * becomes a SELECT of the pattern.
  */
 /** The group's text so far, its last triple ended with "." where it is left open. */
-export const closeTriple = (before: string): string => (/[.{}]$/.test(before) ? before : `${before} .`);
+export const closeTriple = (before: string): string =>
+  /[.{}]$/.test(before) ? before : `${before} .`;
 
 export function addPattern(
   query: string,
@@ -662,20 +665,6 @@ function captionOf(subject: RdfCell, literals: Triple[]): string {
   return first ? first.o.value : resourceName(subject);
 }
 
-/** A node's id, the same for one resource in every drawing of a frame (cyrb53). */
-function stableId(key: string): number {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < key.length; i++) {
-    const ch = key.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
-}
-
 const tripleKey = ({ s, p, o }: Triple): string =>
   [s, p, o].map((c) => `${c.rdfTerm}|${c.value}|${c.datatype ?? ""}|${c.lang ?? ""}`).join("\t");
 
@@ -737,10 +726,7 @@ function ontologyTriples(triples: Triple[]): { triples: Triple[]; classes: Map<s
 /** The prefixes a frame's terms show by: the ones in use, and those its query declares for what they
  * do not already name. A query's ``p:`` for a class's columns renames none of them: what is kept per
  * class and predicate goes by the names in use. */
-function shownPrefixes(
-  prefixes: Record<string, string>,
-  query: string,
-): Record<string, string> {
+function shownPrefixes(prefixes: Record<string, string>, query: string): Record<string, string> {
   const namespaces = Object.values(prefixes).filter((ns) => ns !== "");
   const own = Object.entries(queryPrefixes(query)).filter(
     ([p, ns]) => p in prefixes || !namespaces.some((n) => ns.startsWith(n)),
@@ -808,7 +794,7 @@ export function triplesGraph(
         (c.rdfTerm === "iri" && isPrefixedName(c) ? c.shown.split(":")[0] : "Resource");
       const identity = c.rdfTerm === "iri" ? { iri: c.value } : {};
       n = {
-        id: stableId(key),
+        id: stableHash(key),
         label,
         tableLabel: label,
         propertyIris: {},
@@ -836,7 +822,7 @@ export function triplesGraph(
     const b =
       o.rdfTerm === "literal"
         ? add({
-            id: stableId(`literal:${i}:${tripleKey(t)}`),
+            id: stableHash(`literal:${i}:${tripleKey(t)}`),
             label: LITERAL_LABEL,
             tableLabel: LITERAL_LABEL,
             properties: {
@@ -899,7 +885,8 @@ export interface WrittenPattern {
   o: string;
 }
 
-const PATTERN_TOKEN = /<[^>]*>|"(?:[^"\\]|\\.)*"|[?$]\w+|[\w-]*:[^\s;,{}()]*|[;,{}()]|\.(?=\s|$|})|[^\s;,{}()]+/g;
+const PATTERN_TOKEN =
+  /<[^>]*>|"(?:[^"\\]|\\.)*"|[?$]\w+|[\w-]*:[^\s;,{}()]*|[;,{}()]|\.(?=\s|$|})|[^\s;,{}()]+/g;
 
 /** What ends a triple that no "." does (``?s a x FILTER(...)``). */
 const GROUP_KEYWORD = /^(?:FILTER|OPTIONAL|BIND|MINUS|VALUES)$/i;
