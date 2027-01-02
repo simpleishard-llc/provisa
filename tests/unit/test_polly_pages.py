@@ -395,3 +395,126 @@ def test_she_is_told_a_source_credential_is_a_secret_reference():
     assert "secrets argument is a JSON object giving each secret field" in page
     assert "a secret field given in settings is refused" in page
     assert "as an organization secret, never given as a value" not in page
+
+
+# -- REQ-2465: how an agent is built, told to who may define one -------------------------------
+
+_AGENT_UI = "\n".join(
+    (UI / f).read_text()
+    for f in (
+        "pages/CommandsPage.tsx",
+        "pages/AgentsPage.tsx",
+        "pages/agents/AgentCommands.tsx",
+        "pages/agents/AgentFields.tsx",
+        "pages/agents/StepsFields.tsx",
+        "pages/agents/StepEditor.tsx",
+        "pages/agents/PageFields.tsx",
+        "pages/agents/LiveView.tsx",
+    )
+)
+# The test ids she is told that the screens write as they are.
+_AGENT_IDS = (
+    "agents-new",
+    "commands-toggle-form",
+    "commands-agents-list",
+    "command-type",
+    "command-duplicate-agent",
+    "agent-edit",
+    "agent-name",
+    "agent-domain",
+    "agent-purpose",
+    "agent-chat-page",
+    "agent-opening-message",
+    "agent-suggested-questions",
+    "agent-sites",
+    "agent-add-step",
+    "agent-instructions",
+    "agent-update-when",
+    "agent-add-skill",
+    "agent-add-result",
+    "agent-add-ask-value",
+    "agent-add-setting",
+    "agent-views",
+    "agent-start-layout",
+    "agent-add-block",
+    "agent-live-view",
+    "agent-live-waiting",
+    "agent-live-refused",
+    "agent-save",
+)
+# Those built from a name or a place: as she is told each, and as the code builds it.
+_AGENT_BUILT_IDS = {
+    "agent-section-<section>": "agent-section-${section}",
+    "agent-step-<n>-name": "agent-step-${at}-name",
+    "agent-step-<n>-sql": "agent-step-${at}-sql",
+    "agent-step-<n>-command": "agent-step-${at}-command",
+    "agent-step-<n>-text": "agent-step-${at}-text",
+    "agent-step-<n>-gives": "agent-step-${at}-gives",
+    "agent-add-step-query": "agent-add-step-${kind}",
+    "command-delete-agent-<name>": "command-delete-agent-${agent.name}",
+    "agent-<name>-edit": "${testId}-edit",
+    "agent-ask_your_data-copy": "${testId}-copy",
+}
+
+
+def _told(*rights: str) -> str:
+    """The system prompt of a person who holds ``rights`` alone."""
+    from provisa.api.mcp import tool_groups
+    from provisa.api.mcp.polly_person import Person
+
+    person = Person(
+        roles=(("one", ""),),
+        rights=frozenset(rights),
+        reach=(),
+        queries=frozenset(),
+        mutations=frozenset(),
+        routes=frozenset({("PUT", "/admin/agent-definitions/{name}")}),
+    )
+    assert tool_groups.offered_to_polly("admin_request", person.rights, person.kinds())
+    return chat._system_prompt(None, person=person, tools=chat._tools_for(person, hosted=False))
+
+
+def test_how_an_agent_is_built_is_told_only_to_who_may_define_one():
+    told, untold = _told("agent_rw"), _told("table_registration", "query_development")
+    for words in (
+        *_AGENT_IDS,
+        *_AGENT_BUILT_IDS,
+        "command=agent:<name>",
+        "POST /admin/agent-definitions/<name>/page",
+        "PUT /admin/agent-definitions/<name>",
+    ):
+        assert words in told, words
+        assert words not in untold, words
+    assert "\n- /commands: " in untold and "\n- /agents: " in untold
+
+
+@pytest.mark.parametrize("test_id", _AGENT_IDS)
+def test_the_agent_controls_named_are_on_the_screens(test_id):
+    assert f'"{test_id}"' in _AGENT_UI
+
+
+@pytest.mark.parametrize("built", sorted(set(_AGENT_BUILT_IDS.values())))
+def test_the_agent_controls_built_from_a_name_are_on_the_screens(built):
+    assert f"`{built}`" in _AGENT_UI
+
+
+def test_the_tabs_of_an_agent_are_named_with_their_labels():
+    draft = (UI / "pages/agents/agentDraft.ts").read_text()
+    sections = re.search(r"AGENT_SECTIONS = \[(.*?)\]", draft)
+    assert sections is not None
+    words = json.loads((UI / "i18n/locales/en/agents.json").read_text())["agents"]
+    row = polly_pages.PAGES["/commands"]
+    for section in re.findall(r'"(\w+)"', sections.group(1)):
+        assert f"agent-section-{section} ({words[f'section_{section}']})" in row.what
+        assert section in row.sets
+    for label in ("roles", "otherDomains", "commands"):  # the pickers with no test id
+        assert words[label] in row.what, label
+    assert words["remove"].replace("{{what}}", "answer") in row.what
+
+
+def test_an_agents_panel_is_at_the_address_she_is_told():
+    detail = (UI / "components/list/useDetailParam.ts").read_text()
+    assert 'agent: "agent:"' in detail
+    dialog = (UI / "components/list/PanelDelete.tsx").read_text()
+    assert "`${testId}-confirm-dialog`" in dialog
+    assert "`${testId}-confirm`" in (UI / "components/ConfirmDialog.tsx").read_text()

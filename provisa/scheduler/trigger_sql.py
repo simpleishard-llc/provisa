@@ -20,7 +20,9 @@ runs, naming the trigger. Its date tokens supply values only (scheduler/templati
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from typing import Any
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -51,6 +53,22 @@ def command_call(statement: exp.Expr) -> exp.Anonymous | None:  # pyright: ignor
     ):
         return None
     return call
+
+
+def commands_called(
+    sql: str, trigger_id: str, commands: Iterable[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """Those of ``commands`` (their rows) the trigger's statement calls, by the names SQL calls
+    them by. One :func:`checked_trigger_sql` refuses calls none: its run is refused the same."""
+    from provisa.compiler.called_functions import Commands, written
+
+    try:
+        rendered = checked_trigger_sql(sql, trigger_id, datetime.now(UTC))
+    except TriggerSqlRefused:
+        return []
+    every = Commands(every=tuple(dict(c) for c in commands), usable=())
+    tree = sqlglot.parse_one(rendered, read="postgres")
+    return [c for call in tree.find_all(exp.Anonymous) for c in every.named(written(call))]
 
 
 class TriggerSqlRefused(ValueError):
