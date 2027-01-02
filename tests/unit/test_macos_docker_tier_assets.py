@@ -20,6 +20,7 @@ import hashlib
 import io
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 from pathlib import Path
@@ -31,6 +32,7 @@ from tests.unit.shell_release_double import CURL_STUB, serve_directory
 
 _ROOT = Path(__file__).resolve().parents[2]
 _TAG = "v9.9.9"
+_NEXT_TAG = "v9.9.10"
 _REPO = "simpleishard-llc/provisa"
 _COMPOSE = f"provisa-compose-{_TAG}.tar.gz"
 _PLUGINS = f"provisa-trino-plugins-{_TAG}.tar.gz"
@@ -51,23 +53,45 @@ def _tarball(path: Path, files: dict[str, bytes]) -> None:
             tar.addfile(info, io.BytesIO(data))
 
 
-@pytest.fixture(scope="module")
-def release(tmp_path_factory) -> Path:
-    """One release's assets: the real compose tree, and stand-ins for the plugins and images."""
-    out = tmp_path_factory.mktemp("release")
+#: The images in each release's tarballs: the Trino engine, a core image, observability and demo.
+_IMAGES = ("trino", "provisa", "grafana", "petstore")
+
+
+def _images(tag: str, *names: str) -> list[str]:
+    """What `docker load` is given for ``names`` of the release ``tag``, sorted."""
+    return sorted(f"{name} {tag}" for name in names)
+
+
+def _build_release(out: Path, tag: str) -> Path:
+    """One release's assets: the real compose tree, and stand-ins for the plugins and images. Each
+    image's bytes name the release, as its tarball's name in the staged directory does not."""
     subprocess.run(
-        ["bash", str(_ROOT / "packaging/macos/build-compose-asset.sh"), _TAG, str(out)], check=True
+        ["bash", str(_ROOT / "packaging/macos/build-compose-asset.sh"), tag, str(out)], check=True
     )
-    _tarball(out / _PLUGINS, {f"{name}/{name}.jar": b"jar" for name in _PLUGIN_DIRS})
-    _tarball(out / f"provisa-trino-image-{_TAG}.tar.gz", {"trino.tar.gz": b"trino"})
-    _tarball(out / f"provisa-obs-images-{_TAG}.tar.gz", {"grafana.tar.gz": b"grafana"})
-    _tarball(out / f"provisa-demo-images-{_TAG}.tar.gz", {"petstore.tar.gz": b"petstore"})
-    core = f"provisa-core-image-provisa-local-arm64-{_TAG}.tar.gz"
-    (out / core).write_bytes(b"provisa")
-    (out / f"provisa-core-images-arm64-{_TAG}.sha256").write_text(
-        f"{hashlib.sha256(b'provisa').hexdigest()}  {core}\n"
+    trino, provisa, grafana, petstore = (f"{name} {tag}\n".encode() for name in _IMAGES)
+    _tarball(
+        out / f"provisa-trino-plugins-{tag}.tar.gz",
+        {f"{name}/{name}.jar": b"jar" for name in _PLUGIN_DIRS},
+    )
+    _tarball(out / f"provisa-trino-image-{tag}.tar.gz", {"trino.tar.gz": trino})
+    _tarball(out / f"provisa-obs-images-{tag}.tar.gz", {"grafana.tar.gz": grafana})
+    _tarball(out / f"provisa-demo-images-{tag}.tar.gz", {"petstore.tar.gz": petstore})
+    core = f"provisa-core-image-provisa-local-arm64-{tag}.tar.gz"
+    (out / core).write_bytes(provisa)
+    (out / f"provisa-core-images-arm64-{tag}.sha256").write_text(
+        f"{hashlib.sha256(provisa).hexdigest()}  {core}\n"
     )
     return out
+
+
+@pytest.fixture(scope="module")
+def release(tmp_path_factory) -> Path:
+    return _build_release(tmp_path_factory.mktemp("release"), _TAG)
+
+
+@pytest.fixture(scope="module")
+def next_release(tmp_path_factory) -> Path:
+    return _build_release(tmp_path_factory.mktemp("next-release"), _NEXT_TAG)
 
 
 class _Mac:
@@ -84,7 +108,8 @@ class _Mac:
         bin_dir = tmp_path / "bin"
         for d in (contents / "MacOS", contents / "Resources", bin_dir, self.home):
             d.mkdir(parents=True)
-        (contents / "Resources/VERSION").write_text(_TAG)
+        self.version = contents / "Resources/VERSION"
+        self.version.write_text(_TAG)
         (contents / "Resources/provisa-cli").write_text("#!/bin/bash\n")
         self.script = contents / "MacOS/first-launch.sh"
         # The CLI's directory is this machine's own: the copy under test installs into the test's.
@@ -93,7 +118,14 @@ class _Mac:
         self.script.write_text(text.replace("/usr/local/bin", str(bin_dir)))
         for name, body in {
             "uname": "echo arm64\n",
-            "docker": f'echo "$*" >> "{tmp_path}/docker.log"\n',
+            # `docker load -i <file>` also logs what the file holds; docker-refuses names a file
+            # whose load fails, docker-stopped a Docker that is not running.
+            "docker": f'echo "$*" >> "{tmp_path}/docker.log"\n'
+            f'[ ! -e "{tmp_path}/docker-stopped" ] || exit 1\n'
+            'if [ "$1" = load ]; then\n'
+            f'  if [ "${{3##*/}}" = "$(cat "{tmp_path}/docker-refuses" 2>/dev/null)" ]; then exit 1; fi\n'
+            f'  cat "$3" >> "{tmp_path}/loaded"\n'
+            "fi\n",
             "curl": f'{CURL_STUB}\ncurl "$@"\n',
         }.items():
             (bin_dir / name).write_text(f"#!/bin/bash\n{body}")
@@ -104,11 +136,28 @@ class _Mac:
             (self.beside / name).write_bytes((release / name).read_bytes())
 
     def serve(self, release: Path, *names: str) -> None:
+        for stale in (self.tmp / "served", self.tmp / "api"):
+            shutil.rmtree(stale, ignore_errors=True)
         served = self.tmp / "served"
         served.mkdir()
         for name in names or [p.name for p in release.iterdir()]:
             (served / name).write_bytes((release / name).read_bytes())
-        serve_directory(self.tmp / "api", _REPO, _TAG, served)
+        serve_directory(self.tmp / "api", _REPO, self.version.read_text(), served)
+
+    def upgrade(self, release: Path, *names: str) -> None:
+        """Put the next release's app in place of this one, its assets (``names``) downloadable."""
+        self.version.write_text(_NEXT_TAG)
+        self.serve(release, *names)
+        self.forget()
+
+    def forget(self) -> None:
+        """Empty the logs of what was fetched and what Docker was asked."""
+        for log in ("fetched", "loaded", "docker.log"):
+            (self.tmp / log).unlink(missing_ok=True)
+
+    def loaded(self) -> list[str]:
+        log = self.tmp / "loaded"
+        return sorted(log.read_text().splitlines()) if log.exists() else []
 
     def launch(self, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run(
@@ -279,6 +328,126 @@ def test_an_upgrade_restages_the_docker_tier_once_per_release(tmp_path, release)
     assert (mac.compose / "trino/etc/config.properties").read_text() == "edited"
     assert not (mac.compose / "trino/plugins/trino-file/old.jar").exists()
     assert _jars(mac) == _PLUGIN_DIRS
+
+
+_EVERYTHING = {
+    "PROVISA_ENGINE": "trino",
+    "PROVISA_OBS_MODE": "docker",
+    "PROVISA_INSTALL_DEMO": "y",
+    "PROVISA_DEMO_MODE": "docker",
+}
+
+
+@pytest.mark.parametrize("path", ["kept", "overwritten"])
+def test_an_upgrade_loads_the_new_releases_images(tmp_path, release, next_release, path):
+    """Whether the user keeps the config or overwrites it (the launcher then removes the sentinel
+    and the config, and setup runs again over the old release's files)."""
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    assert mac.launch(**_EVERYTHING).returncode == 0
+    assert mac.loaded() == _images(_TAG, *_IMAGES)
+    mac.upgrade(next_release)
+    if path == "overwritten":
+        (mac.provisa / ".first-launch-complete").unlink()
+        (mac.provisa / "config.yaml").unlink()
+    done = mac.launch(**(_EVERYTHING if path == "overwritten" else {}))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.loaded() == _images(_NEXT_TAG, *_IMAGES)
+    # Docker is asked nothing else: no container, volume or image of the user's is touched.
+    asked = (tmp_path / "docker.log").read_text().splitlines()
+    assert {line.split()[0] for line in asked} == {"info", "load"}
+    # The same release again: nothing is fetched and Docker is not used.
+    mac.forget()
+    done = mac.launch()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (mac.fetched(), mac.loaded()) == ([], [])
+    assert not (tmp_path / "docker.log").exists()
+
+
+def test_an_upgrade_loads_only_the_images_the_install_runs(tmp_path, release, next_release):
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    assert mac.launch(PROVISA_ENGINE="trino").returncode == 0
+    mac.upgrade(next_release)
+    done = mac.launch()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.loaded() == _images(_NEXT_TAG, "trino", "provisa")
+    assert not [name for name in mac.fetched() if "-obs-" in name or "-demo-" in name]
+
+
+def test_images_staged_by_a_release_that_wrote_no_version_are_replaced(
+    tmp_path, release, next_release
+):
+    """Every install made before the staged images carried their release."""
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    assert mac.launch(PROVISA_ENGINE="trino").returncode == 0
+    images = mac.provisa / "images"
+    for stamp in images.glob(".*"):
+        stamp.unlink()
+    (images / "gone-in-the-next-release.tar.gz").write_text("gone\n")
+    mac.upgrade(next_release)
+    done = mac.launch()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.loaded() == _images(_NEXT_TAG, "trino", "provisa")
+
+
+def test_an_images_folder_of_no_known_release_is_not_used(tmp_path, release):
+    """An `images` folder beside the app carries no version: it may be an older release's."""
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    for name in ("images", ".images"):
+        (mac.beside / name).mkdir()
+        (mac.beside / name / "provisa-local.tar.gz").write_text("provisa v0\n")
+    done = mac.launch(PROVISA_ENGINE="trino")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.loaded() == _images(_TAG, "trino", "provisa")
+
+
+def test_an_upgrade_whose_load_failed_loads_at_the_next_launch(tmp_path, release, next_release):
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    assert mac.launch(PROVISA_ENGINE="trino").returncode == 0
+    mac.upgrade(next_release)
+    (tmp_path / "docker-refuses").write_text("trino.tar.gz")
+    assert mac.launch().returncode != 0
+    (tmp_path / "docker-refuses").unlink()
+    mac.forget()
+    done = mac.launch()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.loaded() == _images(_NEXT_TAG, "trino", "provisa")
+    # The images staged before the failure are this release's: they are not fetched again.
+    assert mac.fetched() == []
+
+
+def test_an_upgrade_with_docker_stopped_says_so_and_changes_nothing(
+    tmp_path, release, next_release
+):
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    assert mac.launch(PROVISA_ENGINE="trino").returncode == 0
+    mac.upgrade(next_release)
+    (tmp_path / "docker-stopped").touch()
+    done = mac.launch()
+    assert done.returncode == 1
+    assert "Docker is installed but not running" in done.stderr
+    assert mac.fetched() == []
+    assert (mac.compose / ".version").read_text() == _TAG
+
+
+@pytest.mark.parametrize("image", ["provisa-trino-image", "provisa-obs-images"])
+def test_an_upgrade_that_cannot_get_an_image_stops_by_name(tmp_path, release, next_release, image):
+    """Nothing is loaded and the compose files stay the old release's: the stack still starts."""
+    missing = f"{image}-{_NEXT_TAG}.tar.gz"
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    assert mac.launch(PROVISA_ENGINE="trino", PROVISA_OBS_MODE="docker").returncode == 0
+    mac.upgrade(next_release, *(p.name for p in next_release.iterdir() if p.name != missing))
+    done = mac.launch()
+    assert done.returncode == 1
+    assert f"Place {missing} beside the installer" in done.stderr
+    assert mac.loaded() == []
+    assert (mac.compose / ".version").read_text() == _TAG
 
 
 def test_the_wizard_always_offers_what_runs_on_docker():
