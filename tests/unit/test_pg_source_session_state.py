@@ -16,8 +16,10 @@ that ran on it did to its session (REQ-2404, REQ-1863). A real PostgreSQL, one c
 from __future__ import annotations
 
 import asyncio
+import logging
 import struct
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import psycopg
@@ -29,7 +31,7 @@ from provisa.executor.drivers.postgresql import PostgreSQLDriver
 from provisa.executor.pool import close_connected, connected
 from provisa.pgwire.pg_passthrough import open_passthrough
 from tests.bound_statements import bound
-from tests.embedded_pg import DATABASE, PASSWORD, ROLE
+from tests.embedded_pg import DATABASE, PASSWORD, ROLE, own_database
 
 _KEY = 97531
 _MADE = f"""
@@ -158,7 +160,7 @@ def test_a_connection_shared_by_a_pooler_or_of_another_server_is_not_told_to_und
 
 
 def test_a_server_is_sent_what_it_takes_alone(made):
-    """One that refuses a statement by name has none of what it would undo."""
+    """A statement it has not is left out; the others still undo theirs."""
     drv = PostgreSQLDriver(undo=("RESET ALL", "SELECT no_such_function()", "NO SUCH STATEMENT"))
     asyncio.run(drv.connect("127.0.0.1", made.port, DATABASE, ROLE, PASSWORD, 1, 1))
     try:
@@ -175,4 +177,69 @@ def test_a_server_that_refuses_for_another_reason_is_not_connected(made):
     drv = PostgreSQLDriver(undo=("RESET ALL", "SELECT 1 / 0"))
     with pytest.raises(psycopg.errors.DivisionByZero):
         asyncio.run(drv.connect("127.0.0.1", made.port, DATABASE, ROLE, PASSWORD, 1, 1))
+    assert not drv.is_connected
+
+
+_UNLOCK_ALL = "pg_advisory_unlock_all()"
+_SETSEED = "setseed(double precision)"
+
+
+@pytest.fixture
+def denied(embedded_postgres) -> Iterator[tuple[str, str, Callable[[str], None]]]:
+    """A database, a login of it that is no superuser, and what denies that login a function."""
+    login = f"plain_{uuid.uuid4().hex[:8]}"
+    with own_database(embedded_postgres, "denied") as database:
+        with psycopg.connect(embedded_postgres.dsn(database), autocommit=True) as admin:
+            admin.execute(f"CREATE ROLE {login} LOGIN PASSWORD '{PASSWORD}'".encode())
+
+            def deny(function: str) -> None:
+                admin.execute(
+                    f"REVOKE EXECUTE ON FUNCTION pg_catalog.{function} FROM PUBLIC".encode()
+                )
+
+            yield database, login, deny
+            admin.execute(f"DROP ROLE {login}".encode())
+
+
+@pytest.mark.parametrize(
+    "functions, stays",
+    [
+        ([_UNLOCK_ALL], ["advisory locks"]),
+        ([_SETSEED], ["the seed of random()"]),
+        ([_UNLOCK_ALL, _SETSEED], ["advisory locks", "the seed of random()"]),
+    ],
+    ids=["lock", "seed", "both"],
+)
+def test_a_login_denied_the_lock_or_the_seed_function_still_connects(
+    embedded_postgres, denied, caplog, functions, stays
+):
+    database, login, deny = denied
+    for function in functions:
+        deny(function)
+    drv = PostgreSQLDriver(undo=UNDO)
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(
+            drv.connect("127.0.0.1", embedded_postgres.port, database, login, PASSWORD, 1, 1)
+        )
+    try:
+        (warning,) = [r.getMessage() for r in caplog.records if r.name.startswith("provisa.")]
+        for what in ("advisory locks", "the seed of random()"):
+            assert (what in warning) == (what in stays), warning
+        session = "SELECT concat_ws('|', pg_backend_pid(), current_setting('TimeZone'))"
+        opened = _whole(drv, session)
+        for _ in range(3):
+            _whole(drv, "SELECT set_config('TimeZone', 'Asia/Tokyo', false)")
+            assert _whole(drv, session) == opened
+    finally:
+        asyncio.run(drv.close())
+
+
+def test_a_login_denied_another_function_is_not_connected(embedded_postgres, denied):
+    database, login, deny = denied
+    deny("pg_backend_pid()")
+    drv = PostgreSQLDriver(undo=(*UNDO, "SELECT pg_backend_pid()"))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):
+        asyncio.run(
+            drv.connect("127.0.0.1", embedded_postgres.port, database, login, PASSWORD, 1, 1)
+        )
     assert not drv.is_connected

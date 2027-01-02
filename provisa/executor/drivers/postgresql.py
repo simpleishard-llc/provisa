@@ -77,7 +77,7 @@ from provisa.core.ir_types import (
     interval_value,
 )
 from provisa.core.pg_money import cash_in
-from provisa.core.pg_session import UNDO
+from provisa.core.pg_session import UNDO, taken_by
 from provisa.core.session_time_zone import current_zone, told_as
 from provisa.executor.drivers.base import DirectDriver, DirectResultStream
 from provisa.executor.drivers.row_load import RowLoad
@@ -1186,24 +1186,16 @@ class PostgreSQLDriver(DirectDriver):  # REQ-052, REQ-053, REQ-068, REQ-550
         self._use(pool)
 
     def _undone_by(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> str | None:
-        """The statements of ``_undo`` ``pool``'s server takes, each asked once. One of PostgreSQL's
-        wire that is not PostgreSQL refuses by name what it has not (CockroachDB has no seed of
-        random() to set), and together they would then all be refused."""
-        taken: list[str] = []
+        """The statements of ``_undo`` ``pool``'s server takes (``taken_by``), sent together from now
+        on. A refusal that is none of its exceptions fails the connect."""
         with pool.connection() as conn:
-            for statement in self._undo:
-                try:
-                    conn.execute(_q(statement))
-                # REQ-2404: a server that has no such statement or function has nothing it would
-                # undo. Any other refusal fails the connect.
-                except (
-                    psycopg.errors.UndefinedFunction,
-                    psycopg.errors.FeatureNotSupported,
-                    psycopg.errors.SyntaxError,
-                ) as refused:
-                    log.warning("%s does not take %r: %s", pool.name, statement, refused)
-                else:
-                    taken.append(statement)
+            taken = taken_by(
+                pool.name,
+                self._undo,
+                lambda statement: conn.execute(_q(statement)),
+                psycopg.Error,
+                lambda refused: refused.sqlstate,
+            )
         return "; ".join(taken) or None
 
     def _use(self, pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
