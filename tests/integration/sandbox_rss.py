@@ -20,8 +20,9 @@ The budget is the sandbox VM's (terraform/gcp-saas: e2-standard-8, 32 GB) shared
 - which leaves 25.5 GB for the supervisor's children: ``sandbox.max_concurrent`` (10) sandboxes,
   each with room to grow by its engine's ``sandbox.memory_limit`` (256 MB) past its idle size, and
   ``sandbox.template_builds_at_once`` (2) templates landing;
-- 10 x (1.0 + 0.256) + 2 x 1.2 = 14.96 GB, so 10.5 GB for templates held between their sandboxes'
-  opens: 10 at :data:`CHILD_RSS_BUDGET_MB`.
+- 10 x (1.0 + 0.256) + 2 x 1.2 = 14.96 GB, so 10.5 GB for the process kept for the next open
+  (Supervisor.keep_next) and the templates held between their sandboxes' opens: 9 of them at
+  :data:`CHILD_RSS_BUDGET_MB`.
 
 Every template process of the tier kept resident (30 demos, PROVISA_DEMO_BUNDLES) would need 30 GB
 at that size: the templates the VM holds are bounded, not all of them.
