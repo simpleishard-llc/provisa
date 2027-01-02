@@ -807,9 +807,34 @@ async def catch_up_within(rt: "OrgRuntime", seconds: float) -> bool:
     return _holds_model(rt, stored)
 
 
+def _deployment_part_targets(rt: "OrgRuntime") -> list[Target]:
+    """What a sandbox child holds of the deployment's org ``rt`` (app.load_deployment_part) and its
+    settings: read again when they change, and nothing of that org built (REQ-2006)."""
+    from provisa.api.app import load_deployment_part
+
+    assert rt.model_db is not None, "the boot binds that org's stores"
+    return [
+        Target(
+            name=f"org {rt.org_id}: roles and configuration",
+            db=rt.model_db,
+            kind=config_stamp.MODEL,
+            loaded=lambda: rt.model_stamp,
+            reload=lambda: _bound(rt, lambda: load_deployment_part(rt)),
+        ),
+        Target(
+            name=f"org {rt.org_id}: settings",
+            db=rt.model_db,
+            kind=config_stamp.SETTINGS,
+            loaded=lambda: rt.settings_stamp,
+            reload=lambda: load_org_settings(rt),
+        ),
+    ]
+
+
 def targets() -> list[Target]:
     """Every copy this process holds of something a control plane stores, for its watcher."""
     from provisa.api.app import state
+    from provisa.api.sandbox_tier import own_org
 
     out: list[Target] = []
     if state.admin_db is not None:
@@ -826,6 +851,9 @@ def targets() -> list[Target]:
         rt = state.org_registry.get(key)
         if rt is None or rt.model_db is None or rt.tenant_db is None:
             continue  # dropped since listed, or registered and still being built
+        if own_org() is not None and rt is state._default_runtime():
+            out += _deployment_part_targets(rt)
+            continue
         # REQ-1922: the model and settings stamps are the model store's (their triggers fire in
         # its transactions); the replica stamp is this region's state store's.
         out.append(

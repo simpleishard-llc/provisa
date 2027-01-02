@@ -364,14 +364,19 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     # requires a request-bound active org (REQ-1293 — the tenant plane is isolated by schema), so
     # at boot it raised GraphQLError("'request'") on every start. There is no org to warm it for,
     # and the three queries above already open the same control-plane pool.
+    from provisa.api.sandbox_tier import own_org
+
+    # REQ-2006: none in a sandbox child, which holds no model of the deployment's org. Its
+    # visitor's own pages are warmed once its sandbox is open (demo_warmup.warm_tour).
+    landing = (
+        ("{ tables { id } }", "{ relationships { id } }", "{ sources { id } }")
+        if own_org() is None
+        else ()
+    )
     try:
         from provisa.api.admin.schema import admin_schema
 
-        for _q in (
-            "{ tables { id } }",
-            "{ relationships { id } }",
-            "{ sources { id } }",
-        ):
+        for _q in landing:
             _res = await admin_schema.execute(_q, context_value={})
             if _res.errors:
                 _log.warning("warmup admin query %s: %s", _q, _res.errors)
@@ -393,7 +398,8 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
         await asyncio.wrap_future(passes)
     # REQ-2403: every part's resources are ready before the worker reports ready, and before its
     # heap is frozen (what they build lives as long as the worker).
-    await _run_ready_hooks(_log)
+    if own_org() is None:  # as the landing queries above: each reads the deployment's org
+        await _run_ready_hooks(_log)
     gc.freeze()
     state.is_warm = True
     _log.warning("startup phase %-20s ready", "warmup")
