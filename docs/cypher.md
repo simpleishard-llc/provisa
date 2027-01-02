@@ -187,7 +187,7 @@ Relationships and deletes have rules of their own:
 
 - A relationship stored in a junction table can be created, changed and deleted. The write goes to the junction row and is governed as a write to that table.
 - A relationship that comes from a foreign key can be created and deleted. The write goes to the key column, as [the next section](#relationships-from-a-foreign-key) explains.
-- `DETACH DELETE` deletes the row and the junction rows that join it to others. It is refused for a label that has any relationship from a foreign key in your model, so no other row is left pointing at nothing. Delete those relationships first, then `DELETE` the node.
+- `DETACH DELETE` deletes the row and the junction rows that join it to others. It is refused for a label that has any relationship from a foreign key in your model, so no other row is left pointing at nothing. Delete those relationships or point them at another row, then `DELETE` the node.
 - `REMOVE` of a column is refused. Use `SET n.column = null`.
 
 A write also clears the cached answers it makes stale, refreshes the replicas and hot tables that depend on the row, and sends the table's change events.
@@ -205,7 +205,7 @@ Order 7 now holds customer 42's key. `MERGE` sets it in the same way. When the k
 
 Nothing is written when the row already points there, and the answer counts no relationship created. A key that points to another row is never overwritten.
 
-Deleting the relationship empties the key column and leaves both rows in place:
+Deleting the relationship empties the key column and leaves both rows in place. A key of several columns loses the ones that may be empty and aren't part of the row's own primary key.
 
 ```cypher
 MATCH (:Customer {id: 42})-[r:PLACED]->(o:Order {id: 7}) DELETE r
@@ -213,7 +213,7 @@ MATCH (:Customer {id: 42})-[r:PLACED]->(o:Order {id: 7}) DELETE r
 
 #### When it stays in your session
 
-Some relationships don't fit in the key column. Provisa keeps those in your [graph session](#graph-session), leaves the key as it was, and returns a warning that gives the reason:
+Some relationships you `CREATE` or `MERGE` don't fit in the key column. Provisa keeps those in your [graph session](#graph-session), leaves the key as it was, and returns a warning that gives the reason:
 
 | Reason | Example |
 |---|---|
@@ -227,11 +227,13 @@ You then read it beside the model's own, so order 7 shows both customers to you 
 
 #### What is refused
 
-These fail before anything is written:
+A `DELETE` of a model relationship is never kept in your session. When the model can't take it, it is refused. The table lists those cases and the other writes that are refused:
 
 | You write | What to do |
 |---|---|
-| `DELETE r` where the key column may not be empty, or is part of the row's own primary key | Set the column to another row's key, or delete the row |
+| `DELETE r` where no key column can be emptied, because each is required or part of the row's own primary key | Set the column to another row's key, or delete the row |
+| `DELETE r` where the source doesn't take the write | Change the row in the source itself |
+| `DELETE r` where the key doesn't name exactly one row | Set the key column on the row that holds it |
 | `DELETE r` where your role may not write the key, or reads a key column of either row masked or not at all | Ask for the right to read and write the key |
 | `SET r.via = 'phone'` on a relationship the model already has | Keep the property on one of the two rows |
 | `MERGE (c)-[:PLACED]-(o)`, with no direction | Write `(c)-[:PLACED]->(o)` |
