@@ -316,17 +316,29 @@ def test_a_masked_key_is_still_no_filter(source, monkeypatch):
         _texts(monkeypatch, source, query, masks=_mask(PEOPLE, "id"))
 
 
-@pytest.mark.parametrize(
-    ("of_role", "refusal"),
-    [(True, "a table with no primary key"), (False, "Column b.id is not visible to this role")],
-)
 @pytest.mark.parametrize("asked", ["count(DISTINCT b.id) AS n", "DISTINCT b.id AS id"])
-def test_a_hidden_key_is_refused(source, monkeypatch, asked, of_role, refusal):
-    """Before its source is asked, whatever that says of its tables: it is not read from the walk.
-    ``of_role``: the role's own model holds no such column."""
+def test_a_hidden_key_is_refused(source, monkeypatch, asked):
+    """Before its source is asked, whatever that says of its tables: it is not read from the walk."""
     query = _FROM.format(3, 1, asked)
-    with pytest.raises(GovernanceRefused, match=refusal):
-        _texts(monkeypatch, source, query, hidden="people.id", of_role=of_role)
+    with pytest.raises(GovernanceRefused, match="Column b.id is not visible to this role"):
+        _texts(monkeypatch, source, query, hidden="people.id", of_role=False)
+
+
+@pytest.mark.parametrize(
+    ("asked", "answer"),
+    [
+        ("DISTINCT b.id AS id", None),
+        ("count(DISTINCT b.id) AS n", 0),
+        ("count(DISTINCT b) AS n", 4),
+    ],
+)
+def test_a_walk_goes_by_the_key_the_roles_own_model_has_not(source, monkeypatch, asked, answer):
+    """The role's own model holds no such column: a property it names so is null (REQ-394), and the
+    walk reaches the people it reaches for any role."""
+    query = f"MATCH (a:People)-[:KNOWS*1..3]->(b:People) WHERE a.name = 'p1' RETURN {asked}"
+    every, sent = _texts(monkeypatch, source, query, hidden="people.id", of_role=True)
+    assert _same_rows(source, every, sent) == Counter([repr((answer,))])
+    assert len(_reached(1, 3)) == 4
 
 
 def test_a_walk_joined_by_a_hidden_key_keeps_its_lookups(source, monkeypatch):

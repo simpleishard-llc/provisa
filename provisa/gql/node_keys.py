@@ -110,7 +110,7 @@ def held(alias: str, nm: "NodeMapping | None", column: str) -> Any:
     """``column``, one of :func:`row_columns`, of the row ``alias`` holds."""
     if nm is not None and column.startswith(_APART):
         return told(alias, nm, column.removeprefix(_APART))
-    return _column(alias, column)
+    return exp.column(column, table=alias, quoted=True)
 
 
 def carried(nm: "NodeMapping") -> "NodeMapping":
