@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "O modelo de linguagem não escreveu perguntas de exemplo"
     },
+    "usage": {
+      "not_readable": "Esta função não lê todas as colunas de ops.usage_by_principal",
+      "cut": "O período tem {{lines}} linhas e esta função recebe no máximo {{limit}}. Exporte um período mais curto."
+    },
     "dashboard": {
       "unknown_period": "Não existe o período {{period}}: escolha 24h, 7d ou 30d."
     },

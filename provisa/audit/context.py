@@ -40,7 +40,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Any, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
+
+if TYPE_CHECKING:
+    from provisa.usage.delivery import Answer
 
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
@@ -58,12 +61,15 @@ class AuditIdentity:
                it; None where what is governed is what was sent
     exported_to  where the rows read are sent on to, for a read made to be exported (an address
                without its login): the row's ``enforced`` says it; None for every other read
+    answer     what the statements run are answered with (REQ-1174): it holds their records until
+               the protocol has sent it, for the bytes each says. None: no caller is sent anything
     """
 
     user_id: str
     surface: str
     statement: str | None = None
     exported_to: str | None = None
+    answer: "Answer | None" = field(default=None, compare=False, repr=False)
 
 
 # The principal an unauthenticated deployment's requests are attributed to — the ``anonymous``
@@ -170,17 +176,44 @@ def exporting(surface: str, to: str) -> Iterator[None]:
         yield
 
 
+def current_answer() -> "Answer | None":
+    """What the statements run now are answered with (REQ-1174)."""
+    identity = current_audit_identity()
+    return None if identity is None else identity.answer
+
+
 @contextmanager
-def audit_identity_scope(user_id: str, surface: str):
-    """Bind ``user_id``/``surface`` for the duration of the block."""
-    token = _current_identity.set(AuditIdentity(user_id=user_id, surface=surface))
+def answer_scope(answer: "Answer | None") -> Iterator[None]:
+    """The statements the block runs are answered with ``answer``; who runs them stays."""
+    identity = current_audit_identity()
+    if identity is None:
+        yield
+        return
+    with reader_scope(replace(identity, answer=answer)):
+        yield
+
+
+@contextmanager
+def audit_identity_scope(user_id: str, surface: str, answer: "Answer | None" = None):
+    """Bind ``user_id``/``surface`` for the duration of the block. ``answer``: what its statements
+    are answered with; None: what those of whoever is bound already are (an MCP tool's, on the HTTP
+    request that carries it)."""
+    answer = current_answer() if answer is None else answer
+    token = _current_identity.set(AuditIdentity(user_id=user_id, surface=surface, answer=answer))
     try:
         yield
     finally:
         _current_identity.reset(token)
 
 
-async def with_audit_identity(user_id: str, surface: str, coro, *, statement: str | None = None):
+async def with_audit_identity(
+    user_id: str,
+    surface: str,
+    coro,
+    *,
+    statement: str | None = None,
+    answer: "Answer | None" = None,
+):
     """Await ``coro`` with the acting principal bound INSIDE it.
 
     Surfaces that govern on the main event loop from a worker thread (pgwire, Flight SQL, gRPC)
@@ -188,7 +221,8 @@ async def with_audit_identity(user_id: str, surface: str, coro, *, statement: st
     boundary — the identity set on the worker thread is invisible to the loop-side coroutine that
     calls :func:`provisa.audit.pipeline.begin_audit`. Wrapping the coroutine binds it where it runs.
     """
-    identity = AuditIdentity(user_id=user_id, surface=surface, statement=statement)
+    answer = current_answer() if answer is None else answer
+    identity = AuditIdentity(user_id=user_id, surface=surface, statement=statement, answer=answer)
     token = _current_identity.set(identity)
     try:
         return await coro

@@ -45,7 +45,7 @@ from provisa.api.model_change_middleware import (
 from provisa.api.odata.headers import ODataResponseHeaders, is_odata_path
 from provisa.api.query_gate import QueryUiGate
 from provisa.auth.middleware import AuthMiddleware
-from provisa.core.egress import EgressMeterMiddleware, meter_response
+from provisa.core.egress import EgressMeterMiddleware, open_answer, send_metered
 from provisa.core.statement_warnings import collecting
 
 _DATA = "/data/"
@@ -104,6 +104,7 @@ class DataPathMiddleware:
         auth = self._auth
         extra = request_headers(self._state, scope["path"])
         started = False
+        sent = open_answer(scope)
         async with request_change(scope) as change:
             # One collector for the request (REQ-1350): a statement it runs, on whatever thread,
             # adds to it (the request's thread runs in a copy of this context).
@@ -117,8 +118,7 @@ class DataPathMiddleware:
                             message = auth.challenge(message)
                         message = with_headers(message, extra, warnings)
                         await commit_before_answer(change)
-                    await send(message)
-                    meter_response(scope, message)
+                    await send_metered(scope, message, send, sent)
 
                 try:
                     await auth.serve(scope, receive, answer)
@@ -127,3 +127,5 @@ class DataPathMiddleware:
                         raise
                     await commit_before_answer(change)
                     await answer_client_closed(send)
+                finally:
+                    sent.done()

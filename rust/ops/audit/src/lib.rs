@@ -48,6 +48,8 @@ pub struct Event {
     pub trace_id: Option<Box<str>>,
     /// None for a refused statement, which returned none.
     pub rows: Option<u64>,
+    /// The bytes of its answer sent to the caller (REQ-1174); None: it has no answer of its own.
+    pub bytes: Option<u64>,
     /// The region whose data answered; None: the constant part's.
     pub region: Option<Arc<str>>,
     /// How old the rows are, in seconds, when the response cache answered the statement.

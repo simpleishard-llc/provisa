@@ -30,6 +30,7 @@ import pyarrow as pa
 
 from provisa.core.connection_loop import run_on_connection_loop
 from provisa.executor.result import ArrowResult, ArrowStreamResult, is_arrow
+from provisa.usage.delivery import Answer, answering
 
 if TYPE_CHECKING:
     from provisa.executor.result import ResultStream
@@ -63,6 +64,8 @@ def _plan_for_scan(
     sql: str,
     role_id: str,
     values: Sequence[object] = (),  # object-ok: the scan's bound values
+    *,
+    answer: Answer | None,
 ):
     """Govern + route a scan SQL and return the stamped final-statement plan.
 
@@ -89,7 +92,9 @@ def _plan_for_scan(
         else govern_batch_final_plan(sql, role_id, state, session_vars={}, deliver=None)
     )
     # REQ-074/REQ-1386: the audit row names the call's principal, bound inside the coroutine.
-    plan = run_on_connection_loop(with_audit_identity(_principal(), "airport", governed))
+    plan = run_on_connection_loop(
+        with_audit_identity(_principal(), "airport", governed, answer=answer)
+    )
     require_governed_plan(plan)  # REQ-1176: this Arrow terminal must verify the stamp too
     return plan
 
@@ -125,7 +130,8 @@ def governed_table_scan_stream(
 
     from provisa.federation.live_concurrency import acquire_plan_permits
 
-    plan = _plan_for_scan(state, sql, role_id, values)
+    answer = Answer()  # REQ-1174: the scan's batches, as the transport pulls them
+    plan = _plan_for_scan(state, sql, role_id, values, answer=answer)
     permits = None
     try:
         if plan.route == Route.ENGINE:
@@ -156,7 +162,9 @@ def governed_table_scan_stream(
             permits = acquire_plan_permits(state, plan)
             schema, batch_gen = _declared_engine_stream(state, plan)
             _finalize_scan_audit(plan, 200, state)
-            return ScanStream(schema, permits.guard(_audited(plan, batch_gen)), plan.warnings)
+            return ScanStream(
+                schema, permits.guard(_audited(plan, batch_gen, answer)), plan.warnings
+            )
         if plan.route == Route.DIRECT:
             permits = acquire_plan_permits(state, plan)  # REQ-1909
             if state.source_pools.has(plan.source_id) and state.source_pools.supports_stream(
@@ -186,7 +194,7 @@ def governed_table_scan_stream(
                 arrow_schema, arrow_gen = _declared_direct_arrow(plan, stream)
                 _finalize_scan_audit(plan, 200, state)
                 return ScanStream(
-                    arrow_schema, permits.guard(_audited(plan, arrow_gen)), plan.warnings
+                    arrow_schema, permits.guard(_audited(plan, arrow_gen, answer)), plan.warnings
                 )
             declared = _declared_types(plan, stream.column_names)
             typed = _direct_typed_schema(stream.column_names, stream.column_types, declared)
@@ -194,7 +202,9 @@ def governed_table_scan_stream(
             return ScanStream(
                 typed,
                 permits.guard(
-                    _audited(plan, _typed_batches_from_rows(stream, typed, declared=declared))
+                    _audited(
+                        plan, _typed_batches_from_rows(stream, typed, declared=declared), answer
+                    )
                 ),
                 plan.warnings,
             )
@@ -224,11 +234,13 @@ def _finalize_scan_audit(plan, status_code: int, state: AppState) -> None:
     )
 
 
-def _audited(plan, batches):
-    """The scan's record batches, with its audit row written when the drain ends."""
+def _audited(plan, batches, answer: Answer):
+    """The scan's record batches, with its audit row written when the drain ends. Their bytes are
+    the Arrow buffers' (``nbytes``), as Flight SQL's: pyarrow shows no frame size."""
     from provisa.pgwire._pipeline import audit_on_drain
 
-    return audit_on_drain(plan, batches, rows_in=lambda batch: batch.num_rows)
+    drained = audit_on_drain(plan, batches, rows_in=lambda batch: batch.num_rows)
+    return answer.streaming(drained, lambda batch: batch.nbytes)
 
 
 def governed_table_scan_schema(
@@ -247,7 +259,7 @@ def governed_table_scan_schema(
     """
     from provisa.transpiler.router import Route
 
-    plan = _plan_for_scan(state, sql, role_id)
+    plan = _plan_for_scan(state, sql, role_id, answer=None)  # a probe: it answers no statement
     if plan.route == Route.ENGINE:
         assert plan.physical_sql is not None
         # REQ-1661/REQ-1865: a schema-only probe still binds the query against the engine (DuckDB's
@@ -509,5 +521,9 @@ def governed_mutation(
 
     # REQ-074/REQ-1386: the same principal the scan seam binds; _execute_plan writes the audit
     # row itself, so the mutation needs only the identity bound inside the coroutine.
-    result = run_on_connection_loop(with_audit_identity(_principal(), "airport", _run()))
+    answer = Answer()
+    with answering(answer):
+        result = run_on_connection_loop(
+            with_audit_identity(_principal(), "airport", _run(), answer=answer)
+        )
     return len(result.rows)

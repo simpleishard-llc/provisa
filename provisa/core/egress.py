@@ -42,6 +42,8 @@ from provisa.core.held_sizes import held
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, MutableMapping
 
+    from provisa.usage.delivery import Answer
+
 log = logging.getLogger(__name__)
 
 # Well under the quarter-hourly trial sweep, so it never reads a stale meter.
@@ -109,13 +111,55 @@ async def drain_job() -> None:
 # --- the HTTP seam --------------------------------------------------------------------------- #
 
 
-def meter_response(scope: dict, message: dict) -> None:
+async def send_metered(scope: dict, message: dict, send: Any, answer: "Answer") -> None:
+    """Send an ASGI ``message`` to the client of ``scope`` and report its body bytes, for its org
+    and on the records of the statements it answers (REQ-1174). Those records go to the audit
+    writer before the answer begins where its length is known, so a request whose record the full
+    queue does not take is still refused (503); else with the message that ends the body, before it
+    is sent."""
+    if message["type"] == "http.response.start":
+        length = _declared_length(scope, message)
+        if length is not None:
+            answer.sent(length)
+            answer.done()
+        await send(message)
+    elif message["type"] == "http.response.body" and not message.get("more_body", False):
+        answer.sent(len(message.get("body", b"")))
+        answer.done()
+        await send(message)
+    else:
+        await send(message)
+        if message["type"] == "http.response.body":
+            answer.sent(len(message.get("body", b"")))
+    _meter_response(scope, message)
+
+
+def _declared_length(scope: dict, message: dict) -> int | None:
+    """How long the body the response ``message`` starts will be, as it says; None: it does not."""
+    if scope["method"] == "HEAD":  # says the length of a body it does not send
+        return None
+    for name, value in message.get("headers", ()):
+        if name.lower() == b"content-length":
+            return int(value)
+    return None
+
+
+def _meter_response(scope: dict, message: dict) -> None:
     """Report the body bytes of an ASGI ``message`` already sent to the client of ``scope``."""
     if message["type"] == "http.response.body":
         body = message.get("body", b"")
         if body:
             # Read per chunk, not once: auth resolves the org after the request begins.
             report(scope.get("state", {}).get("active_org_id"), len(body))
+
+
+def open_answer(scope: dict) -> "Answer":
+    """The answer to the HTTP request of ``scope``, which authentication binds with its caller
+    (``AuditIdentity.answer``)."""
+    from provisa.usage.delivery import Answer
+
+    answer = scope.setdefault("state", {})["answer"] = Answer()
+    return answer
 
 
 class EgressMeterMiddleware:
@@ -136,11 +180,15 @@ class EgressMeterMiddleware:
             await self.app(scope, receive, send)
             return
 
-        async def counting_send(message: dict) -> None:
-            await send(message)
-            meter_response(scope, message)
+        answer = open_answer(scope)
 
-        await self.app(scope, receive, counting_send)
+        async def counting_send(message: dict) -> None:
+            await send_metered(scope, message, send, answer)
+
+        try:
+            await self.app(scope, receive, counting_send)
+        finally:
+            answer.done()
 
 
 # --- the stream-socket seam ------------------------------------------------------------------ #
@@ -158,11 +206,14 @@ class CountingWriter(io.BufferedIOBase):
     so the socket would go unflushed and unclosed while reporting itself open.
     """
 
-    __slots__ = ("_inner", "_org_id")
+    __slots__ = ("_inner", "_org_id", "sent")
 
     def __init__(self, inner: Any, org_id: str | None) -> None:
         self._inner = inner
         self._org_id = org_id
+        # Every byte written so far: what was written between two moments is their difference
+        # (REQ-1174, a statement's).
+        self.sent = 0
 
     def bind_org(self, org_id: str | None) -> None:
         """Attribute subsequent writes to ``org_id``. Called once the session authenticates."""
@@ -170,6 +221,7 @@ class CountingWriter(io.BufferedIOBase):
 
     def write(self, data: Any) -> Any:
         written = self._inner.write(data)
+        self.sent += len(data)
         report(self._org_id, len(data))
         return written
 

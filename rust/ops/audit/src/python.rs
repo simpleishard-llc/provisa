@@ -62,7 +62,7 @@ pub struct PyEvent(crate::Event);
 #[pymethods]
 impl PyEvent {
     #[new]
-    #[pyo3(signature = (*, user_id, status_code, duration_ms, logged_at, trace_id, row_count, region=None, cache_age=None, cache_reads=None))]
+    #[pyo3(signature = (*, user_id, status_code, duration_ms, logged_at, trace_id, row_count, bytes_sent=None, region=None, cache_age=None, cache_reads=None))]
     fn new(
         user_id: &str,
         status_code: u16,
@@ -70,6 +70,7 @@ impl PyEvent {
         logged_at: SystemTime,
         trace_id: Option<&str>,
         row_count: Option<u64>,
+        bytes_sent: Option<u64>,
         region: Option<&str>,
         cache_age: Option<u64>,
         cache_reads: Option<&str>,
@@ -81,12 +82,28 @@ impl PyEvent {
             logged_at,
             trace_id: trace_id.map(Into::into),
             rows: row_count,
+            bytes: bytes_sent,
             region: region.map(Into::into),
             cache_age,
             cache_reads: cache_reads.map(Into::into),
             replicas: Vec::new(),
             query_text: None,
         })
+    }
+
+    #[getter]
+    fn status_code(&self) -> u16 {
+        self.0.status
+    }
+
+    #[getter]
+    fn row_count(&self) -> Option<u64> {
+        self.0.rows
+    }
+
+    /// It, once `bytes_sent` of the answer were sent to the caller.
+    fn answered(&self, bytes_sent: u64) -> Self {
+        Self(crate::Event { bytes: Some(bytes_sent), ..self.0.clone() })
     }
 }
 
@@ -110,6 +127,7 @@ fn joined<'py>(py: Python<'py>, constant: &Py<PyAny>, event: &crate::Event) -> P
     fields.set_item(intern!(py, "logged_at"), event.logged_at)?;
     fields.set_item(intern!(py, "trace_id"), event.trace_id.as_deref())?;
     fields.set_item(intern!(py, "row_count"), event.rows)?;
+    fields.set_item(intern!(py, "bytes_sent"), event.bytes)?;
     if let Some(region) = &event.region {
         fields.set_item(intern!(py, "region"), &**region)?;
     }

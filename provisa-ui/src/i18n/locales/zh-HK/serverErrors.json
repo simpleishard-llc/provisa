@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "語言模型未能寫出示例問題"
     },
+    "usage": {
+      "not_readable": "此角色無法讀取 ops.usage_by_principal 的所有欄",
+      "cut": "該時段有 {{lines}} 行，而此角色最多獲得 {{limit}} 行。請匯出較短的時段。"
+    },
     "dashboard": {
       "unknown_period": "沒有時段 {{period}}：請選擇 24h、7d 或 30d。"
     },

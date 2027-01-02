@@ -31,7 +31,10 @@ the whole RPC: the handlers find it bound (:data:`org_bound_for_rpc`).
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import TYPE_CHECKING
 
 import grpc
 
@@ -42,6 +45,10 @@ from provisa.auth.bearer import authorize_role_or_probe
 from provisa.auth.models import DIRECTORY_NOT_ASKED, AuthIdentity, DirectoryUnreachable
 from provisa.core.request_context import reset_serving, set_serving
 from provisa.security.high_security import high_security_wire_reject, kms_key_in_pairs
+from provisa.usage.delivery import Answer
+
+if TYPE_CHECKING:
+    from provisa.grpc.rpc_scope import RpcScope
 
 log = logging.getLogger(__name__)
 
@@ -204,7 +211,8 @@ def _authenticate(
     credential: str,
     requested: str | None,
     requested_org: str | None,
-    method: str = "grpc",
+    method: str,
+    answer: Answer,
 ) -> None:
     """Validate the credential, bind the RPC's org and publish the principal in the RPC's context,
     or abort."""
@@ -253,9 +261,23 @@ def _authenticate(
         bind_principal_session_vars(state, identity, role)
         # REQ-074/REQ-1386: the acting principal the pipeline's audit write records, published in
         # the RPC's context alongside the role so every governed statement is attributed.
-        set_audit_identity(AuditIdentity(user_id=identity.user_id, surface="grpc"))
+        set_audit_identity(AuditIdentity(identity.user_id, "grpc", answer=answer))
 
     rpc.run(_publish())
+
+
+@contextmanager
+def _answered(rpc: "RpcScope") -> Iterator[Answer]:
+    """What the RPC answers its caller with (REQ-1174), over as the RPC ends."""
+    answer = Answer()
+
+    async def _done() -> None:
+        answer.done()
+
+    try:
+        yield answer
+    finally:
+        rpc.run(_done())
 
 
 def _with_principal(
@@ -275,15 +297,15 @@ def _with_principal(
     assert behavior is not None  # a resolved handler always carries exactly one behavior
 
     def streaming(request, context):
-        with rpc_scope() as rpc:
-            _authenticate(rpc, context, state, credential, requested, requested_org, method)
+        with rpc_scope() as rpc, _answered(rpc) as answer:
+            _authenticate(rpc, context, state, credential, requested, requested_org, method, answer)
             # The handler's declared behavior type is the union of all four RPC shapes; this branch
             # is taken only for a response-streaming handler, whose behavior is a generator.
             yield from behavior(request, context)  # pyright: ignore[reportGeneralTypeIssues]
 
     def unary(request, context):
-        with rpc_scope() as rpc:
-            _authenticate(rpc, context, state, credential, requested, requested_org, method)
+        with rpc_scope() as rpc, _answered(rpc) as answer:
+            _authenticate(rpc, context, state, credential, requested, requested_org, method, answer)
             return behavior(request, context)  # pyright: ignore[reportGeneralTypeIssues]
 
     return _rebuild(handler, streaming if handler.response_streaming else unary)
@@ -303,17 +325,17 @@ def _with_anonymous(handler: grpc.RpcMethodHandler | None) -> grpc.RpcMethodHand
     )
     assert behavior is not None  # a resolved handler always carries exactly one behavior
 
-    async def _publish() -> None:
-        set_audit_identity(AuditIdentity(user_id=ANONYMOUS_USER, surface="grpc"))
+    async def _publish(answer: Answer) -> None:
+        set_audit_identity(AuditIdentity(ANONYMOUS_USER, "grpc", answer=answer))
 
     def streaming(request, context):
-        with rpc_scope() as rpc:
-            rpc.run(_publish())
+        with rpc_scope() as rpc, _answered(rpc) as answer:
+            rpc.run(_publish(answer))
             yield from behavior(request, context)  # pyright: ignore[reportGeneralTypeIssues]
 
     def unary(request, context):
-        with rpc_scope() as rpc:
-            rpc.run(_publish())
+        with rpc_scope() as rpc, _answered(rpc) as answer:
+            rpc.run(_publish(answer))
             return behavior(request, context)  # pyright: ignore[reportGeneralTypeIssues]
 
     return _rebuild(handler, streaming if handler.response_streaming else unary)

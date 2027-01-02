@@ -261,7 +261,7 @@ impl Adapter {
         let mut values: Vec<Option<Vec<u8>>> = fields.iter().map(|_| None).collect();
         let mut reads: Vec<Option<Duration>> = fields.iter().map(|_| None).collect();
         // Handed over once every field has its answer: Python records a request it answers itself.
-        let mut owed = Vec::with_capacity(fields.len() + 1);
+        let mut owed = Vec::with_capacity(fields.len());
         let (mut rows, mut errors, mut whole) = (0, Vec::new(), true);
         let mut warnings: Vec<Arc<str>> = Vec::new();
         // What the replicas say is known before the first row: a head sent before the last says it.
@@ -369,8 +369,21 @@ impl Adapter {
         // record holds the text it was sent.
         let query_text = recorder.map(|_| ask.body.query.as_ref().into());
         let request = Pending { replicas, query_text, ..pending(&caller, started, 200, Some(rows)) };
-        owed.push((fields.len(), recorder, request));
         let recording = Instant::now();
+        // The request's own record says how long the document is, so it is handed over once that is
+        // written; whether the queue takes it is known here, while Python can still answer.
+        let room = match (rooms.pop().flatten(), recorder) {
+            (Some(room), _) => Some(room),
+            (None, Some(recorder)) => match recorder.hold() {
+                Some(room) => Some(room),
+                None if sending.begun => {
+                    whole = false;
+                    None
+                }
+                None => return Err(Short::Python(Why::Unrecorded)),
+            },
+            (None, None) => None,
+        };
         for (at, recorder, pending) in owed {
             if let Some(held) = rooms.get_mut(at).and_then(Option::take) {
                 held.record(pending);
@@ -405,6 +418,10 @@ impl Adapter {
         let read = reads.iter().sum();
         sending.text.extend_from_slice(timings(started, read, audit, stats, sending.took).as_bytes());
         sending.text.extend_from_slice(b"}}");
+        if let Some(room) = room {
+            let bytes = if whole { sending.document() } else { sending.sent() };
+            room.record(Pending { bytes: Some(bytes), ..request });
+        }
         let tracer = plan.served.tracer.clone();
         Ok(Read { org: caller.org.id.clone(), whole, reads, rows, cached: None, tracer })
     }
@@ -639,6 +656,9 @@ mod tests {
         assert!(answer.whole);
         let records = audit.records.lock().unwrap();
         assert_eq!(records.iter().map(|record| record.rows).collect::<Vec<_>>(), [Some(2), Some(2)]);
+        // REQ-1174: the request's record has the document's bytes, and its field's none.
+        assert_eq!(records.iter().map(|record| record.bytes).collect::<Vec<_>>(), [None, Some(answer.document)]);
+        assert!(answer.document > 70_000);
         assert_eq!(records[1].query_text.as_deref(), Some("{ a { id } }"));
     }
 

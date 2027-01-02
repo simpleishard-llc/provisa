@@ -749,10 +749,15 @@ class ProvisaServicer:  # REQ-045, REQ-143
         """
         if msg is None:
             return msg
+        from provisa.audit.context import current_answer
         from provisa.core.request_context import current_org
         from provisa.core.egress import report
 
-        report(current_org.get(), len(msg) if isinstance(msg, bytes) else msg.ByteSize())
+        n_bytes = len(msg) if isinstance(msg, bytes) else msg.ByteSize()
+        report(current_org.get(), n_bytes)
+        answer = current_answer()
+        if answer is not None:
+            answer.sent(n_bytes)
         return msg
 
     def _emit_trailing_metadata(

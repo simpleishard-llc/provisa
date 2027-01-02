@@ -41,6 +41,8 @@ from provisa.core.operator_floor import OperatorFloorError
 from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.json_response import dumps, loads
 from provisa.api.org_runtime import sources_of
+from provisa.audit.context import current_answer
+from provisa.usage.delivery import by_frame
 
 log = logging.getLogger(__name__)
 
@@ -370,7 +372,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
 
     outlive_deadline()
     return StreamingResponse(
-        generate(),
+        by_frame(generate()),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -455,7 +457,11 @@ def _hasura_stream_sse(  # REQ-194
     reads = ReadsAs()
     subscription_id = new_subscription_id()
 
+    answer = current_answer()
+
     async def run(selection: SelectionSetNode) -> dict:
+        if answer is not None:
+            answer.part()  # REQ-1174: a batch with no rows is sent in no frame
         with reads.scope():
             query = _as_query(selection, document)
             return await _answer(query, ctx, state, variables, role, role_id)
@@ -477,7 +483,7 @@ def _hasura_stream_sse(  # REQ-194
 
     outlive_deadline()
     return StreamingResponse(
-        generate(),
+        by_frame(generate()),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

@@ -280,6 +280,7 @@ _REPORT_VIEW_NAMES = {
     "pii_access",
     "policy_denials",
     "surface_mix",
+    "usage_by_principal",  # REQ-1174
     "query_health",
     "stale_metadata",
     "join_hotspots",

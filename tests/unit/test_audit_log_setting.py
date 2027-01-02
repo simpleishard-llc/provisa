@@ -422,6 +422,7 @@ def test_the_reports_over_the_log_are_the_ops_tables_that_read_it():
         "policy_denials",
         "queries",
         "surface_mix",
+        "usage_by_principal",
         "query_health",
         "join_hotspots",
         "tag_usage",

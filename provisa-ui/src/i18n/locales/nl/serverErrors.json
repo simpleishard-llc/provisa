@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "Het taalmodel heeft geen voorbeeldvragen geschreven"
     },
+    "usage": {
+      "not_readable": "Deze rol leest niet elke kolom van ops.usage_by_principal",
+      "cut": "De periode heeft {{lines}} regels en deze rol krijgt er hoogstens {{limit}}. Exporteer een kortere periode."
+    },
     "dashboard": {
       "unknown_period": "Er is geen periode {{period}}: kies 24h, 7d of 30d."
     },

@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "The language model did not write example questions"
     },
+    "usage": {
+      "not_readable": "This role does not read every column of ops.usage_by_principal",
+      "cut": "The period has {{lines}} lines and this role is answered {{limit}} at most. Export a shorter period."
+    },
     "dashboard": {
       "unknown_period": "There is no period {{period}}: choose 24h, 7d or 30d."
     },

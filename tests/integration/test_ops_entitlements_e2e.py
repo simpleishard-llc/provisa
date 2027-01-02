@@ -17,7 +17,7 @@
   a rule created as an insert, the row read back as the subscriber may read it.
 """
 
-# Requirements: REQ-2219
+# Requirements: REQ-2219, REQ-1174
 
 from __future__ import annotations
 
@@ -212,5 +212,34 @@ def test_a_subscriber_sees_an_expiry_rule_created(server):
         assert row["principal"] == "alice"
         assert row["list_kind"] == "tables"
         assert row["valid_to"] is None
+    finally:
+        sub.close()
+
+
+def test_what_a_subscriber_is_sent_is_on_the_record_of_its_read(server):
+    """REQ-1174: a subscription goes on, so each event's bytes are recorded as it is sent."""
+    sub = _Subscription(server, "entitlement_expiries")
+    try:
+        with _plane(server).begin() as conn:
+            conn.execute(sa.text(f"DELETE FROM org_{_ORG}.entitlement_expiries"))
+            since = conn.execute(
+                sa.text(f"SELECT COALESCE(MAX(id), 0) FROM org_{_ORG}.query_audit_log")
+            ).scalar_one()
+        sub.next_for(_put_rule(server))
+        deadline = time.monotonic() + 60
+        while True:
+            with _plane(server).connect() as conn:
+                sent = conn.execute(
+                    sa.text(
+                        f"SELECT bytes_sent FROM org_{_ORG}.query_audit_log WHERE id > :since "
+                        "AND CAST(table_names AS text) LIKE '%entitlement_expiries%' "
+                        "AND bytes_sent > 0"
+                    ),
+                    {"since": since},
+                ).scalars()
+                if list(sent):
+                    return
+            assert time.monotonic() < deadline, "no record has the bytes of the event"
+            time.sleep(0.5)
     finally:
         sub.close()

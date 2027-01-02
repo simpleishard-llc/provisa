@@ -30,7 +30,7 @@ shared by the subscribers of one key and never across keys.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from provisa.api.errors import ApiError
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from provisa.audit.context import Reader
     from provisa.compiler.sql_types import TableMeta
     from provisa.entitlements.runtime import EntitlementRequest
+    from provisa.usage.delivery import Answer
 
 
 @dataclass(frozen=True)
@@ -74,10 +75,14 @@ def subscriber_key(role_id: str | None) -> GovernanceKey:
     values governance would resolve its rules against for this request, as the person bound to
     it (REQ-2219)."""
     from provisa.api.app import state
-    from provisa.audit.context import bound_reader
+    from provisa.audit.context import AuditIdentity, bound_reader
     from provisa.core.request_context import require_current_org, session_vars_for
     from provisa.entitlements.runtime import bound_request
 
+    # Who is answered, not with what: each delivery is an answer of its own (REQ-1174).
+    reader = bound_reader()
+    if isinstance(reader, AuditIdentity):
+        reader = replace(reader, answer=None)
     org_id = require_current_org()
     if not role_id:
         raise ApiError(403, "subscribe.role_required", "A live subscription acts as a role")
@@ -89,7 +94,7 @@ def subscriber_key(role_id: str | None) -> GovernanceKey:
         role_id,
         tuple(sorted(session_vars_for(role).items())),
         bound_request(),
-        bound_reader(),
+        reader,
     )
 
 
@@ -150,19 +155,23 @@ def primary_key(meta: "TableMeta") -> list[str]:
 
 
 async def governed_rows(
-    sql: str, key: GovernanceKey, params: list | None = None
+    sql: str,
+    key: GovernanceKey,
+    params: list | None = None,
+    answer: "Answer | None" = None,
 ) -> list[dict[str, Any]]:
     """Run ``sql`` through the one governed pipeline as ``key``, in its org, as its person, whoever
     is bound around the call (a poll: nobody). A key that names neither is read for nobody, which
-    the approval hook is never asked for (``audit.context.asking_user``)."""
-    from provisa.audit.context import reader_scope
+    the approval hook is never asked for (``audit.context.asking_user``). ``answer``: what the rows
+    are delivered in (REQ-1174); None: they answer nobody (a check before a stream opens)."""
+    from provisa.audit.context import answer_scope, reader_scope
     from provisa.core.request_context import reset_current_org, set_current_org
     from provisa.entitlements.runtime import bound_request_scope
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
     token = set_current_org(key.org_id)
     try:
-        with bound_request_scope(key.person), reader_scope(key.reader):
+        with bound_request_scope(key.person), reader_scope(key.reader), answer_scope(answer):
             plan = await _govern_and_route(
                 sql, key.role_id, session_vars=dict(key.session_vars), params=params
             )

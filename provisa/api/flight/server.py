@@ -66,6 +66,8 @@ from provisa.security.high_security import high_security_wire_reject
 from provisa.cypher.detect import with_language
 from provisa.sparql_query.detect import is_sparql
 from provisa.transpiler.router import Route
+from provisa.audit.context import current_answer
+from provisa.usage.delivery import Answer, answering
 
 _tracer = _get_tracer(__name__)
 
@@ -260,6 +262,9 @@ def _report_table(table: "pa.Table") -> None:
     from provisa.core.egress import report
 
     report(current_org.get(), table.nbytes)
+    answer = current_answer()
+    if answer is not None:
+        answer.sent(table.nbytes)
 
 
 def _metered_batches(batches):
@@ -278,7 +283,12 @@ def _metered_batches(batches):
             report(org_id, batch.nbytes)
             yield batch
 
-    return _metered()
+    answer = current_answer()
+    return _metered() if answer is None else answer.streaming(_metered(), _nbytes)
+
+
+def _nbytes(batch: Any) -> int:
+    return batch.nbytes
 
 
 _WHERE_PRED_RE = re.compile(
@@ -751,7 +761,11 @@ class ProvisaFlightServer(
         # REQ-074/REQ-1386: the acting principal crosses the same thread boundary as the org, and
         # for the same reason — the pipeline's audit write runs inside this loop coroutine.
         ident = current_audit_identity()
-        inner = coro if ident is None else with_audit_identity(ident.user_id, ident.surface, coro)
+        inner = (
+            coro
+            if ident is None
+            else with_audit_identity(ident.user_id, ident.surface, coro, answer=ident.answer)
+        )
         # REQ-615: the caller's Flight session's temporary tables cross the same boundary.
         from provisa.compiler import temp_tables
 
@@ -1716,7 +1730,7 @@ class ProvisaFlightServer(
             # nobody — the anonymous one: the request is audited either way.
             user_id = identity.user_id if identity is not None else ANONYMOUS_USER
             with principal:
-                with audit_identity_scope(user_id, "flight"):
+                with audit_identity_scope(user_id, "flight"), answering(Answer()):
                     held_identity = _ticket_identity.set(identity)
                     try:
                         return self._in_flight_session(request, body)
@@ -1784,7 +1798,11 @@ class ProvisaFlightServer(
                 scope.check(ClientStatement(str(query)))
             except CallTokenRefused as exc:
                 raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-            with scope.bound(), audit_identity_scope(call.user_id, "flight"):
+            with (
+                scope.bound(),
+                audit_identity_scope(call.user_id, "flight"),
+                answering(Answer()),
+            ):
                 return body()
         finally:
             with _shield.lock:

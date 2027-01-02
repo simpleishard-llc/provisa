@@ -295,6 +295,7 @@ async def test_a_table_schema_sql_does_not_create_lands_in_the_org_schema(own_da
         "as_recorded",
         "logged_at",
         "stage",  # REQ-2261: the stage of the environment the statement ran in
+        "bytes_sent",  # REQ-1174: the bytes of its answer sent to the caller
     }
     assert _column_shapes(db, _SCHEMA, "query_audit_log") == declared
     with db.engine.begin() as conn:

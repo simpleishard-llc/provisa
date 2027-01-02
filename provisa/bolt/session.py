@@ -45,6 +45,7 @@ from provisa.security.rights import can_act_cross_org, capabilities_for_claims
 
 from provisa.core.statement_warnings import warn
 from provisa.cypher.counters import count_unknown_warning, relationship_unread_warning
+from provisa.usage.delivery import Answer
 
 if TYPE_CHECKING:
     from provisa._encoders.http_graphql import BoltAnswer, BoltGrants, BoltStop
@@ -213,6 +214,7 @@ class _OpenResult:
     given: int = 0
     kept: _KeptAnswer | None = None
     owed: "PulledAudit | None" = None
+    sending: "Answer | None" = None
     cut: "list[ServerWarning]" = field(default_factory=list)
 
 
@@ -283,6 +285,9 @@ class _SignIn:
     # REQ-074: its audit record, which says how many records its client was given: written once
     # the result ends. None of a kept read's, which records it itself.
     owed: "PulledAudit | None" = None
+    # REQ-1174: the records it is sent in, which the RUN's audit records are held for. None of a
+    # kept read's, whose record says its own bytes.
+    sending: "Answer | None" = None
     # REQ-1949: what the answer says of its row limit, said to a client that read it to its end.
     cut: "list[ServerWarning]" = field(default_factory=list)
     # REQ-2404: the databases this sign-in may read kept reads of, and the number of the model
@@ -373,6 +378,9 @@ class BoltSession:
         owed, result.owed = result.owed, None
         if owed is not None:
             owed.done(status, result.given, to_the_end=to_the_end)
+        sending, result.sending = result.sending, None
+        if sending is not None:
+            sending.done()
         open_read, result.kept = result.kept, None
         if open_read is not None:
             open_read.answer.close()
@@ -403,6 +411,7 @@ class BoltSession:
             **{name: getattr(self._sign_in, name) for name in _OF_A_RESULT}
         )
         self._sign_in.deadline = self._sign_in.kept = self._sign_in.owed = None
+        self._sign_in.sending = None
         self._sign_in.cut = []
         self._sign_in.qid = None
 
@@ -1645,8 +1654,12 @@ class BoltSession:
             # REQ-074/REQ-1386: attribute this RUN's governed statements to the authenticated principal.
             # Bolt executes on the event loop (no thread hop), so a plain scope binds it. A connection
             # that named no principal (an unsecured deployment) is audited as the anonymous one.
-            _audit_scope = audit_identity_scope(self._sign_in.user_id or ANONYMOUS_USER, "bolt")
+            sending = Answer()
+            _audit_scope = audit_identity_scope(
+                self._sign_in.user_id or ANONYMOUS_USER, "bolt", sending
+            )
             self._make_way()
+            self._sign_in.sending = sending
             shield = request_deadline.shielded()
             deadline = request_deadline.open_request("bolt")
             from provisa.core.statement_warnings import collecting
@@ -1996,6 +2009,8 @@ class BoltSession:
                 from provisa.core.egress import report
 
                 report(self._sign_in.org_id, batch_bytes)
+                if self._sign_in.sending is not None:
+                    self._sign_in.sending.sent(batch_bytes)
 
         if timed_out and deadline is not None:
             self._fail_timed_out(deadline)

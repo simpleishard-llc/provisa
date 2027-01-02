@@ -279,7 +279,7 @@ def test_a_deployment_without_a_control_plane_records_no_stage():
 
 def test_the_audit_report_views_can_be_filtered_and_grouped_by_stage():
     """Each audit-based report exposes the recorded stage after the columns it had (so an existing
-    view is replaced in place), only what REQ-2410 appended later behind it, and the daily rollups
+    view is replaced in place), only what REQ-2410 and REQ-1174 appended later behind it, and the daily rollups
     group by it."""
     import sqlite3
 
@@ -293,7 +293,7 @@ def test_the_audit_report_views_can_be_filtered_and_grouped_by_stage():
             table_ids TEXT, table_names TEXT, source TEXT, status_code INT, duration_ms INT,
             logged_at TEXT, route TEXT, row_count INT, route_reason TEXT, sources TEXT,
             data_age TEXT, region TEXT, model_stamp INT, model_commit TEXT, enforced TEXT,
-            as_of TEXT, as_recorded TEXT, trace_id TEXT, stage TEXT);
+            as_of TEXT, as_recorded TEXT, trace_id TEXT, stage TEXT, bytes_sent INT);
         CREATE TABLE query_audit_start (
             id INTEGER PRIMARY KEY, user_id TEXT, role_id TEXT, query_hash TEXT,
             table_ids TEXT, table_names TEXT, source TEXT, region TEXT, model_stamp INT,
@@ -316,10 +316,10 @@ def test_the_audit_report_views_can_be_filtered_and_grouped_by_stage():
 
     def last_columns(view: str) -> list[str]:
         said = conn.execute(f"SELECT * FROM {view} LIMIT 0").description
-        return [column[0] for column in said][-2:]
+        return [column[0] for column in said][-3:]
 
-    assert last_columns("query_audit_log_ops") == ["stage", "outcome"]
-    assert last_columns("query_health") == ["stage", "unknown_count"]
+    assert last_columns("query_audit_log_ops") == ["stage", "outcome", "bytes_sent"]
+    assert last_columns("query_health")[-2:] == ["stage", "unknown_count"]
     for view in ("policy_denials", "surface_mix"):
         assert last_columns(view)[-1] == "stage", view
 

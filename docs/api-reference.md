@@ -907,6 +907,14 @@ Return up to N recent completed spans from the in-memory span buffer.
 
 The query figures behind the [Admin Dashboard](admin.md#admin-dashboard), for your organization. `period` is `24h`, `7d` or `30d`. Needs the `observability` right, and answers `409` when the query log is off.
 
+#### `GET /admin/usage/export`
+
+Usage by principal, data product, protocol surface and day, as CSV for a billing system. Provisa meters and exports; it does not invoice. `from` and `to` are dates in UTC, both included.
+
+The columns are `day`, `user_id`, `user_name`, `product_id`, `source`, `stage`, `query_count`, `row_count` and `bytes_sent`, read from the governed table `ops.usage_by_principal`. Needs the `observability` right and a role that reads every column of that table; the role's masks and row rules apply. Answers `403` when the role does not read the table, and `409` when the query log is off or the role's row limit would cut the export.
+
+A query that reads two data products counts in full under each, and one that reads none has an empty `product_id`. `bytes_sent` is what the caller was sent, cached answers included.
+
 #### `POST /admin/query-engine/reload-catalog`
 
 Hot-reload a named catalog in the federation engine coordinator via its REST API. Reconnects Provisa's internal connection and re-runs OTel DDL.

@@ -924,7 +924,9 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
             )(scope, receive, send)
             return
         try:
-            with audit_identity_scope(identity.user_id, "http"):
+            with audit_identity_scope(
+                identity.user_id, "http", getattr(request.state, "answer", None)
+            ):
                 await self.app(scope, receive, send)
         finally:
             reset_entitlements(ent_token)

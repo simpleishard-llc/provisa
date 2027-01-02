@@ -82,7 +82,8 @@ CREATE TABLE IF NOT EXISTS query_audit_log (
     as_of TEXT,
     as_recorded TEXT,
     logged_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    stage TEXT
+    stage TEXT,
+    bytes_sent BIGINT
 );
 
 DO $$ BEGIN

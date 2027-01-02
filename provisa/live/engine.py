@@ -31,12 +31,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 
 from provisa.live.governed import GovernanceKey
 from provisa.live.outputs.base import LiveOutput
 from provisa.live.outputs.kafka import KafkaSinkOutput
 from provisa.live.outputs.sse import SSEFanout
+from provisa.usage.delivery import Answer, answering
 
 log = logging.getLogger(__name__)
 
@@ -304,10 +306,11 @@ class LiveEngine:  # REQ-282, REQ-285, REQ-286, REQ-287
             f'"{spec.watermark_column}"',
             watermark,
         )
-        rows = await governed_rows(sql, group.key)
-        if not rows:
-            return
-        await group.output.send(rows)
+        with _delivery() as answer:
+            rows = await governed_rows(sql, group.key, answer=answer)
+            if not rows:
+                return
+            await _send(group, rows, answer)
         high = max(str(r[spec.watermark_column]) for r in rows)
         async with self._tenant_db.acquire() as conn:
             await set_watermark(conn, spec.query_id, group.output_type, high)
@@ -328,17 +331,31 @@ class LiveEngine:  # REQ-282, REQ-285, REQ-286, REQ-287
         from provisa.live.watermark import get_watermark, set_watermark
 
         spec = group.spec
-        rows = await governed_rows(
-            f"SELECT * FROM {table_ref(table_meta(spec.table_id))}", group.key
-        )
-        # Order-independent: a reordered-but-equal result is not a change.
-        digest = hashlib.sha256("\n".join(sorted(repr(r) for r in rows)).encode()).hexdigest()
-        async with self._tenant_db.acquire() as conn:
-            if await get_watermark(conn, spec.query_id, group.output_type) == digest:
-                return
-        await group.output.send(rows)
+        with _delivery() as answer:
+            rows = await governed_rows(
+                f"SELECT * FROM {table_ref(table_meta(spec.table_id))}", group.key, answer=answer
+            )
+            # Order-independent: a reordered-but-equal result is not a change.
+            digest = hashlib.sha256("\n".join(sorted(repr(r) for r in rows)).encode()).hexdigest()
+            async with self._tenant_db.acquire() as conn:
+                if await get_watermark(conn, spec.query_id, group.output_type) == digest:
+                    return
+            await _send(group, rows, answer)
         async with self._tenant_db.acquire() as conn:
             await set_watermark(conn, spec.query_id, group.output_type, digest)
+
+
+def _delivery() -> AbstractContextManager[Answer]:
+    """What one poll delivers (REQ-1174): the answer its read is recorded with."""
+    return answering(Answer())
+
+
+async def _send(group: _Group, rows: list[dict], answer: Answer) -> None:
+    """Deliver ``rows``, and count what its subscribers are sent: the poll is read once for all of
+    them, and recorded once."""
+    if isinstance(group.output, SSEFanout):
+        answer.sent(group.output.sent_bytes(rows))
+    await group.output.send(rows)
 
 
 def _build_incremental_sql(base_sql: str, watermark_column: str, watermark: str | None) -> str:

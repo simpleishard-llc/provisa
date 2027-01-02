@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "Das Sprachmodell hat keine Beispielfragen geschrieben"
     },
+    "usage": {
+      "not_readable": "Diese Rolle liest nicht jede Spalte von ops.usage_by_principal",
+      "cut": "Der Zeitraum hat {{lines}} Zeilen, und diese Rolle erhält höchstens {{limit}}. Exportieren Sie einen kürzeren Zeitraum."
+    },
     "dashboard": {
       "unknown_period": "Es gibt keinen Zeitraum {{period}}: Wählen Sie 24h, 7d oder 30d."
     },

@@ -352,6 +352,7 @@ mod tests {
             logged_at: SystemTime::UNIX_EPOCH,
             trace_id: None,
             rows: Some(rows),
+            bytes: None,
             region: None,
             cache_age: None,
             cache_reads: None,

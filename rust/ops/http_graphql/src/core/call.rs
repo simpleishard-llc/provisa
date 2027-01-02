@@ -133,6 +133,7 @@ impl<S> Call<'_, S> {
             held: Held::default(),
             read: 0,
             given: 0,
+            sent: 0,
             limit: self.limit.map(|limit| limit.rows),
             cut: false,
             ended: false,
@@ -199,6 +200,8 @@ pub struct Answering {
     /// The rows the source gave, and those the front was given.
     read: u64,
     given: u64,
+    /// The bytes of those given.
+    sent: u64,
     limit: Option<u64>,
     /// Whether `limit` left rows out.
     cut: bool,
@@ -274,7 +277,10 @@ impl Answering {
         }
         let rows = usize::try_from(most).map_or(self.held.left(), |most| most.min(self.held.left()));
         let bytes = self.held.take(rows);
-        self.given += if given { rows as u64 } else { 0 };
+        if given {
+            self.given += rows as u64;
+            self.sent += bytes.len() as u64;
+        }
         if self.held.left() == 0 && !self.ended && self.failed.is_none() {
             self.failed = self.advance().err();
         }
@@ -351,7 +357,7 @@ impl Answering {
         // That the limit cut it is known to a client that was given its last row.
         if let Some(room) = if self.cut && self.held.left() == 0 { cut } else { whole } {
             let (duration, at) = (begun.elapsed(), SystemTime::now());
-            room.record(Pending { duration, at, status, rows: Some(self.given), ..record });
+            room.record(Pending { duration, at, status, rows: Some(self.given), bytes: Some(self.sent), ..record });
         }
     }
 }

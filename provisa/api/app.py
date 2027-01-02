@@ -7013,6 +7013,9 @@ def create_app() -> FastAPI:
     from provisa.api.admin.dashboard_router import router as dashboard_router  # REQ-2428
 
     app.include_router(dashboard_router)
+    from provisa.usage.router import router as usage_router  # REQ-1174
+
+    app.include_router(usage_router)
     from provisa.api.admin.invites_router import router as invites_router
 
     app.include_router(invites_router)

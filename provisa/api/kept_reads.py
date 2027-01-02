@@ -396,7 +396,8 @@ def stated_bound(tree: Any, values: list[Any]) -> int | None:  # noqa: ANN401 --
 def owed(record: AuditRecord) -> AuditRecord | None:
     """``record`` when something comes of one like it: with the query audit log off, nothing
     metered, no grant to mark and no Hot count, a request pays for none (REQ-596)."""
-    return record if record.is_read else None
+    # REQ-1174: the adapter says each answer's bytes itself; this request's answer is not kept.
+    return dataclasses.replace(record, answer=None) if record.is_read else None
 
 
 def template(

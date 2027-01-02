@@ -114,6 +114,7 @@ if TYPE_CHECKING:
     from provisa.core.connection_loop import LongLived
     from provisa.encryption import EncryptionService
     from provisa.security.redaction import StatementLanguage
+    from provisa.usage.delivery import Answer
 
 log = logging.getLogger(__name__)
 
@@ -287,6 +288,12 @@ class AuditRecord:
     # the one kind a full queue may drop. "denial": a statement refused (403). "admin": engine SQL
     # run for an acting admin.
     kind: str = field(default="query", kw_only=True)
+    # REQ-1174: the bytes of its answer sent to the caller (query_audit_log.bytes_sent). None: it
+    # has no answer of its own, or its answer is still being sent (``answer``).
+    bytes_sent: int | None = field(default=None, kw_only=True)
+    # REQ-1174: the answer the statement is part of (usage/delivery.py), which holds this record
+    # until it has been sent. No part of the row.
+    answer: "Answer | None" = field(default=None, kw_only=True, compare=False, repr=False)
     # REQ-2410: the id its statement's start was committed under, at Guaranteed; else None.
     start_id: int | None = field(default=None, kw_only=True)
     # REQ-1312: when a record that waits was made, by the control database's clock (ControlClock);
@@ -413,6 +420,7 @@ class AuditRecord:
             "trace_id": self.trace_id,
             "logged_at": self.logged_at,
             "stage": stage,
+            "bytes_sent": self.bytes_sent,
         }
 
 
@@ -1839,12 +1847,20 @@ class AuditWriter:
         # REQ-2403: a record nothing comes of (no row, no meter, no grant to mark, no Hot count)
         # is never queued, so the writer's thread does no work for it. The request still notes it:
         # a compiled adapter keeps each of its records, owed or not (kept_reads.owed).
-        if record.is_read:
-            while not self.store(record.record_db).put(record, event):
-                pass  # let go as it was found: the next is a fresh one
+        answer = record.answer
+        if answer is not None:
+            record = replace(record, answer=None)
+        if record.is_read and (answer is None or not answer.hold(record, event)):
+            self.hand_over(record, event)
         enqueued = request_records.get()
         if enqueued is not None:
             enqueued.append(record)
+
+    def hand_over(self, record: AuditRecord, event: Event | None) -> None:
+        """Queue ``record`` now: as it is made, or once the answer that held it was sent
+        (REQ-1174)."""
+        while not self.store(record.record_db).put(record, event):
+            pass  # let go as it was found: the next is a fresh one
 
     def store(self, record_db: Any) -> StoreWriter:
         """The writer of ``record_db``, running. The build of an org's runtime calls this, so no

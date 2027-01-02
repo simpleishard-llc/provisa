@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "语言模型未能写出示例问题"
     },
+    "usage": {
+      "not_readable": "此角色无法读取 ops.usage_by_principal 的所有列",
+      "cut": "该时间段有 {{lines}} 行，而此角色最多获得 {{limit}} 行。请导出更短的时间段。"
+    },
     "dashboard": {
       "unknown_period": "不存在时间段 {{period}}：请选择 24h、7d 或 30d。"
     },

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ops_redis::{Lent, Link};
 
 use crate::answer::{timings, Caller, Read};
-use crate::core::{pending, record, Pending, Recorder, Short, Why};
+use crate::core::{pending, record, Hold, Pending, Recorder, Short, Why};
 use crate::front::{Adapter, Cached, CachedTimes, Encoded, Served};
 use crate::json::{self, Encoding, Kept, Segment};
 use crate::core::{Client, Limits};
@@ -43,18 +43,35 @@ async fn within<C: Client, T>(
     }
 }
 
-/// The records a request owes, handed over once: before any of its answer is sent; and how long
-/// handing them over took (REQ-2441).
-struct Owed<'a>(Vec<(&'a dyn Recorder, Pending)>, Duration);
+/// The records a request owes: its fields', handed over before any of its answer is sent, and its
+/// own, which says how long the answer is (REQ-1174): room for it is kept then, and it is handed
+/// over once the answer is written.
+struct Owed<'a> {
+    fields: Vec<(&'a dyn Recorder, Pending)>,
+    request: Option<(&'a dyn Recorder, Pending)>,
+    room: Option<(Box<dyn Hold>, Pending)>,
+    /// How long handing them over took (REQ-2441).
+    took: Duration,
+}
 
 impl Owed<'_> {
     fn settle(&mut self) -> Result<(), Short> {
         let begun = Instant::now();
-        for (recorder, pending) in self.0.drain(..) {
+        if let Some((recorder, pending)) = self.request.take() {
+            self.room = Some((recorder.hold().ok_or(Short::Python(Why::Unrecorded))?, pending));
+        }
+        for (recorder, pending) in self.fields.drain(..) {
             record(recorder, pending)?;
         }
-        self.1 += begun.elapsed();
+        self.took += begun.elapsed();
         Ok(())
+    }
+
+    /// The request's own, of an answer of which `bytes` are sent. Nothing when it is Python's.
+    fn answered(&mut self, bytes: u64) {
+        if let Some((room, pending)) = self.room.take() {
+            room.record(Pending { bytes: Some(bytes), ..pending });
+        }
     }
 }
 
@@ -117,11 +134,13 @@ impl Adapter {
         let fields = cached.recorders.iter().zip(&kept.reads);
         let fields = fields.map(|(recorder, read)| (recorder, owing(format!("[{read}]").into(), None)));
         let reads = vec![started.elapsed(); cached.names.len()];
-        let request = (&served.recorder, owing(kept.all.into(), Some(outer.rows)));
-        let mut owed = Owed(
-            fields.chain([request]).filter_map(|(recorder, pending)| Some((recorder.as_deref()?, pending))).collect(),
-            Duration::ZERO,
-        );
+        let request = owing(kept.all.into(), Some(outer.rows));
+        let mut owed = Owed {
+            fields: fields.filter_map(|(recorder, pending)| Some((recorder.as_deref()?, pending))).collect(),
+            request: served.recorder.as_deref().map(|recorder| (recorder, request)),
+            room: None,
+            took: Duration::ZERO,
+        };
 
         let answered = |whole: bool, sending: &Sending<'_>| Read {
             org: caller.org.id.clone(),
@@ -150,6 +169,7 @@ impl Adapter {
                 if let Broken::Store(said) = why {
                     self.cut_short("the response cache's answer".into(), said);
                 }
+                owed.answered(sending.sent());
                 return Ok(answered(false, sending));
             }
         }
@@ -160,7 +180,7 @@ impl Adapter {
         // time, as Python writes it after the answer the store gave it (StreamedDocument).
         let closing = sending.text.pop();
         debug_assert_eq!(closing, Some(b'}'));
-        let (audit, read) = (owed.1, begun.elapsed());
+        let (audit, read) = (owed.took, begun.elapsed());
         sending.text.extend_from_slice(b",\"extensions\":{");
         let collecting = Instant::now();
         if shown {
@@ -172,6 +192,7 @@ impl Adapter {
         let stats = collecting.elapsed();
         let timings = timings(started, read.saturating_sub(audit), audit, stats, sending.took);
         sending.text.extend_from_slice(&[timings.as_bytes(), b"}}"].concat());
+        owed.answered(sending.document());
         Ok(answer)
     }
 }
@@ -211,6 +232,7 @@ impl Adapter {
         let owed = Pending {
             cache_age: Some(age),
             cache_reads: Some(kept.all.into()),
+            bytes: Some(sending.document()),
             ..pending(&caller, started, 200, Some(count))
         };
         let took = owed.duration;

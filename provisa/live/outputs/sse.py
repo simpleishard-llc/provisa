@@ -35,11 +35,17 @@ import asyncio
 import logging
 import threading
 
+from provisa.api.json_response import dumps_plain
 from provisa.live.outputs.base import LiveOutput
 
 log = logging.getLogger(__name__)
 
 # Requirements: REQ-258, REQ-260, REQ-286
+
+
+def frame(row: dict) -> str:
+    """The SSE frame a subscriber is sent ``row`` in."""
+    return f"data: {dumps_plain(row)}\n\n"
 
 
 class SSEFanout(LiveOutput):  # REQ-258, REQ-260, REQ-286
@@ -86,6 +92,10 @@ class SSEFanout(LiveOutput):  # REQ-258, REQ-260, REQ-286
                 q.put_nowait(item)
             elif not loop.is_closed():  # closed: the subscriber's request ended with its loop
                 loop.call_soon_threadsafe(q.put_nowait, item)
+
+    def sent_bytes(self, rows: list[dict]) -> int:
+        """The bytes ``rows`` are sent in, to every subscriber there is now (REQ-1174)."""
+        return self.subscriber_count * sum(len(frame(row).encode()) for row in rows)
 
     async def send(self, rows: list[dict]) -> None:  # REQ-565
         """Push *rows* to every subscriber queue (non-blocking)."""

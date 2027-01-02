@@ -354,8 +354,9 @@ class Records:
     """The audit rows written since the last look."""
 
     #: What differs between two runs of one request. The text is compared as it was written:
-    #: ``query_text_enc`` is read back as ``query_text``.
-    _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "logged_at")
+    #: ``query_text_enc`` is read back as ``query_text``. The bytes are those of the answer, whose
+    #: timings differ: ``test_a_requests_record_has_the_bytes_of_its_answer`` holds them.
+    _ITS_OWN = ("id", "duration_ms", "executed_at", "created_at", "logged_at", "bytes_sent")
 
     def __init__(self, boot: WorkerBoot) -> None:
         assert boot.workers == 1, "each worker writes its own records, and one is asked for them"
@@ -539,6 +540,26 @@ def test_a_kept_read_is_answered_and_recorded_as_python_does(server, records, na
     else:
         _ask(server, query, variables, role=role, **_PYTHONS)
         assert records.rest() == []
+
+
+@pytest.mark.parametrize("name", ["rows", "two roots", "no row"])
+@pytest.mark.parametrize("headers", [{}, _PYTHONS], ids=["kept", "python"])
+def test_a_requests_record_has_the_bytes_of_its_answer(server, records, name, headers):
+    """REQ-1174: the request's own record has the bytes of the body its caller was sent, and its
+    fields' have none, so the request counts once, whichever route answered."""
+    query, variables, fields = READS[name]
+    _query_log(server, True)
+    _kept(server, query, variables)
+    records.settled()
+    served = _state(server)["served"]
+    answer = _ask(server, query, variables, timed=True, **headers)
+    assert _state(server)["served"] == served + (not headers)
+    written = records.rest()
+    records.settled()
+    assert len(written) == fields + 1
+    assert [row["bytes_sent"] for row in written if row["bytes_sent"] is not None] == [
+        len(answer.body)
+    ]
 
 
 def test_a_page_of_another_origin_reads_the_answer(server):

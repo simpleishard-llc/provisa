@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.audit.context import (
     AuditIdentity,
+    current_answer,
     current_audit_identity,
     refusal_recorded_above,
 )
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
     from provisa.audit.start import Start
     from provisa.compiler.stage2 import GovernanceContext
     from provisa.security.redaction import StatementLanguage
+    from provisa.usage.delivery import Answer
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +133,8 @@ class PendingAudit:
     # REQ-2410: at Guaranteed, the statement's start, committed before it runs
     # (``start.open_start``). None: it was opened at Best effort, or never runs.
     start: "Start | None" = field(default=None, repr=False)
+    # REQ-1174: what the statement is answered with, where the record is opened.
+    answer: "Answer | None" = field(default_factory=current_answer, repr=False, compare=False)
 
 
 def _audited_text(
@@ -479,6 +483,7 @@ def build_audit_record(
         query_log=query_log,
         kind=pending.kind,
         start_id=None if pending.start is None else pending.start.id,
+        answer=pending.answer,
     )
 
 

@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "言語モデルが質問例を作成できませんでした"
     },
+    "usage": {
+      "not_readable": "このロールは ops.usage_by_principal のすべての列を読み取れるわけではありません",
+      "cut": "この期間は {{lines}} 行ありますが、このロールに返されるのは最大 {{limit}} 行です。より短い期間をエクスポートしてください。"
+    },
     "dashboard": {
       "unknown_period": "期間 {{period}} はありません。24h、7d、30d のいずれかを選んでください。"
     },

@@ -1963,13 +1963,15 @@ _STATEMENTS_RUN = """(
             SELECT r.id, r.user_id, r.role_id, r.query_hash, r.table_ids, r.table_names, r.source,
                    r.status_code, r.duration_ms, r.logged_at, r.trace_id, r.route, r.row_count,
                    r.route_reason, r.sources, r.data_age, r.region, r.model_stamp, r.model_commit,
-                   r.enforced, r.as_of, r.as_recorded, r.stage, 'recorded' AS outcome
+                   r.enforced, r.as_of, r.as_recorded, r.stage, 'recorded' AS outcome,
+                   r.bytes_sent
             FROM query_audit_log r
             UNION ALL
             SELECT s.id, s.user_id, s.role_id, s.query_hash, s.table_ids, s.table_names, s.source,
                    NULL, NULL, s.started_at, s.trace_id, NULL, NULL,
                    NULL, NULL, NULL, s.region, s.model_stamp, NULL,
-                   NULL, NULL, NULL, NULL, 'unknown'
+                   NULL, NULL, NULL, NULL, 'unknown',
+                   NULL
             FROM query_audit_start s
             WHERE NOT EXISTS (SELECT 1 FROM query_audit_log o WHERE o.id = s.id)
         )"""
@@ -1987,7 +1989,9 @@ _OPS_LOG_TABLE_VIEWS: dict[str, str] = {
                -- same reason.
                q.stage,
                -- Recorded, or unknown; last for the same reason.
-               q.outcome
+               q.outcome,
+               -- The bytes of the answer sent to the caller; last for the same reason.
+               q.bytes_sent
         FROM {_STATEMENTS_RUN} q
         LEFT JOIN user_directory ud ON ud.user_id = q.user_id
     """,
@@ -2140,6 +2144,48 @@ def _judgment_review_sql() -> str:
     """
 
 
+def _usage_by_principal_ddl() -> str:
+    """REQ-1174 (USAGE BY PRINCIPAL): what each principal was answered, by data product, surface and
+    day -- statements, rows and bytes -- summed from the query audit log, the one record of a
+    statement, which every server of the region writes to.
+
+    A statement counts once for each product it reads: two tables of one product are one statement
+    of it, and one reading two products counts whole under each. One reading no product has a row
+    with no product. A product is read through its tables and its commands, as its members are now.
+    Only an answer served counts (``bytes_sent`` is NULL on a row that has none of its own). The
+    day is UTC's, so every server and engine says the same one."""
+    day = "SUBSTR(CAST(q.logged_at AT TIME ZONE 'UTC' AS TEXT), 1, 10)"
+    return f"""
+        CREATE OR REPLACE VIEW usage_by_principal AS
+        SELECT s.day || ':' || s.source || ':' || COALESCE(s.stage, '') || ':'
+                   -- its length keeps an id holding ':' apart from the user's
+                   || COALESCE(CAST(LENGTH(s.product_id) AS TEXT) || ':' || s.product_id, '')
+                   || ':' || s.user_id AS id,
+               s.day, s.user_id, MAX(ud.display_name) AS user_name, s.product_id, s.source, s.stage,
+               COUNT(*) AS query_count,
+               CAST(SUM(COALESCE(s.row_count, 0)) AS BIGINT) AS row_count,
+               CAST(SUM(s.bytes_sent) AS BIGINT) AS bytes_sent
+        FROM (
+            SELECT {day} AS day, q.user_id, p.product_id, q.source, q.stage, q.row_count,
+                   q.bytes_sent
+            FROM query_audit_log q
+            LEFT JOIN (
+                SELECT u.id AS audit_id, t.product_id
+                FROM ops_table_usage u
+                JOIN data_product_tables t ON t.table_id = u.table_id
+                UNION
+                SELECT c.id, d.product_id
+                FROM query_audit_log c
+                JOIN data_product_commands d
+                  ON d.command_name = c.enforced -> 'command' ->> 'name'
+            ) p ON p.audit_id = q.id
+            WHERE q.bytes_sent IS NOT NULL
+        ) s
+        LEFT JOIN user_directory ud ON ud.user_id = s.user_id
+        GROUP BY s.day, s.user_id, s.product_id, s.source, s.stage
+    """
+
+
 _OPS_REPORT_VIEWS: dict[str, str] = {
     # Query count and distinct consumers per registered table; never-queried
     # tables surface with query_count = 0 (deprecation candidates).
@@ -2246,6 +2292,7 @@ _OPS_REPORT_VIEWS: dict[str, str] = {
         FROM {_STATEMENTS_RUN} q
         GROUP BY source, SUBSTR(CAST(logged_at AS TEXT), 1, 10), stage
     """,
+    "usage_by_principal": _usage_by_principal_ddl(),
     # Daily latency/error profile per protocol surface. Portable aggregates only
     # (percentile_cont is PG-only); p95 arrives with the REQ-1386 rollup tables.
     "query_health": f"""

@@ -95,7 +95,8 @@ impl Adapter {
         }
         sending.text.extend_from_slice(&statement.close);
         // The statement's record is the request's: one, from its governance to its last row.
-        let read_from = Pending { replicas: judged.read, ..pending(values.caller, started, 200, Some(rows)) };
+        let bytes = Some(sending.document());
+        let read_from = Pending { replicas: judged.read, bytes, ..pending(values.caller, started, 200, Some(rows)) };
         let took = read_from.duration;
         if let Some(recorder) = read.recorder.as_deref() {
             record(recorder, read_from)?;

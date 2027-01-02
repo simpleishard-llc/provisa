@@ -29,7 +29,7 @@ class Event:
     """What a request adds to a record made before its outcome was known. ``region`` None: the
     record's own. ``cache_age``: how old the rows are, in seconds, when the response cache
     answered it. ``cache_reads``: with it, what each statement of that answer was read from, the
-    list as the JSON its entry keeps."""
+    list as the JSON its entry keeps. ``bytes_sent``: of its answer, sent to the caller (REQ-1174)."""
 
     def __new__(
         cls,
@@ -40,10 +40,17 @@ class Event:
         logged_at: datetime,
         trace_id: str | None,
         row_count: int | None,
+        bytes_sent: int | None = None,
         region: str | None = None,
         cache_age: int | None = None,
         cache_reads: str | None = None,
     ) -> Event: ...
+    @property
+    def status_code(self) -> int: ...
+    @property
+    def row_count(self) -> int | None: ...
+    def answered(self, bytes_sent: int) -> Event:
+        """This event, with the bytes of its answer sent to the caller."""
 
 @final
 class Queue:

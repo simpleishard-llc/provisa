@@ -800,6 +800,7 @@ mod here {
             logged_at: record.at,
             trace_id: None,
             rows: record.rows,
+            bytes: record.bytes,
             region: None,
             cache_age: record.cache_age,
             cache_reads: record.cache_reads,

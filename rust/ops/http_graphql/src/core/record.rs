@@ -19,6 +19,9 @@ pub struct Pending {
     pub status: u16,
     /// None for a statement that failed, and for one the response cache answered.
     pub rows: Option<u64>,
+    /// The document's bytes its client was sent (REQ-1174). None for a statement that is part of
+    /// a request with a record of its own: that record has them.
+    pub bytes: Option<u64>,
     /// How old the rows are, in seconds, when the response cache answered the statement.
     pub cache_age: Option<u64>,
     /// With it, what each statement of that answer was read from: a list, as the JSON its entry keeps.
@@ -56,6 +59,7 @@ pub fn pending<S>(caller: &Caller<S>, begun: Instant, status: u16, rows: Option<
         at: SystemTime::now(),
         status,
         rows,
+        bytes: None,
         cache_age: None,
         cache_reads: None,
         replicas: Vec::new(),

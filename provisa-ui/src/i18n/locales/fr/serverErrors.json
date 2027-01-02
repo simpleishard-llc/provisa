@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "Le modèle de langage n’a pas rédigé d’exemples de questions"
     },
+    "usage": {
+      "not_readable": "Ce rôle ne lit pas toutes les colonnes de ops.usage_by_principal",
+      "cut": "La période compte {{lines}} lignes et ce rôle en reçoit {{limit}} au plus. Exportez une période plus courte."
+    },
     "dashboard": {
       "unknown_period": "La période {{period}} n'existe pas : choisissez 24h, 7d ou 30d."
     },

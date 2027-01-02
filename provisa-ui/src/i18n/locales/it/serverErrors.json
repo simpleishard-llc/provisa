@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "Il modello linguistico non ha scritto domande di esempio"
     },
+    "usage": {
+      "not_readable": "Questo ruolo non legge tutte le colonne di ops.usage_by_principal",
+      "cut": "Il periodo ha {{lines}} righe e questo ruolo ne riceve al massimo {{limit}}. Esporta un periodo più breve."
+    },
     "dashboard": {
       "unknown_period": "Il periodo {{period}} non esiste: scegli 24h, 7d o 30d."
     },

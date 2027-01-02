@@ -483,6 +483,7 @@ Every install seeds eight SQL views into the built-in `ops` domain. They expose 
 | `pii_access` | Every access to a table or column carrying the `pii` tag: who queried it, under which role, over which surface |
 | `policy_denials` | All access attempts that governance rejected (HTTP 401/403) |
 | `surface_mix` | Daily query count and distinct users per protocol surface (SQL, GraphQL, Cypher, gRPC, etc.) |
+| `usage_by_principal` | Daily queries, rows and bytes sent per principal, data product and protocol surface, for a billing system |
 | `query_health` | Daily error count and average/max latency per surface |
 | `stale_metadata` | Tables and columns missing descriptions; domains missing a steward |
 | `join_hotspots` | Table pairs co-queried most often, as candidates for materialization or caching |

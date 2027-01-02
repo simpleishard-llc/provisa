@@ -174,6 +174,9 @@ _OPS: dict[str, str] = {
     "surface",
     "policy_denials": "Statements governance refused (401 unauthenticated, 403 denied)",
     "surface_mix": "Daily query volume and distinct users per protocol surface",
+    "usage_by_principal": "Daily usage by principal, data product and protocol surface: statements "
+    "answered, and the rows and bytes sent, an answer from a cache included. For a billing system; "
+    "Provisa meters and does not invoice",
     "query_health": "Daily latency and error profile per protocol surface",
     "stale_metadata": "Governance completeness gaps — catalog objects missing a description and "
     "domains missing a steward",
@@ -1065,6 +1068,23 @@ COLUMN_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "test or development",
         "outcome": "recorded, or unknown: the statement started and how it ended is not in the log "
         "(it is still running, or its process ended first)",
+        "bytes_sent": "Bytes of its answer sent to the caller; empty for a statement with no answer "
+        "of its own: one refused or failed, or one field of a GraphQL request, whose bytes are on "
+        "the request's own row",
+    },
+    "usage_by_principal": {
+        "id": "Composite key of the day, the surface, the stage, the data product and the principal",
+        "day": "Calendar day the counts cover, in UTC",
+        "user_id": "Principal whose statements were answered",
+        "user_name": "Display name of that principal, from the tenant user directory",
+        "product_id": "Data product read, by the product's tables and commands as they are now; "
+        "empty for statements that read none. A statement reading two products counts whole "
+        "under each, so products do not add up to a principal's total",
+        "source": "Protocol surface (http, grpc, pgwire, bolt, …)",
+        "stage": "Stage the environment declared when those statements ran",
+        "query_count": "Statements answered",
+        "row_count": "Rows those answers held",
+        "bytes_sent": "Bytes of those answers sent to the principal",
     },
     "usage_ranking": {
         "id": "The registered table this row ranks",

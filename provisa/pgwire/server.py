@@ -96,6 +96,7 @@ from provisa.otel_compat import HeldRequestSpan
 from provisa.executor.redirect import COMMAND_NOT_REDIRECTED as _COMMAND_NOT_REDIRECTED
 from provisa.executor.redirect import REDIRECT_ROW_SHAPE as _REDIRECT_SHAPE
 from provisa.executor.result import ResultStream, is_arrow
+from provisa.usage.delivery import Answer, answering
 from provisa.core.ir_types import HELD_AS_TEXT, SUBTYPES, CalendarText
 from provisa.compiler import xml_mapping
 from provisa.pgwire import advisory_locks
@@ -1726,6 +1727,9 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
     (RowDescription precedes DataRow); when the engine supplies no per-column types, exactly ONE
     batch is buffered to infer them -- a bounded peek, not the whole result."""
 
+    #: REQ-1174: what the client is sent of it, which its statement's record is held for.
+    answer: Answer | None = None
+
     def late_warnings(self) -> list[Any]:
         """The warnings the plan gained since the last were said (REQ-1949), each given once."""
         if self._plan_warnings is None:
@@ -1917,6 +1921,8 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
         finish = getattr(self._batch_iter, "finish", None)
         if finish is not None:
             finish()
+        if self.answer is not None:
+            self.answer.done()
 
 
 class _CursorRowsResult(BVQueryResult):  # REQ-1862
@@ -1929,6 +1935,7 @@ class _CursorRowsResult(BVQueryResult):  # REQ-1862
         self._columns = [source.column(i) for i in range(source.column_count())]
         self._coercers = source.coercers()
         self._kinds = source.kinds()
+        self.answer = source.answer  # REQ-1174: over when the cursor is closed
         self._data = ResultData(iter(fetched), raw=cursor.buffer.raw, rows=cursor.buffer.row_form)
 
     def has_results(self) -> bool:
@@ -2529,12 +2536,29 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         zone = bind_zone(self.zone.statement_zone())
         try:
             return self._with_org(
-                lambda: self._execute_sql_bound(
-                    statement, params, result_fmt, prepared=prepared, shape=shape
+                lambda: self._answered(
+                    lambda: self._execute_sql_bound(
+                        statement, params, result_fmt, prepared=prepared, shape=shape
+                    )
                 )
             )
         finally:
             reset_zone(zone)
+
+    @staticmethod
+    def _answered(execute: Callable[[], ProvisaQueryResult]) -> ProvisaQueryResult:
+        """The result of ``execute``, with the answer its statement is recorded with (REQ-1174):
+        over as its last row is sent or as it is closed, and at once when it has no rows."""
+        from provisa.audit.context import answer_scope
+
+        answer = Answer()
+        with answer_scope(answer):
+            result = execute()
+        if result.has_results():
+            result.answer = answer
+        else:
+            answer.done()
+        return result
 
     def _arrived(self, sql: str) -> ClientStatement:
         """The statement ``sql`` as it arrived (REQ-913), read from this session's held reads."""
@@ -3906,10 +3930,15 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             # client by the message handler (_SourceFailed); one writing them is the connection's.
             # A value the encoder cannot write is the statement's error too (_unsendable): the
             # source's errors are _SourceFailed, so a ValueError here is the encoder's.
+            answer = getattr(query_result, "answer", None)  # an extension's result has none
+            before = self._meter.sent
             try:
                 sent = super().send_data_rows(cast(BVQueryResult, _ReadResult(read)), limit)
             except (ValueError, OverflowError) as error:
                 raise _unsendable(error) from error
+            finally:
+                if answer is not None:
+                    answer.sent(self._meter.sent - before)
             _annotate_request(db__row_count=sent)
         # REQ-1949: what the rows themselves showed -- the answer was cut at a row limit -- is
         # known when the drain ends, and goes as a NOTICE after the last row, ahead of the
@@ -3917,6 +3946,8 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         if isinstance(query_result, ProvisaQueryResult):
             for warning in query_result.late_warnings():
                 self._send_warning(warning)
+            if answer is not None and (not limit or sent < limit):
+                answer.done()  # before its completion is said
         return sent
 
     def handle(self) -> None:
@@ -4935,6 +4966,14 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             return
         self.send_command_complete("DO\x00")
 
+    def _copied(self, copy: Callable[[], int]) -> int:
+        """The rows of ``copy``, its statement recorded with what it sent (REQ-1174)."""
+        with answering(Answer()) as answer:
+            before = self._meter.sent
+            rows = copy()
+            answer.sent(self._meter.sent - before)
+        return rows
+
     def _process_query_stmts(self, ctx: BVContext, stmts: list[str]) -> None:
         for stmt in stmts:
             from provisa.pgwire.do_block import is_do_block
@@ -4953,7 +4992,9 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                     ctx.session.bind_role()  # type: ignore[attr-defined]
                     # As every statement of the session: its org and its temporary tables bound.
                     nrows = cast(ProvisaSession, ctx.session)._with_org(
-                        lambda: CopyHandler(self).handle(ctx, stmt)  # type: ignore[arg-type]
+                        lambda: self._copied(
+                            lambda: CopyHandler(self).handle(ctx, stmt)  # type: ignore[arg-type]
+                        )
                     )
                     self.send_command_complete(f"COPY {nrows}\x00")
                 except PermissionError as exc:

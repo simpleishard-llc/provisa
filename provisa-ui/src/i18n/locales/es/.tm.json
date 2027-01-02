@@ -10110,6 +10110,8 @@
   "es/serverErrors.json::serverErrors.text_embedding.run_started": "The embedding of {{column}} was started",
   "es/serverErrors.json::serverErrors.text_embedding.was_paused": "The embedding of {{column}} was paused",
   "es/serverErrors.json::serverErrors.text_embedding.was_resumed": "The embedding of {{column}} was resumed",
+  "es/serverErrors.json::serverErrors.usage.cut": "The period has {{lines}} lines and this role is answered {{limit}} at most. Export a shorter period.",
+  "es/serverErrors.json::serverErrors.usage.not_readable": "This role does not read every column of ops.usage_by_principal",
   "es/serverErrors.json::serverErrors.users.account_beyond_org": "This account also belongs to another organization or holds a platform right. Only the person or a platform administrator can change it; you can remove it from your organization.",
   "es/serverErrors.json::serverErrors.users.assignment_not_found": "Assignment not found",
   "es/serverErrors.json::serverErrors.users.attribute_name_invalid": "Attribute name '{{name}}' must be letters, digits and underscores, and must not start with a digit",

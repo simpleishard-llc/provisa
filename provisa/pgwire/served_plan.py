@@ -290,12 +290,19 @@ def served(kept_at: _At | None, user_id: str, statement: str) -> _Plan | None:
         return None  # as above: the rows held hot of a table it reads have changed since
     template = kept.plan
     assert template.audit_again is not None  # _keeps()
-    from provisa.audit.context import AuditIdentity, reset_audit_identity, set_audit_identity
+    from provisa.audit.context import (
+        AuditIdentity,
+        current_answer,
+        reset_audit_identity,
+        set_audit_identity,
+    )
     from provisa.otel_compat import clear_trace_detail
     from provisa.pgwire._pipeline import _mint_stamp
 
     token = set_audit_identity(
-        AuditIdentity(user_id=user_id, surface="pgwire", statement=statement)
+        AuditIdentity(
+            user_id=user_id, surface="pgwire", statement=statement, answer=current_answer()
+        )
     )
     try:
         audit, span_attrs = template.audit_again()

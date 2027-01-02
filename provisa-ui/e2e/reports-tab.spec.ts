@@ -19,6 +19,7 @@ const STANDARD_REPORTS = [
   "pii_access",
   "policy_denials",
   "surface_mix",
+  "usage_by_principal",
   "query_health",
   "stale_metadata",
   "join_hotspots",

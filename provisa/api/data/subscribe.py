@@ -33,11 +33,12 @@ from fastapi.responses import StreamingResponse
 
 from provisa.api.data.stream_end import ending_by_name, new_subscription_id
 from provisa.api.errors import ApiError
-from provisa.api.json_response import dumps_plain
 from provisa.api.org_runtime import sources_of
 from provisa.api.request_timeout import outlive_deadline
 from provisa.core import request_deadline
 from provisa.kafka.avro_registry import RegistrySettings, SchemaRegistry, SchemaRegistryRefusal
+from provisa.live.outputs.sse import frame as _sse
+from provisa.usage.delivery import by_frame
 
 if TYPE_CHECKING:
     from provisa.live.engine import LiveEngine
@@ -405,10 +406,6 @@ def _resolve_tbl_meta(table: str, state):
     return ctx.tables[key] if key is not None else None
 
 
-def _sse(payload: dict) -> str:
-    return f"data: {dumps_plain(payload)}\n\n"
-
-
 def _key_now(key: GovernanceKey, reads: ReadsAs) -> GovernanceKey:  # REQ-812, REQ-2219
     """``key`` as its owner reads now: the session values and the person ``reads`` binds since
     the owner's last check (``provisa.subscriptions.owner``), in ``key``'s org, for its reader."""
@@ -439,8 +436,10 @@ async def _governed_changes(  # REQ-336, REQ-286
     delivered. A delete is delivered only for a row this stream delivered, with the key columns
     as they were delivered; a row that leaves the key's view on update is delivered as a delete.
     """
+    from provisa.audit.context import current_answer
     from provisa.live.governed import governed_rows
 
+    answer = current_answer()
     where = " AND ".join(f'"{c}" = ${i + 1}' for i, c in enumerate(pk))
     sql = f"SELECT * FROM {ref} WHERE {where}"
     shown: dict[tuple, dict] = {}
@@ -459,11 +458,13 @@ async def _governed_changes(  # REQ-336, REQ-286
             if was is not None:
                 yield _sse({"op": "DELETE", "row": was})
             continue
-        rows = await governed_rows(sql, key(), params=list(ident))
+        rows = await governed_rows(sql, key(), params=list(ident), answer=answer)
         if not rows:
             was = shown.pop(ident, None)
             if was is not None:
                 yield _sse({"op": "DELETE", "row": was})
+            elif answer is not None:
+                answer.part()  # no frame says it: the next change may be long in coming
             continue
         for governed in rows:
             shown[ident] = {c: governed[c] for c in pk if c in governed}
@@ -720,7 +721,7 @@ async def subscribe(
 
     outlive_deadline()
     return StreamingResponse(
-        _release_slot_when_done(wrapped_generator(), state, _sse_slot),
+        _release_slot_when_done(by_frame(wrapped_generator()), state, _sse_slot),
         media_type="text/event-stream",
         headers=_SSE_HEADERS,
     )

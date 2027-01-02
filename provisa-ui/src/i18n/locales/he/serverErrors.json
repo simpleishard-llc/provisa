@@ -1297,6 +1297,10 @@
     "nl": {
       "examples_not_written": "מודל השפה לא כתב שאלות לדוגמה"
     },
+    "usage": {
+      "not_readable": "התפקיד הזה אינו קורא את כל העמודות של ops.usage_by_principal",
+      "cut": "בתקופה יש {{lines}} שורות והתפקיד הזה מקבל {{limit}} לכל היותר. ייצאו תקופה קצרה יותר."
+    },
     "dashboard": {
       "unknown_period": "אין תקופה {{period}}: בחרו 24h, 7d או 30d."
     },

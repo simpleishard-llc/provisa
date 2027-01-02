@@ -3041,6 +3041,11 @@ query_audit_log = Table(
     # the statement ran, so reports filter and group by it. NULL only for a deployment without a
     # control plane, which keeps no environment registry to read a stage from.
     Column("stage", Text),
+    # REQ-1174: the bytes of the statement's answer sent to its caller, counted where the protocol
+    # writes them; statements answered together share them. NULL: the row has no answer of its own
+    # -- a statement refused or failed, a GraphQL request's field (the request's own row has the
+    # bytes), and work whose rows went to no caller.
+    Column("bytes_sent", BigInteger()),
 )
 
 # REQ-2410, at Guaranteed: the record that a statement started, committed before it runs. Append-only
