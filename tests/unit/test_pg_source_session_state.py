@@ -149,6 +149,23 @@ def test_the_passthrough_is_lent_no_connection_that_could_not_be_put_back(source
     assert int(_passed_through(source, "SELECT pg_backend_pid()")) != pid
 
 
+@pytest.mark.parametrize("way", ["whole", "streamed"])
+def test_a_read_after_a_refused_wipe_is_told_why_and_the_next_is_answered(made, way):
+    """It is not sent to a session still as it was left, which is closed."""
+    may_undo = "SELECT 1 / (current_setting('TimeZone') <> 'Asia/Tokyo')::int"
+    drv = PostgreSQLDriver(undo=(may_undo,))
+    asyncio.run(drv.connect("127.0.0.1", made.port, DATABASE, ROLE, PASSWORD, 1, 1))
+    try:
+        pid = int(_WAYS[way](drv, _PID))
+        _whole(drv, "SELECT set_config('TimeZone', 'Asia/Tokyo', false)")
+        with pytest.raises(psycopg.errors.DivisionByZero) as refused:
+            _WAYS[way](drv, _PID)
+        assert refused.value.sqlstate == "22012"
+        assert int(_WAYS[way](drv, _PID)) != pid
+    finally:
+        asyncio.run(drv.close())
+
+
 def test_a_connection_shared_by_a_pooler_or_of_another_server_is_not_told_to_undo(made):
     """A pooler may run it on another session, and a source's own pgwire server has none to undo."""
     for drv in (PostgreSQLDriver(use_pgbouncer=True, undo=UNDO), PgwireServerDriver()):
