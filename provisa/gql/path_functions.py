@@ -47,7 +47,13 @@ from provisa.gql.expr_ast import (
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
-from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat, reads_trail
+from provisa.gql.path_walk import (
+    UNLABELLED_ENDS,
+    _json_list,
+    asks_distinct_ends,
+    concat,
+    reads_trail,
+)
 from provisa.gql.shortest_by_length import SEARCHED, _any_in, _tells_short
 from provisa.gql.translator_helpers import (  # REQ-1586
     _make_junction_joins,
@@ -61,11 +67,13 @@ from provisa.gql.written_walk import (
     TRAIL,
     NODES,
     RELS,
+    WalkEnd,
     WrittenWalk,
     furthest,
     known_by_its_key,
     on_keys,
     same_key,
+    walk_by_keys,
     ways_between,
     written_walk,
 )
@@ -2407,7 +2415,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     ) -> tuple[exp.Expression, list[dict], exp.Expression | None] | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The walk written out hop by hop (written_walk), as its start's table, the joins that
         read it, and how many hops it took (None where it reaches no node its end can be: it has
-        no path); None for one that recurses.
+        no path; or where nothing asks); None for one that recurses.
         ``names``: the walk's name and its alias. ``from_end``: ``hops`` lead from ``end`` to
         ``start``, which the walk's rows then name as the node they reached. A free end's union reads, in each type's arm,
         the walks ending at that type (_build_domain_union), and is then the walk itself."""
@@ -2418,7 +2426,18 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         first, at_src, at_tgt = src_nm, "s", "k"
         if from_end:
             first, ends, at_src, at_tgt = tgt_nm, {src_nm.type_name}, "k", "s"
-        written = written_walk(
+        written = None
+        if trail is None and free_end is None and not by_limit:
+            last = tgt_alias if not from_end else src_alias
+            written = self._by_keys(
+                clause,
+                f"{WALK}{walk}",
+                (first, seed_filter),
+                (src_nm if from_end else tgt_nm, last),
+                hops,
+                bounds,
+            )
+        written = written or written_walk(
             self._lm,
             f"{WALK}{walk}",
             first,
@@ -2499,8 +2518,39 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         return (
             cast(exp.Expression, _node_table(src_nm, src_alias)),
             joins,
-            _trail_col(f"{HOPS}{written.apart}", read_as),
+            _trail_col(f"{HOPS}{written.apart}", read_as) if written.counted else None,
         )  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+
+    def _by_keys(
+        self,
+        clause: MatchClause,
+        name: str,
+        start: tuple[NodeMapping, exp.Expression | None],  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        end: tuple[NodeMapping, str],
+        hops: _WalkHops,
+        bounds: tuple[int, int],
+    ) -> WrittenWalk | None:
+        """The walk read by its tables' keys with no trail (walk_by_keys), where the statement asks
+        for no more than that gives; None for any other. ``start``: with the conditions on it
+        alone; ``end``: with the name it is read under."""
+        if self._walk_beside or self._call_of is not None:  # type: ignore[attr-defined]
+            return None
+        assert isinstance(clause.pattern, PathFunction)
+        pattern = clause.pattern.pattern
+        taken = {clause.variable, *(rel.variable for rel in pattern.rels)}
+        (first, on_first), (last, alias) = start, end
+        # What an OPTIONAL MATCH's end is kept by says which rows it gives, not which it reads.
+        named = not clause.optional and alias in {node.variable for node in pattern.nodes}
+        on_last = self._seed_filter(alias) if named else None
+        return walk_by_keys(
+            self._lm,
+            name,
+            WalkEnd(first, on_first, _narrowed_to(on_first, first) == 4),
+            WalkEnd(last, on_last, _narrowed_to(on_last, last) == 4),
+            hops,
+            *bounds,
+            distinct=asks_distinct_ends(self._ast, {n for n in taken if n is not None}),  # type: ignore[attr-defined]
+        )
 
     def _to_reached_row(
         self,

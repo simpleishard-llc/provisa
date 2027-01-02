@@ -115,7 +115,8 @@ def _loader(jar: str) -> Any:
 
 def connect(url: str, jar: str, driver_class: str, user: str, password: str) -> Any:
     """A DB-API connection (jpype.dbapi2) to url through the driver driver_class of
-    jar. Refused by name where this server does not run a customer's driver."""
+    jar, under autocommit: each statement is saved as it ends. Refused by name where this server
+    does not run a customer's driver."""
     refuse_where_not_allowed()
     loader = _loader(jar)
     jpype = _jvm()
@@ -138,10 +139,16 @@ def connect(url: str, jar: str, driver_class: str, user: str, password: str) -> 
         raise InvalidJdbcSource(
             f"the JDBC driver {driver_class} does not accept {shown_address(url)}"
         )
-    return dbapi.Connection(
+    conn = dbapi.Connection(
         jconn,
         dbapi._default_adapters,
         dbapi._default_converters,
         dbapi.SETTERS_BY_TYPE,
         dbapi.GETTERS_BY_TYPE,
     )
+    # JPype turned autocommit off as it wrapped the connection, which would leave every write
+    # uncommitted and every read in one transaction. A driver with no transactions refused that,
+    # and is still under it.
+    if not conn.autocommit:
+        conn.autocommit = True
+    return conn
