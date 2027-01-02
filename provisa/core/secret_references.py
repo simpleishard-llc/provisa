@@ -354,13 +354,14 @@ async def _names_in_tables(conn: "Connection", scoped: "list[tuple[SATable, Any]
     searches = []
     for table, where in scoped:
         for column in searched_columns(table):
-            text = cast(column, Text)
-            statement = select(text.label("value")).where(
-                text.contains("${secret:", autoescape=True)
-            )
+            statement = select(cast(column, Text).label("value"))
             searches.append(statement if where is None else statement.where(where))
     if searches:
-        for (value,) in (await conn.execute_core(union_all(*searches))).fetchall():
+        # Filtered once, over them all (the server filters each by itself): a filter on each of
+        # some hundreds of selects was most of the time this took, all of it in writing the SQL.
+        stored = union_all(*searches).subquery()
+        naming = select(stored.c.value).where(stored.c.value.contains("${secret:", autoescape=True))
+        for (value,) in (await conn.execute_core(naming)).fetchall():
             names.update(_SECRET_REFERENCE.findall(value))
     for table, where in scoped:
         names |= await _decrypted_names(conn, table, where)

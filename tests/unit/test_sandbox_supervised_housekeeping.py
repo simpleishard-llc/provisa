@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import threading
 import os
 import socket
 import sys
@@ -734,6 +735,16 @@ async def test_a_sandbox_started_ahead_of_its_open_has_its_demo_from_its_supervi
     assert (await demo_templates.sandbox_demo(_RegistryPool(None), SANDBOX_A)).name == "files"
 
 
+async def test_a_process_kept_for_the_next_open_loads_no_demos_models_at_its_start(
+    monkeypatch, demos, startup
+):
+    """REQ-2006: its open names its demo (sandbox_process.open_here)."""
+    _supervised(monkeypatch, SANDBOX_A)
+    monkeypatch.setenv("PROVISA_SANDBOX_DEMO", "")
+    await app_startup._seed_demo_templates(logging.getLogger(__name__))
+    assert startup == []
+
+
 async def test_a_sandbox_without_a_record_is_refused_by_name(monkeypatch, demos):
     _supervised(monkeypatch, SANDBOX_A)
     with pytest.raises(RuntimeError, match=SANDBOX_A):
@@ -798,7 +809,15 @@ def startup(monkeypatch):
     async def _templates(_db: Any) -> dict:
         return {}
 
-    monkeypatch.setattr("threading.Thread", _Thread)
+    real = threading.Thread
+
+    def _thread(*args: Any, **kwargs: Any) -> Any:
+        # The seeding's own alone: the process's other threads (the request deadline's watchdog,
+        # started with the first request another test leaves waiting) run as they do.
+        ours = str(kwargs.get("name")).startswith("demo-")
+        return _Thread(*args, **kwargs) if ours else real(*args, **kwargs)
+
+    monkeypatch.setattr("threading.Thread", _thread)
     monkeypatch.setattr(demo_sandbox, "reap_visitors_of_another_release", _of_another_release)
     monkeypatch.setattr(demo_templates, "ensure_demo_templates", _templates)
     monkeypatch.setattr(state, "admin_db", _RegistryPool(), raising=False)

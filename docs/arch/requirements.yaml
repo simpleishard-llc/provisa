@@ -47758,7 +47758,13 @@
     It is sent only where it was published before. A successor is named only when a person named it and
     it is published itself. Drafts still never publish. Unity Catalog and Snowflake Horizon serve data,
     so retired tables and columns are left out of them (REQ-2248). Exception: Dataplex gives no mark on
-    a table or column, whose entries belong to BigQuery.'
+    a table or column, whose entries belong to BigQuery. (Amended 2027-01-02, as built): WHAT IS MISSING
+    AT ITS SOURCE STAYS AND IS LISTED. A table or column that its source no longer has stays in the model
+    with its terms and links, and is listed in Context Health ("Missing at source", GET /admin/context/source-losses)
+    until the source has it again or a person takes it out. A refresh of a GraphQL or gRPC source and the
+    column check of other sources find it; a source that is down or lists nothing records no loss and ends
+    none. Reading a missing column of a GraphQL or gRPC source is refused by name (model.column_missing_at_source),
+    never answered with nulls.'
   use_case: 'Bottom-up bootstrap means the glossary is never empty: every column name seeds the vocabulary, avoiding the failure mode of top-down glossary projects. Concept-level discovery ("show every physical field that means order date"), expert routing for data questions, grounded vocabulary for NL-to-SQL and agent surfaces via the MCP term-lookup tool, and glossary interchange with external catalogs through metadata export. (Amended 2026-12-23, maintainer) MEMBER_OF IS A STANDARD TERM EDGE TYPE beside PART_OF. PART_OF says a component: a piece of one thing, which is incomplete without it (finger PART_OF violinist). MEMBER_OF says one of a group: it can leave, or be in several, and each stays whole (violinist MEMBER_OF orchestra). The type picker and the relationship assistant carry that test, and the assistant says which of the two it proposes. (1) CHAINS: PART_OF chains with PART_OF. MEMBER_OF does not chain with itself, and a part of a member is not a part or a member of the group: finger is neither of orchestra. (2) GROUNDING: MEMBER_OF grounds the group through its members. A path down toward data crosses at most one MEMBER_OF, and no PART_OF after it, so an orchestra is grounded by a table of violinists and not by a table of fingers; a company whose departments have employees is grounded by the employees. (3) EXISTING EDGES are not changed: PART_OF edges that look like memberships are listed for a steward to change, by a preview of many at once, never automatically. (4) Import, export and catalog sync carry MEMBER_OF, and where a format has no such relation the documentation says what it becomes.'
   scenario: 'Given tables with columns cust_id, customerId, and CUSTOMER_KEY registered in the semantic layer
 
@@ -47829,6 +47835,7 @@
   - provisa-ui/e2e/glossary.spec.ts
   - tests/steps/steps_business_glossary_ontology.py
   - tests/unit/test_glossary_meta_domains_grounded.py
+  - tests/unit/test_source_loss.py
   stakeholders:
   - data-steward
   - app-developer
@@ -83791,7 +83798,9 @@
     lead, as built:) The sandbox server keeps and refreshes copies, runs builds and runs the event loop
     only for its own organizations, never for the deployment''s. (Amended 2027-01-01, as built): THE SANDBOX
     TIER RUNS BACKGROUND LOOPS, SCHEDULED JOBS AND STORED-VIEW BUILDS ONLY FOR ITS OWN ORGS, never for the
-    deployment''s.'
+    deployment''s. (Amended 2027-01-02, as built): ONE SANDBOX PROCESS IS KEPT STARTED FOR THE NEXT OPEN
+    OF ANY DEMO. It costs about 0.9 GB and one child place, and gives up its place when an open needs it.
+    A sandbox process builds only its own org, never the deployment''s.'
   use_case: A visitor to provisa.dev picks a scenario close to their own (a web shop's logs, say) and is querying it in Provisa a few seconds later, without an account.
   scenario: 'Given demo/named/weblogs/demo.yaml says published: true
 

@@ -17,7 +17,7 @@
 import re
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Callable, Literal, Self, TypeVar
+from typing import Any, Callable, ClassVar, Literal, Self, TypeVar
 
 from pydantic import (
     AliasChoices,
@@ -1961,6 +1961,11 @@ class Column(
     gql_object_type: str | None = None
     gql_is_list: bool = False
     scope: str = "domain"  # "domain" | "listed" | "public" | "own-domain" (core/column_scope.py)
+    # REQ-1387: a column stated here is one its source has. That a registered column is missing at
+    # its source is found, never stated: it is kept in ``source_losses`` and carried by the registry
+    # row (registry_view), which a source's reader takes as well as this. No field, so no
+    # configuration sets it and no save or export writes it.
+    missing_at_source: ClassVar[bool] = False
 
     @field_validator("name")
     @classmethod
