@@ -19,18 +19,18 @@ same one that carries a ``baggage`` header."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
-import io
 import json
 import time
 import urllib.parse
+from collections.abc import Iterator
 from typing import Any
 
 import psutil
 import pytest
 import sqlalchemy as sa
-from rdflib import Graph
-from rdflib.query import Result
+from rdflib import Graph, URIRef
 
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.unit import test_http_cypher_adapter as cypher
@@ -53,6 +53,7 @@ from tests.unit.test_http_graphql_adapter import (
     _write,
     postgres,  # noqa: F401 -- the fixture the servers stand on
 )
+from tests.unit.rdflib_writers import rdflib_select
 from tests.unit.test_http_sql_adapter import _LIMIT, _role, _rule
 
 #: server.public_url, which every subject IRI and the vocabulary start with.
@@ -285,48 +286,94 @@ def test_a_kept_reads_bytes_are_metered_as_pythons_are(server):
 
 # -- answers written as their rows come (REQ-2194) -------------------------------------------------
 
-#: A query of 30,000 solutions for each order: past what is held before an answer is begun.
-_MANY = (
-    f"SELECT ?o ?region ?a ?b WHERE {{ ?o a {_ORDERS} ; o:region ?region "
-    f"VALUES ?a {{ {' '.join(map(str, range(200)))} }} "
-    f"VALUES ?b {{ {' '.join(map(str, range(150)))} }} }}"
+_LONG = 'é, "<&> ' * 1000
+
+
+@contextlib.contextmanager
+def _long_orders(boot: WorkerBoot, count: int = 90) -> Iterator[list[dict[str, Any]]]:
+    """``count`` more orders while it is open, of 10 kB each: the solutions of ``_LONG_READ``, past
+    what is held before an answer is begun."""
+    _write(
+        boot,
+        "INSERT INTO public.orders (id, region) "
+        f"SELECT n, n || '{_LONG}' FROM generate_series(10000, {9999 + count}) AS n",
+    )
+    try:
+        yield [
+            {"o": {"iri": f"{_BASE}/id/sales/orders/{n}"}, "region": {"literal": f"{n}{_LONG}"}}
+            for n in range(10000, 10000 + count)
+        ]
+    finally:
+        _write(boot, "DELETE FROM public.orders WHERE id >= 10000")
+
+
+#: Its own limit is under the role's (100 rows), so nothing its last row says is in the headers.
+_LONG_READ = (
+    "SELECT ?o ?region WHERE { ?o o:id ?id ; o:region ?region FILTER(?id >= 10000) } "
+    "ORDER BY ?id LIMIT 95"
 )
 
 
 @pytest.mark.parametrize("accept", ["json", "xml", "csv", "tsv"])
-def test_a_long_answer_is_streamed_whole(plain, accept):
-    """The document rdflib writes of the same solutions, which come in an order of their own."""
-    answer = _ask(plain, _MANY, method="post", accept=ACCEPTS[accept])
+def test_a_long_answer_is_streamed_as_rdflib_writes_it(plain, accept):
+    with _long_orders(plain) as solutions:
+        answer = _ask(plain, _LONG_READ, accept=ACCEPTS[accept])
     assert answer.status == 200, answer.body[:500]
     assert ("transfer-encoding", "chunked") in answer.headers
-    assert ("content-type", ACCEPTS[accept]) in [
-        (name, value.partition(";")[0]) for name, value in answer.headers
-    ]
-    result = Result.parse(io.BytesIO(answer.body), format=accept)
-    found = {tuple(str(row[v]) for v in ("o", "region", "a", "b")) for row in result.bindings}
-    assert len(result.bindings) == len(found) == 60_000
-    assert {row[1] for row in found} == {"east", "west"}
+    string = {"datatype": "http://www.w3.org/2001/XMLSchema#string"}
+    typed = [{**s, "region": {**s["region"], **string}} for s in solutions]
+    assert answer.body == rdflib_select(["o", "region"], typed, _BASE, accept)
 
 
-def test_a_long_graph_is_streamed_whole(plain):
-    made = _MANY.replace(
-        "SELECT ?o ?region ?a ?b",
-        "CONSTRUCT { ?o <http://example.org/a> ?a . ?o <http://example.org/b> ?b }",
-    )
-    graphs = [
-        Graph().parse(data=_ask(plain, made, method="post", accept=media).body, format=media)
-        for media in ("text/turtle", "application/n-triples", "application/ld+json")
-    ]
-    assert [len(graph) for graph in graphs] == [700] * 3
-    assert set(graphs[0]) == set(graphs[1]) == set(graphs[2])
+@pytest.mark.parametrize("fmt", ["turtle", "ntriples"])
+def test_a_long_export_a_row_limit_cuts_says_so(plain, fmt):
+    """REQ-1949: a file past what is held before one is begun, of queries the role's 100 rows
+    bound, is answered whole, since its headers say which were cut."""
+    asked = json.dumps({"scope": "class", "value": f"{_V}/orders", "format": fmt}).encode()
+
+    def export() -> Answer:
+        with _connect(plain) as sock:
+            path = "/data/sparql/export"
+            return _send(sock, "POST", path, asked, {"X-Provisa-Role": "analyst"})
+
+    with _long_orders(plain) as solutions:
+        whole = export()
+    with _long_orders(plain, 120):
+        cut = export()
+    for answer in (whole, cut):
+        assert answer.status == 200, answer.body[:500]
+        assert len(answer.body) > 384 * 1024
+    said = "The answer was cut at 100 rows"
+    assert not any(said in value for _, value in whole.headers)
+    assert any(said in value for _, value in cut.headers)
+    graph = Graph().parse(data=whole.body, format={"ntriples": "nt"}.get(fmt, fmt))
+    regions = {str(s): str(o) for s, o in graph.subject_objects(URIRef(f"{_V}/orders#region"))}
+    assert len(regions) == len(solutions) + 2
+    assert all(regions[s["o"]["iri"]] == s["region"]["literal"] for s in solutions)
+
+
+def test_a_graph_is_the_same_in_each_form(plain):
+    made = f"CONSTRUCT {{ ?t ?p ?v }} WHERE {{ ?t a {_TRIPS} ; ?p ?v }}"
+    answers = {
+        fmt: _ask(plain, made, accept=media)
+        for fmt, media in (
+            ("turtle", "text/turtle"),
+            ("nt", "application/n-triples"),
+            ("json-ld", "application/ld+json"),
+        )
+    }
+    assert {a.status for a in answers.values()} == {200}, answers
+    turtle, nt, json_ld = (Graph().parse(data=a.body, format=f) for f, a in answers.items())
+    assert len(nt) > 10
+    assert set(turtle) == set(nt) == set(json_ld)
 
 
 def test_an_answer_streamed_is_kept_as_one_answered_whole_is(server):
     """The read is kept at its stream's end, and the next like it is the adapter's: the same."""
-    ordered = f"{_MANY} ORDER BY ?o ?a ?b"
-    streamed = _ask(server, ordered, method="post", accept="text/csv", **_PYTHONS)
-    kept = _kept(server, ordered, method="post", accept="text/csv")
-    assert ("transfer-encoding", "chunked") in streamed.headers
+    with _long_orders(server):
+        streamed = _ask(server, _LONG_READ, accept="text/csv", **_PYTHONS)
+        assert ("transfer-encoding", "chunked") in streamed.headers
+        kept = _kept(server, _LONG_READ, accept="text/csv")
     assert kept.body == streamed.body
 
 

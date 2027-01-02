@@ -134,7 +134,9 @@ async def test_an_answer_within_what_is_held_is_whole():
 
 async def test_an_answer_that_is_to_be_whole_is_held_to_its_end():
     source = _Source(20)
-    body, ended = await begun(_document(_read(source.batches()), _writer("csv")), whole=True)
+    body, ended = await begun(
+        _document(_read(source.batches()), _writer("csv")), whole=lambda: True
+    )
     assert ended and source.pulled == 20 and len(body) > HELD_BYTES
 
 
@@ -195,3 +197,23 @@ async def test_a_batch_of_more_rows_than_are_written_at_a_time_is_written_in_par
 
     pieces = [chunk async for chunk in _document(_read(sparql_read._sliced(one())), _writer("csv"))]
     assert len(pieces) == 4  # 8192, 8192, 3616 rows, and the end
+
+
+async def test_an_answer_is_never_landed_in_place_of_its_rows(monkeypatch):
+    """A buffered read past the redirect threshold (REQ-1224) is landed and answers a link and no
+    rows, which a SPARQL answer has no place for: it came back as an answer of no solution."""
+    from provisa.api.rest import sparql_router
+    from tests.helpers import stand_in_plan
+
+    asked: dict[str, Any] = {}
+
+    async def governed(statement, role_id, **how):
+        asked.update(how)
+        return stand_in_plan(role_id=role_id)
+
+    monkeypatch.setattr("provisa.pgwire._pipeline._govern_and_route_compiled", governed)
+    statement = SimpleNamespace(text="SELECT 1")
+    await sparql_router.planned(
+        "ASK {}", statement, "analyst", None, cache_hint=None, serve_cached=True, as_of=None
+    )
+    assert asked["buffered"] is False

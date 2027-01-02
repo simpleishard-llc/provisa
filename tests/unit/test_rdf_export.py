@@ -821,7 +821,7 @@ def routed(monkeypatch):
         sql = apply_graph_rewrites(sql, graph_vars, read.graph)
         return make_semantic_sql(sql, model.ctx).sql(dialect="postgres"), graph_vars
 
-    async def export_read(query, lowered, role_id, state, as_of, take):
+    async def export_read(query, lowered, role_id, state, as_of, take, limited):
         calls.append(as_of)
         rows = model.rows_of(lowered)
         if rows:
@@ -894,9 +894,9 @@ def test_the_route_lowers_the_plans_domain_query_with_its_other_queries(routed, 
     ran: list[str] = []
     export_read = routed.router.export_read
 
-    def recording(query, lowered, role_id, state, as_of, take):
+    def recording(query, lowered, role_id, state, as_of, take, limited):
         ran.append(query)
-        return export_read(query, lowered, role_id, state, as_of, take)
+        return export_read(query, lowered, role_id, state, as_of, take, limited)
 
     monkeypatch.setattr(routed.router, "export_read", recording)
     monkeypatch.setattr(

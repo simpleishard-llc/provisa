@@ -194,8 +194,10 @@ async def open_read(plan: Any, state: Any) -> Read:
     return Read(plan, state, rows, _sliced(rows.batches), live=True)
 
 
-async def begun(chunks: AsyncGenerator[bytes, None], *, whole: bool = False) -> tuple[bytes, bool]:
-    """The first of a document's ``chunks``, up to ``HELD_BYTES`` of them (``whole``: all), and
+async def begun(
+    chunks: AsyncGenerator[bytes, None], *, whole: Callable[[], bool] = lambda: False
+) -> tuple[bytes, bool]:
+    """The first of a document's ``chunks``, up to ``HELD_BYTES`` of them (all while ``whole``), and
     whether they are the whole document; the rest is left to be read. One that fails is closed."""
     held: list[bytes] = []
     size = 0
@@ -203,7 +205,7 @@ async def begun(chunks: AsyncGenerator[bytes, None], *, whole: bool = False) -> 
         async for chunk in chunks:
             held.append(chunk)
             size += len(chunk)
-            if size >= HELD_BYTES and not whole:
+            if size >= HELD_BYTES and not whole():
                 return b"".join(held), False
     except BaseException:
         await chunks.aclose()
