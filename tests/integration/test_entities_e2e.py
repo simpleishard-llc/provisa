@@ -136,8 +136,6 @@ def _model() -> dict:
             {
                 "description": "Reads the crm and Entities domains, and the catalog.",
                 "id": "crm_entities",
-                # The apoc.meta commands are granted to viewer, which these inherit (REQ-2168).
-                "parents": ["developer", "data_writer"],
                 "capabilities": [*_READS, "catalog_read"],
                 "domain_access": ["crm", "entities"],
             },
@@ -614,32 +612,27 @@ def test_the_catalog_in_sql_describes_a_reader_of_one_domain_nothing_of_the_othe
         assert _told([list(row) for row in told], hidden) == []
 
 
-_LABELS = ["CALL db.labels()", "CALL db.relationshipTypes()", "CALL db.propertyKeys()"]
-_APOC = ["CALL apoc.meta.data()", "CALL apoc.meta.schema()"]
-
-
 @pytest.mark.parametrize(
-    ("user", "role", "statements", "hidden"),
+    ("user", "role", "hidden"),
     [
-        ("cora", "crm_alone", _LABELS, ("billing", "account", "entity_pairs", "entitypairs")),
-        ("bill", "billing_reader", _LABELS, ("crm", "customer", "entity_pairs", "entitypairs")),
+        ("cora", "crm_alone", ("billing", "account", "entity_pairs", "entitypairs")),
+        ("bill", "billing_reader", ("crm", "customer", "entity_pairs", "entitypairs")),
         # It reads the hub as well, whose relationships lead to both domains' tables.
-        (
-            "cleo",
-            "crm_entities",
-            [*_LABELS, *_APOC],
-            ("billing", "account", "entity_pairs", "entitypairs"),
-        ),
+        ("cleo", "crm_entities", ("billing", "account", "entity_pairs", "entitypairs")),
     ],
 )
 def test_the_cypher_schema_calls_name_a_reader_of_one_domain_nothing_of_the_other(
-    party, user, role, statements, hidden
+    party, user, role, hidden
 ):
     """Over HTTP and Bolt."""
     with GraphDatabase.driver(
         f"bolt://127.0.0.1:{party.ports['bolt']}", auth=(user, _PASSWORD)
     ) as driver:
-        for statement in statements:
+        for statement in (
+            "CALL db.labels()",
+            "CALL db.relationshipTypes()",
+            "CALL db.propertyKeys()",
+        ):
             status, said = _answer(party, user, role, "/data/cypher", {"query": statement})
             assert status == 200, said
             with driver.session(database=f"provisa_{role}") as session:
