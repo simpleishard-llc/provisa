@@ -176,7 +176,7 @@ def test_folding_only_r_rules_is_unchanged_from_before_rights():
         {"role_id": "a", "domain_id": "sales", "filter_expr": "y = 1"},
     ]
     before = resolve_table_rules(
-        materialize_rls(rules, _TABLES, {"a": []}), _TABLES, {"a": ["a"]}, [], {}
+        materialize_rls(rules, _TABLES, {"a": []}, domain_parents={}), _TABLES, {"a": ["a"]}, [], {}
     )
     after = resolve_rules_by_right(rules, _TABLES, {"a": []}, [], {"a": ["a"]}, [], {})
     assert [r["filter_expr"] for r in after] == [r["filter_expr"] for r in before]
