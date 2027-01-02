@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -449,6 +450,219 @@ def test_an_upgrade_that_cannot_get_an_image_stops_by_name(tmp_path, release, ne
     assert f"Place {missing} beside the installer" in done.stderr
     assert mac.loaded() == []
     assert (mac.compose / ".version").read_text() == _TAG
+
+
+#: What the app gives the script when the user answers Keep Current: SetupConfig's defaults, whatever
+#: the install they keep chose (Models/SetupConfig.swift, ``environment``).
+_KEEP_CURRENT = {
+    "PROVISA_WORKERS": "0",
+    "PROVISA_HOSTNAME": "localhost",
+    "PROVISA_UI_PORT": "3000",
+    "PROVISA_API_PORT": "8000",
+    "PROVISA_FLIGHT_PORT": "8815",
+    "PROVISA_ENGINE": "duckdb",
+    "PROVISA_OBS_MODE": "none",
+    "PROVISA_INSTALL_DEMO": "n",
+    "PROVISA_DEMO_MODE": "native",
+    "PROVISA_DQ_CHECKER": "none",
+}
+
+
+def _keep_current(mac: _Mac) -> subprocess.CompletedProcess:
+    return mac.launch(PROVISA_INSTALL_DIR=str(mac.provisa), **_KEEP_CURRENT)
+
+
+@pytest.mark.parametrize("names_its_runtime", [True, False])
+def test_keep_current_loads_the_new_images_and_leaves_the_config_as_it_is(
+    tmp_path, release, next_release, names_its_runtime
+):
+    """A config with no ``runtime:`` is an earlier release's, and scripts/provisa runs it on Docker."""
+    mac = _Mac(tmp_path)
+    mac.serve(release)
+    assert mac.launch(**_EVERYTHING).returncode == 0
+    config = mac.provisa / "config.yaml"
+    text = config.read_text().replace("ui_port: 3000", "ui_port: 3456   # mine")
+    if not names_its_runtime:
+        text = text.replace("runtime: docker\n", "")
+    config.write_text(text)
+    kept = config.read_bytes()
+    mac.upgrade(next_release)
+    done = _keep_current(mac)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert mac.loaded() == _images(_NEXT_TAG, *_IMAGES)
+    assert (mac.compose / ".version").read_text() == _NEXT_TAG
+    assert config.read_bytes() == kept
+
+
+def _native_runtime(mac: _Mac) -> Path:
+    """The Python runtime beside the installer. It logs what it is asked, and ``pip-refuses`` makes
+    its pip fail."""
+    python = mac.beside / "runtime/bin/python3"
+    python.parent.mkdir(parents=True)
+    log = mac.tmp / "python.log"
+    python.write_text(
+        "#!/bin/bash\n"
+        f'printf "%s\\n" "$*" | tail -n 1 >> "{log}"\n'
+        'case "$*" in\n'
+        "  *importlib.metadata*) echo checker-package ;;\n"
+        f'  *"pip install"*) [ ! -e "{mac.tmp}/pip-refuses" ] || exit 1 ;;\n'
+        "esac\n"
+    )
+    python.chmod(0o755)
+    return log
+
+
+def test_keep_current_keeps_the_data_quality_checker_the_config_names(tmp_path):
+    """The runtime is replaced, and the checker was installed in the old one."""
+    mac = _Mac(tmp_path)
+    log = _native_runtime(mac)
+    assert mac.launch(PROVISA_DQ_CHECKER="gx").returncode == 0
+    kept = (mac.provisa / "config.yaml").read_bytes()
+    mac.version.write_text(_NEXT_TAG)
+    log.unlink()
+    (tmp_path / "pip-refuses").touch()
+    assert _keep_current(mac).returncode == 1
+    # The install that failed is tried again at the next launch, not taken as done.
+    (tmp_path / "pip-refuses").unlink()
+    log.unlink()
+    done = _keep_current(mac)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "-m pip install --quiet checker-package" in log.read_text()
+    assert (mac.provisa / "venv/.runtime-version").read_text() == _NEXT_TAG
+    assert (mac.provisa / "config.yaml").read_bytes() == kept
+
+
+def _server(mac: _Mac, signal: str, stopped: Path) -> subprocess.Popen:
+    """A server of the native tier: its command is in the install's runtime. Told to end, it takes a
+    second, and writes ``stopped`` if its runtime is still there."""
+    venv = mac.provisa / "venv"
+    (venv / "old-release").touch()
+    ready = mac.tmp / f"{stopped.name}-ready"
+    body = (
+        f'trap \'sleep 1; [ -e "{venv}/old-release" ] && touch "{stopped}"; exit 0\' {signal}\n'
+        f'touch "{ready}"\n'
+        "while :; do sleep 0.1; done\n"
+    )
+    server = subprocess.Popen([f"{venv}/bin/python3", "-c", body], executable="/bin/bash")
+    while not ready.exists():
+        assert server.poll() is None
+        time.sleep(0.01)
+    return server
+
+
+def test_an_upgrade_stops_the_old_releases_servers_before_replacing_their_runtime(tmp_path):
+    """`provisa start` leaves servers that are running, and the control plane's PostgreSQL outlives
+    `provisa stop`, so the old release's would go on running, over a runtime that is gone."""
+    mac = _Mac(tmp_path)
+    _native_runtime(mac)
+    assert mac.launch().returncode == 0
+    stopped = [tmp_path / "api-stopped", tmp_path / "postgres-stopped"]
+    api, postgres = servers = [_server(mac, "TERM", stopped[0]), _server(mac, "INT", stopped[1])]
+    try:
+        (mac.provisa / "native/control-pg").mkdir(parents=True)
+        (mac.provisa / ".native.pid").write_text(f"{api.pid}\n")
+        (mac.provisa / "native/control-pg/postmaster.pid").write_text(
+            f"{postgres.pid}\n{mac.provisa}/native/control-pg\n1790000000\n5432\n"
+        )
+        # The same release: they go on running.
+        assert _keep_current(mac).returncode == 0
+        assert [server.poll() for server in servers] == [None, None]
+        mac.version.write_text(_NEXT_TAG)
+        done = _keep_current(mac)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert [path.exists() for path in stopped] == [True, True]
+        assert not (mac.provisa / ".native.pid").exists()
+    finally:
+        for server in servers:
+            server.kill()
+            server.wait()
+
+
+def test_an_upgrade_leaves_a_program_that_took_a_servers_number(tmp_path):
+    """The pid files outlive a restart of the Mac, and their numbers are then other programs'."""
+    mac = _Mac(tmp_path)
+    _native_runtime(mac)
+    assert mac.launch().returncode == 0
+    with subprocess.Popen(["sleep", "60"]) as other:
+        try:
+            (mac.provisa / ".native.pid").write_text(f"{other.pid} {other.pid}\n")
+            (mac.provisa / "native/control-pg").mkdir(parents=True)
+            (mac.provisa / "native/control-pg/postmaster.pid").write_text(f"{other.pid}\n")
+            mac.version.write_text(_NEXT_TAG)
+            done = _keep_current(mac)
+            assert done.returncode == 0, done.stdout + done.stderr
+            assert other.poll() is None
+        finally:
+            other.kill()
+
+
+def test_the_cli_is_installed_again_only_when_it_changed(tmp_path):
+    """Installing it asks for an administrator's password where /usr/local/bin is root's."""
+    mac = _Mac(tmp_path)
+    _native_runtime(mac)
+    assert mac.launch().returncode == 0
+    cli = tmp_path / "bin/provisa"
+    os.utime(cli, (1, 1))
+    assert _keep_current(mac).returncode == 0
+    assert cli.stat().st_mtime == 1
+    (mac.beside / "Provisa.app/Contents/Resources/provisa-cli").write_text("#!/bin/bash\n# new\n")
+    assert _keep_current(mac).returncode == 0
+    assert cli.read_text() == "#!/bin/bash\n# new\n"
+    assert os.access(cli, os.X_OK)
+
+
+_APP_DELEGATE = _ROOT / "packaging/macos/ProvisaLauncher/Sources/ProvisaLauncher/AppDelegate.swift"
+
+
+def _swift_block(text: str, start: str) -> str:
+    """The braced block that follows ``start``."""
+    begin = text.index("{", text.index(start) + len(start) - 1)
+    depth = 0
+    for i in range(begin, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[begin : i + 1]
+    raise AssertionError(f"{start} is not closed")
+
+
+def test_both_answers_about_an_earlier_releases_config_run_the_script():
+    text = _APP_DELEGATE.read_text()
+    prompt = _swift_block(text, "func promptStaleConfig(")
+    overwrite, keep = prompt.split("} else {")
+    assert "showSetupWizard()" in overwrite and "removeItem(at: Self.configFile)" in overwrite
+    assert "updateKeepingConfig()" in keep
+    assert "removeItem" not in keep and "activateMenuBar" not in keep
+    update = _swift_block(text, "final class KeepCurrentUpdate")
+    assert "runner.run(config: config, state: script)" in update
+    # The install being kept, wherever it is: another directory would get a new setup.
+    assert "config.installDir = installDir" in update
+    assert "KeepCurrentUpdate(installDir: Self.installBase)" in text
+    for changes_a_file in ("removeItem", "configFile", "config.yaml"):
+        assert changes_a_file not in update
+
+
+def test_the_app_shows_that_keep_current_is_working_and_why_it_stopped():
+    text = _APP_DELEGATE.read_text()
+    view = _swift_block(text, "struct KeepCurrentView")
+    assert "ProgressView()" in view
+    failed = view[view.index("case .failed(let reason):") : view.index("case .updating, ")]
+    assert "Text(reason)" in failed
+    assert 'Button("Try Again"' in failed and 'Button("Continue Anyway"' in failed
+    # The new images run only once the stack is started again, and a start that fails is shown.
+    update = _swift_block(text, "final class KeepCurrentUpdate")
+    assert '["start"]' in update
+    assert "try?" not in update
+
+
+def test_the_app_gives_the_script_a_path_that_holds_docker():
+    """An app opened from Finder has only the system directories on its PATH."""
+    text = _APP_DELEGATE.read_text()
+    assert "Self.addToolDirectoriesToPath()" in _swift_block(
+        text, "func applicationDidFinishLaunching("
+    )
+    added = _swift_block(text, "static func addToolDirectoriesToPath()")
+    for directory in ("/usr/local/bin", "/opt/homebrew/bin", ".docker/bin"):
+        assert directory in added
 
 
 def test_the_wizard_always_offers_what_runs_on_docker():
