@@ -39,7 +39,7 @@ from provisa.api.admin.last_platform_admin import (
     refuse_expiring_platform_admin,
     refuse_last_platform_admin,
 )
-from provisa.api.errors import ApiError
+from provisa.api.errors import ApiError, refuse_access_token
 from provisa.auth.role_grants import regrant
 from provisa.auth.scram_store import write_verifier
 from provisa.core.database import Database
@@ -458,6 +458,8 @@ async def change_password(user_id: str, body: ChangePasswordBody, request: Reque
         await _require_account_management(request)
         await _require_visible(request, user_id)
         await _require_account_changeable(request, user_id)
+    else:
+        refuse_access_token(identity)  # REQ-1263: a password signs in as every role its owner holds
     pool = _admin_pool(request)
     async with pool.acquire() as conn:
         result = await conn.execute_core(
