@@ -69,6 +69,7 @@ const ROOTS: Record<number, [string, string, string]> = {
   3: ["entities.entity_golden__customer", "entities__customerGolden", "EntitiesCustomerGolden"],
   4: ["shop.entity_link__shop", "shop__shopEntityLinks", "ShopEntityLinks"],
   5: ["sales.golden_customer", "sales__goldenCustomer", "SalesGoldenCustomer"],
+  6: ["sales.users", "sales__users", "SalesUsers"],
 };
 
 /** The schema of a role served ``tables``. */
