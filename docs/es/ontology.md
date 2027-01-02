@@ -137,6 +137,22 @@ Provisa lee la prosa en busca de entidades. Un modelo estadístico de lenguaje (
 
 Solo se leen las columnas etiquetadas. Ponga la etiqueta `natural_language` en una columna de texto, o deje que el sistema lo haga en la columna `body` de una tabla de documentos de la biblioteca. Una etiqueta sin más busca en la columna todas las entidades, términos del glosario y nombres registrados de tablas y columnas. `natural_language:customer,vendor` la limita a las entidades y términos que usted nombre.
 
+#### Identificadores en el texto {: #identifiers-in-text }
+
+Si un registro contiene un identificador, como un LEI, un CIK, un número de identificación fiscal o un símbolo bursátil, el análisis vincula con el registro todo texto que contenga ese identificador. El texto no tiene que nombrar el registro. Para esto no hace falta ningún modelo de lenguaje. Se leen las columnas que usted confirmó como identificadores de una entidad.
+
+Se ignoran las mayúsculas y minúsculas, los espacios y la puntuación, así que `94-2404110` y `942404110` son el mismo identificador. Un CIK coincide también sin sus ceros iniciales.
+
+| Identificador | Coincide |
+| --- | --- |
+| Una dirección de correo electrónico, u ocho o más caracteres que mezclan letras y dígitos, como un LEI o un número de IVA | En cualquier parte del texto |
+| Solo dígitos, o un código corto | Justo después de su tipo: `CIK 320193`, `EIN: 94-2404110`, `DUNS 060704780` |
+| Un símbolo bursátil, en mayúsculas | Justo después de la palabra «ticker», de una bolsa o de un signo de dólar: `NASDAQ: AAPL`, `$AAPL` |
+
+Provisa conoce los nombres habituales de los tipos comunes. Un tipo que usted nombra se reconoce por ese nombre: un valor de `supplier_code` coincide después de «supplier code».
+
+Un identificador que ningún registro contiene no se vincula con nada y no crea ningún registro.
+
 #### Mantener el texto buscable {: #keeping-the-text-searchable }
 
 La misma etiqueta hace que una columna se pueda buscar por significado. Provisa incrusta su texto en segundo plano, empezando cuando usted pone la etiqueta, y puede seguir trabajando mientras tanto. La tabla necesita una clave primaria.
@@ -218,11 +234,13 @@ Cuando las filas son ellas mismas registros de una entidad, como documentos, cad
 
 **Ubicación** indica dónde se ejecuta el modelo. **Servidor de Provisa** lo ejecuta en el proceso de Provisa. **Trabajador remoto emparejado** lo coloca en un trabajador.
 
-**Presupuesto** es el número de textos que el analizador lee de nuevo en un ciclo, un número entero de al menos 1. Un ciclo empieza cada 5 minutos y rota por las columnas etiquetadas, así que un corpus grande se cubre en varios ciclos. El presupuesto empieza en 200 para el servidor y en 5000 para el trabajador remoto.
+**Presupuesto** es el número de textos que el analizador lee de nuevo en un ciclo, un número entero de al menos 1. Cada ciclo rota por las columnas etiquetadas, así que un corpus grande se cubre en varios ciclos. El presupuesto empieza en 200 para el servidor y en 5000 para el trabajador remoto.
+
+**Minutos entre análisis** es cada cuánto empieza un ciclo, un número entero de 1 a 525600 (un año). Empieza en 5. Un valor nuevo se aplica al guardarlo, y cambiarlo nunca hace que se vuelva a analizar un texto. La página **Disparadores** muestra el análisis con su intervalo, cuándo se ejecutó por última vez y cómo terminó, y cuándo se ejecutará la próxima. Allí es de solo lectura: el intervalo se cambia aquí.
 
 **Analizar ahora**, en la página Entidades, analiza a la vez cada elemento etiquetado, fuera del presupuesto. La línea de estado de al lado informa del progreso del analizador.
 
-Una configuración que nombra un tipo de valor, un tipo, tratamiento o ubicación desconocidos, una entidad que no está basada en tablas, o un presupuesto inferior a 1 se rechaza con el motivo.
+Una configuración que nombra un tipo de valor, un tipo, tratamiento o ubicación desconocidos, una entidad que no está basada en tablas, un presupuesto inferior a 1 o un intervalo fuera de su rango se rechaza con el motivo.
 
 ### Tipos de relación {: #relationship-kinds }
 

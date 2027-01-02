@@ -137,6 +137,22 @@ O Provisa lê prosa em busca de entidades. Um modelo de linguagem estatístico (
 
 Apenas colunas com tag são lidas. Coloque a tag `natural_language` em uma coluna de texto, ou deixe o sistema fazer isso na coluna `body` de uma tabela de documentos da biblioteca. Uma tag simples procura na coluna toda entidade, termo do glossário e nome registrado de tabela e coluna. `natural_language:customer,vendor` a restringe às entidades e termos que você nomear.
 
+#### Identificadores no texto {: #identifiers-in-text }
+
+Se um registro contém um identificador, como um LEI, um CIK, um número de identificação fiscal ou um código de negociação em bolsa, a análise vincula ao registro todo texto que contenha esse identificador. O texto não precisa citar o nome do registro. Isso não exige modelo de linguagem. São lidas as colunas que você confirmou como identificadores de uma entidade.
+
+Maiúsculas e minúsculas, espaços e pontuação são ignorados, então `94-2404110` e `942404110` são o mesmo identificador. Um CIK também corresponde sem os zeros à esquerda.
+
+| Identificador | Corresponde |
+| --- | --- |
+| Um endereço de e-mail, ou oito ou mais caracteres que misturam letras e dígitos, como um LEI ou um número de IVA | Em qualquer lugar do texto |
+| Apenas dígitos, ou um código curto | Logo depois do seu tipo: `CIK 320193`, `EIN: 94-2404110`, `DUNS 060704780` |
+| Um código de negociação, em maiúsculas | Logo depois da palavra "ticker", de uma bolsa ou de um cifrão: `NASDAQ: AAPL`, `$AAPL` |
+
+O Provisa conhece os nomes habituais dos tipos comuns. Um tipo que você mesmo nomeia é reconhecido por esse nome: um valor de `supplier_code` corresponde depois de "supplier code".
+
+Um identificador que nenhum registro contém não é vinculado a nada e não cria registro.
+
 #### Manter o texto pesquisável {: #keeping-the-text-searchable }
 
 A mesma tag torna uma coluna pesquisável por significado. O Provisa incorpora o texto dela em segundo plano, começando quando você coloca a tag, e você pode continuar trabalhando enquanto isso. A tabela precisa de uma chave primária.
@@ -218,11 +234,13 @@ Quando as linhas são elas mesmas registros de uma entidade, como documentos, ca
 
 **Posicionamento** diz onde o modelo é executado. **Servidor Provisa** o executa no processo do Provisa. **Worker remoto pareado** o coloca em um worker.
 
-**Orçamento** é o número de textos que o analisador lê de novo em um ciclo, um número inteiro de pelo menos 1. Um ciclo começa a cada 5 minutos e alterna entre as colunas com tag, então um corpus grande é coberto ao longo de vários ciclos. O orçamento começa em 200 para o servidor e em 5000 para o worker remoto.
+**Orçamento** é o número de textos que o analisador lê de novo em um ciclo, um número inteiro de pelo menos 1. Cada ciclo alterna entre as colunas com tag, então um corpus grande é coberto ao longo de vários ciclos. O orçamento começa em 200 para o servidor e em 5000 para o worker remoto.
+
+**Minutos entre varreduras** é a frequência com que um ciclo começa, um número inteiro de 1 a 525600 (um ano). Começa em 5. Um novo valor passa a valer quando você o salva, e alterá-lo nunca faz um texto ser analisado de novo. A página **Gatilhos** lista a análise com seu intervalo, quando ela foi executada pela última vez e como terminou, e quando será executada de novo. Lá ela é somente leitura: o intervalo é alterado aqui.
 
 **Analisar agora**, na página Entidades, analisa de uma vez todo item com tag, fora do orçamento. A linha de status ao lado informa o progresso do analisador.
 
-Uma configuração que nomeie um tipo de valor, um tipo, tratamento ou posicionamento desconhecido, uma entidade que não seja baseada em tabelas, ou um orçamento abaixo de 1 é recusada com o motivo.
+Uma configuração que nomeie um tipo de valor, um tipo, tratamento ou posicionamento desconhecido, uma entidade que não seja baseada em tabelas, um orçamento abaixo de 1 ou um intervalo fora da faixa permitida é recusada com o motivo.
 
 ### Tipos de relacionamento {: #relationship-kinds }
 
