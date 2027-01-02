@@ -1475,6 +1475,7 @@ class _RelJoinMixin:  # mixin for _Translator
                 self._start_every_rel_match()
                 self._start_walks_apart(match_clauses, self._clause)  # type: ignore[attr-defined]
             self._start_every_rel_clause()
+            clause = self._walk_named_apart(clause, from_expr is not None)  # type: ignore[attr-defined]
             if isinstance(clause.pattern, TriplePattern):
                 if from_expr is None:
                     raise CypherTranslateError(
@@ -1483,12 +1484,17 @@ class _RelJoinMixin:  # mixin for _Translator
                 joins.extend(self._translate_triple(clause, clause.pattern))
                 continue
             if isinstance(clause.pattern, PathFunction):
+                held = self._held_before_walk()  # type: ignore[attr-defined]
                 self._hold_walk_ends(  # type: ignore[attr-defined]
                     clause.pattern.pattern.nodes, set(self._var_table), from_expr, joins
                 )
                 pf_from, pf_joins = self._translate_path_function(clause)
                 if from_expr is None:
                     from_expr = pf_from
+                else:
+                    self._read_walk_start(  # type: ignore[attr-defined]
+                        pf_from, held, clause.optional, joins
+                    )
                 joins.extend(pf_joins)
                 self._hold_walk_apart(clause.optional, joins)  # type: ignore[attr-defined]
                 continue
@@ -1613,6 +1619,10 @@ class _RelJoinMixin:  # mixin for _Translator
                         # The path reads its own start (REQ-348): the end it walks from, which
                         # is not the first node when that one is free.
                         from_expr = pf_from
+                    else:
+                        self._read_walk_start(  # type: ignore[attr-defined]
+                            pf_from, joined | self._lateral_bound, clause.optional, joins
+                        )
                     joins.extend(pf_joins)
                     self._hold_walk_apart(clause.optional, joins)  # type: ignore[attr-defined]
                     break
