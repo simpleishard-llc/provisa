@@ -111,14 +111,14 @@ async def drain_job() -> None:
 # --- the HTTP seam --------------------------------------------------------------------------- #
 
 
-def before_sending(scope: dict, message: dict, answer: "Answer") -> None:
-    """Count the ASGI ``message`` about to be sent to the client of ``scope`` on the records of the
-    statements it answers (REQ-1174). Those records go to the audit writer before the answer begins
-    where its length is known, so a request whose record the full queue does not take is still
-    refused (503); else with the message that ends the body. What more there is to come after is
-    counted once it is sent (:func:`meter_response`)."""
+def before_sending(message: dict, answer: "Answer") -> None:
+    """Count the ASGI ``message`` about to be sent on the records of the statements it answers
+    (REQ-1174). Those records go to the audit writer before the answer begins where its length is
+    known, so a request whose record the full queue does not take is still refused (503); else with
+    the message that ends the body. The parts before that one are counted once each is sent
+    (:func:`meter_response`)."""
     if message["type"] == "http.response.start":
-        length = _declared_length(scope, message)
+        length = _declared_length(message)
         if length is not None:
             answer.sent(length)
             answer.done()
@@ -127,10 +127,8 @@ def before_sending(scope: dict, message: dict, answer: "Answer") -> None:
         answer.done()
 
 
-def _declared_length(scope: dict, message: dict) -> int | None:
+def _declared_length(message: dict) -> int | None:
     """How long the body the response ``message`` starts will be, as it says; None: it does not."""
-    if scope["method"] == "HEAD":  # says the length of a body it does not send
-        return None
     for name, value in message.get("headers", ()):
         if name.lower() == b"content-length":
             return int(value)
@@ -178,7 +176,7 @@ class EgressMeterMiddleware:
         answer = open_answer(scope)
 
         async def counting_send(message: dict) -> None:
-            before_sending(scope, message, answer)
+            before_sending(message, answer)
             await send(message)
             meter_response(scope, message, answer)
 

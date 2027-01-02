@@ -123,7 +123,7 @@ class DataPathMiddleware:
                             message = auth.challenge(message)
                         message = with_headers(message, extra, warnings)
                         await commit_before_answer(change)
-                    before_sending(scope, message, sent)
+                    before_sending(message, sent)
                     await send(message)
                     meter_response(scope, message, sent)
 

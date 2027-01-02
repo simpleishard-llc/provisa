@@ -650,11 +650,14 @@ def _bolt_hello(state, token):
 
 def _grpc(state, token):
     from provisa.grpc.auth import _authenticate
+    from provisa.usage.delivery import Answer
 
     said: list[tuple] = []
     context = SimpleNamespace(abort=lambda code, text: said.append((code.name, text)))
     with pytest.raises(DirectoryUnreachable):
-        _authenticate(SimpleNamespace(run=asyncio.run), context, state, token, None, None)
+        _authenticate(
+            SimpleNamespace(run=asyncio.run), context, state, token, None, None, "m", Answer()
+        )
     (only,) = said
     return only
 

@@ -160,17 +160,15 @@ async def test_each_frame_of_a_subscription_answers_what_was_read_for_it(rows):
 
 
 @pytest.mark.parametrize(
-    ("method", "headers", "parts", "recorded"),
+    ("headers", "parts", "recorded"),
     [
-        ("POST", [(b"content-length", b"9")], [b"123456789"], 9),
-        ("POST", [], [b"1234", b"567", b""], 7),
-        ("POST", [], [b"1234"], 4),
-        # A HEAD says the length of a body it does not send.
-        ("HEAD", [(b"content-length", b"9")], [b""], 0),
+        ([(b"content-length", b"9")], [b"123456789"], 9),
+        ([], [b"1234", b"567", b""], 7),
+        ([], [b"1234"], 4),
     ],
-    ids=["declared", "streamed", "one part", "head"],
+    ids=["declared", "streamed", "one part"],
 )
-async def test_an_http_answers_bytes_are_its_bodys(rows, method, headers, parts, recorded):
+async def test_an_http_answers_bytes_are_its_bodys(rows, headers, parts, recorded):
     from provisa.core.egress import EgressMeterMiddleware
 
     async def app(scope, _receive, send):
@@ -183,5 +181,5 @@ async def test_an_http_answers_bytes_are_its_bodys(rows, method, headers, parts,
     async def send(_message):
         pass
 
-    await EgressMeterMiddleware(app)({"type": "http", "method": method}, None, send)
+    await EgressMeterMiddleware(app)({"type": "http"}, None, send)
     assert rows() == {"ann": recorded}

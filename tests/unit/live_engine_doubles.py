@@ -74,15 +74,20 @@ def governed(
     function of (sql, key) to them, or an exception every read raises. Yields the reads made."""
     reads: list[tuple[str, GovernanceKey, list | None]] = []
 
+    given = answer  # a read's own ``answer`` is what its rows are delivered in
+
     async def _rows(
-        sql: str, key: GovernanceKey, params: list | None = None, answer: object = None
+        sql: str,
+        key: GovernanceKey,
+        params: list | None = None,
+        answer: object = None,  # noqa: ARG001
     ) -> list[dict]:
         reads.append((sql, key, params))
-        if isinstance(answer, Exception):
-            raise answer
-        if callable(answer):
-            return answer(sql, key)
-        return [dict(r) for r in answer or []]
+        if isinstance(given, Exception):
+            raise given
+        if callable(given):
+            return given(sql, key)
+        return [dict(r) for r in given or []]
 
     def _output_key(role_id: str) -> GovernanceKey:
         return GovernanceKey(ORG, role_id, ())

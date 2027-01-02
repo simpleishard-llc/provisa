@@ -164,6 +164,7 @@ def _bolt(state: Any, identity: AuthIdentity, monkeypatch) -> None:
 
 def _grpc(state: Any, identity: AuthIdentity, monkeypatch) -> None:
     from provisa.grpc import auth as grpc_auth
+    from provisa.usage.delivery import Answer
     from provisa.grpc.rpc_scope import rpc_scope
 
     monkeypatch.setattr(grpc_auth, "validate_grpc_credential", AsyncMock(return_value=identity))
@@ -172,7 +173,7 @@ def _grpc(state: Any, identity: AuthIdentity, monkeypatch) -> None:
     context = MagicMock()
     context.peer.return_value = "ipv4:127.0.0.1:1"
     with rpc_scope() as rpc:
-        grpc_auth._authenticate(rpc, context, state, "t", None, None)
+        grpc_auth._authenticate(rpc, context, state, "t", None, None, "m", Answer())
     assert not context.abort.called, context.abort.call_args
 
 
