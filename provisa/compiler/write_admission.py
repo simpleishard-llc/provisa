@@ -41,7 +41,8 @@ table for the operation (REQ-2074), in this order:
    constant predicate is evaluated in this process, with no round trip and no write. The answer
    given here decides admission; the source is not consulted, so where the source would compare
    differently (a case-insensitive collation, an implicit cast) the write is admitted or refused
-   by this answer.
+   by this answer. A value supplied for an inet, a cidr or a macaddr is compared as an address,
+   not as its text (``address_values``, REQ-2171).
 
 A form that changes more than the operation it is written as (``INSERT OVERWRITE``, ``TRUNCATE ...
 CASCADE`` and the like: ``_FORMS_NOT_SERVED``) is served to no role: it is refused before any of
@@ -67,6 +68,12 @@ from typing import TYPE_CHECKING
 
 import sqlglot.expressions as exp
 
+from provisa.compiler.address_values import (
+    AddressUndecided,
+    addresses_keyed,
+    is_address,
+    supplied_address,
+)
 from provisa.compiler.cte_utils import (
     folded_identifier,
     names_a_cte_in_scope,
@@ -744,8 +751,10 @@ def _filter_over(
 ) -> Rule:
     """``predicate`` with every column in ``values`` -- keyed by registered column -- replaced by
     the expression the statement supplies for it, each column of the predicate found by its
-    registered column however it is spelled (:func:`_registered_column`)."""
+    registered column however it is spelled (:func:`_registered_column`). One of addresses is
+    marked as such, to be compared as one (REQ-2171, :func:`_holds`)."""
     column_types = dict(gov.all_columns.get(table_id, []))
+    subtypes = gov.subtypes.get(table_id, {})
     qualified = _qualified_predicate(predicate, None)
     cast_session_terms(qualified, column_types)
     # REQ-2188, REQ-1682: list variables expanded, every other term the request's value (NULL
@@ -754,7 +763,10 @@ def _filter_over(
     for column in list(resolved.find_all(exp.Column)):
         registered = _registered_column(gov, table_id, column)
         if registered in values:
-            column.replace(exp.paren(values[registered].copy()))
+            value, subtype = values[registered].copy(), subtypes.get(registered)
+            if subtype is not None and is_address(subtype):
+                value = supplied_address(value, subtype)
+            column.replace(exp.paren(value))
     return resolved
 
 
@@ -1004,11 +1016,16 @@ def _holds(predicate: Rule) -> bool | None:
     The filter arrives as the governed read predicate (the stored filter text parsed as
     PostgreSQL, the dialect filters are written and governed in); it is evaluated as that tree by
     the SQL library's own executor, in this process. It is not rendered to any engine's dialect
-    and nothing is sent anywhere."""
+    and nothing is sent anywhere. A supplied address is compared as one, not as its text
+    (``address_values``, REQ-2171)."""
     if predicate.find(exp.Column) is not None or predicate.find(exp.Select) is not None:
         return None
     from sqlglot.executor import execute  # noqa: PLC0415
 
+    try:
+        predicate = addresses_keyed(predicate)
+    except AddressUndecided:
+        return None
     try:
         result = execute(exp.select(exp.alias_(predicate.copy(), "admitted")))
     except Exception:  # noqa: BLE001  # allow-blind-except: an evaluator failure of ANY kind (a function it lacks, a comparison between types, a planner error) must become "not decided", which refuses the write; letting one kind through would be a 500 on a statement the caller can fix, and none may ever admit

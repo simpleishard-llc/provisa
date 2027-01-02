@@ -293,7 +293,7 @@ def test_two_sources_tables_of_one_name_hold_two_columns(text, dialect):
 @pytest.mark.parametrize(
     "join", ["JOIN {}.public.hosts b USING (ip)", "NATURAL JOIN {}.public.hosts b"]
 )
-def test_a_rule_does_not_match_two_sources_addresses_by_name(join):
+def test_a_rule_does_not_match_addresses_by_name(join):
     from provisa.compiler.rls import RuleNameUnanswered
 
     text = (
@@ -301,9 +301,9 @@ def test_a_rule_does_not_match_two_sources_addresses_by_name(join):
         + join
         + ")"
     )
-    assert _two_sources(text.format("pg"), rule=True)
-    with pytest.raises(RuleNameUnanswered):
-        _two_sources(text.format("my"), rule=True)
+    for source in ("pg", "my"):  # nor one source's with itself: one address may have two texts
+        with pytest.raises(RuleNameUnanswered):
+            _two_sources(text.format(source), rule=True)
 
 
 def test_tables_of_one_schema_and_name_with_other_columns_are_known_by_neither():

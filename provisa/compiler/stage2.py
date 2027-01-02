@@ -147,6 +147,9 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     full_names: dict[int, tuple[str, str]] = field(default_factory=dict)
     # table_id → [(col_name, data_type)]
     all_columns: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
+    # table_id → the subtype of each column of ``all_columns`` that has one, whose type there is its
+    # base (REQ-2171): a value supplied for an inet is compared as an address, not as text.
+    subtypes: dict[int, dict[str, str]] = field(default_factory=dict)
     # table_id → its parameter columns (``_nf_<name>``), [(col_name, data_type)]: an argument of
     # the read and no column of its rows, so in a governed relation only where a statement names
     # it (REQ-039, REQ-2099, REQ-2100).
@@ -1226,6 +1229,9 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             (c["column_name"], c.get("data_type", "varchar"))
             for c in columns_held(table_id, cols, ctx.columns_outside_relation)
         ]
+        subtypes = {c["column_name"]: c["subtype"] for c in cols if c.get("subtype")}
+        if subtypes:
+            gov.subtypes[table_id] = subtypes
         gov.parameter_columns[table_id] = [
             (c["column_name"], c.get("data_type", "varchar"))
             for c in cols

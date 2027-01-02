@@ -167,7 +167,14 @@ _UNTOLD = [
     "CASE ip WHEN '9.0.0.1/32' THEN FALSE ELSE TRUE END",
     "id IN (SELECT id FROM s.zones WHERE name IN (SELECT ip FROM s.trips))",
     "id NOT IN (SELECT t.id FROM s.trips t JOIN (SELECT name AS ip FROM s.zones) u USING (ip))",
-    "ip IN (SELECT ip FROM s.trips UNION SELECT ip FROM s.trips ORDER BY ip LIMIT 1)",
+    "(ip, id) > ('9.0.0.5', 1)",
+    # One column may hold two texts of one address, so it does not meet itself by name either.
+    "id IN (SELECT t.id FROM s.trips t JOIN s.trips u USING (ip))",
+    "id IN (SELECT t.id FROM s.trips t NATURAL JOIN s.trips u)",
+    "EXISTS (SELECT t.ip FROM s.trips t WHERE t.id = trips.id"
+    " INTERSECT SELECT u.ip FROM s.trips u WHERE u.id = 1)",
+    "EXISTS (SELECT t.ip FROM s.trips t WHERE t.id = trips.id"
+    " EXCEPT SELECT u.ip FROM s.trips u WHERE u.id = 1)",
 ]
 _BY_NAME = [
     "id NOT IN (SELECT t.id FROM s.trips t JOIN s.zones z USING (ip))",
@@ -209,11 +216,8 @@ async def test_the_read_refuses_what_cannot_be_told(monkeypatch, rule, zones, fa
         await _physical(monkeypatch, rule, zones, facts)
 
 
-#: No address is compared, or one registered column is joined to itself by name: each is saved, and
-#: runs anywhere.
+#: No address is compared: each is saved, and runs anywhere.
 _PLAIN = [
-    ("id IN (SELECT t.id FROM s.trips t JOIN s.trips u USING (ip))", [1, 2]),
-    ("id IN (SELECT t.id FROM s.trips t NATURAL JOIN s.trips u)", [1, 2]),
     ("id IN (SELECT x.id FROM (SELECT id, count(ip) AS n FROM s.trips GROUP BY id) x"
      " WHERE x.n = 1)", [1, 2]),
     ("id IN (SELECT x.id FROM (SELECT id, length(ip) AS n FROM s.trips) x WHERE x.n > 7)", [2]),

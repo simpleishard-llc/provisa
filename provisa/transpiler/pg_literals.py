@@ -229,7 +229,7 @@ def _of_depth(to: exp.DataType, depth: int) -> exp.DataType:
     return typed
 
 
-def array_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
+def array_input(node: exp.Expr) -> exp.Expr:
     """An array's text form cast to an array type, ``'{1,2}'::int4[]``, as the array of its
     elements' strings cast to that type: no engine's cast reads array_in's text. Any other node
     is returned as it is."""
@@ -325,7 +325,7 @@ def _year_of_era(node: exp.Anonymous) -> exp.Expr:
     )
 
 
-def literal_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
+def literal_input(node: exp.Expr) -> exp.Expr:
     if not isinstance(node, exp.Cast) or not isinstance(node.this, exp.Literal):
         return node
     literal, to = node.this, node.to

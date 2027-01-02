@@ -40,6 +40,7 @@ import sqlglot.expressions as exp
 from provisa.core.ir_types import SUBTYPES, read_form
 from provisa.transpiler.semantic_dialect import ContainedByOrEqual, ContainsOrEqual
 from provisa.transpiler.form_templates import fill
+from provisa.transpiler.pg_literals import array_input
 
 MARKER = "provisa_subtype"
 READ_MARKER = "provisa_subtype_read"
@@ -271,6 +272,27 @@ def _mac_key(value: exp.Expr) -> exp.Expr:
     return exp.Lower(this=stripped)
 
 
+def _mac_among(node: exp.Expr) -> exp.Expr | None:
+    """A comparison of a MAC address with any or all of a written array's elements or of a query's
+    rows, each by its key; None for any other array, whose elements are not read here."""
+    written: list[tuple[exp.Expr, exp.Expr]] = []
+    operands = [node.this, node.args["query" if isinstance(node, exp.In) else "expression"]]
+    for operand in operands:
+        among = operand if isinstance(node, exp.In) else sought_among(operand)
+        if among is None or operand is node.this and isinstance(node, exp.In):
+            written.append((operand, _mac_key(_value(operand))))
+        elif isinstance(among, exp.Query):
+            written.append((among, _each_row(among, _mac_key)))
+        elif isinstance(among, exp.Array):
+            keys = [_mac_key(element.copy()) for element in among.expressions]
+            written.append((among, exp.Array(expressions=keys)))
+        else:
+            return None
+    for operand, key in written:
+        operand.replace(key)
+    return node
+
+
 def _or(*parts: exp.Expr) -> exp.Expr:
     return exp.Paren(this=exp.or_(*parts))
 
@@ -306,18 +328,29 @@ def sought_among(node: exp.Expr) -> exp.Expr | None:
     return None
 
 
-def _given_type(among: exp.Expr, form: str) -> exp.Expr:
+#: The name of the rows a comparison or a sort is given in place of a query, and of their value.
+_ROWS, _VALUE = "_provisa_sought", "value"
+
+
+def _each_row(query: exp.Query, write: Callable[[exp.Expr], exp.Expr]) -> exp.Expr:
+    """The query of one column ``query`` with each of its values written by ``write``."""
+    alias = exp.TableAlias(this=exp.to_identifier(_ROWS), columns=[exp.to_identifier(_VALUE)])
+    body = query.this if isinstance(query, exp.Subquery) and not query.alias else query
+    rows = exp.Subquery(this=body.copy(), alias=alias)
+    value = write(exp.column(_VALUE, table=_ROWS))
+    return exp.Subquery(this=exp.Select(expressions=[value]).from_(rows))
+
+
+def _given_type(among: exp.Expr, form: str, dialect: str) -> exp.Expr:
     """The array or the query ``among`` with each of its values given the native type ``form``."""
     element = exp.DataType(this=exp.DataType.Type.USERDEFINED, kind=form)
-    if not isinstance(among, exp.Query):  # a Subquery is one
-        listed = exp.DataType(this=exp.DataType.Type.ARRAY, expressions=[element], nested=True)
+    if isinstance(among, exp.Query):  # a Subquery is one
+        return _each_row(among, lambda value: exp.Cast(this=value, to=element))
+    listed = exp.DataType(this=exp.DataType.Type.ARRAY, expressions=[element], nested=True)
+    if dialect != "duckdb":
         return exp.Cast(this=among.copy(), to=listed)
-    name, column = "_provisa_sought", "value"
-    alias = exp.TableAlias(this=exp.to_identifier(name), columns=[exp.to_identifier(column)])
-    query = among.this if isinstance(among, exp.Subquery) and not among.alias else among
-    rows = exp.Subquery(this=query.copy(), alias=alias)
-    value = exp.Cast(this=exp.column(column, table=name), to=element)
-    return exp.Subquery(this=exp.Select(expressions=[value]).from_(rows))
+    # DuckDB reads no text of an array: one written in the statement is its elements.
+    return array_input(exp.Cast(this=array_input(among.copy()), to=listed))
 
 
 def _address_among(node: exp.Expr, form: str, dialect: str) -> exp.Expr | None:
@@ -326,7 +359,7 @@ def _address_among(node: exp.Expr, form: str, dialect: str) -> exp.Expr | None:
     (:func:`_duckdb_inet_key`)."""
     if isinstance(node, exp.In):
         node.this.replace(native_form(_value(node.this), form))
-        node.args["query"].replace(_given_type(node.args["query"], form))
+        node.args["query"].replace(_given_type(node.args["query"], form, dialect))
         return node
     if dialect == "duckdb" and not isinstance(node, (exp.EQ, exp.NEQ)):
         return None
@@ -335,8 +368,19 @@ def _address_among(node: exp.Expr, form: str, dialect: str) -> exp.Expr | None:
         if among is None:
             operand.replace(native_form(_value(operand), form))
         else:
-            among.replace(_given_type(among, form))
+            among.replace(_given_type(among, form, dialect))
     return node
+
+
+def _duckdb_address_compared(node: exp.Expr, form: str) -> exp.Expr:
+    """A comparison of two addresses. One that is at least, or at most, the other is not before, or
+    not after, it: DuckDB reads ``a >= b AND a <= c`` as the BETWEEN it has none of."""
+    _each_operand(node, lambda value: _duckdb_inet_key(native_form(value, form)))
+    opposite = {exp.GTE: exp.LT, exp.LTE: exp.GT}.get(type(node))
+    if opposite is None:
+        return node
+    strict = opposite(this=node.this.copy(), expression=node.expression.copy())
+    return exp.Paren(this=exp.Not(this=exp.Paren(this=strict)))
 
 
 def _duckdb_address_between(node: exp.Between, form: str) -> exp.Expr:
@@ -387,15 +431,14 @@ def _native(node: exp.Expr, subtype: str, dialect: str, form: str) -> exp.Expr |
     """``node`` with the native type given where it decides the answer; None when the dialect's
     native type has no form of this operation."""
     semantics = SUBTYPES[subtype].semantics
-    if semantics == "address" and _is_among(node):
+    if semantics in ("address", "mac") and _is_among(node):
         return _address_among(node, form, dialect)
     if isinstance(node, (exp.Ordered, exp.Between, exp.In, *COMPARISONS)):
         if semantics == "address" and dialect == "duckdb":
             if isinstance(node, exp.Between):
                 return _duckdb_address_between(node, form)
-            _each_operand(node, lambda v: _duckdb_inet_key(native_form(v, form)))
-        else:
-            _each_operand(node, lambda v: native_form(v, form))
+            return _duckdb_address_compared(node, form)
+        _each_operand(node, lambda v: native_form(v, form))
         return node
     if is_spatial_call(node):
         # The marked column, and a shape written as WKT text beside it, get the native type.
@@ -431,6 +474,8 @@ def _native(node: exp.Expr, subtype: str, dialect: str, form: str) -> exp.Expr |
 
 def _emulated(node: exp.Expr, subtype: str) -> exp.Expr | None:
     semantics = SUBTYPES[subtype].semantics
+    if semantics == "mac" and _is_among(node):
+        return _mac_among(node)
     if semantics == "mac" and isinstance(node, (exp.Ordered, exp.Between, exp.In, *COMPARISONS)):
         _each_operand(node, _mac_key)
         return node
@@ -471,9 +516,40 @@ def _resolve_one(node: exp.Expr, marker: exp.Expr, subtype: str, dialect: str) -
     raise SubtypeOperationRefused(subtype, _operation(node), dialect)
 
 
+def _sorted_apart(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each set operation, and each query in parentheses, sorted by a marked column
+    read by a SELECT of its own, which sorts it: such a sort takes the name of a column of the
+    result and no value made of one."""
+    for query in reversed(list(tree.find_all(exp.SetOperation, exp.Subquery))):
+        order = query.args.get("order")
+        if order is None or not any(
+            marked(_unwrapped(ordered.this)) is not None for ordered in order.expressions
+        ):
+            continue
+        body = query.copy()
+        sorts = {part: body.args.get(part) for part in ("order", "limit", "offset")}
+        alias = body.args.get("alias")
+        for part in (*sorts, "alias"):
+            body.set(part, None)
+        body = body.unnest() if isinstance(body, exp.Subquery) else body
+        rows = exp.Subquery(this=body, alias=exp.TableAlias(this=exp.to_identifier(_ROWS)))
+        outer: exp.Expr = exp.Select(expressions=[exp.Star()]).from_(rows)
+        for part, said in sorts.items():
+            outer.set(part, said)
+        if isinstance(query, exp.Subquery):
+            outer = exp.Subquery(this=outer, alias=alias)
+        outer.meta.update(query.meta)
+        if query is tree:
+            tree = outer
+        else:
+            query.replace(outer)
+    return tree
+
+
 def resolve_subtypes(tree: exp.Expr, dialect: str) -> exp.Expr:
     """``tree`` (parsed from PostgreSQL) with every marked operation written for ``dialect``.
     Raises :class:`SubtypeOperationRefused` for one the dialect cannot answer natively."""
+    tree = _sorted_apart(tree)
     # The innermost first: an operation takes a copy of its operands.
     for marker in reversed(list(tree.find_all(exp.Anonymous))):
         found = marked(marker)

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import functools
 import ipaddress
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -103,6 +104,15 @@ def _resolve(
     return owners[0] if len(owners) == 1 else None
 
 
+def _sets(node: exp.Expr | None) -> bool:
+    """Whether ``node`` is the item of a SET, which gives a column its value and compares nothing."""
+    return (
+        isinstance(node, exp.EQ)
+        and node.arg_key == "expressions"
+        and isinstance(node.parent, (exp.Update, exp.OnConflict))
+    )
+
+
 def _touches(col: exp.Column, subtype: str) -> bool:
     """Whether ``col`` is used where its subtype's semantics decide the answer."""
     semantics = SUBTYPES[subtype].semantics
@@ -114,6 +124,8 @@ def _touches(col: exp.Column, subtype: str) -> bool:
         # Read as a value it is its source's own; any use of it is money's. A source's form of it
         # groups as its value does, and a grouped column is named as the projection names it.
         return not isinstance(parent, (exp.Select, exp.Alias, exp.Group))
+    if _sets(parent):
+        return False
     if isinstance(parent, OPERATORS):
         return True
     if semantics == "spatial":
@@ -189,7 +201,16 @@ def _reads_a_range(parent: exp.Expr | None) -> bool:
 
 
 def _is_address(subtype: str) -> bool:
-    return SUBTYPES[subtype].semantics == "address"
+    """Whether ``subtype`` is an address's: an inet, a cidr, a macaddr or a macaddr8."""
+    return SUBTYPES[subtype].semantics in ("address", "mac")
+
+
+def _one_type(subtypes: set[str]) -> str:
+    """The type values of ``subtypes``, each an address's, are compared by."""
+    if len(subtypes) == 1:
+        return next(iter(subtypes))
+    network = all(s != _UNTOLD and SUBTYPES[s].semantics == "address" for s in subtypes)
+    return "inet" if network else _UNTOLD
 
 
 def mark_subtype_operations_tree(
@@ -889,6 +910,8 @@ def _plain_star(select: exp.Select, star: exp.Expr) -> bool:
 
 # --- addresses: what a name is, wherever it is read ---------------------------------------------
 
+#: The text of a MAC address of six bytes or of eight.
+_MAC = re.compile(r"[0-9a-f]{2}([:.-]?[0-9a-f]{2}){5}(([:.-]?[0-9a-f]{2}){2})?")
 #: The type of a value an address reaches that is not known to be one.
 _UNTOLD = "untold"
 #: Each function whose value is an address, and the type it gives.
@@ -959,6 +982,8 @@ def _untyped(value: exp.Expr) -> bool:
         return True
     if not isinstance(value, exp.Literal) or not value.is_string:
         return False
+    if _MAC.fullmatch(value.name.lower()) is not None:
+        return True
     try:
         ipaddress.ip_interface(value.name)
     except ValueError:
@@ -1021,7 +1046,7 @@ class _Addresses(_ResultReads):
             return None
         if _UNTOLD in types or any(subtype is None and not free for subtype, free in given):
             return _UNTOLD
-        return types.pop() if len(types) == 1 else "inet"
+        return _one_type(types)
 
     def _of_relation(self, relation: exp.Expr) -> _Outputs:
         cte = cte_in_scope(relation) if isinstance(relation, exp.Table) else None
@@ -1209,17 +1234,23 @@ class _Addresses(_ResultReads):
             at.replace(subtype_marker(value.copy(), subtype, alike=alike))
         return bool(self._uses or self._of_extremes)
 
-    def _use(self, at: exp.Expr, value: exp.Expr, subtype: str, alike: bool = False) -> None:
+    def _use(
+        self, at: exp.Expr, value: exp.Expr, subtype: str, ruled: bool, alike: bool = False
+    ) -> None:
         self._uses[id(at)] = (at, value, subtype, alike)
-        self._pick(value, subtype)
+        self._pick(value, subtype, ruled)
 
-    def _pick(self, value: exp.Expr, subtype: str) -> None:
+    def _pick(self, value: exp.Expr, subtype: str, ruled: bool) -> None:
+        if not ruled and SUBTYPES[subtype].semantics == "mac":
+            return  # a client's: the first of texts in one form is the first address's
         for extreme in self._extremes(value):
             for operand in _picked(extreme) or []:
                 if marked(operand) is None and self._subtype(operand) is not None:
                     self._of_extremes[id(operand)] = (operand, operand, subtype, False)
 
     def _comparison(self, node: exp.Expr, ruled: bool) -> None:
+        if _sets(node):
+            return
         single, among = _compared_by(node)
         if any(marked(_in_parentheses(value)) is not None for value in single):
             return
@@ -1237,15 +1268,18 @@ class _Addresses(_ResultReads):
         types.discard(_UNTOLD)
         if by_text or not types:
             return
-        subtype = types.pop() if len(types) == 1 else "inet"
-        assert subtype is not None
+        subtype = _one_type({found for found in types if found is not None})
+        if subtype == _UNTOLD:  # a network and a MAC address
+            if ruled:
+                raise _untold(node)
+            return
         # Not in a rule: one column may hold two texts of one address, each as its source wrote it.
         alike = not ruled and self._alike(node, [*single, *among])
         for value, found in zip(single, of_single):
             if sought or found not in (None, _UNTOLD):
-                self._use(value, value, subtype, alike)
+                self._use(value, value, subtype, ruled, alike)
         for values in among:
-            self._pick(values, subtype)
+            self._pick(values, subtype, ruled)
 
     def _alike(self, node: exp.Expr, values: list[exp.Expr]) -> bool:
         """Whether ``node`` tests two columns for being equal whose texts are where they are."""
@@ -1267,10 +1301,8 @@ class _Addresses(_ResultReads):
         if marked(key) is not None:
             return
         scope = ordered.parent.parent if isinstance(ordered.parent, exp.Order) else None
-        if isinstance(scope, exp.SetOperation):
-            # Sorted by the name of an output, which no type can be given there.
-            if ruled and any(o.subtype for o in self._sorted_outputs(scope, key)):
-                raise _untold(ordered)
+        if isinstance(scope, (exp.SetOperation, exp.Subquery)):
+            self._sort_result(ordered, scope, ruled)
             return
         projected = None if scope is None else _sorted_by(key, scope)
         value = key if projected is None else projected
@@ -1278,19 +1310,38 @@ class _Addresses(_ResultReads):
         if subtype == _UNTOLD and ruled:
             raise _untold(ordered)
         if subtype not in (None, _UNTOLD):
-            self._use(key, value, subtype)
+            self._use(key, value, subtype, ruled)
 
-    def _sorted_outputs(self, united: exp.SetOperation, key: exp.Expr) -> list[_Output]:
-        """The outputs of ``united`` its sort by ``key`` may be of."""
-        of = self._of_query(united)
+    def _sort_result(self, ordered: exp.Ordered, query: exp.Expr, ruled: bool) -> None:
+        """A sort of a set operation or of a query in parentheses, by an output of it, which the
+        mark names (transpiler.native_subtype sorts it apart)."""
+        key = ordered.this
+        output = self._sorted_output(query, key)
+        if output is None or output.subtype is None:
+            return
+        if output.subtype == _UNTOLD or output.name is None:
+            if ruled:
+                raise _untold(ordered)
+            return
+        named = exp.Column(this=output.name.copy())
+        self._uses[id(key)] = (key, named, output.subtype, False)
+        for item in output.given_by:
+            self._pick(_value_of(item), output.subtype, ruled)
+
+    def _sorted_output(self, query: exp.Expr, key: exp.Expr) -> _Output | None:
+        """The output of ``query`` its sort by ``key`` is of; one that is not told where it may be
+        of an address."""
+        of = self._of_query(query)
         if isinstance(key, exp.Column):
-            named = self._called(of, key.this)
-            return [] if named is None else [named]
-        return of.each
+            return self._called(of, key.this)
+        if isinstance(key, exp.Literal) and key.is_int and of.whole:
+            return of.each[int(key.this) - 1] if 0 < int(key.this) <= len(of.each) else None
+        reached = of.hidden or any(output.subtype for output in of.each)
+        return _Output(None, _UNTOLD) if reached else None
 
     def _matched(self, node: exp.Expr) -> None:
-        """Refuse a join by name, an INTERSECT or an EXCEPT of a rule that matches an address by its
-        text with what is not the same column."""
+        """Refuse a join by name, an INTERSECT or an EXCEPT of a rule that matches an address: it
+        does by the text, and one column may hold two texts of one address."""
         pairs: list[tuple[_Output | None, _Output | None]]
         if isinstance(node, exp.Join):
             pairs = self._joined_by_name(node)
@@ -1301,9 +1352,7 @@ class _Addresses(_ResultReads):
             else:
                 pairs = [(output, None) for output in (*left.each, *right.each)]
         for one, other in pairs:
-            if not any(o is not None and o.subtype for o in (one, other)):
-                continue
-            if one is None or other is None or not self._one_text([one], [other]):
+            if any(o is not None and o.subtype for o in (one, other)):
                 raise _untold(node)
 
     def _joined_by_name(self, join: exp.Join) -> list[tuple[_Output | None, _Output | None]]:
@@ -1369,8 +1418,8 @@ def _untold(node: exp.Expr) -> Exception:
         names = dict.fromkeys(name.name for name in node.args.get("using") or [])
     of = f" ({', '.join(names)})" if names else ""
     return RuleNameUnanswered(
-        f"Row rule: an inet or a cidr{of} is matched, compared or sorted where what it stands "
-        "beside is not known to be one, or by its text, in which '10.0.0.1' comes before "
+        f"Row rule: an inet or a cidr, or a macaddr{of}, is matched, compared or sorted where what "
+        "it stands beside is not known to be one, or by its text, in which '10.0.0.1' comes before "
         "'9.0.0.5'. Compare the column itself, or a value cast to its type, and join on such a "
         "comparison (ON a.ip = b.ip)"
     )

@@ -196,11 +196,17 @@ async def test_a_delete_reaches_the_rows_a_read_gives(monkeypatch, past, left):
 
 
 @pytest.mark.asyncio
-async def test_an_update_of_a_column_a_star_counts_is_refused(monkeypatch):
+@pytest.mark.parametrize(
+    "rule",
+    [
+        f"EXISTS ({_WRITTEN} 1)",
+        "(2, 20, 'b') IN (SELECT * FROM s.trips)",
+        "(1, 1, 'a') NOT IN (SELECT t.* FROM s.trips t)",
+    ],
+)
+async def test_an_update_of_a_column_a_star_counts_is_refused(monkeypatch, rule):
     with pytest.raises(WriteNotAdmitted):
-        await lists._written(
-            monkeypatch, f"EXISTS ({_WRITTEN} 1)", "UPDATE s.trips SET fare = 1 WHERE id > 0"
-        )
+        await lists._written(monkeypatch, rule, "UPDATE s.trips SET fare = 1 WHERE id > 0")
 
 
 @pytest.mark.asyncio
