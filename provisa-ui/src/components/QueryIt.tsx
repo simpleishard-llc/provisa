@@ -11,10 +11,11 @@
 // The one Query it row (REQ-2277, amended 2026-12-19; REQ-2252, REQ-1159, REQ-1319): an object's
 // links, one per surface that reads it (SQL, GraphQL, Cypher, SPARQL and the rest), for a table, a
 // relationship, a metric and a command alike. Under their "Query it" heading each link shows its
-// surface's name beside its glyph; without a heading (a data product's Access section) each is an
-// icon button whose tip names the surface. The row never wraps: the links that fit stay on it and
-// the rest go into a (...) menu at its end (OverflowRow, the page header's overflow), where each is
-// named by its surface. queryItGuard fails a file that draws query links without it.
+// surface's name beside its glyph, or the words its place gives it (the GraphQL page's "See it in
+// gRPC"); with neither (a data product's Access section) each is an icon button whose tip names the
+// surface. The row never wraps: the links that fit stay on it and the rest go into a (...) menu at
+// its end (OverflowRow, the page header's overflow), where each is named. queryItGuard fails a file
+// that draws query links without it.
 
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -107,6 +108,7 @@ export function QueryIt<S extends QuerySurface>({
   surfaces,
   onChoose,
   labelOf,
+  textOf,
   heading,
   testIdPrefix,
 }: {
@@ -114,6 +116,8 @@ export function QueryIt<S extends QuerySurface>({
   onChoose: (surface: S) => void;
   /** Each link's tip: what it reads, on which surface. */
   labelOf: (surface: S) => string;
+  /** Each link's own words, where they are not its surface's name ("See it in gRPC"). */
+  textOf?: (surface: S) => string;
   /** Shown before the links, where they stand on their own. */
   heading?: string;
   testIdPrefix: string;
@@ -122,7 +126,8 @@ export function QueryIt<S extends QuerySurface>({
   const pageOpen = usePageOpen();
   const open = surfaces.filter((surface) => pageOpen(SURFACE_PAGE[surface]));
   if (open.length === 0) return null;
-  const named = heading !== undefined;
+  const headed = heading !== undefined;
+  const named = headed || textOf !== undefined;
   const items = open.map((surface) => {
     const label = labelOf(surface);
     const testId = `${testIdPrefix}-query-${surface}`;
@@ -130,7 +135,7 @@ export function QueryIt<S extends QuerySurface>({
     const button = (
       <QueryLinkButton
         label={label}
-        text={t(`relationshipRow.queryLinks.surfaces.${surface}`)}
+        text={textOf ? textOf(surface) : t(`relationshipRow.queryLinks.surfaces.${surface}`)}
         testId={testId}
         onClick={choose}
         glyph={GLYPH[surface]}
@@ -154,7 +159,7 @@ export function QueryIt<S extends QuerySurface>({
       items={items}
       measure="row"
       lead={
-        named && (
+        headed && (
           <Text component="span" fz="sm" c="dimmed" mr={4} style={{ flexShrink: 0 }}>
             {heading}
           </Text>
@@ -169,7 +174,7 @@ export function QueryIt<S extends QuerySurface>({
         gap: 4,
         flex: "1 1 0",
         minWidth: 0,
-        marginBottom: named ? "var(--mantine-spacing-md)" : 0,
+        marginBottom: headed ? "var(--mantine-spacing-md)" : 0,
       }}
       testId={`${testIdPrefix}-query-links`}
       moreTestId={`${testIdPrefix}-query-more`}
@@ -182,12 +187,15 @@ export function QueryIt<S extends QuerySurface>({
 export function QueryItLinks({
   links,
   labelOf,
+  textOf,
   heading,
   testIdPrefix,
 }: {
   links: { surface: RelationshipSurface; link: QueryLink }[];
   /** Each link's tip: what it reads, on which surface. */
   labelOf: (surface: RelationshipSurface) => string;
+  /** Each link's own words, where they are not its surface's name. */
+  textOf?: (surface: RelationshipSurface) => string;
   /** Shown before the links, where they stand on their own. */
   heading?: string;
   testIdPrefix: string;
@@ -202,6 +210,7 @@ export function QueryItLinks({
         if (link) navigate(link.to, { state: link.state });
       }}
       labelOf={labelOf}
+      textOf={textOf}
       heading={heading}
       testIdPrefix={testIdPrefix}
     />

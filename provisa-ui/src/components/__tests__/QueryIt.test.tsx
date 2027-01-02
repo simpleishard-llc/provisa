@@ -156,4 +156,23 @@ describe("QueryIt", () => {
       within(screen.getByTestId("t-query-menu")).getByTestId("t-query-rest"),
     ).toHaveTextContent("REST");
   });
+
+  it("names each link by the words its place gives it, in the row and in the menu", () => {
+    row.width = 200;
+    renderWithProviders(
+      <QueryIt
+        surfaces={SURFACES}
+        onChoose={onChoose}
+        labelOf={(s) => `Read t in ${s}`}
+        textOf={(s) => `See it in ${s}`}
+        testIdPrefix="t"
+      />,
+    );
+    expect(inRow()).toEqual(["t-query-sql", "t-query-graphql"]);
+    expect(screen.getByTestId("t-query-sql")).toHaveTextContent("See it in sql");
+    fireEvent.click(screen.getByTestId("t-query-more"));
+    expect(
+      within(screen.getByTestId("t-query-menu")).getByTestId("t-query-rest"),
+    ).toHaveTextContent("See it in rest");
+  });
 });
