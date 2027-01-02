@@ -13,7 +13,7 @@
 // from the meta domain as the signed-in user (productCore.ts); a part the role cannot read there is
 // absent. REQ-2180 (amended 2026-11-11, THE PRODUCT PAGE IS SUMMARY ROWS): a short header, then one
 // section per subject in a fixed order -- Offers, Quality, Profile, Lineage, Related, Requests (its
-// owner's alone), Access -- each a row of the application's collapsible whose one-line summary is
+// owner's alone), Access, Ask -- each a row of the application's collapsible whose one-line summary is
 // computed from its content, expanded in place, open or closed as this viewer left it. Offers is
 // open at first; a graph is drawn only inside an expanded row. REQ-2160: one page for owner and
 // reader alike; what a reader may do is their rights', not another page's. The same rows for the
@@ -40,6 +40,8 @@ import type { DataProductStatus, ProductFinding } from "../../hooks/useDataProdu
 import { modelName, type ProductCore } from "./productCore";
 import { ProductHeader } from "./ProductHeader";
 import { AccessSection } from "./AccessSection";
+import { AskSection } from "./ask/AskSection";
+import type { ProductQuestion } from "../../api/dataProductQuestions";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import type { Bid, Offer, ProductProfile } from "../../api/dataProductOffers";
 import { qualitySummary, useQualityWords } from "./productQuality";
@@ -170,6 +172,7 @@ export function DataProductDetailPanel({
   const [offers, setOffers] = useState<Offer[] | null>(null);
   const [profiles, setProfiles] = useState<ProductProfile[] | null>(null);
   const [requests, setRequests] = useState<Bid[] | null>(null);
+  const [questions, setQuestions] = useState<ProductQuestion[] | null>(null);
   const qualityWords = useQualityWords();
   // A dataset whose rows are looked at, in place of the rows.
   const [preview, setPreview] = useState<ListedTable | null>(null);
@@ -360,6 +363,10 @@ export function DataProductDetailPanel({
       }
       case "access":
         return t("dataProductOffers.summaryAccess", { count: datasets.length });
+      case "ask":
+        return questions === null
+          ? pending
+          : t("dataProductOffers.summaryQuestions", { count: questions.length });
     }
   };
 
@@ -439,6 +446,15 @@ export function DataProductDetailPanel({
             relationships={relationships}
             tables={tables}
             actingRole={actingRole}
+          />
+        );
+      case "ask":
+        return (
+          <AskSection
+            productId={p.id}
+            canEdit={canEdit}
+            actingRole={actingRole}
+            onLoaded={setQuestions}
           />
         );
     }

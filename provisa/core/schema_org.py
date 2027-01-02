@@ -259,6 +259,9 @@ data_products = Table(  # REQ-1634
     Column("created_by", Text),
     # REQ-2180: the freshness every contract of the product promises, in seconds.
     Column("freshness", Integer),
+    # REQ-2180 (amended 2026-11-14, THE ASK ROW IS THE OWNER'S LIST): the questions its owner
+    # wrote on it, in order, each {question, query} (models.ProductQuestion).
+    Column("questions", JSON, nullable=False, default=list, server_default="[]"),
 )
 
 naming_rules = Table(

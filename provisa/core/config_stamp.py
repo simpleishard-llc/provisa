@@ -230,6 +230,7 @@ NOT_READ_BY_THE_BUILD: dict[str, tuple[str, ...]] = {
         "status_by",
         "status_at",
         "successor_id",
+        "questions",  # REQ-2180: read from the store when the product's page asks
     ),
     # REQ-2465: the build reads an agent's name, domain and roles (the entitlement refs, REQ-2219),
     # and its contract, settings and purpose, the signature it is called by as a command (REQ-2478),

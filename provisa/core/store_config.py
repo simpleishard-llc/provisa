@@ -674,6 +674,8 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
                             "commands": await data_product_repo.member_command_names(
                                 conn, row["id"]
                             ),
+                            # REQ-2180: a product with no question states none.
+                            "questions": row["questions"] or None,
                             # REQ-2180: its offers, a sample's views named as its tables are.
                             "offers": [
                                 {

@@ -2370,6 +2370,8 @@ export async function runSql(
   /** REQ-1350: what the answer says about itself (a row limit that cut it, …). */
   warnings?: StatementWarning[];
   error?: string;
+  /** The role may not run the statement (403), as `error` says; any other failure is not one. */
+  refused?: boolean;
   provisa_stats?: unknown;
   /**
    * REQ-1194 / REQ-1224: the result was landed in the results store and is there, not in `rows`
@@ -2395,7 +2397,13 @@ export async function runSql(
       }),
     });
     if (!resp.ok) {
-      return { columns: [], column_types: null, rows: [], error: await refusal(resp, "runSql") };
+      return {
+        columns: [],
+        column_types: null,
+        rows: [],
+        error: await refusal(resp, "runSql"),
+        ...(resp.status === 403 ? { refused: true } : {}),
+      };
     }
     const json = await resp.json();
     // A result landed in the results store comes back as a handle to it, not rows.
