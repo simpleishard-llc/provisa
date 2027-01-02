@@ -6144,7 +6144,6 @@
   "fr/navBar.json::navBar.tourStart": "Take a guided tour",
   "fr/navBar.json::navBar.userMenu": "User menu",
   "fr/navBar.json::navBar.whatsNew": "What's new",
-  "fr/neo4jExportModal.json::neo4jExportModal.cancel": "Cancel",
   "fr/neo4jExportModal.json::neo4jExportModal.cancelled": "Export cancelled.",
   "fr/neo4jExportModal.json::neo4jExportModal.close": "Close",
   "fr/neo4jExportModal.json::neo4jExportModal.database": "Database",

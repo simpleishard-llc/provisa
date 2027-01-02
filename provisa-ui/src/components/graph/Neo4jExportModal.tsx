@@ -21,6 +21,7 @@ import {
 } from "@mantine/core";
 import { Select } from "../Select";
 import { ModalLayout } from "../modal/ModalLayout";
+import { CancelButton } from "../form/CancelButton";
 import { FormFooter } from "../form/FormLayout";
 import { useTranslation } from "react-i18next";
 import type { GNode, GEdge } from "./graph-model";
@@ -259,13 +260,7 @@ export function Neo4jExportModal({
           }
         >
           {busy && exported !== "drawn" && (
-            <Button
-              variant="default"
-              onClick={() => running.current?.abort()}
-              data-testid="neo4j-cancel-btn"
-            >
-              {t("neo4jExportModal.cancel")}
-            </Button>
+            <CancelButton onClick={() => running.current?.abort()} testId="neo4j-cancel-btn" />
           )}
           <Button variant="default" onClick={onClose} data-testid="neo4j-close-btn">
             {t("neo4jExportModal.close")}
