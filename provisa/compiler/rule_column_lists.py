@@ -166,7 +166,11 @@ def names_written_out(rule: Rule) -> Rule:
     """``rule`` as it is when it has no column alias list; else a copy with each name inside its
     subqueries as PostgreSQL reads it: folded unless quoted, then quoted, and an output named
     after a column or a call (``t.fare``, ``t.fare::int``, ``max(t.fare)``) given that name as its
-    alias. What the author wrote is kept for a refusal to quote (:data:`SAID`)."""
+    alias. What the author wrote is kept for a refusal to quote (:data:`SAID`).
+
+    With a list or without, each query in parentheses first has its clauses inside them
+    (:func:`_clauses_inside`): its ORDER BY names what the query's own would."""
+    rule = _clauses_inside(rule)
     if not _by_place(rule):
         return rule
     rule = rule.copy()
@@ -189,6 +193,98 @@ def names_written_out(rule: Rule) -> Rule:
             if name is not None:
                 output.replace(exp.alias_(output.copy(), name, quoted=True))
     return rule
+
+
+#: What PostgreSQL takes inside or outside the parentheses of a query, and once in all.
+_CLAUSES = ("with_", "order", "limit", "offset")
+
+
+def _clauses_inside(rule: Rule) -> Rule:
+    """A copy of ``rule`` with each query that is ordered or cut outside its parentheses,
+    ``(SELECT .. LIMIT 2) ORDER BY x``, ordered and cut in one place. PostgreSQL reads the two as
+    one query, which orders and then cuts, at whatever depth of parentheses. One with a clause said
+    twice, which PostgreSQL refuses, is left as it is."""
+    rule = rule.copy()
+    for holder in rule.find_all(exp.Exists, exp.Array):
+        _clauses_on_parentheses(holder)
+    seen: set[int] = set()
+    for outer in list(rule.find_all(exp.Subquery)):  # the outermost parentheses first
+        if id(outer) in seen:
+            continue
+        around: list[exp.Subquery] = [outer]
+        while isinstance(around[-1].this, exp.Subquery) and not is_a_group(around[-1].this):
+            around.append(around[-1].this)
+        seen |= {id(one) for one in around}
+        _join_clauses(around)
+    _write_orders_in_selects(rule)
+    return rule
+
+
+def _clauses_on_parentheses(holder: exp.Expr) -> None:
+    """``EXISTS ((SELECT ..) ORDER BY x LIMIT 1)``, or an ARRAY of it, is parsed with the clauses
+    around the query in parentheses: put each on the parentheses, IN PLACE, as in any other
+    place."""
+    item = holder.expressions[0] if holder.expressions else holder.this
+    clauses: list[exp.Expr] = []
+    query = item
+    while isinstance(query, (exp.Order, exp.Limit, exp.Offset)):
+        clauses.append(query)
+        query = query.this
+    if not clauses or not isinstance(query, exp.Subquery):
+        return
+    item.replace(query)
+    for clause in clauses:
+        clause.set("this", None)
+        query.set(clause.key, clause)
+
+
+def _join_clauses(around: list[exp.Subquery]) -> None:
+    """Move the clauses said on each of ``around``, the parentheses around one query, outermost
+    first, into that query, IN PLACE, and leave one pair. Those of a set operation are joined on
+    the parentheses next to it, to be those of a SELECT over it (:func:`_write_orders_in_selects`):
+    a name there is an output's, never a column of a branch or of the row. Those of a VALUES are
+    joined there too, where DuckDB reads them as PostgreSQL does."""
+    query = around[-1].this
+    if not isinstance(query, (exp.Select, exp.SetOperation, exp.Values)):
+        return
+    levels = [*around, query]
+    said = [(level, clause) for level in levels for clause in _CLAUSES if level.args.get(clause)]
+    clauses = [clause for _, clause in said]
+    if all(level is query for level, _ in said) or len(set(clauses)) < len(clauses):
+        return
+    inside = query if isinstance(query, exp.Select) else around[-1]
+    for level, clause in said:
+        held = level.args[clause]
+        level.set(clause, None)
+        inside.set(clause, held)
+    if isinstance(around[0].parent, (exp.CTE, exp.Exists, exp.Array)) and inside is query:
+        around[0].replace(query)
+    elif inside is not around[0]:
+        around[0].set("this", inside)
+
+
+def _write_orders_in_selects(rule: Rule) -> None:
+    """Each query in parentheses still ordered or cut outside them,
+    ``(.. UNION ..) ORDER BY 1``, as ``SELECT * FROM (.. UNION ..) ORDER BY 1``, IN PLACE: ClickHouse
+    has no such form, and DuckDB's writer states where an ORDER BY puts its nulls in a SELECT's
+    alone."""
+    queries = [
+        query
+        for query in rule.find_all(exp.Subquery)
+        if not query.args.get("alias")
+        and not is_a_group(query.this)
+        and any(query.args.get(clause) for clause in _CLAUSES)
+    ]
+    for number, query in enumerate(queries):
+        # Numbered apart from the relations read_by_place names, and as reserved as they are.
+        name = exp.to_identifier(f"{LISTED_RELATION}__{number}", quoted=True)
+        ordered = exp.Select(expressions=[exp.Star()])
+        for clause in _CLAUSES:
+            ordered.set(clause, query.args.get(clause))
+            query.set(clause, None)
+        query.replace(ordered)
+        query.set("alias", exp.TableAlias(this=name))
+        ordered.set("from_", exp.From(this=query))
 
 
 def _write_out(name: exp.Expr) -> None:
@@ -814,7 +910,6 @@ def _read_registered(rule: Rule, reading: _Reading) -> None:
     counts to by the SELECT's own items (``duckdb_sql.null_order_as_key``). Of the columns written
     so, one that nothing reads is left out again (:func:`_drop_unread`)."""
     _refuse_whole_rows(rule)
-    _write_orders_in_selects(rule)
     reached = _reached_whole(rule)
     for select in _selects_starred(rule):
         for group in _named_groups(select):
@@ -846,29 +941,6 @@ def _refuse_whole_rows(rule: Rule) -> None:
                 f"{_said(column)!r} reads a relation as whole rows, which an engine may not "
                 "compare as PostgreSQL does. Read its columns by name instead"
             )
-
-
-def _write_orders_in_selects(rule: Rule) -> None:
-    """Each query in parentheses that is ordered or cut outside them, ``(SELECT ..) ORDER BY 2``,
-    as ``SELECT * FROM (SELECT ..) ORDER BY 2``, IN PLACE: ClickHouse has no such form, and
-    DuckDB's writer states where an ORDER BY puts its nulls in a SELECT's alone."""
-    clauses = ("with_", "order", "limit", "offset")
-    queries = [
-        query
-        for query in rule.find_all(exp.Subquery)
-        if not query.args.get("alias")
-        and not is_a_group(query.this)
-        and any(query.args.get(clause) for clause in clauses)
-    ]
-    for number, query in enumerate(queries):
-        name = exp.to_identifier(f"{LISTED_RELATION}_{number}", quoted=True)
-        ordered = exp.Select(expressions=[exp.Star()])
-        for clause in clauses:
-            ordered.set(clause, query.args.get(clause))
-            query.set(clause, None)
-        query.replace(ordered)
-        query.set("alias", exp.TableAlias(this=name))
-        ordered.set("from_", exp.From(this=query))
 
 
 def _reached_whole(rule: Rule) -> list[exp.Table]:
