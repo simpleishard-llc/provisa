@@ -115,7 +115,7 @@ const related = (id: string, targetTableId: number): Relationship =>
     viaTypeValue: "users.name",
   });
 
-const TO_HUB = related("entity:customer:users", 2);
+const TO_HUB = related("entity:customer:shop:users", 2);
 const TO_GOLDEN = related("entity-golden:customer:entity_golden__customer:shop:users", 3);
 const TO_ADOPTED = related("entity-golden:customer:golden_customer:shop:users", 5);
 const EVERY = [USERS, HUB, GOLDEN, LINKS, ADOPTED];
@@ -231,6 +231,14 @@ describe("the query of a source table's relationship to its entity", () => {
     const noGolden = sqlOf(TO_HUB, [USERS, HUB, LINKS]);
     expect(noGolden).toContain('h."first_seen"');
     expect(noGolden).not.toContain("golden");
+  });
+
+  it("tells a table from another domain's of the same name by the domain in the id", () => {
+    const others = listed(6, "sales", "users", null, ["id", "name"]);
+    const ofOthers = (id: string): Relationship => ({ ...related(id, 2), sourceTableId: 6 });
+    const tables = [...EVERY, others];
+    expect(sqlOf(ofOthers("entity:customer:sales:users"), tables)).toContain("golden_email");
+    expect(sqlOf(ofOthers("entity:customer:shop:users"), tables)).toMatch(/^select \* from/);
   });
 
   it("is a star for a relationship no grounding generates", () => {
