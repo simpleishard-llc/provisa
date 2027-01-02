@@ -69,8 +69,11 @@ function Question({
 
   const run = async (sql: string, role: string) => {
     setRunning(true);
-    setRan({ role, answer: await runSql(sql, role) });
-    setRunning(false);
+    try {
+      setRan({ role, answer: await runSql(sql, role) });
+    } finally {
+      setRunning(false);
+    }
   };
 
   return (
