@@ -134,6 +134,8 @@ def _asked(
         column_read,
     )
 
+    # Each SELECT's tables, read once: no caller changes the statement between two conditions.
+    scopes: dict[int, list[tuple[exp.Table, int | None]]] = {}
     for condition in list(tree.find_all(exp.EQ)):
         if IN_CLEAR not in condition.meta:
             continue
@@ -141,7 +143,7 @@ def _asked(
         select = condition.find_ancestor(exp.Select)
         assert select is not None  # written in a root read's WHERE
         if column.table:
-            read = _table_node_in_scope(column.table, select, gov_ctx)
+            read = _table_node_in_scope(column.table, select, gov_ctx, scopes)
         else:
             read = next(
                 ((t, i) for t, i in _get_tables_from_select(select, gov_ctx) if i is not None),

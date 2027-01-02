@@ -18,7 +18,7 @@ use crate::exchange::{drive, Exchange, Run, Turn};
 use crate::lender::{self, Grant, Refused};
 use crate::libpq::{libpq, status};
 use crate::stop::{GRACE, LAST_ROWS};
-use crate::{After, Cancelled, Conn, Facts, Format, Lent, Session, Stop, Values};
+use crate::{After, Cancelled, Conn, Facts, Format, Lent, ServerError, Session, Stop, Values};
 
 /// What the driver read of a connection when it first lent it.
 #[pyclass(name = "Facts", module = "provisa._encoders.pgexec", frozen, eq)]
@@ -282,6 +282,9 @@ impl Taking {
             py.allow_threads(|| self.run.end());
         }
         self.run.end();
+        if let (None, Some(unwiped)) = (&signal, self.run.refusal()) {
+            return Err(failed(py, unwiped)?);
+        }
         match (signal, self.refusal.take(), words, self.answer.take()) {
             (Some(signal), ..) => Err(signal),
             (None, Some(refusal), ..) => Err(refused(py, refusal.bind(py), self.pgconn.bind(py))?),
@@ -353,6 +356,14 @@ impl Taking {
     }
 }
 
+/// psycopg's exception for what the server refused of a run's own, as the compiled adapter's is told.
+fn failed(py: Python<'_>, error: ServerError) -> PyResult<PyErr> {
+    let fields: Vec<_> = error.fields.iter().map(|(code, text)| (*code, PyBytes::new(py, text.as_bytes()))).collect();
+    let driver = py.import("provisa.executor.drivers.postgresql")?;
+    let made = driver.call_method1("failed_statement", (&*error.sqlstate, &*error.message, fields))?;
+    Ok(PyErr::from_value(made))
+}
+
 /// psycopg's exception for a result that is no answer (`Cursor._raise_for_result`).
 fn refused(py: Python<'_>, result: &Bound<'_, PyAny>, pgconn: &Bound<'_, PyAny>) -> PyResult<PyErr> {
     let code: i32 = result.getattr("status")?.extract()?;
@@ -369,6 +380,12 @@ fn refused(py: Python<'_>, result: &Bound<'_, PyAny>, pgconn: &Bound<'_, PyAny>)
 pub struct Owner {
     pub held: Py<PyAny>,
     pub session: Py<PySession>,
+}
+
+impl lender::Wiped for Owner {
+    fn wiped(&self) -> bool {
+        self.session.get().0.wiped()
+    }
 }
 
 /// The one place a source's connections are lent.

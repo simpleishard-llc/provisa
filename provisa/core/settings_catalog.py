@@ -159,7 +159,7 @@ DECLARED: list[Setting] = [
         min=1,
         unit="bytes",
     ),
-    # --- A session's temporary tables (REQ-1926) --------------------------------------------------
+    # --- A session's temporary tables (REQ-1926, REQ-2176) ----------------------------------------
     # Live: read when a table is made or filled. A temporary table is a real table of the
     # engine's store that a role with no write right may fill, so both are bounded.
     Setting(
@@ -167,9 +167,11 @@ DECLARED: list[Setting] = [
         card="limits",
         type="int",
         effect="live",
-        req="REQ-1926",  # 20: enough for a working session; a table past it is refused by name
+        # 200 (REQ-2176): a graph session stores each label combination and each relationship type
+        # as its own table, a few dozen or more; a table past the limit is refused by name.
+        req="REQ-1926",
         env="PROVISA_TEMP_TABLES_MAX_PER_SESSION",
-        default=20,
+        default=200,
         min=0,
         unit="tables",
     ),
@@ -178,11 +180,12 @@ DECLARED: list[Setting] = [
         card="limits",
         type="int",
         effect="live",
-        # 1,000,000: a role's row limit bounds one query, not a table filled by several, and a
-        # role with full results has none; a table that would pass this is refused, not cut.
+        # 10,000,000 (REQ-2176): a role's row limit bounds one query, not a table filled by
+        # several, and a role with full results has none; a table that would pass this is
+        # refused, not cut.
         req="REQ-1926",
         env="PROVISA_TEMP_TABLES_MAX_ROWS",
-        default=1_000_000,
+        default=10_000_000,
         min=1,
         unit="rows",
     ),

@@ -14,7 +14,9 @@ One server answers the same query over and over, the same query with other value
 not seen, and callers of one role after another, over HTTP (SQL and GraphQL) and over Bolt (Cypher),
 of a PostgreSQL table and of one the DuckDB engine reads from its copy. At the start, the middle and
 the end of each, and between, its memory is read and so is the size of everything it keeps between
-requests (tests/served_memory_main.py)."""
+requests (tests/served_memory_main.py). Each reading waits until the audit log has caught up and
+every connection its batches are sent on has its send buffer at full size, so what the two readings
+differ by is what the requests between them left."""
 
 # Requirements: REQ-2149, REQ-2404
 
@@ -43,6 +45,8 @@ _ROLES = [f"reader_{n}" for n in range(12)]
 _TABLES = {"postgresql": ("parts", "Parts"), "duckdb": ("copies", "Copies")}
 #: How many steps each case takes on each front: past what fills every store (served_memory_main).
 _STEPS = {"same": 2000, "values": 1600, "roles": 4800, "texts": 600}
+#: The quickest to ask takes more: 400 bytes kept of each step since the middle are past _GROWTH.
+_MORE_STEPS = {("http", "postgresql", "roles"): 24_000}
 #: How many times each step of a case asks: a text is kept once it has been asked again.
 _TIMES = {"same": 1, "values": 1, "roles": 1, "texts": 3}
 #: The case whose growth is told by the line of Python that holds it, too: each reading of that
@@ -228,7 +232,6 @@ def _get(boot: WorkerBoot, path: str) -> Any:
 
 
 def _read(boot: WorkerBoot, at: int, *, grown: bool = False, lines: bool = False) -> _Reading:
-    time.sleep(1.5)  # what the adapter owes Python is taken each second
     asked = f"grown={str(grown).lower()}&lines={str(lines).lower()}"
     told = _get(boot, f"/test/memory?{asked}")
     state = _get(boot, "/test/state")
@@ -277,7 +280,7 @@ def _run(boot: WorkerBoot, front: str, engine: str, case: str) -> tuple[list[_Re
     table, label = _TABLES[engine]
     asks = _CASES[case]
     client = _Http(boot, table) if front == "http" else _Bolt(boot, label)
-    steps = _STEPS[case]
+    steps = _MORE_STEPS.get((front, engine, case), _STEPS[case])
     # Names of this cell's own: a text one cell sent is not new to the next.
     begun = time.monotonic()
     try:

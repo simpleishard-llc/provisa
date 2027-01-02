@@ -137,6 +137,22 @@ Provisa legge la prosa alla ricerca di entità. Un modello linguistico statistic
 
 Vengono lette solo le colonne con tag. Mettete il tag `natural_language` su una colonna di testo, oppure lasciate che il sistema lo faccia per la colonna `body` di una tabella di documenti della biblioteca. Un tag semplice cerca nella colonna ogni entità, termine del glossario e nome registrato di tabella e colonna. `natural_language:customer,vendor` lo restringe alle entità e ai termini che nominate.
 
+#### Identificatori nel testo {: #identifiers-in-text }
+
+Se un record contiene un identificatore, come un LEI, un CIK, un codice fiscale o un simbolo di borsa, la scansione collega al record ogni testo che contiene quell'identificatore. Il testo non deve nominare il record. Per questo non serve alcun modello linguistico. Vengono lette le colonne che avete confermato come identificatori di un'entità.
+
+Maiuscole e minuscole, spazi e punteggiatura vengono ignorati, quindi `94-2404110` e `942404110` sono lo stesso identificatore. Un CIK corrisponde anche senza gli zeri iniziali.
+
+| Identificatore | Corrisponde |
+| --- | --- |
+| Un indirizzo e-mail, oppure otto o più caratteri che mescolano lettere e cifre, come un LEI o una partita IVA | Ovunque nel testo |
+| Solo cifre, oppure un codice breve | Subito dopo il suo tipo: `CIK 320193`, `EIN: 94-2404110`, `DUNS 060704780` |
+| Un simbolo di borsa, in maiuscolo | Subito dopo la parola "ticker", una borsa o un segno di dollaro: `NASDAQ: AAPL`, `$AAPL` |
+
+Provisa conosce i nomi consueti dei tipi comuni. Un tipo a cui date voi il nome viene riconosciuto con quel nome: un valore di `supplier_code` corrisponde dopo "supplier code".
+
+Un identificatore che nessun record contiene non viene collegato a niente e non crea alcun record.
+
 #### Mantenere il testo ricercabile {: #keeping-the-text-searchable }
 
 Lo stesso tag rende una colonna ricercabile per significato. Provisa ne incorpora il testo in background, a partire da quando mettete il tag, e nel frattempo potete continuare a lavorare. La tabella ha bisogno di una chiave primaria.
@@ -218,11 +234,13 @@ Quando le righe sono esse stesse record di un'entità, come i documenti, ogni me
 
 **Posizionamento** indica dove viene eseguito il modello. **Server Provisa** lo esegue nel processo Provisa. **Worker remoto associato** lo colloca su un worker.
 
-**Budget** è il numero di testi che lo scanner rilegge in un ciclo, un numero intero di almeno 1. Un ciclo parte ogni 5 minuti e ruota tra le colonne con tag, così un corpus grande viene coperto in più cicli. Il budget parte da 200 per il server e da 5000 per il worker remoto.
+**Budget** è il numero di testi che lo scanner rilegge in un ciclo, un numero intero di almeno 1. Ogni ciclo ruota tra le colonne con tag, così un corpus grande viene coperto in più cicli. Il budget parte da 200 per il server e da 5000 per il worker remoto.
+
+**Minuti tra le scansioni** indica ogni quanto parte un ciclo, un numero intero da 1 a 525600 (un anno). Il valore iniziale è 5. Un nuovo valore ha effetto quando lo salvate, e cambiarlo non fa mai scansionare di nuovo un testo. La pagina **Trigger** elenca la scansione con il suo intervallo, quando è stata eseguita l'ultima volta e com'è finita, e quando sarà eseguita la prossima. Lì è in sola lettura: l'intervallo si cambia qui.
 
 **Scansiona ora**, nella pagina Entità, scansiona tutti insieme gli elementi con tag, fuori dal budget. La riga di stato accanto riporta l'avanzamento dello scanner.
 
-Un'impostazione che nomina un tipo di valore, un tipo, una gestione o un posizionamento sconosciuti, un'entità non basata su tabelle, o un budget inferiore a 1 viene rifiutata con il motivo.
+Un'impostazione che nomina un tipo di valore, un tipo, una gestione o un posizionamento sconosciuti, un'entità non basata su tabelle, un budget inferiore a 1 o un intervallo fuori dai suoi limiti viene rifiutata con il motivo.
 
 ### Tipi di relazione {: #relationship-kinds }
 

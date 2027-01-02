@@ -36,7 +36,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from provisa.auth.models import is_public_visitor_id
+from provisa.auth.held_assignments import token_scopes
+from provisa.auth.models import AuthIdentity, is_public_visitor_id
 
 
 class ApiError(HTTPException):
@@ -61,6 +62,17 @@ def refuse_shared_visitor(user_id: str | None) -> None:  # REQ-1058
     which holds a user id alone; a handler asks ``capabilities.require_person``."""
     if user_id is not None and is_public_visitor_id(user_id):
         raise ApiError(401, "auth.authentication_required", "Authentication required")
+
+
+def refuse_access_token(identity: AuthIdentity | None) -> None:  # REQ-1263
+    """Refuse a personal access token, whatever roles it names, where a person's own credentials
+    are made: their password and their tokens come from a sign-in."""
+    if token_scopes(identity) is not None:
+        raise ApiError(
+            403,
+            "auth.sign_in_needed",
+            "A personal access token cannot do this. Sign in, then try again.",
+        )
 
 
 class SourceBeingRebuilt(ApiError):
