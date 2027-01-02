@@ -896,6 +896,7 @@ async def test_cypher_field_names_returns_the_compiled_label_maps_real_names(sta
     fake_node = SimpleNamespace(
         label="Sales:Orders",
         id_column="id",
+        key_readable=True,
         physical_properties={"id": "id", "customerId": "customer_id"},
     )
     # The table's relationships are the label map's: here it has none.

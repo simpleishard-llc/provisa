@@ -302,10 +302,15 @@ def _is_arm_of(arm: exp.Expression, nm: "NodeMapping") -> bool:  # pyright: igno
 _JOINED_KEY = re.compile(r"__key\d+$", re.IGNORECASE)
 
 
+def names_joined_key(name: str) -> bool:
+    """Whether ``name`` is one a column a node's key is joined on has."""
+    return _JOINED_KEY.search(name) is not None
+
+
 def not_a_joined_key(name: str) -> str:
     """``name``, which a statement reads as a property; refused where it names the column a node's
     key is joined on, whose real value the role may read masked (REQ-039)."""
-    if _JOINED_KEY.search(name):
+    if names_joined_key(name):
         raise CypherTranslateError(f"{name} names the key a node is joined on, not a property")
     return name
 

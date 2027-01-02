@@ -24,15 +24,19 @@ import re
 from collections import Counter
 from decimal import Decimal
 from hashlib import md5
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import sqlglot
 import sqlglot.expressions as exp
-from graphql import parse
+from graphql import GraphQLField, GraphQLObjectType, GraphQLSchema, GraphQLString, parse
 
-from provisa.compiler.compiled_query_cache import compiled_query_cache_key
+from provisa.api import catalog_commands, path_commands
+from provisa.compiler.compiled_query_cache import CompiledQueryCache, compiled_query_cache_key
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
+from provisa.compiler.naming import apply_cql_property
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
 from provisa.compiler.sql_validator import GovernanceRefused
@@ -45,6 +49,7 @@ from provisa.gql.translator_types import NODE_NUMBER
 from provisa.graphql_front.lower import lower_root
 from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import governed_database
+from tests.role_state import RoleState
 from tests.unit.test_cypher_relationship_compared_directly import (
     _in_one_database,
     _on_duckdb,
@@ -526,3 +531,124 @@ def test_the_judgement_of_a_marked_key_answers_for_no_client_statement():
         for tree in (written, sent)
     ]
     assert kept[0] != kept[1]
+
+
+# --- What a surface says of the key, and the commands that find a node by it ----------------------
+
+
+def _state(served: str, keyed_by: str) -> RoleState:
+    """The model as the state a request of the role reads."""
+    context, tables = _model(served, keyed_by)
+    rule = MaskingRule(mask_type=MaskType.constant, value="xx")
+    return RoleState(
+        contexts={"admin": context},
+        rls_contexts={"admin": RLSContext.empty()},
+        schemas={
+            "admin": GraphQLSchema(
+                query=GraphQLObjectType("Query", {"plain": GraphQLField(GraphQLString)})
+            )
+        },
+        table_path_maps={"admin": {}},
+        roles={"admin": {"id": "admin", "capabilities": [], "domain_access": ["*"]}},
+        masking_rules={(PEOPLE, "admin"): {"id": (rule, "varchar")}} if served == "masked" else {},
+        tables=tables,
+        relationships=[],
+        schema_build_cache={"tables": tables, "relationships": [], "column_types": {}},
+        source_catalogs={},
+        schema_boot_id="boot",
+        schema_version=1,
+        compiled_query_cache=CompiledQueryCache(),
+        cypher_label_maps={},
+        tracked_webhooks={},
+    )
+
+
+def _named(served: str, keyed_by: str) -> str | None:
+    """The person's key as a surface names it to the role: a compound one by its first column."""
+    if served == "hidden":
+        return None
+    return "team_id" if keyed_by == "compound" else "id"
+
+
+@pytest.mark.parametrize("keyed_by", _KEYED_BY)
+@pytest.mark.parametrize("served", ["plain", "masked", "hidden"])
+async def test_the_graph_schema_names_no_hidden_key(monkeypatch, served, keyed_by):
+    import provisa.api.app as app_mod
+    from provisa.api.rest import cypher_router
+
+    monkeypatch.setattr(app_mod, "state", _state(served, keyed_by), raising=False)
+    monkeypatch.setattr(cypher_router, "_resolve_role_id", lambda *_: "admin")
+    request: Any = SimpleNamespace()
+    answer = await cypher_router.graph_schema(request, domains=None)
+    labels = {n["table_id"]: n for n in json.loads(bytes(answer.body))["node_labels"]}
+    named = _named(served, keyed_by)
+    assert labels[PEOPLE]["id_column"] == (None if named is None else apply_cql_property(named))
+    assert ("id" in labels[PEOPLE]["properties"]) is (served != "hidden")
+    assert labels[TEAMS]["id_column"] == "id"
+
+
+@pytest.mark.parametrize("keyed_by", _KEYED_BY)
+@pytest.mark.parametrize("served", ["plain", "masked", "hidden"])
+async def test_the_field_names_command_names_no_hidden_key(served, keyed_by):
+    state = _state(served, keyed_by)
+    people = await catalog_commands.cypher_field_names(state, "admin", "shop", "people")
+    assert people["id_property"] == _named(served, keyed_by)
+    assert ("id" in {c["name"] for c in people["columns"]}) is (served != "hidden")
+    teams = await catalog_commands.cypher_field_names(state, "admin", "shop", "teams")
+    assert teams["id_property"] == "id"
+
+
+_PEOPLE, _TEAMS = "Shop:People", "Shop:Teams"
+_WALK: dict[str, Any] = {"relationships": "", "direction": "both"}
+_FROM_A_PERSON = {
+    **_WALK,
+    "start_label": _PEOPLE,
+    "start_key": _SECRET,
+    "end_label": _TEAMS,
+    "end_key": "t2",
+}
+_TO_A_PERSON = {
+    **_WALK,
+    "start_label": _TEAMS,
+    "start_key": "t2",
+    "end_label": _PEOPLE,
+    "end_key": _SECRET,
+}
+_SHORTEST = {"max_hops": None, "all_shortest": False}
+#: Each path command that finds a person by the key, from the person and to it.
+_BY_A_PERSONS_KEY = {
+    "shortest path from": (path_commands.shortest_path, {**_FROM_A_PERSON, **_SHORTEST}),
+    "shortest path to": (path_commands.shortest_path, {**_TO_A_PERSON, **_SHORTEST}),
+    "paths from": (path_commands.paths, {**_FROM_A_PERSON, "max_hops": 2}),
+    "paths to": (path_commands.paths, {**_TO_A_PERSON, "max_hops": 2}),
+    "neighbors": (
+        path_commands.neighbors,
+        {**_WALK, "label": _PEOPLE, "key": _SECRET, "hops": 1},
+    ),
+}
+
+
+# A key of several columns is found by its first, which this model serves the role.
+@pytest.mark.parametrize("keyed_by", ["relationship", "name", "primary"])
+@pytest.mark.parametrize("command, args", _BY_A_PERSONS_KEY.values(), ids=list(_BY_A_PERSONS_KEY))
+async def test_a_path_command_by_a_hidden_key_is_refused(monkeypatch, command, args, keyed_by):
+    """Refused before any walk runs, naming the node and not its column; a role served the key
+    walks by it."""
+    from provisa.bolt import session
+
+    sent: list[str] = []
+
+    async def _walked(cypher: str, *_a: Any, **_k: Any) -> tuple[list[str], list, None]:
+        sent.append(cypher)
+        return ["p"], [], None
+
+    monkeypatch.setattr(session, "_execute_cypher", _walked)
+    with pytest.raises(GovernanceRefused) as refused:
+        await command(args, _state("hidden", keyed_by), "admin")
+    ((code, message),) = [(v.code, v.message) for v in refused.value.violations]
+    assert (code, message) == ("V003", f"The key of {_PEOPLE} is not visible to this role")
+    assert sent == []
+
+    assert await command(args, _state("plain", keyed_by), "admin") == []
+    (cypher,) = sent
+    assert re.search(r"toString\([ab]\.id\) = \$(start|end)", cypher)

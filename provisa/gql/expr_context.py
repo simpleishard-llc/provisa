@@ -505,12 +505,16 @@ class TranslatorExprContext:
             if self._as_node_type(name) is not None:
                 return self._json_node_property(obj, name, labels)
             return self._json_node_value(obj, name)
-        if of_union_row(name) and isinstance(obj, exp.Column):
+        from provisa.gql.translator_union import names_joined_key, not_a_joined_key
+
+        if (
+            of_union_row(name)
+            and not names_joined_key(name)  # refused below (not_a_joined_key)
+            and isinstance(obj, exp.Column)
+        ):
             node = obj.meta.get(VARIABLE_OF, obj.name)
             if node in t._union_columns or node in t._domain_nodes:
                 return exp.Null()  # a property no label of the node has
-        from provisa.gql.translator_union import not_a_joined_key
-
         keys = self._map_keys_of(obj)
         if keys is not None:
             if name in keys:

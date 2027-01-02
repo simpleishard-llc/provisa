@@ -179,19 +179,23 @@ async def test_bolt(refusing):
     assert client_failure(refused.value, None) == (STATEMENT_REFUSED, _PLAIN)
 
 
-async def test_flight(refusing):
+async def _over_flight(state: Any, query: str) -> None:
     from provisa.api.flight.server import ProvisaFlightServer
 
     server = ProvisaFlightServer.__new__(ProvisaFlightServer)
-    server._state = refusing.state
+    server._state = state
     loop = asyncio.get_running_loop()
 
     def _run_on_loop(coro, *, timeout=None):  # noqa: ARG001  # mirrors the real signature
         return asyncio.run_coroutine_threadsafe(coro, loop).result()
 
     server._run_on_loop = _run_on_loop  # type: ignore[method-assign]
+    await asyncio.to_thread(server._do_get_cypher, {"query": query, "role": _ROLE})
+
+
+async def test_flight(refusing):
     with pytest.raises(Exception) as refused:
-        await asyncio.to_thread(server._do_get_cypher, {"query": _READ, "role": _ROLE})
+        await _over_flight(refusing.state, _READ)
     assert _PLAIN in str(refused.value)
     assert "_nf_" not in str(refused.value)
 
@@ -212,7 +216,7 @@ async def test_nl(refusing):
     assert str(refused.value) == _PLAIN
 
 
-@pytest.mark.parametrize("surface", ["http", "neo4j", "nl"])
+@pytest.mark.parametrize("surface", ["http", "neo4j", "nl", "flight"])
 async def test_a_surface_tells_nodes_apart_by_the_key_its_role_reads_masked(
     refusing, monkeypatch, surface
 ):
@@ -238,6 +242,9 @@ async def test_a_surface_tells_nodes_apart_by_the_key_its_role_reads_masked(
         await _http(query)
     elif surface == "neo4j":
         await neo4j_query_v2("neo4j", QueryV2Request(statement=query), _request())
+    elif surface == "flight":
+        with pytest.raises(Exception, match="region"):
+            await _over_flight(refusing.state, query)
     else:
         with pytest.raises(ParameterByEqualityOnly):
             await execute(query, "cypher", _ROLE, refusing.state, deliver=None)
