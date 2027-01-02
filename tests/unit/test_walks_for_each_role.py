@@ -124,7 +124,9 @@ def _tables(model: Model, columns: dict[int, tuple[str, list[str]]]) -> list[dic
 def governed(governed_in):  # noqa: F811  # the fixture imported
     """The statement of ``query`` over ``model``, governed for ``role``."""
 
-    async def _govern(query: str, model: Model, role: str, columns=None, views=None):
+    async def _govern(
+        query: str, model: Model, role: str, columns=None, views=None, *, unheld=False
+    ):
         columns = columns or _COLUMNS
         tables = _tables(model, columns)
         context = build_context(
@@ -167,6 +169,7 @@ def governed(governed_in):  # noqa: F811  # the fixture imported
             rls=RLSContext(rules={table: as_rule(rule) for table, rule in rules.items()}),
             masks=_KEYS_MASKED if role == "keys masked" else {},
             views=views,
+            unheld=unheld,
         )
 
     return _govern
@@ -252,8 +255,10 @@ _BOTH = "RETURN z.name AS z, g.name AS g"
 _READ = f"{_BOTH}, size(r) AS n, r"
 
 
-async def _holds(governed, pg, query: str, model: Model, role: str, expected: list[list]) -> None:
-    ran = await governed(query, model, role)
+async def _holds(
+    governed, pg, query: str, model: Model, role: str, expected: list[list], **asked: Any
+) -> None:
+    ran = await governed(query, model, role, **asked)
     rows = Counter(repr(row) for row in expected)
     on_postgres, on_duckdb = _answers(pg, ran)
     assert on_postgres == rows
@@ -1036,3 +1041,50 @@ async def test_a_walks_check_with_another_number_is_refused_once_the_check_is_ke
     await govern_statement(as_recorded, "admin")
     with pytest.raises(GovernanceRefused, match="something other than an equality"):
         await govern_statement(another, "admin")
+
+
+#: Patterns that share no node with what is before them: one hop, and walks.
+_UNRELATED: dict[str, tuple[int, int | None, int, int, bool]] = {
+    "(z:People)-[:BOSS]->(g:People)": (PEOPLE, PEOPLE, 1, 1, False),
+    "(z:People)-[:BOSS*1..2]->(g:People)": (PEOPLE, PEOPLE, 1, 2, False),
+    "(z:People)-[:OWNS*1..1]->(g:Pets)": (PEOPLE, PETS, 1, 1, False),
+    **{walk: _WALKS[walk] for walk in ("(z:People)-[*1..2]-(g:Pets)", "(z:People)-[*1..2]->(g)")},
+}
+_THREE = "RETURN c.name AS c, z.name AS z, g.name AS g"
+
+
+def _cars(role: str) -> list[str]:
+    return [name for (table, _), name in _names(role).items() if table == CARS]
+
+
+@pytest.mark.parametrize("role", _ROLES)
+@pytest.mark.parametrize("between", ["MATCH", "OPTIONAL MATCH"])
+@pytest.mark.parametrize("walk", _UNRELATED)
+async def test_a_walk_beside_rows_it_shares_no_node_with(governed, pg, role, between, walk):
+    """Every car the role sees beside every walk it sees, for a role that may relate tables
+    outside the registered relationships; one held to them is refused it, as one hop is."""
+    trails = list(_trails(_APART, role, *_UNRELATED[walk]))
+    assert trails
+    query = f"MATCH (c:Cars) {between} {walk} {_THREE}"
+    beside = [[c, nodes[0], nodes[-1]] for c in _cars(role) for nodes, _ in trails]
+    await _holds(governed, pg, query, _APART, role, beside, unheld=True)
+    with pytest.raises(GovernanceRefused) as refused:
+        await governed(query, _APART, role)
+    assert {v.code for v in refused.value.violations} == {"V002"}
+
+
+@pytest.mark.parametrize("role", _ROLES)
+async def test_a_walk_an_optional_match_keeps_beside_no_row(governed, pg, role):
+    """Where its WHERE keeps no walk beside a car, the car is beside none."""
+    walk = "(z:People)-[:BOSS*1..2]->(g:People)"
+    to_bo = [n for n, _ in _trails(_APART, role, *_UNRELATED[walk]) if n[-1] == "Bo"]
+    assert to_bo
+    await _holds(
+        governed,
+        pg,
+        f"MATCH (c:Cars) OPTIONAL MATCH {walk} WHERE g.name = 'Bo' AND c.name = 'Vw' {_THREE}",
+        _APART,
+        role,
+        [["Vw", n[0], "Bo"] for n in to_bo] + [[c, None, None] for c in _cars(role) if c != "Vw"],
+        unheld=True,
+    )
