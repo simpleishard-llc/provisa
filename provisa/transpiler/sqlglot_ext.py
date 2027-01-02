@@ -289,3 +289,8 @@ class HexKeptParser(ProvisaPostgresParser):
 
 class DuckDBInputParser(ProvisaPostgresParser):
     """provisa.transpiler.transpile.DuckDBInput's parser."""
+
+
+class CallsAsWrittenParser(PostgresParser):
+    """provisa.mv.plain_form's parser of a stored view's definition: sqlglot's PostgreSQL, its
+    tables of calls set by that module."""

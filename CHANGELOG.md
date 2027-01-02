@@ -413,6 +413,7 @@ Released 2027-01-01.
 #### jdbc
 
 - Dial Arrow Flight over TLS when the address is https
+- A write through a jdbc: URL is saved, and a read sees newer rows
 
 #### library
 
