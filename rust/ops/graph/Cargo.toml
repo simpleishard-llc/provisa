@@ -1,4 +1,5 @@
-# REQ-2448: a projected graph as arrays, its binary form, and each worker's copies of them.
+# REQ-2448: a projected graph as arrays, its binary form, each worker's copies of them, and the
+# algorithms that run over them.
 # The core names no pyo3, so it cannot take the GIL; the `python` feature (rust/encoders turns it
 # on) adds the module provisa._encoders.graph serves. Member of rust/encoders' workspace: one lock.
 [package]
@@ -16,4 +17,5 @@ crate-type = ["rlib"]
 python = ["dep:pyo3"]
 
 [dependencies]
+ops_runtime = { path = "../runtime" }
 pyo3 = { version = "0.25", optional = true }

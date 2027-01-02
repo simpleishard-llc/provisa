@@ -28,15 +28,16 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
+
 from provisa.api.errors import ApiError
 from provisa.graph_analytics import algorithms, catalog, communities, projection, write_back
-from provisa.graph_analytics.arrays import MISSING, View
+from provisa.graph_analytics.arrays import Column, View, column_of, numbers, off_the_loop
 
 CONFIG: dict[str, Any] = {
     "nodeLabels": ["*"],
@@ -157,15 +158,21 @@ async def opened(
 
 @dataclass(frozen=True)
 class Answer:
-    """An algorithm's answer: each node's value, and what else its modes say."""
+    """An algorithm's answer: a value for each node of the graph it ran over, in its order, and
+    what else its modes say."""
 
-    values: dict[int, Any]
+    values: np.ndarray
     #: Columns of the stats and mutate row.
     summary: dict[str, Any] = field(default_factory=dict)
     #: Further columns of the stream, each a value for each node.
-    beside: dict[str, dict[int, Any]] = field(default_factory=dict)
-    #: What mutate sets, where that is not ``values``.
-    mutates: dict[int, Any] | None = None
+    beside: dict[str, Sequence[Any]] = field(default_factory=dict)
+    #: What mutate and write set, where that is not ``values``.
+    mutates: Sequence[Any] | None = None
+
+    @classmethod
+    def by_node(cls, graph: View, values: dict[int, Any], **also: Any) -> Answer:
+        """``values`` by the id of each node, as Louvain and the others not in Rust answer."""
+        return cls(np.array([values[node] for node in graph]), **also)
 
 
 Mode = Callable[[dict, Any, str], Awaitable[list[dict]]]
@@ -204,7 +211,7 @@ class Algorithm:
         )
         with clock.phase("computeMillis"):
             # Off the event loop: some of these take a time that grows with nodes x relationships.
-            answer = await asyncio.to_thread(self.compute, call)
+            answer = await off_the_loop(lambda: self.compute(call), call.graph)
         return held, call, answer, clock
 
     async def _stream(self, args: dict, state: Any, _role: str) -> list[dict]:
@@ -213,22 +220,21 @@ class Algorithm:
         return await asyncio.to_thread(self._rows, call, answer)
 
     def _rows(self, call: Call, answer: Answer) -> list[dict]:
-        return [
-            {
-                "nodeId": node,
-                self.column: value,
-                **{column: values[node] for column, values in answer.beside.items()},
-            }
-            for node, value in self._large_enough(call, answer.values).items()
-        ]
+        kept = self._large_enough(call, answer.values)
+        columns = {
+            "nodeId": call.graph.ids[kept].tolist(),
+            self.column: answer.values[kept].tolist(),
+            **{name: [held[i] for i in kept] for name, held in answer.beside.items()},
+        }
+        return [dict(zip(columns, row)) for row in zip(*columns.values(), strict=True)]
 
-    def _large_enough(self, call: Call, values: dict[int, Any]) -> dict[int, Any]:
-        """``values`` without those of the groups below the size asked for."""
+    def _large_enough(self, call: Call, values: np.ndarray) -> np.ndarray:
+        """Where ``values`` are, without those of the groups below the size asked for."""
         if self.least_size is None:
-            return values
+            return np.arange(len(values))
         least = call.whole(self.least_size, 0)
-        sizes = Counter(values.values())
-        return {node: value for node, value in values.items() if sizes[value] >= least}
+        _groups, of, sizes = np.unique(values, return_inverse=True, return_counts=True)
+        return np.flatnonzero(sizes[of] >= least)
 
     def _summed(self, call: Call, answer: Answer, clock: Clock) -> dict[str, Any]:
         with clock.phase("postProcessingMillis"):
@@ -249,10 +255,15 @@ class Algorithm:
                 call.procedure,
                 held,
                 call.config["mutateProperty"],
-                answer.values if answer.mutates is None else answer.mutates,
+                call.graph.ids,
+                await asyncio.to_thread(self._set, answer),
             )
         row |= clock.millis
         return [{k: v for k, v in row.items() if k not in self.stats_only}]
+
+    def _set(self, answer: Answer) -> Column:
+        """What mutate sets on each node."""
+        return numbers(answer.values) if answer.mutates is None else column_of(answer.mutates)
 
     async def _write(self, args: dict, state: Any, role: str) -> list[dict]:
         write_back.refuse_unless_writing(f"gds.{self.name}.write")
@@ -264,7 +275,12 @@ class Algorithm:
         kept = await asyncio.to_thread(self._large_enough, call, answer.values)
         # What mutate sets, as Neo4j writes it: each level's community, with
         # includeIntermediateCommunities, for the nodes of a group large enough at the last.
-        written = kept if answer.mutates is None else {n: answer.mutates[n] for n in kept}
+        values = (
+            answer.values[kept].tolist()
+            if answer.mutates is None
+            else [answer.mutates[i] for i in kept]
+        )
+        written = dict(zip(call.graph.ids[kept].tolist(), values, strict=True))
         with clock.phase("writeMillis"):
             row["nodePropertiesWritten"] = await write_back.write(
                 state, role, call.procedure, call.config["writeProperty"], written
@@ -320,7 +336,7 @@ def _configured(procedure: str, given: Any, defaults: dict[str, Any]) -> dict[st
 def _centrality(answer: Answer) -> dict[str, Any]:
     return {
         "centralityDistribution": algorithms.distribution(
-            list(answer.values.values()), algorithms.CENTRALITY_PERCENTILES
+            answer.values, algorithms.CENTRALITY_PERCENTILES
         )
     }
 
@@ -357,7 +373,8 @@ def _eigenvector(call: Call) -> Answer:
 def _betweenness(call: Call) -> Answer:
     size = None if call.config["samplingSize"] is None else call.whole("samplingSize", 1)
     seed = None if call.config["samplingSeed"] is None else call.whole("samplingSeed", 0)
-    return Answer(algorithms.betweenness(call.graph, call.undirected, size, seed))
+    found = algorithms.betweenness(call.graph, call.undirected, size, seed)
+    return Answer.by_node(call.graph, found)
 
 
 def _closeness(call: Call) -> Answer:
@@ -372,7 +389,7 @@ def _degree(call: Call) -> Answer:
     orientation = str(call.config["orientation"]).upper()
     if orientation not in projection.ORIENTATIONS:
         raise call.refused("orientation", f"one of {', '.join(projection.ORIENTATIONS)}")
-    return Answer(algorithms.degree(call.graph, orientation))
+    return Answer(call.graph.degrees(orientation))
 
 
 _DAMPED = {**WEIGHTED, "dampingFactor": 0.85, **_ITERATED}
@@ -417,12 +434,10 @@ def _groups(what: str) -> Callable[[Answer], dict[str, Any]]:
     ``what``Distribution."""
 
     def measured(answer: Answer) -> dict[str, Any]:
-        sizes = Counter(answer.values.values())
+        _groups, sizes = np.unique(answer.values, return_counts=True)
         return {
             f"{what}Count": len(sizes),
-            f"{what}Distribution": algorithms.distribution(
-                [float(s) for s in sizes.values()], algorithms.COMPONENT_PERCENTILES
-            ),
+            f"{what}Distribution": algorithms.distribution(sizes, algorithms.COMPONENT_PERCENTILES),
         }
 
     return measured
@@ -444,8 +459,10 @@ def _label_propagation(call: Call) -> Answer:
     if call.config["consecutiveIds"]:
         ranks = {label: i for i, label in enumerate(sorted(set(labels.values())))}
         labels = {node: ranks[label] for node, label in labels.items()}
-    return Answer(
-        labels, {"ranIterations": found.ran_iterations, "didConverge": found.did_converge}
+    return Answer.by_node(
+        call.graph,
+        labels,
+        summary={"ranIterations": found.ran_iterations, "didConverge": found.did_converge},
     )
 
 
@@ -454,19 +471,20 @@ def _levelled(call: Call, found: communities.Communities, summary: dict[str, Any
     consecutive = bool(call.config["consecutiveIds"])
     levels = [algorithms.numbered(call.graph, level, consecutive) for level in found.levels]
     every = (
-        {node: [level[node] for level in levels] for node in call.graph}
+        [[level[node] for level in levels] for node in call.graph]
         if call.config["includeIntermediateCommunities"]
         else None
     )
-    return Answer(
+    return Answer.by_node(
+        call.graph,
         levels[-1],
-        {
+        summary={
             "ranLevels": len(levels),
             "modularity": found.modularities[-1],
             "modularities": found.modularities,
             **summary,
         },
-        beside={"intermediateCommunityIds": every or dict.fromkeys(call.graph)},
+        beside={"intermediateCommunityIds": every or [None] * len(call.graph)},
         mutates=every,
     )
 
@@ -570,13 +588,15 @@ def _triangle_count(call: Call) -> Answer:
         raise call.refused(
             "labelFilter", f"a list of up to three of the labels {', '.join(sorted(held))}"
         )
-    counts = algorithms.triangle_count(call.graph, call.whole("maxDegree", 0), asked)
+    counts = algorithms.triangle_count(
+        call.graph, call.whole("maxDegree", 0), [str(a) for a in asked]
+    )
     return Answer(counts, {"nodeCount": len(counts)})
 
 
 def _global_triangles(answer: Answer) -> dict[str, Any]:
     # A triangle is counted at each of its three nodes; a node left out answers -1.
-    return {"globalTriangleCount": sum(max(c, 0) for c in answer.values.values()) // 3}
+    return {"globalTriangleCount": int(answer.values.clip(min=0).sum()) // 3}
 
 
 def _local_clustering_coefficient(call: Call) -> Answer:
@@ -584,32 +604,26 @@ def _local_clustering_coefficient(call: Call) -> Answer:
     if prop is None:
         triangles = algorithms.triangle_count(call.graph)
     else:
-        held = {
-            node: count
-            for node, count in zip(call.graph, call.graph.property(str(prop)))
-            if count is not MISSING
-        }
+        held = call.graph.property(str(prop))
         # triangleCount answers -1 for a node above its maxDegree, whose triangles it did not count.
-        if len(held) != len(call.graph) or any(
-            not isinstance(count, int) or count < 0 for count in held.values()
-        ):
+        if any(not isinstance(c, int) or not 0 <= c <= algorithms.LARGEST for c in held):
             raise call.refused("triangleCountProperty", "a triangle count every node holds")
-        triangles = held
+        triangles = np.array(held, dtype=np.int64)
     found = algorithms.local_clustering_coefficient(call.graph, triangles)
     return Answer(found, {"nodeCount": len(found)})
 
 
 def _average_coefficient(answer: Answer) -> dict[str, Any]:
     held = answer.values
-    return {"averageClusteringCoefficient": sum(held.values()) / len(held) if held else 0.0}
+    return {"averageClusteringCoefficient": float(held.mean()) if len(held) else 0.0}
 
 
 def _k_core(call: Call) -> Answer:
-    return Answer(algorithms.k_core(call.graph))
+    return Answer.by_node(call.graph, algorithms.k_core(call.graph))
 
 
 def _degeneracy(answer: Answer) -> dict[str, Any]:
-    return {"degeneracy": max(answer.values.values(), default=0)}
+    return {"degeneracy": int(answer.values.max(initial=0))}
 
 
 triangle_count_stream, triangle_count_stats, triangle_count_mutate, triangle_count_write = (
