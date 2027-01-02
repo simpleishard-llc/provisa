@@ -2,6 +2,8 @@
 // between them. It is the graph itself and which label sets and types are chosen: no array of the
 // graph is copied to choose.
 
+use crate::led::Led;
+use crate::run::{Run, Stopped};
 use crate::Graph;
 
 #[derive(Clone, Debug)]
@@ -111,6 +113,26 @@ impl View {
             })?);
         }
         Ok(out)
+    }
+
+    /// Its relationships as the algorithms walk them, in the order of the nodes led to.
+    pub fn led(&self, run: &Run) -> Result<Led, Stopped> {
+        let links = &self.graph.links;
+        let nodes: Vec<u32> = self.nodes().map(|i| i as u32).collect();
+        let mut at = vec![LEFT_OUT; self.graph.nodes.ids.len()];
+        for (position, node) in nodes.iter().enumerate() {
+            at[*node as usize] = position as u32;
+        }
+        Led::of(nodes.len(), run, |position, some| {
+            let node = nodes[position] as usize;
+            for link in links.starts[node] as usize..links.starts[node + 1] as usize {
+                let chosen = self.types.as_ref().is_none_or(|t| t[links.type_of[link] as usize]);
+                let target = at[links.targets[link] as usize];
+                if chosen && target != LEFT_OUT {
+                    some.push(target);
+                }
+            }
+        })
     }
 }
 
