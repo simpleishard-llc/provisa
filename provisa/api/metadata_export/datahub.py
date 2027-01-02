@@ -86,6 +86,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from provisa.api.catalog_import.reader import (
+    BroaderTerm,
     CatalogReader,
     CatalogTerm,
     GlossaryListingFailed,
@@ -1681,7 +1682,7 @@ def _catalog_term(entity: dict[str, Any]) -> CatalogTerm:  # REQ-2247
                 f"DataHub glossary term {urn} inherits from {rel['entity']['urn']}, "
                 "which has no glossaryTermInfo"
             )
-        broader.append(parent["name"])
+        broader.append(BroaderTerm(parent["name"], rel["entity"]["urn"]))
     return CatalogTerm(
         name=props["name"],
         definition=(props.get("definition") or "").strip() or None,

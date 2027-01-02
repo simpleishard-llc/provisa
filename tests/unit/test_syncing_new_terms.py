@@ -27,7 +27,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.api.admin import syncing_import as si
-from provisa.api.catalog_import.reader import CatalogTerm, GlossaryListingFailed
+from provisa.api.catalog_import.reader import BroaderTerm, CatalogTerm, GlossaryListingFailed
 from provisa.api.errors import ApiError
 from provisa.api.metadata_export import sync_values as sv
 from provisa.core.repositories import catalog_standing_choice, catalog_sync_run
@@ -48,7 +48,9 @@ from tests.unit.test_syncing_review import (  # noqa: F401 - the shared fixtures
 )
 
 CUSTOMER = CatalogTerm("Customer", "A buyer.", (), "om-1")
-ENTERPRISE = CatalogTerm("Enterprise Customer", "A large buyer.", ("Customer",), "om-2")
+ENTERPRISE = CatalogTerm(
+    "Enterprise Customer", "A large buyer.", (BroaderTerm("Customer", "om-1"),), "om-2"
+)
 REGION = CatalogTerm("Region", None, (), "om-3")
 
 
@@ -241,16 +243,16 @@ async def test_provisas_side_of_a_new_term_is_refused_and_publishes_nothing(new_
 async def test_merging_keeps_one_term_and_fills_only_an_empty_definition(new_terms):
     customer = await _held_term("customer")
     await _apply(_take("om-1", into=customer))
-    # A second term of the catalog merged into the same one replaces its provenance, and its
+    # A second term of the catalog merged into the same one is recorded beside the first, and its
     # definition is not taken over the one now held; neither is offered again.
     await _apply(_take("om-2", into=customer))
 
     async with _conn() as conn:
         assert [t["name"] for t in await glossary_repo.list_terms(conn)] == ["customer"]
         merged = await glossary_repo.get_term(conn, customer)
-        (source,) = await glossary_repo.term_sources(conn, customer)
+        sources = await glossary_repo.term_sources(conn, customer)
     assert merged is not None and merged["definition"] == "A buyer."
-    assert (source["catalog"], source["catalog_ref"]) == ("mz", "om-2")
+    assert {(s["catalog"], s["catalog_ref"]) for s in sources} == {("mz", "om-1"), ("mz", "om-2")}
     assert set(_rows(await _review())) == {"Region"}
 
 
@@ -261,6 +263,177 @@ async def test_a_term_is_merged_only_into_one_proposed_for_it(new_terms):
         await _apply(_take("om-1", into=other))
     assert caught.value.code == "syncing.merge_not_proposed"
     assert await _latest() == {}
+
+
+# --- the broader link, whichever of the two is taken first --------------------------------------
+
+
+async def _kind_of() -> set[tuple[str, str]]:
+    """Every confirmed KIND_OF edge, as (narrower name, broader name)."""
+    async with _conn() as conn:
+        names = {t["id"]: t["name"] for t in await glossary_repo.list_terms(conn)}
+        return {
+            (names[a], names[b])
+            for a, b, rel_type in await glossary_repo.term_edges(conn)
+            if rel_type == "KIND_OF"
+        }
+
+
+async def _unlink(narrower: str, broader: str) -> None:
+    """A person removes the link."""
+    a, b = await _term(narrower), await _term(broader)
+    assert a is not None and b is not None
+    async with _conn() as conn:
+        assert await glossary_repo.remove_edge(conn, a["id"], b["id"], "KIND_OF")
+
+
+@pytest.mark.asyncio
+async def test_a_term_accepted_before_its_broader_one_is_linked_when_that_is_accepted(new_terms):
+    await _apply(_take("om-2"))
+    assert await _kind_of() == set()
+    await _apply(_take("om-1"))
+    assert await _kind_of() == {("enterprise customer", "customer")}
+
+
+@pytest.mark.asyncio
+async def test_a_term_accepted_before_its_broader_one_is_linked_when_that_is_merged(new_terms):
+    buyer = await _held_term("key customer")
+    await _apply(_take("om-2"))
+    await _apply(_take("om-1", into=buyer))
+    assert await _kind_of() == {("enterprise customer", "key customer")}
+
+
+@pytest.mark.asyncio
+async def test_a_term_is_linked_to_what_its_broader_one_was_merged_into_never_to_its_name(
+    new_terms,
+):
+    """The name "customer" is a term of its own here: the catalog's Customer became "key customer"."""
+    await _held_term("customer")
+    buyer = await _held_term("key customer")
+    await _apply(_take("om-1", into=buyer))
+    await _apply(_take("om-2"))
+    assert await _kind_of() == {("enterprise customer", "key customer")}
+
+
+@pytest.mark.asyncio
+async def test_a_term_is_not_linked_to_one_that_only_has_its_broader_ones_name(new_terms):
+    await _held_term("customer")
+    await _apply(_take("om-2"))
+    assert await _kind_of() == set()
+
+
+@pytest.mark.asyncio
+async def test_a_merged_term_is_linked_to_its_broader_one_taken_before(new_terms):
+    held = await _held_term("enterprise customers")
+    await _apply(_take("om-1"))
+    await _apply(_take("om-2", into=held))
+    assert await _kind_of() == {("enterprise customers", "customer")}
+
+
+@pytest.mark.asyncio
+async def test_each_term_merged_into_one_term_still_says_what_it_became(new_terms):
+    """A second merge into a term leaves the first one's record, so its narrower term is linked."""
+    new_terms.catalog.glossary.append(CatalogTerm("Customers", None, (), "om-4"))
+    buyer = await _held_term("key customer")
+    await _apply(_take("om-1", into=buyer))
+    await _apply(_take("om-4", into=buyer))
+    await _apply(_take("om-2"))
+    assert await _kind_of() == {("enterprise customer", "key customer")}
+
+
+@pytest.mark.asyncio
+async def test_two_terms_merged_into_one_are_not_linked_to_themselves(new_terms):
+    buyer = await _held_term("enterprise customer")
+    await _apply(_take("om-1", into=buyer), _take("om-2", into=buyer))
+    assert await _kind_of() == set()
+    assert set(_rows(await _review())) == {"Region"}
+
+
+@pytest.mark.asyncio
+async def test_a_link_a_person_removed_stays_removed(new_terms):
+    """Neither another term taken, nor a second broader term that became the same Provisa term,
+    brings it back."""
+    new_terms.catalog.glossary = [
+        CUSTOMER,
+        CatalogTerm("Customers", None, (), "om-4"),
+        CatalogTerm(
+            "Enterprise Customer",
+            "A large buyer.",
+            (BroaderTerm("Customer", "om-1"), BroaderTerm("Customers", "om-4")),
+            "om-2",
+        ),
+        REGION,
+    ]
+    await _apply(_take("om-2"))
+    await _apply(_take("om-1"))
+    assert await _kind_of() == {("enterprise customer", "customer")}
+    await _unlink("enterprise customer", "customer")
+
+    await _apply(_take("om-3"))
+    customer = await _term("customer")
+    assert customer is not None
+    await _apply(_take("om-4", into=customer["id"]))
+    assert await _kind_of() == set()
+
+
+@pytest.mark.asyncio
+async def test_a_link_a_steward_rejected_stays_rejected(new_terms):
+    from sqlalchemy import insert, select
+
+    from provisa.core.schema_org import glossary_term_edges as edges
+
+    narrower = await _held_term("enterprise customers")
+    broader = await _held_term("key customer")
+    async with _conn() as conn:
+        await conn.execute_core(
+            insert(edges).values(
+                from_term_id=narrower, to_term_id=broader, rel_type="KIND_OF", status="rejected"
+            )
+        )
+    await _apply(_take("om-2", into=narrower))
+    await _apply(_take("om-1", into=broader))
+    async with _conn() as conn:
+        (row,) = (await conn.execute_core(select(edges.c.status))).fetchall()
+    assert row.status == "rejected"
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_draft_is_not_linked_to(new_terms):
+    await _apply(_take("om-1"))
+    customer = await _term("customer")
+    assert customer is not None
+    async with _conn() as conn:
+        await glossary_repo.delete_term(conn, customer["id"])
+    await _apply(_take("om-2"))
+    async with _conn() as conn:
+        assert await glossary_repo.term_edges(conn) == []
+
+
+@pytest.mark.asyncio
+async def test_a_term_under_one_provisa_published_is_linked_to_that_term(new_terms):
+    """The broader term is never new from the catalog: Provisa put it there, so it is known."""
+    assert await _held_term("order") == 1  # the snapshot's term
+    new_terms.catalog.glossary.append(
+        CatalogTerm("Rush Order", None, (BroaderTerm("Order", f"{ORG_ID}:order"),), "om-5")
+    )
+    await _apply(_take("om-5"))
+    assert await _kind_of() == {("rush order", "order")}
+
+
+@pytest.mark.asyncio
+async def test_a_run_and_a_steward_taking_one_each_link_the_two(new_terms):
+    """The run takes the narrower term and holds the broader, which may be a duplicate; the
+    steward then merges it."""
+    customers = await _held_term("customers")
+    await _choose(catalog_standing_choice.CATALOG)
+    body = await si.import_job(ORG_ID, "mz")
+    assert body is not None
+    assert "Customer" in {h["object"] for h in body["held"]}
+    assert {"kind": sv.NEW_TERM, "object": "Enterprise Customer"} in body["applied"]
+    assert await _kind_of() == set()
+
+    await _apply(_take("om-1", into=customers))
+    assert await _kind_of() == {("enterprise customer", "customers")}
 
 
 # --- the standing choice -----------------------------------------------------------------------
