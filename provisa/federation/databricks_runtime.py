@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Iterator
+from io import BytesIO
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -63,6 +64,15 @@ def _connection_lost(exc: BaseException) -> bool:
     from databricks.sql.exc import InterfaceError, OperationalError
 
     return isinstance(exc, (OperationalError, InterfaceError))
+
+
+def _close_connection(conn: Any) -> None:
+    """Close ``conn``, first dropping a request the deadline cut before it was sent. The connector
+    keeps those bytes and sends them ahead of its close request: the warehouse would run the
+    statement, a landing's INSERT included, after its request had failed, and keep the session.
+    It offers no way to drop them, so its transport's write buffer is replaced."""
+    conn.session.backend._transport._THttpClient__wbuf = BytesIO()
+    conn.close()
 
 
 class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
@@ -102,7 +112,7 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         # One connection opens now, so an unreachable warehouse or a refused token fails here.
         self._pool: BlockingPool[Any] = BlockingPool(
             _open,
-            lambda conn: conn.close(),
+            _close_connection,
             minsize=1,
             maxsize=SOURCE_POOL_MAX,
             wait_s=_POOL_WAIT_S,

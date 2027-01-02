@@ -252,13 +252,22 @@ def cut(monkeypatch: pytest.MonkeyPatch) -> str:
     return _CUT
 
 
-def test_a_read_is_not_answered_with_one_the_deadline_cut(runtime, cut) -> None:
+def _never_sent(warehouse: _Warehouse) -> None:
+    """The cut statement did not run after its request had failed, and its session was closed."""
+    assert [sql for _session, sql in warehouse.ran] == ["SELECT next"]
+    assert warehouse.closed == warehouse.sessions[:1]
+
+
+def test_a_read_is_not_answered_with_one_the_deadline_cut(warehouse, runtime, cut) -> None:
     with request_deadline.within(0.3), pytest.raises(TimeoutError):
         runtime.run_arrow(cut)
     assert runtime.run_arrow("SELECT next").column(0).to_pylist() == _want("SELECT next")
+    _never_sent(warehouse)
 
 
-def test_a_read_is_not_answered_with_a_landing_the_deadline_cut(runtime, cut, monkeypatch) -> None:
+def test_a_read_is_not_answered_with_a_landing_the_deadline_cut(
+    warehouse, runtime, cut, monkeypatch
+) -> None:
     from provisa.federation import databricks_store
 
     monkeypatch.setattr(
@@ -268,6 +277,7 @@ def test_a_read_is_not_answered_with_a_landing_the_deadline_cut(runtime, cut, mo
     with connection_loop() as loop, request_deadline.within(0.3), pytest.raises(RequestError):
         loop.run(runtime.land_table(schema="s", table="t", columns=columns, rows=rows))
     assert runtime.run_arrow("SELECT next").column(0).to_pylist() == _want("SELECT next")
+    _never_sent(warehouse)
 
 
 def _checked_out(rt: Any) -> int:
