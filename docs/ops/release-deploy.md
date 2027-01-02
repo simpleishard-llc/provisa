@@ -278,8 +278,8 @@ bad release is answered by the next release.
 
 ## What the two slots share
 
-Each slot has its own VMs, its own disks (test copies until the cutover), its own Redis and its own
-folder of nightly dumps. Its engines run in a Kubernetes namespace of their own,
+Each slot has its own VMs and its own disks, which are test copies until the cutover. Redis runs on
+the slot's VM, and the nightly dumps go to a folder named after the slot. Its engines run in a Kubernetes namespace of their own,
 `provisa-engines-<slot>`, with their own grants and secrets. A slot made before this, such as 524,
 has its engines in `provisa-engines`.
 
@@ -298,8 +298,12 @@ Both slots use these:
 | The control database's password | It is stored in the database that is copied. |
 | The sign-in project and AskAmerica | The same people sign in after the switch. The release only reads them. |
 
-Sources an organization has connected are not separated. The copy holds their connections, so a
-scheduled job that runs during the test can reach them.
+These are not separated yet, because only the application can hold them back. The servers under test
+act on what the copied control database holds:
+
+- They join the same Kafka consumer groups as the live servers and can take their messages.
+- They run the copy's schedules and call its webhooks.
+- They read and write the sources organizations have connected.
 
 ## Cost and limits
 

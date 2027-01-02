@@ -348,7 +348,8 @@ provider "kubernetes" {
 # One per release slot (REQ-2421, slots.tf), with the grants below in each: a shard's catalogs point at
 # the databases of the server that started it, so a release under test never shares one with the live
 # release. A removed slot's namespace is deleted with it, its engines and their Secrets included:
-# the control plane applies all of them again at every wake.
+# the control plane applies a shard's manifests at its wake, and writes its Secrets' contents from the
+# control DB as it builds the runtimes and catalogs that read them.
 resource "kubernetes_namespace" "engines" {
   for_each = local.engine_namespaces
   metadata {

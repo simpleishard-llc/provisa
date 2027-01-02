@@ -2148,8 +2148,7 @@ stage_tree_builds() {
 # that stopped it. Run from a checkout of the tag: the verifies are this checkout's. Never run
 # against cloud-dev without the maintainer's go.
 #
-# The pair under test shares nothing with the live one that either reads or writes (maintainer
-# 2026-12-31): it has its own servers, its own copies of the control DB and the object store, its own
+# The pair under test is apart from the live one (maintainer 2026-12-31): it has its own servers, its own copies of the control DB and the object store, its own
 # Redis and demo stores (on its own VMs), its own engines (a namespace of its own, with its own grants
 # and Secrets), and its own folder of nightly dumps. It is given neither the mail key nor the Stripe
 # secret key until the cutover (give_live_credentials): its copy names real people and customers.
@@ -2163,6 +2162,9 @@ stage_tree_builds() {
 #   the control DB's password        it is stored in the database that is copied. Redis's and MinIO's are
 #                                    the deployment's too, each slot's store at an address of its own.
 #   the sign-in project, AskAmerica  the same people sign in after the switch; the release only reads them.
+# Not separated yet, because only the app can: what the copied control DB makes its servers do outside.
+# They join the live Kafka consumer groups and take their messages, run the schedules and webhooks the
+# copy holds, and read and write the sources organizations have connected.
 GITHUB_REPO="${GITHUB_REPO:-simpleishard-llc/provisa}"
 # Where the deployment is applied from: its terraform.tfvars, state and initialised providers, in
 # the primary checkout.
@@ -3120,7 +3122,8 @@ release_wait_window() {
 
 # The inactive pair deleted, its addresses and its engines' namespace with it, and each read back gone: after the rollback
 # window, or after a rollback (the new pair then, with its test copies). Only that slot's resources
-# may be deleted, and only while both disks are on the coordinator that stays.
+# may be deleted, and only while both disks are on the coordinator that stays. The engine resources are
+# targeted whole, as SLOT_RESOURCES says why: a release ended before its create never applied their moves.
 release_finish() {
   local doomed namespace keep keep_c coord sandbox
   case "$PHASE" in
@@ -3154,9 +3157,8 @@ release_finish() {
     "google_compute_address.coordinator_internal[\"$doomed\"]" "google_compute_instance.coordinator[\"$doomed\"]" \
     "google_compute_address.sandbox_internal[\"$doomed\"]" "google_compute_instance.sandbox[\"$doomed\"]" \
     "google_compute_instance_iam_member.sandbox_power[\"$doomed\"]" \
-    "kubernetes_namespace.engines[\"$namespace\"]" \
-    "kubernetes_role.engine_operator[\"$namespace\"]" "kubernetes_role_binding.engine_operator[\"$namespace\"]" \
-    "kubernetes_role.engine_stopper[\"$namespace\"]" "kubernetes_role_binding.engine_stopper[\"$namespace\"]"
+    kubernetes_namespace.engines kubernetes_role.engine_operator kubernetes_role_binding.engine_operator \
+    kubernetes_role.engine_stopper kubernetes_role_binding.engine_stopper
   # The instances' boot disks carry their names.
   require_gone instances "$coord" --zone "$ZONE"
   require_gone disks "$coord" --zone "$ZONE"

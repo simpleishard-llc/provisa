@@ -217,7 +217,7 @@ def test_the_module_outside_paths_the_archive_takes_are_the_ones_it_reads():
 def test_the_var_files_are_the_deployments_own_and_a_slot_added_later_is_planned(deployment):
     """slots_json replaces its file, or makes the first one, after the module was prepared."""
     done = deployment.run(
-        f"release_module {_TAG}\nslots_json add new {_TAG} ctl obj\nrelease_apply x a.b\n"
+        f"release_module {_TAG}\nslots_json add new {_TAG} ctl obj ns\nrelease_apply x a.b\n"
         "slots_json activate new\nrelease_apply x a.b"
     )
     assert done.returncode == 0, done.stderr

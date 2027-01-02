@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 04b08437-d8d4-44c2-a18f-51d860afea84
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -360,7 +361,9 @@ def test_a_removed_slots_namespace_is_deleted_with_it_and_read_back(
     assert done.returncode == 0, done.stderr
     apply = log[0]
     for resource in _ENGINE_RESOURCES:
-        assert f'{resource}["{namespace}"]' in apply, resource
+        # Whole: a release ended before its create has not applied the moves, and terraform refuses
+        # a target that leaves out an instance it moves.
+        assert f" {resource} " in f"{apply} ", resource
     allowed = apply.removeprefix("release_apply ").split(" google_compute_address", 1)[0]
     assert re.search(allowed, f'kubernetes_namespace.engines["{namespace}"] delete')
     kept = _NAMESPACE if namespace == "provisa-engines" else "provisa-engines"
