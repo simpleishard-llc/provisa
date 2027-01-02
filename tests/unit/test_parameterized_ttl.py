@@ -263,17 +263,36 @@ def _gql_state():
     ("columns", "own", "kept"),
     [
         (
-            [{"column_name": "id", "data_type": "integer", "gql_selection": None}],
+            [
+                {
+                    "column_name": "id",
+                    "data_type": "integer",
+                    "gql_selection": None,
+                    "missing_at_source": False,
+                }
+            ],
             None,
             600,
         ),  # no argument: the source's TTL, not a fixed 300
-        ([{"column_name": "id", "data_type": "integer", "gql_selection": None}], 45, 45),
+        (
+            [
+                {
+                    "column_name": "id",
+                    "data_type": "integer",
+                    "gql_selection": None,
+                    "missing_at_source": False,
+                }
+            ],
+            45,
+            45,
+        ),
         (
             [
                 {
                     "column_name": "_nf_breed",
                     "data_type": "text",
                     "native_filter_type": "graphql_arg",
+                    "missing_at_source": False,
                 }
             ],
             45,
@@ -319,7 +338,12 @@ async def test_a_graphql_remote_table_with_arguments_and_no_ttl_is_read_per_stat
         "table_name": "pets",
         "source_id": "ghsrc",
         "columns": [
-            {"column_name": "_nf_breed", "data_type": "text", "native_filter_type": "graphql_arg"}
+            {
+                "column_name": "_nf_breed",
+                "data_type": "text",
+                "native_filter_type": "graphql_arg",
+                "missing_at_source": False,
+            }
         ],
     }
     with (

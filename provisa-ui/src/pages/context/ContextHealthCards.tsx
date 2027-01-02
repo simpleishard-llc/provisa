@@ -15,6 +15,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Code, Divider, Group, Progress, Stack, Text } from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
+import { RelativeTime } from "../../components/RelativeTime";
 import {
   draftTermFromDescription,
   fetchOntologyDrift,
@@ -32,6 +33,7 @@ import {
   fetchClassificationAwaiting,
   fetchColumnCoverage,
   fetchRelationshipConsistency,
+  fetchSourceLosses,
   fetchSuspiciousRelationships,
   fetchTagsLost,
   type AwaitingTable,
@@ -39,6 +41,7 @@ import {
   type CoverageCounts,
   type RelationshipConsistency,
   type ScheduledRelationshipChecks,
+  type SourceLoss,
   type SuspiciousRelationship,
   type TagLoss,
   type WaitingRelationship,
@@ -477,6 +480,60 @@ export function TagsLostCard() {
             ))}
             {hidden > 0 && (
               <Text size="xs" c="dimmed" data-testid="health-tags-lost-hidden">
+                {t("contextViews.hiddenPlaces", { count: hidden })}
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** One table or column missing at its source, linked to where it is edited, and when it was found. */
+function SourceLossRow({ loss, index }: { loss: SourceLoss; index: number }) {
+  const { t } = useTranslation();
+  const testId = `health-source-losses-object-${index}`;
+  return (
+    <Stack gap={0} data-testid={`health-source-losses-${index}`}>
+      <Text size="xs" truncate="end">
+        {loss.column === null ? (
+          <EntityLink kind="table" id={loss.tableId} testId={testId}>
+            {loss.tableRef}
+          </EntityLink>
+        ) : (
+          <EntityLink kind="column" id={loss.column} table={loss.tableId} testId={testId}>
+            {`${loss.tableRef}.${loss.column}`}
+          </EntityLink>
+        )}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {t("contextHealth.sourceLossFound")} <RelativeTime value={loss.foundAt} />
+      </Text>
+    </Stack>
+  );
+}
+
+/** REQ-1387 (amended 2026-11-14): the tables and columns missing at their source, kept with their
+ * links, each until its source has it again or a person takes it out of the model. */
+export function SourceLossesCard() {
+  const { t } = useTranslation();
+  const read = useViewRead(fetchSourceLosses);
+  return (
+    <HealthCard title={t("contextHealth.sourceLossTitle")} testId="health-source-losses">
+      <Body read={read} testId="health-source-losses">
+        {({ count, losses, hidden }) => (
+          <Stack gap={4}>
+            <CountLine
+              label={t("contextHealth.sourceLossCount")}
+              count={count}
+              testId="health-source-losses-total"
+            />
+            {losses.map((loss, i) => (
+              <SourceLossRow key={`${loss.tableId}.${loss.column}`} loss={loss} index={i} />
+            ))}
+            {hidden > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-source-losses-hidden">
                 {t("contextViews.hiddenPlaces", { count: hidden })}
               </Text>
             )}

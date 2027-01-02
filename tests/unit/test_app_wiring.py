@@ -100,6 +100,7 @@ def _rcol(name, dt="bigint", pk=False):
         "element_type": None,
         "native_type": None,
         "native_platform": None,
+        "missing_at_source": False,
         "subtype": None,  # REQ-2171
         "gql_selection": None,  # REQ-308
     }

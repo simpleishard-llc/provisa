@@ -1473,7 +1473,11 @@ async def _load_graphql_remote_sources_from_db() -> None:
                                     _table_columns_t.c.gql_selection,
                                     _table_columns_t.c.gql_object_type,
                                     _table_columns_t.c.gql_is_list,
-                                ).where(_table_columns_t.c.table_id == tr["id"])
+                                ).where(
+                                    _table_columns_t.c.table_id == tr["id"],
+                                    # REQ-2248: a column taken out of the model is not read.
+                                    _table_columns_t.c.retired.is_(False),
+                                )
                             )
                         ).fetchall()
                     ]

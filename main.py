@@ -9,6 +9,7 @@
 # permission from the copyright holder.
 
 import faulthandler
+import gc
 import os
 import signal
 import sys
@@ -34,6 +35,11 @@ if _env_file.exists():
             if not os.environ.get(_k.strip()):
                 os.environ[_k.strip()] = _v.strip()
 
+# What the import and the app's creation make lives as long as the process: a collection meanwhile
+# walks all of it and frees nothing, and they were a fifth of a process's start (REQ-2006: a demo's
+# visitor waits on one). Kept out of every later collection too.
+gc.disable()
+
 # Imported after the .env load above, not before: create_app() reads configuration at import time,
 # so hoisting this to the top would build the app from an environment the loop had not filled yet.
 # Importing provisa also points zoneinfo at the pinned tzdata package, not the host's zoneinfo
@@ -49,3 +55,5 @@ faulthandler.register(signal.SIGUSR1, all_threads=True)
 faulthandler.enable()
 
 app = create_app()
+gc.freeze()
+gc.enable()
