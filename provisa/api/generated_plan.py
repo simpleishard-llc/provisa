@@ -76,7 +76,12 @@ from typing import Any
 from graphql import GraphQLError, GraphQLSchema
 
 from provisa.compiler.params import ValueRead, recorded_uses
-from provisa.compiler.parser import GraphQLValidationError, parse_query
+from provisa.compiler.conditional_selection import selected
+from provisa.compiler.parser import (
+    GraphQLValidationError,
+    coerce_variable_defaults,
+    parse_query,
+)
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_types import CompilationContext, CompiledQuery
 from provisa.compiler.sql_where import _ISO_DATE_RE, decimal_digits
@@ -520,10 +525,9 @@ def compile_generated_graphql(  # REQ-1877, REQ-1986
     )
 
     def compile_text(text: str, values: dict[str, Any]) -> Planned:
-        return Planned(
-            None,
-            tuple(compile_query(parse_query(schema, text, ctx=ctx), ctx, values, row_ids=row_ids)),
-        )
+        document = parse_query(schema, text, ctx=ctx)
+        document = selected(document, coerce_variable_defaults(document, values))
+        return Planned(None, tuple(compile_query(document, ctx, values, row_ids=row_ids)))
 
     from provisa.audit.graphql import unoffered_writes_recorded
 

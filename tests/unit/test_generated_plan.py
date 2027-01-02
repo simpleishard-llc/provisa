@@ -219,6 +219,20 @@ def test_a_kept_sized_numeric_shape_binds_each_request_s_exact_digits(env):
         env.fresh(template.format("abc"))
 
 
+def test_a_condition_reads_each_request_s_own_boolean(env):
+    """``@include``'s Boolean is part of the shape: each value has its own kept plan."""
+    text = (
+        "query($w: Boolean!, $n: Int) "
+        "{ orders(where: {id: {gt: $n}}) { id region @include(if: $w) } }"
+    )
+    left = {True: ["id", "region"], False: ["id"]}
+    for n, w in enumerate((True, False, True, False)):
+        (compiled,) = env.run(text, {"w": w, "n": n})
+        assert [c.field_name for c in compiled.columns] == left[w]
+        assert compiled.params[0] == n
+    assert env.run("{ orders @skip(if: true) { id } }") == []
+
+
 def test_each_caller_gets_its_own_parameter_lists(env):
     text = "{ orders(where: {id: {eq: 5}}) { id } }"
     first = env.run(text)

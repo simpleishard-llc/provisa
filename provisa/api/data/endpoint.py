@@ -39,7 +39,7 @@ from typing import Any, cast
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse as StarletteJSONResponse, Response
-from graphql import GraphQLSyntaxError, OperationType
+from graphql import GraphQLError, GraphQLSyntaxError, OperationType
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -56,6 +56,8 @@ from provisa.cache import encoded
 from provisa.cache.middleware import build_cache_headers
 from provisa.federation.replica_state import ReplicaBuilding
 from provisa.compiler.hints import extract_graphql_hints
+from provisa.compiler.conditional_selection import selected, selects_nothing
+from provisa.compiler.left_out import NotAvailable
 from provisa.compiler.parser import GraphQLValidationError, coerce_variable_defaults, parse_query
 from provisa.compiler.sql_gen import SampleRefused, compile_query
 from provisa.executor import stats as _qs_mod
@@ -489,14 +491,15 @@ async def _answer_graphql(
     )
     rls = surface.rls
 
-    # REQ-259: the role the org's subgraph serves as is served the federated form of its own
-    # schema -- its tables plus _service and _entities -- and no other role is.
+    # REQ-259: the role whose schema the org's subgraph publishes is served the federated form of
+    # it -- its tables plus _service and _entities. Any other role is served its own schema; what
+    # a router asks as that role by the published one is read below (routed_read).
     from provisa.api.data import federation as _federation
 
     _subgraph = _federation.subgraph(state)
     fed = (
         _federation.federated(surface, state.active_org_id, role_id, schema)
-        if _subgraph.enabled and _subgraph.role == role_id
+        if _subgraph.enabled and _subgraph.sdl_role == role_id
         else None
     )
     if fed is not None:
@@ -515,9 +518,11 @@ async def _answer_graphql(
             if text == request.query
             else parse_query(schema, text, ctx=ctx)
         )
+        values = coerce_variable_defaults(of_text, variables)
+        of_text = selected(of_text, values)
         return (
             _build_directives_with_legacy(text, of_text, extract_graphql_hints(text)),
-            compile_query(of_text, ctx, coerce_variable_defaults(of_text, variables)),
+            compile_query(of_text, ctx, values),
         )
 
     plan_request = PlanRequest(
@@ -547,8 +552,22 @@ async def _answer_graphql(
         try:
             with unoffered_writes_recorded(request.query, role_id, ctx, state):  # REQ-1386
                 document = plan_request.document(schema, request.query, ctx, parse_query)
-        except GraphQLValidationError as e:
-            raise GraphQLDocumentError([err.message for err in e.errors]) from e
+        except _federation.UNSEEN as e:
+            routed = (
+                _federation.routed_read(
+                    state, surface, role_id, schema, request.query, request.variables
+                )
+                if fed is None
+                and output_format == "json"
+                and (x_provisa_normalized or "").lower() != "true"
+                else None
+            )
+            if routed is not None:
+                document, fed_read = routed
+            elif isinstance(e, GraphQLValidationError):
+                raise GraphQLDocumentError([err.message for err in e.errors]) from e
+            else:
+                raise
         except GraphQLSyntaxError as e:
             raise GraphQLDocumentError([e.message]) from e
         # REQ-2167: a mutation is never executed over GET.
@@ -563,11 +582,21 @@ async def _answer_graphql(
                 headers={"Allow": "POST"},
             )
 
-        directives = _build_directives_with_legacy(request.query, document, _legacy_hints)
+        # What @skip and @include leave out is out of every step below.
         effective_variables = coerce_variable_defaults(document, request.variables)
+        try:
+            document = selected(document, effective_variables)
+        except GraphQLError as e:
+            raise GraphQLDocumentError([e.message]) from e
+        directives = _build_directives_with_legacy(request.query, document, _legacy_hints)
 
         if fed is not None:
-            fed_read = _federation.federation_read(document, effective_variables, fed)
+            fed_read = _federation.federation_read(
+                document,
+                effective_variables,
+                fed,
+                _federation.reader(state, surface, role_id, schema),
+            )
             if isinstance(fed_read, _federation.ServiceRead):
                 return JSONResponse(fed_read.answer(fed.sdl))
 
@@ -595,7 +624,7 @@ async def _answer_graphql(
 
     steward_hint = directives.steward_hint
     observed = http_graphql.observed_request()
-    if observed is not None and fed is None:
+    if observed is not None and fed is None and fed_read is None:
         observed.decide(role, role_id, schema, ctx, directives)  # REQ-2404
 
     # REQ-1910: request entry for GraphQL over HTTP — the same resolution the pipeline's other
@@ -708,26 +737,34 @@ async def _answer_graphql(
                         role_id,
                         raw_request,
                     )
-                elif isinstance(fed_read, _federation.EntitiesRead):
-                    # REQ-259: _entities is read as the governed query it was rewritten into, as
-                    # the subgraph's declared role, and answered in the router's shape.
-                    governed = await _handle_query(
-                        fed_read.document,
-                        ctx,
-                        state,
-                        fed_read.variables,
-                        role,
-                        "json",
-                        role_id,
-                        steward_hint=steward_hint,
-                        query_session_props=directives.to_session_props(),
-                        cache_ttl=cache_hint.ttl,
-                        cache_opt_in=cache_hint.opt_in,
-                        debug_trace=trace_hint,
-                        directives=directives,
-                        streamed=False,
-                    )
-                    response = JSONResponse(fed_read.answer(loads(bytes(governed.body))))
+                elif fed_read is not None:
+                    if isinstance(fed_read, _federation.EntitiesRead):
+                        # REQ-259: an entity the caller's rights refuse is null, and the others
+                        # are answered.
+                        fed_read = await _federation.answerable(fed_read, state, surface, role_id)
+                    # What the caller can see nothing of is not read.
+                    body: dict = {"data": {}}
+                    if fed_read.document is not None:
+                        # REQ-259: what a router asks is read as the governed query it was
+                        # rewritten into, as the caller, and answered in the router's shape.
+                        governed = await _handle_query(
+                            fed_read.document,
+                            ctx,
+                            state,
+                            fed_read.variables,
+                            role,
+                            "json",
+                            role_id,
+                            steward_hint=steward_hint,
+                            query_session_props=directives.to_session_props(),
+                            cache_ttl=cache_hint.ttl,
+                            cache_opt_in=cache_hint.opt_in,
+                            debug_trace=trace_hint,
+                            directives=directives,
+                            streamed=False,
+                        )
+                        body = loads(bytes(governed.body))
+                    response = JSONResponse(fed_read.answer(body))
                 else:
                     response = await _handle_query(
                         document,
@@ -1643,6 +1680,8 @@ async def _handle_query(
     command_sels: list = []
     if plan is not None:
         prepared = plan.prepared_copies()
+    elif selects_nothing(document):
+        return JSONResponse(content={"data": {}}, headers=build_cache_headers(None))
     else:
         # REQ-1365: the meta domain's resolve(uri, as_of, as_recorded) dereferences a semantic
         # address through the one pipeline.
@@ -1725,6 +1764,9 @@ async def _handle_query(
                     )
         except SampleRefused as exc:
             raise GraphQLDocumentError([str(exc)]) from exc
+        except NotAvailable as exc:
+            # REQ-2426: what @skip left is a relationship left out for the reader alone.
+            raise GraphQLDocumentError([exc.message]) from exc
         if not command_sels and not prepared:
             raise ApiError(400, "data.no_query_fields", "No query fields found")
 

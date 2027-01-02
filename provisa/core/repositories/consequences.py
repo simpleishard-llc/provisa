@@ -156,7 +156,8 @@ async def _columnless(conn: "Connection", change: Change) -> list[Affected]:
     every kind's. Any other save takes nothing out of it that another object refers to, so none is
     affected: a glossary term kept in service, clearing the deprecation the model set when it lost
     its last column (REQ-2147); an agent, which is referred to by its name alone (REQ-2465); a role,
-    referred to by its id alone, whose default lists change (REQ-2219)."""
+    referred to by its id alone, whose default lists change (REQ-2219); a data product, whose
+    questions no other object refers to (REQ-2180)."""
     if change.deletes:
         return await _deletion(conn, change)
     if change.drops_columns:
@@ -169,7 +170,7 @@ JUDGEMENTS: dict[str, Judgement] = {
     "channel": _deletion,  # REQ-2411: its members, invitations and posts go with it
     "command": _deletion,
     "creation_request": _deletion,  # REQ-2340: the requests held on it go with it
-    "data_product": _deletion,
+    "data_product": _columnless,  # REQ-2180: its questions change with nothing taken out
     "domain": _deletion,
     "glossary_term": _columnless,  # REQ-2147: kept in service with nothing taken out
     "metric": _deletion,
