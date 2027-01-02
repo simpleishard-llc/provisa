@@ -350,7 +350,7 @@ def test_the_distance_is_written_in_each_engine_s_indexed_form():
         sql, "postgres", pgvector=True
     )
     trino = _lower_sql(sqlglot.transpile(sql, read="postgres", write="trino")[0], "trino")
-    assert "(1 - COSINE_SIMILARITY(" in trino
+    assert "(1 - CASE WHEN DOT_PRODUCT(" in trino and "ELSE COSINE_SIMILARITY(" in trino
 
 
 # -- the engine seam ---------------------------------------------------------------------------
