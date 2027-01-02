@@ -87,15 +87,28 @@ class _Driver:
 
 
 async def _dispatched(dialect: str, command: dict, args: dict) -> tuple[list[dict], _Driver]:
+    """``command`` called with ``args``, its source's catalog listing the procedure it declares."""
     pool, driver = SourcePool(), _Driver(dialect)
+    parameters = [ProcedureParameter(**p) for p in command["binding"]["procedure"]]
+    listed = DiscoveredRoutine(
+        schema_name="shop",
+        routine_name=command["function_name"],
+        kind="mutation",
+        returns_setof=False,
+        procedure=tuple(parameters),
+    )
     await pool.add_driver("s1", driver, dialect, made_at=0)
     state = SimpleNamespace(
         roles={"ops": {"id": "ops", "capabilities": []}},
         source_pools=pool,
+        source_types={"s1": "jdbc"},
         udf_trace_sink=MemoryUdfTraceSink(),
         minted_sessions=[],
     )
-    return await dispatch_function(command, args, state, "ops"), driver
+    with pytest.MonkeyPatch.context() as patched:
+        listing = AsyncMock(return_value=[listed])
+        patched.setattr("provisa.api.admin.introspect.native_routines", listing)
+        return await dispatch_function(command, args, state, "ops"), driver
 
 
 _FORMS = {
