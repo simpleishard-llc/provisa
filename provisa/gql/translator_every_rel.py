@@ -621,7 +621,11 @@ class _EveryRelMixin:  # mixin for _Translator
             return _value_of(var, "id"), var in self._every_rel_clause_cols
         elif var in self._domain_nodes:
             # Its union's identity, where it is held: its own alias, or a WITH carrying it.
-            return exp.column("__id", table=self._var_table.get(var, (var, None))[0]), False
+            from provisa.gql.expr_context import told_identity
+
+            identity = told_identity(self, var)  # type: ignore[arg-type]
+            assert identity is not None  # a union holds its nodes' identities
+            return identity, False
         elif nm is not None:
             alias = self._var_table[var][0]
             return as_told(node_identity(alias, nm), (alias, nm)), False

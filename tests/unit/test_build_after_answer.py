@@ -329,3 +329,41 @@ async def test_a_pass_its_build_runs_itself_is_not_run_by_a_draining_worker_too(
     await asyncio.to_thread(left.result, 30)
     assert [phase for name, phase in ran if name == "second"] == _ALL
     assert (first.record.outcome, second.record.outcome) == (rebuild_trace.RAN, rebuild_trace.RAN)
+
+
+async def test_a_pass_waits_until_the_sandbox_open_it_was_built_in_is_over():
+    """REQ-2006: a sandbox's own process finishes its open and is then asked for its first page:
+    a pass run beside the open took its time from it. It runs bound to the org its build ran
+    bound to, and runs when the open fails too."""
+    from provisa.api import build_after_answer
+    from provisa.core.request_context import current_org, reset_current_org, set_current_org
+
+    key = "sbx0123456789ab"
+    ran: list[str | None] = []
+    begun = _Gate()
+
+    async def step() -> None:
+        await begun()
+        ran.append(current_org.get())
+
+    build_pass = build_after_answer.Pass(
+        record=rebuild_trace.AfterAnswer(
+            runtime=key, org_id=key, env="prod", cause="org build", stamps={}
+        ),
+        steps={phase: step for phase in _ALL},
+    )
+    with pytest.raises(RuntimeError, match="the open failed"):
+        with build_after_answer.after_an_open():
+            token = set_current_org(key)
+            try:
+                build_after_answer.publish(build_pass)
+                build_after_answer.start(key)
+            finally:
+                reset_current_org(token)
+            assert build_after_answer.draining(key) is None and ran == []
+            raise RuntimeError("the open failed")
+    worker = build_after_answer.draining(key)
+    assert worker is not None
+    begun.open()
+    await asyncio.to_thread(worker.result, 30)
+    assert ran == [key] * len(_ALL)

@@ -47,7 +47,7 @@ from provisa.gql.expr_ast import (
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
-from provisa.gql.node_keys import as_told, label_of
+from provisa.gql.node_keys import label_of
 from provisa.gql.path_walk import (
     UNLABELLED_ENDS,
     _json_list,
@@ -1483,13 +1483,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         if clause.variable and far_var:
             from provisa.gql.select_builder import node_identity
 
-            anchor_at = (anchor.variable or anchor_nm.table_name, anchor_nm)
-            anchor_id = as_told(node_identity(*anchor_at), anchor_at)
-            far_id = (
-                _free_id(far_var)
-                if far_nm is None
-                else as_told(node_identity(far_var, far_nm), (far_var, far_nm))
-            )
+            # The path's value names them: each as the role reads it.
+            anchor_id = node_identity(anchor.variable or anchor_nm.table_name, anchor_nm)
+            far_id = _free_id(far_var) if far_nm is None else node_identity(far_var, far_nm)
             ends = (far_id, anchor_id) if reverse else (anchor_id, far_id)
             self._walk_paths[clause.variable] = ends  # type: ignore[attr-defined]
         return result

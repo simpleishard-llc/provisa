@@ -16,14 +16,17 @@ read, as a relationship's join reads it, and no answer holds it (:func:`told_by`
 statement answers the key (a node's identity, ``_id``, ``id(n)``), it is a column as any other:
 masked as the role's mask says, or refused.
 
-A WITH carries the real key beside the node's columns under a name of its own (:func:`apart`),
-which no property is, so nothing a later clause answers can read it."""
+A WITH carries the real key beside the node's columns, and a union of labels its nodes' real
+identity beside the one the role reads, each under a name reserved to Provisa
+(``domain_policy.RESERVED_PREFIX``): the identifier is marked as the compiler's own, and a statement
+that writes the name itself is refused (V008), so no alias is ever the column a key is in. Where the
+key goes from there is governance's to judge (``compiler.key_flow``)."""
 
 # Requirements: REQ-394, REQ-603
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -31,12 +34,19 @@ import sqlglot.expressions as exp
 
 from provisa.compiler.sql_validator import GovernanceRefused, ValidationViolation
 from provisa.compiler.walk_checks import as_key, not_withheld, withheld
-from provisa.core.domain_policy import trusted_mark
+from provisa.compiler.governed_relation import OWN_IDENTIFIER
+from provisa.compiler.sql_nodes import named_row
+from provisa.core.domain_policy import RESERVED_PREFIX, reserved_name, trusted_mark
 
 if TYPE_CHECKING:
     from provisa.gql.label_map import NodeMapping
 
-_APART = "__told_by_"
+_APART = f"{RESERVED_PREFIX}told_"
+#: The column of a union of labels' rows that holds a node's real identity, "Label|key", where the
+#: role does not read the key of one of them as it is stored, by whether the key of one is hidden
+#: from it. ``__id`` is the identity it reads.
+_UNION_TOLD = {False: f"{_APART}id", True: f"{_APART}id_hidden"}
+UNION_TOLD_NAMES = frozenset(_UNION_TOLD.values())
 #: On the name of a WITH's row read whole: what the role is served of the node it holds.
 _ROW = trusted_mark("provisa_node_row")
 
@@ -46,16 +56,37 @@ def key_columns(nm: "NodeMapping") -> tuple[str, ...]:
     return nm.key_columns or (nm.id_column,)
 
 
+def identifier(name: str) -> exp.Identifier:
+    """``name``, quoted, marked as the compiler's own where it is one reserved to Provisa."""
+    written = exp.Identifier(this=name, quoted=True)
+    if reserved_name(name):
+        written.meta[OWN_IDENTIFIER] = True
+    return written
+
+
+def _carried_name(nm: "NodeMapping", column: str) -> str:
+    """The name a WITH carries ``nm``'s key column ``column`` under: by its place in the key, as an
+    engine cuts a long name short."""
+    return f"{_APART}{key_columns(nm).index(column)}"
+
+
+def beside(key: str, column: str) -> str:
+    """The name a WITH carries ``column`` of the node ``key`` under, beside another node's."""
+    return f"{column}.{key}" if names_carried_key(column) else f"{key}.{column}"
+
+
 def _column(alias: str | None, name: str) -> Any:
     return exp.Column(
-        this=exp.Identifier(this=name, quoted=True),
+        this=identifier(name),
         table=exp.Identifier(this=alias) if alias else None,
     )
 
 
 def told(alias: str | None, nm: "NodeMapping", column: str) -> Any:
     """``alias``'s key column ``column``, read to tell its node from another."""
-    return _column(alias, f"{_APART}{column}") if nm.key_carried else as_key(_column(alias, column))
+    if nm.key_carried:
+        return _column(alias, _carried_name(nm, column))
+    return as_key(_column(alias, column))
 
 
 def as_told(value: Any, *nodes: "tuple[str | None, NodeMapping]") -> Any:
@@ -70,6 +101,17 @@ def as_told(value: Any, *nodes: "tuple[str | None, NodeMapping]") -> Any:
         not_withheld(column)
         column.meta.update(read.meta)
     return value
+
+
+def union_told(alias: str, columns: Iterable[str]) -> Any:
+    """The real identity of ``alias``'s node, a row of a union of labels held in ``columns``; None
+    where ``__id`` is it."""
+    return next((_column(alias, c) for c in columns if c in UNION_TOLD_NAMES), None)
+
+
+def union_told_as(identity: Any, nodes: "Iterable[NodeMapping]") -> Any:
+    """``identity``, a node's real one, as the column of a union of ``nodes`` that holds it."""
+    return exp.alias_(identity, identifier(_UNION_TOLD[any(nm.key_hidden for nm in nodes)]))
 
 
 def answered(alias: str | None, nm: "NodeMapping", column: str) -> Any:
@@ -100,21 +142,35 @@ def whole_row(row: Any, nm: "NodeMapping", columns: list[str]) -> Any:
     """``row``, the name of a WITH's row that holds ``nm`` in ``columns`` (:func:`row_columns`),
     marked as it is to be read where it is read whole (:func:`served_rows`)."""
     row.meta[_ROW] = (
-        [c for c in columns if not c.startswith(_APART)],
+        [c for c in columns if not names_carried_key(c)],
         key_columns(nm) if nm.key_hidden else (),
+        [c for c in columns if names_carried_key(c)],
     )
+    return row
+
+
+def whole_union_row(row: Any, columns: Iterable[str]) -> Any:
+    """:func:`whole_row` of a node of a union of labels, held in ``columns``."""
+    told_by = [c for c in columns if c in UNION_TOLD_NAMES]
+    if told_by:
+        shown = [c for c in columns if c not in UNION_TOLD_NAMES]
+        row.meta[_ROW] = (shown, ("__id",) if told_by == [_UNION_TOLD[True]] else (), told_by)
     return row
 
 
 def served_rows(tree: exp.Expr) -> None:
     """Read each WITH's row ``tree`` reads whole (ORDER BY a, max(a)) as the columns the role is
     served of it, in place: the row holds the key beside them. A hidden key is among them, for
-    governance to refuse, as a node answered is."""
+    governance to refuse, as a node answered is. Where the row is only counted or tested for null,
+    it is its key."""
     for row in [c for c in tree.find_all(exp.Column) if _ROW in c.meta]:
-        shown, hidden = row.meta[_ROW]
-        read = [_column(row.name, c) for c in shown]
-        read += [withheld(_column(row.name, c)) for c in hidden]
-        row.replace(exp.Tuple(expressions=read))
+        shown, hidden, told_by = row.meta[_ROW]
+        if isinstance(row.parent, (exp.Is, exp.Count)):
+            row.replace(_column(row.name, told_by[0]))
+            continue
+        read = [(c, _column(row.name, c)) for c in shown]
+        read += [(c, withheld(_column(row.name, c))) for c in hidden]
+        row.replace(named_row(read))
 
 
 def row_columns(nm: "NodeMapping", columns: list[str]) -> list[str]:
@@ -123,14 +179,14 @@ def row_columns(nm: "NodeMapping", columns: list[str]) -> list[str]:
         return columns
     keys = key_columns(nm)
     shown = [c for c in columns if not (nm.key_hidden and c in keys)]
-    return [*shown, *(f"{_APART}{c}" for c in keys)]
+    return [*shown, *(_carried_name(nm, c) for c in keys)]
 
 
 def held(alias: str, nm: "NodeMapping | None", column: str) -> Any:
     """``column``, one of :func:`row_columns`, of the row ``alias`` holds."""
-    if nm is not None and column.startswith(_APART):
-        return told(alias, nm, column.removeprefix(_APART))
-    return exp.column(column, table=alias, quoted=True)
+    if nm is not None and names_carried_key(column):
+        return told(alias, nm, key_columns(nm)[int(column.removeprefix(_APART))])
+    return exp.Column(this=identifier(column), table=exp.to_identifier(alias, quoted=True))
 
 
 def carried(nm: "NodeMapping") -> "NodeMapping":

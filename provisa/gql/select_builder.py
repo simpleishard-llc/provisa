@@ -966,6 +966,13 @@ class SelectBuilderMixin:  # REQ-345, REQ-349, REQ-350, REQ-351
         object carries: the graph draws each node once."""
         return node_json(alias, nm)
 
+    def _node_or_value(self, value: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """``value``, one a statement returns: the star of a node's row (RETURN n) as the node."""
+        if not (isinstance(value, exp.Column) and isinstance(value.this, exp.Star)):
+            return value
+        (nm,) = {id(m): m for alias, m in self._var_table.values() if alias == value.table}.values()
+        return value if nm is None else node_json(value.table, nm)
+
     def _told_apart_as(self, expr: CypherExpr) -> tuple[str, bool] | None:
         """What tells the value of ``expr`` apart where it is a node, an edge or a path, and
         whether it is a list of them (TOLD_APART_AS); None for any other value."""

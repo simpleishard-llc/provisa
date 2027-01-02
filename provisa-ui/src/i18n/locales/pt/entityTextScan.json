@@ -35,6 +35,8 @@
     },
     "budgetLabel": "Orçamento",
     "budgetHelp": "Textos analisados novamente por ciclo.",
+    "intervalLabel": "Minutos entre varreduras",
+    "intervalHelp": "Com que frequência uma varredura começa. A página Gatilhos mostra quando a última foi executada e quando a próxima está prevista.",
     "saved": "Configuração de análise de texto salva",
     "scanNow": "Analisar agora"
   }

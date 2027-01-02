@@ -197,6 +197,15 @@ def _keyed(expr: CypherExpr) -> CypherExpr:
     return expr
 
 
+def _not_a_carried_column(name: str) -> str:
+    """``name``, which a statement reads of a value that is no variable's own; refused where it is
+    named as the columns a walk or a hop carries are (``__s0``, ``__trail``): it would be read of
+    them, whose real values the role may read masked (REQ-039)."""
+    if name.startswith("__"):
+        raise CypherTranslateError(f"{name} names a column of the compiler's, not a property")
+    return name
+
+
 def _anon(name: str, *args: exp.Expression) -> exp.Anonymous:
     return exp.Anonymous(this=name, expressions=list(args))
 
@@ -223,6 +232,20 @@ def graph_identity(t: "_Translator", var: str) -> exp.Expression | None:
         # A node of a union of labels' rows, where it is held (its union, or a WITH carrying it).
         return _col("__id", alias)
     return None
+
+
+def told_identity(t: "_Translator", var: str) -> exp.Expression | None:
+    """:func:`graph_identity`, read to tell the node ``var`` from another and never answered: by
+    its key's real value (node_keys)."""
+    identity = graph_identity(t, var)
+    alias, nm = t._var_table.get(var, (var, None))
+    if identity is None:
+        return None
+    if nm is not None:
+        return node_keys.as_told(identity, (alias, nm))
+    if var in t._all_rels_node_vars:
+        return identity
+    return node_keys.union_told(alias, t._union_columns.get(var, ())) or identity
 
 
 def _cut_refused(inner: exp.Expression) -> None:  # REQ-348
@@ -450,6 +473,8 @@ class TranslatorExprContext:
             row.meta[VARIABLE_OF] = name
         if isinstance(meta, NodeMapping) and meta.key_carried:
             return node_keys.whole_row(row, meta, self._t._node_columns(meta))
+        if meta is None and name in self._t._union_columns:
+            return node_keys.whole_union_row(row, self._t._union_columns[name])
         return row
 
     def _json_node_property(
@@ -645,6 +670,10 @@ class TranslatorExprContext:
             info = t._var_table.get(var)
             if info and info[1] is not None:
                 return self._node_property(info[0], info[1], name, written)
+            if name not in t._referenced_var_props(var):
+                # Read of it through another value ({a: n}.a.k): no column of its rows is kept
+                # apart from that name, as one is from each name the statement reads of it.
+                _not_a_carried_column(name)
             return _col(property_read(name), info[0] if info else var)
         if (
             isinstance(obj, exp.Column)
@@ -686,7 +715,7 @@ class TranslatorExprContext:
             )
         # Nested/computed object: attach the property as a quoted member of the lowered object.
         table = obj.name if isinstance(obj, exp.Column) else None
-        return exp.column(property_read(name), table=table, quoted=True)
+        return exp.column(_not_a_carried_column(property_read(name)), table=table, quoted=True)
 
     @staticmethod
     def _node_property(
@@ -1603,7 +1632,7 @@ class TranslatorExprContext:
             # A node of a union of labels' rows: its identity, null where an OPTIONAL MATCH found
             # none, and its JSON, the union's node column.
             alias = info[0] if info else var
-            return _col("__id", alias), _col("__node", alias)
+            return told_identity(t, var), _col("__node", alias)
         return None
 
     def _graph_fn(self, name: str, args: list[exp.Expression]) -> exp.Expression:
@@ -2320,8 +2349,10 @@ class TranslatorExprContext:
             return None if path is None else (("path",), [path])
         alias, nm = t._var_table.get(name, (name, None))
         if name in t._union_columns:
-            # A node of a union of labels' rows: its graph identity, "Label|key", the union's __id.
-            return UNION_NODE, [_col("__id", alias)]
+            # A node of a union of labels' rows: its graph identity, "Label|key", its real one.
+            identity = told_identity(t, name)
+            assert identity is not None  # a union holds its nodes' identities
+            return UNION_NODE, [identity]
         if nm is None and name in t._all_rels_node_vars:
             # A node held as its value: its graph identity too, the value's id.
             identity = graph_identity(t, name)
@@ -2337,11 +2368,7 @@ class TranslatorExprContext:
     def resolve_node_graph_identity(self, name: str) -> exp.Expression | None:
         """A node variable's graph identity, "Label|key" (as a union of labels' __id is), for a
         comparison with a node of such a union; None for anything else."""
-        identity = graph_identity(self._t, name)
-        alias, nm = self._t._var_table.get(name, (name, None))
-        if identity is None or nm is None:
-            return identity
-        return node_keys.as_told(identity, (alias, nm))
+        return told_identity(self._t, name)
 
     def relationship_absent(self, name: str) -> exp.Expression | None:
         """Where the relationship ``name`` an OPTIONAL MATCH binds is null; None for one every
@@ -2367,6 +2394,10 @@ class TranslatorExprContext:
     def resolve_graph_absent(self, name: str) -> exp.Expression | None:
         t = self._t
         if name in t._path_vars and t._element_kind(name) == "path":
+            one_node = t._zero_hop_paths().get(name)
+            identity = None if one_node is None else told_identity(t, one_node)
+            if identity is not None:
+                return exp.Is(this=identity, expression=exp.Null())  # null where its node is
             # A path is no column: null where the value RETURN p answers is.
             return exp.Is(this=t._build_path_object(name), expression=exp.Null())
         if name in t._rel_var_types:
@@ -2470,7 +2501,7 @@ class TranslatorExprContext:
         saved = t._var_table.get(tgt_var)
         # A target the statement already binds is that node: the comprehension reads its table
         # under a name of its own, tied to the bound node by its graph identity.
-        bound_id = graph_identity(t, tgt_var) if saved is not None else None
+        bound_id = told_identity(t, tgt_var) if saved is not None else None
         if saved is not None and bound_id is None:
             raise NotImplementedError(
                 f"a pattern comprehension's target is bound to no node: {tgt_var}"
@@ -2604,7 +2635,7 @@ class TranslatorExprContext:
             skip=None,
             limit=None,
         )
-        inner, kinds = self._translate_embedded_kinds(body, "COLLECT")
+        inner, kinds, reader = self._translate_embedded_kinds(body, "COLLECT")
         _cut_refused(inner)
         rows = inner if isinstance(inner, exp.Select) and not inner.args.get("with_") else None
         if rows is not None and len(rows.expressions) == 1:
@@ -2613,7 +2644,7 @@ class TranslatorExprContext:
             if name and name.lower() in kinds and isinstance(row, exp.Alias):
                 # A path, node or relationship each row is: its JSON, which the answer decodes
                 # (GraphVarKind.JSON_LIST), as a one-hop comprehension's is.
-                row.set("this", _anon("to_json", row.this))
+                row.set("this", _anon("to_json", reader._node_or_value(row.this)))
         return _anon("ARRAY", inner)
 
     # -- recursion helper -------------------------------------------------- #
@@ -2621,10 +2652,12 @@ class TranslatorExprContext:
     def _translate_embedded(self, body: CypherAST, kind: str) -> exp.Expression:
         return self._translate_embedded_kinds(body, kind)[0]
 
-    def _translate_embedded_kinds(self, body: CypherAST, kind: str) -> tuple[exp.Expression, dict]:
+    def _translate_embedded_kinds(
+        self, body: CypherAST, kind: str
+    ) -> "tuple[exp.Expression, dict, _Translator]":
         """Translate an embedded statement against the correlated outer scope: a fresh
         ``_Translator`` over its own copy, seeded with the outer ``_var_table``, parameters merged
-        back; returns the inner SELECT as an AST."""
+        back; returns the inner SELECT as an AST, its graph columns' kinds, and that reader."""
         outer = self._t
         # An outer node drawn from several tables (no label, a domain, a read of every
         # relationship, such a node a WITH carries) is no one table's row the inner statement can
@@ -2669,13 +2702,8 @@ class TranslatorExprContext:
                 {
                     v: key
                     for v in walked & set(reread)
-                    for key in [
-                        next(
-                            (k for k, m in outer._lm.nodes.items() if m is outer._var_table[v][1]),
-                            None,
-                        )
-                    ]
-                    if key is not None
+                    if (nm := outer._var_table[v][1]) is not None
+                    and (key := node_keys.label_of(outer._lm.nodes, nm)) is not None
                 },
             )
             inner_tr, inner_select, inner_params, inner_kinds = self._embedded(body, drawn)
@@ -2683,7 +2711,7 @@ class TranslatorExprContext:
         same = [
             exp.EQ(this=inner_id, expression=e.copy())
             for w, e in inner_tr._outer_identities.items()
-            if not keyed.get(w) and (inner_id := graph_identity(inner_tr, w)) is not None
+            if not keyed.get(w) and (inner_id := told_identity(inner_tr, w)) is not None
         ]
         same += [on for ties in keyed.values() for on in ties]
         if same:
@@ -2694,7 +2722,7 @@ class TranslatorExprContext:
             if p not in self._t._param_seen:
                 self._t._param_order.append(p)
                 self._t._param_seen.add(p)
-        return inner_select, inner_kinds
+        return inner_select, inner_kinds, inner_tr
 
     def _same_key(self, inner: Any, outer_var: str, inner_var: str) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """That the node the inner statement reads as ``inner_var`` is the outer row's
@@ -2714,9 +2742,13 @@ class TranslatorExprContext:
         ):
             return []
         return [
-            exp.EQ(
-                this=exp.column(name, table=inner_alias, quoted=True),
-                expression=exp.column(name, table=alias, quoted=True),
+            node_keys.as_told(
+                exp.EQ(
+                    this=exp.column(name, table=inner_alias, quoted=True),
+                    expression=exp.column(name, table=alias, quoted=True),
+                ),
+                (inner_alias, inner_nm),
+                (alias, nm),
             )
             for name in key_names(nm)
         ]

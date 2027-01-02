@@ -153,6 +153,14 @@ def left_join(this: exp.Expr, on: exp.Expr) -> exp.Join:
     return exp.Join(this=this, side="LEFT", on=on)
 
 
+def named_row(columns: Sequence[tuple[str, exp.Expr]]) -> exp.Struct:
+    """A record of ``columns``, each by its name: an engine's own struct, which PostgreSQL has as
+    the whole row of a query of them (``transpile.postgres_rows``)."""
+    return exp.Struct(
+        expressions=[exp.PropertyEQ(this=ident(name), expression=value) for name, value in columns]
+    )
+
+
 def distinct_on(columns: Sequence[exp.Expr]) -> exp.Distinct:
     return exp.Distinct(on=exp.Tuple(expressions=list(columns)))
 

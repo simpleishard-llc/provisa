@@ -73,6 +73,18 @@ _WITHDRAWN_EDGE = (
 )
 
 
+#: REQ-1387: a column of ``table_columns`` found missing at its remote GraphQL or gRPC source. Such
+#: a source is read a whole table at a time, so its read leaves the column out and a statement
+#: reading the column is refused, where it would otherwise be answered with nulls. Any other
+#: source answers for the column itself when it is read.
+_MISSING_AT_REMOTE = (
+    "EXISTS (SELECT 1 FROM source_losses l "
+    "JOIN registered_tables lt ON lt.id = l.table_id JOIN sources ls ON ls.id = lt.source_id "
+    "WHERE l.table_id = table_columns.table_id AND l.column_name = table_columns.column_name "
+    "AND ls.type IN ('graphql_remote', 'grpc_remote'))"
+)
+
+
 async def _retired_columns(conn: "Connection") -> set[tuple[int, str]]:
     """REQ-2248: the retired columns, as (table id, column name)."""
     rows = await conn.fetch("SELECT table_id, column_name FROM table_columns WHERE retired")
@@ -166,7 +178,8 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "subtype, "  # REQ-2171
         "scope, "  # REQ-1959: who is served the column is decided from it (rights.column_served)
         "gql_selection, "  # REQ-308: how a remote GraphQL column is read, when not by its name
-        "embedding, embedding_model "  # REQ-421, REQ-423: what a similarity search governs
+        "embedding, embedding_model, "  # REQ-421, REQ-423: what a similarity search governs
+        f"{_MISSING_AT_REMOTE} AS missing_at_source "  # REQ-1387
         # REQ-2248: a retired column is absent from its table.
         "FROM table_columns WHERE table_id IN (SELECT id FROM served) AND NOT retired "
         "ORDER BY table_id, id"
@@ -226,6 +239,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
                 "fake_why": r.get("fake_why"),  # REQ-2094
                 "embedding": bool(r["embedding"]),  # REQ-421
                 "embedding_model": r["embedding_model"],  # REQ-423
+                "missing_at_source": bool(r["missing_at_source"]),  # REQ-1387
             }
             for r in col_rows
         ]

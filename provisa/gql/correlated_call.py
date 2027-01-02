@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot.expressions as exp
 
+from provisa.gql import node_keys
 from provisa.gql.expr_ast import CypherExpr, FunctionCall, Index, Paren, Variable
 from provisa.gql.ir import (
     CallSubquery,
@@ -475,7 +476,7 @@ class CorrelatedCallMixin:  # REQ-573, REQ-2168
             key = column.table
             if key in split:
                 # A node the stage carries is its columns there, "a.id".
-                column.set("this", exp.to_identifier(f"{key}.{column.name}", quoted=True))
+                column.set("this", node_keys.identifier(node_keys.beside(key, column.name)))
                 column.set("table", exp.to_identifier(split[key]))
         reader._update_var_table_for_with(items, first)
         reader._first_stages = [(first, row)]

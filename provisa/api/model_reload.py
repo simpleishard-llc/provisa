@@ -583,6 +583,17 @@ async def reschedule_triggers(rt: "OrgRuntime") -> None:
     await register_org_triggers(state._scheduler, rt.org_id, rt.env)
 
 
+async def reschedule_text_scan(org_id: str, env: str) -> None:
+    """Schedule the scan of text for entities at the interval the org's setting now holds, on this
+    worker's scheduler (REQ-2282): the worker that saved it, and each that reads it again."""
+    from provisa.api.app import state
+    from provisa.scheduler import text_scan
+
+    if state._scheduler is None:
+        return  # this process runs no scheduler
+    await text_scan.register(state._scheduler, org_id, env)
+
+
 async def prune_region_state(rt: "OrgRuntime") -> None:
     """Remove this region's state rows whose model owner no longer exists (REQ-1922;
     ``integrity.prune_state_parts``)."""
@@ -728,12 +739,15 @@ async def reload_org_settings(rt: "OrgRuntime") -> None:
         return
     before = rt.settings_overrides.get("naming")
     before_redaction = rt.settings_overrides.get("redaction")
+    before_scan = rt.settings_overrides.get("text_scan")
     await load_org_settings(rt)
     if rt.settings_overrides.get("redaction") != before_redaction:
         # REQ-2087: the org's redaction rules, saved on another worker.
         from provisa.api.redaction_load import refresh_org
 
         await refresh_org(rt.org_id)
+    if rt.settings_overrides.get("text_scan") != before_scan:
+        await reschedule_text_scan(rt.org_id, rt.env)
     if rt.settings_overrides.get("naming") == before:
         return
 
@@ -807,9 +821,34 @@ async def catch_up_within(rt: "OrgRuntime", seconds: float) -> bool:
     return _holds_model(rt, stored)
 
 
+def _deployment_part_targets(rt: "OrgRuntime") -> list[Target]:
+    """What a sandbox child holds of the deployment's org ``rt`` (app.load_deployment_part) and its
+    settings: read again when they change, and nothing of that org built (REQ-2006)."""
+    from provisa.api.app import load_deployment_part
+
+    assert rt.model_db is not None, "the boot binds that org's stores"
+    return [
+        Target(
+            name=f"org {rt.org_id}: roles and configuration",
+            db=rt.model_db,
+            kind=config_stamp.MODEL,
+            loaded=lambda: rt.model_stamp,
+            reload=lambda: _bound(rt, lambda: load_deployment_part(rt)),
+        ),
+        Target(
+            name=f"org {rt.org_id}: settings",
+            db=rt.model_db,
+            kind=config_stamp.SETTINGS,
+            loaded=lambda: rt.settings_stamp,
+            reload=lambda: load_org_settings(rt),
+        ),
+    ]
+
+
 def targets() -> list[Target]:
     """Every copy this process holds of something a control plane stores, for its watcher."""
     from provisa.api.app import state
+    from provisa.api.sandbox_tier import own_org
 
     out: list[Target] = []
     if state.admin_db is not None:
@@ -826,6 +865,9 @@ def targets() -> list[Target]:
         rt = state.org_registry.get(key)
         if rt is None or rt.model_db is None or rt.tenant_db is None:
             continue  # dropped since listed, or registered and still being built
+        if own_org() is not None and rt is state._default_runtime():
+            out += _deployment_part_targets(rt)
+            continue
         # REQ-1922: the model and settings stamps are the model store's (their triggers fire in
         # its transactions); the replica stamp is this region's state store's.
         out.append(

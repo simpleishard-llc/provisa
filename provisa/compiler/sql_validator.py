@@ -90,6 +90,7 @@ from provisa.compiler.stage2 import (
     GovernanceContext,
     approved_join_key,
     key_name,
+    misread_keys,
     bind_fields,
     in_a_condition,
     flatten_leftmost_join_groups,
@@ -1555,6 +1556,7 @@ def _check_column_visibility(  # REQ-039, REQ-040, REQ-263, REQ-265
         for c in tree.find_all(exp.Column)
         if is_withheld(c)
     ]
+    violations += [ValidationViolation("V003", said) for said in misread_keys(tree, gov_ctx)]
     return violations
 
 

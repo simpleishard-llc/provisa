@@ -1181,6 +1181,7 @@ dependencies = [
 name = "ops_graph"
 version = "0.1.0"
 dependencies = [
+ "ops_runtime",
  "pyo3",
 ]
 

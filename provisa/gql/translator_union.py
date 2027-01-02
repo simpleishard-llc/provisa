@@ -32,6 +32,7 @@ from provisa.gql.label_map import (
     SESSION_LABELS_RELATION,
     is_session_node,
 )
+from provisa.gql import node_keys
 from provisa.gql.node_keys import as_told, names_carried_key, told
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import (
@@ -623,13 +624,13 @@ class _UnionMixin:  # mixin for _Translator
         _one_shape: bool
         _ast: Any
 
-        def _reads_value(self, var: str | None) -> bool: ...
-
         def _labels_are_read(self, var: str) -> bool: ...
 
         def _keys_are_read(self) -> bool: ...
 
-        def _ids_are_answered(self) -> bool: ...
+        def _ids_are_answered(self, *of: str | None) -> bool: ...
+
+        def _reads_value(self, var: str | None, *, renamed: bool = True) -> bool: ...
 
         def _properties_are_read(self, var: str) -> bool: ...
 
@@ -729,7 +730,8 @@ class _UnionMixin:  # mixin for _Translator
             return set(self._referenced_var_props(var))
 
         # An end read as a value (None below), and an edge, holds the identity the role may read.
-        ids_tell = not self._ids_are_answered()
+        src_ids_tell = not self._ids_are_answered(src_props_of or src_col, rel_var, path_var)
+        tgt_ids_tell = not self._ids_are_answered(tgt_props_of or tgt_col, rel_var, path_var)
         src_props_wanted = carried(src_props_of or src_col)
         tgt_props_wanted = carried(tgt_props_of or tgt_col)
 
@@ -784,9 +786,12 @@ class _UnionMixin:  # mixin for _Translator
                 node_identity(sa, src_nm),
                 node_identity(ta, tgt_nm),
             )
-            if ids_tell and s_wanted is not None:
+            s_tells, t_tells = (
+                (tgt_ids_tell, src_ids_tell) if reverse else (src_ids_tell, tgt_ids_tell)
+            )
+            if s_tells and s_wanted is not None:
                 src_compound_id = as_told(src_compound_id, (sa, src_nm))
-            if ids_tell and t_wanted is not None:
+            if t_tells and t_wanted is not None:
                 tgt_compound_id = as_told(tgt_compound_id, (ta, tgt_nm))
             src_props_exprs: list[exp.Expression] = []  # pyright: ignore[reportPrivateImportUsage]
             for prop_name, col_name in src_nm.properties.items():
@@ -869,7 +874,11 @@ class _UnionMixin:  # mixin for _Translator
                 ),
                 expression=node_key_text(ta, tgt_nm),
             )
-            edge_tells = ids_tell and not ends_read and (src_nm.key_apart or tgt_nm.key_apart)
+            edge_tells = (
+                not self._ids_are_answered(rel_var, path_var)
+                and not ends_read
+                and (src_nm.key_apart or tgt_nm.key_apart)
+            )
             if edge_tells:
                 edge_id = as_told(edge_id, (sa, src_nm), (ta, tgt_nm))
             # REQ-1586: the junction row's own columns are this edge's properties, so an
@@ -1245,10 +1254,7 @@ class _UnionMixin:  # mixin for _Translator
         node carried as its union's whole row."""
         if self._walks_to.get(var) is None:
             return None
-        named = [
-            exp.column(c, table=self._var_table[var][0], quoted=True)
-            for c in self._union_columns[var]
-        ]
+        named = [node_keys.held(self._var_table[var][0], None, c) for c in self._union_columns[var]]
         named[-1].meta[DOMAIN_UNION] = var
         return named
 
@@ -1273,18 +1279,25 @@ class _UnionMixin:  # mixin for _Translator
         # A node returned bare is one JSON value per arm, of that type's own properties (NODE_COLUMN),
         # beside the properties the statement reads of it (a WHERE, a WITH, an ORDER BY).
         as_one_value = self._node_as_one_value(var)
-        read_as_value = self._reads_value(var)
+        # Whether the role does not read the key of one of its nodes as it is stored.
+        types = [nm for label in type_labels if (nm := self._lm.nodes.get(label)) is not None]
+        apart = any(nm.key_apart for nm in types)
+        read_as_value = self._reads_value(var, renamed=not apart)
         if (
             as_one_value
             and not read_as_value
-            and var not in self._zero_hop_paths().values()
-            and any(nm.key_apart for label in type_labels if (nm := self._lm.nodes.get(label)))
+            and not any(
+                node == var and self._reads_value(path)
+                for path, node in self._zero_hop_paths().items()
+            )
+            and apart
         ):
             # A WITH carries the node on and no clause answers it: its value, which holds the key
             # as the role may read it, would be refused, or make two nodes one.
             as_one_value = self._properties_are_read(var)
-        # The identity is no answer's: the value a node is returned as holds its own.
-        ids_tell = not self._ids_are_answered() and (as_one_value or not read_as_value)
+        # Whether ``__id`` is answered. Where it is not, a key hidden from the role is not read for
+        # it: the real identity, which tells the nodes apart, is a column of its own (union_told).
+        id_answered = self._ids_are_answered(var) or (read_as_value and not as_one_value)
         props = self._referenced_var_props(var)
 
         # The WHERE's filter discards a type lacking a property it requires whether the node is
@@ -1337,14 +1350,19 @@ class _UnionMixin:  # mixin for _Translator
                 continue  # no walk to the node ends at this type
             if apart_from:
                 nm = self._lm.apart_from(nm, apart_from)
-            identity = node_identity(None, nm)
-            if nm.key_apart and ids_tell:
-                row = f"_{nm.type_name.lower()}"
-                identity = as_told(node_identity(row, nm), (row, nm))
+            identity = (
+                exp.Cast(this=exp.null(), to=exp.DataType.build("VARCHAR"))
+                if nm.key_hidden and not id_answered
+                else node_identity(None, nm)
+            )
             select_items: list[exp.Expr] = [
                 exp.alias_(exp.Literal.string(nm.label), alias="__label"),
                 exp.alias_(identity, alias="__id"),
             ]
+            if apart:
+                row = f"_{nm.type_name.lower()}"
+                identity = as_told(node_identity(row, nm), (row, nm))
+                select_items.append(node_keys.union_told_as(identity, types))
             if as_one_value:
                 select_items.append(exp.alias_(_node_value(nm, self._one_shape), alias=NODE_COLUMN))
             for prop in props:
@@ -1407,6 +1425,11 @@ class _UnionMixin:  # mixin for _Translator
                     exp.alias_(exp.Cast(this=exp.null(), to=text), alias="__label"),
                     exp.alias_(exp.Cast(this=exp.null(), to=text), alias="__id"),
                     *(
+                        [node_keys.union_told_as(exp.Cast(this=exp.null(), to=text.copy()), types)]
+                        if apart
+                        else []
+                    ),
+                    *(
                         [
                             exp.alias_(
                                 exp.Cast(this=exp.null(), to=exp.DataType.build("JSON")),
@@ -1433,6 +1456,7 @@ class _UnionMixin:  # mixin for _Translator
             zero_items: list[exp.Expr] = [
                 exp.alias_(exp.null(), alias="__label"),
                 exp.alias_(exp.null(), alias="__id"),
+                *([node_keys.union_told_as(exp.null(), types)] if apart else []),
                 *([exp.alias_(exp.null(), alias=NODE_COLUMN)] if as_one_value else []),
             ] + [exp.alias_(exp.null(), alias=exp.Identifier(this=p, quoted=True)) for p in props]
             zero_row = exp.select(*zero_items).where(exp.false())

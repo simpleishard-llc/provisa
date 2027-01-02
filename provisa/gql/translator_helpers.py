@@ -162,7 +162,7 @@ def _properties_of(var: str, exprs: "list[CypherExpr]") -> list[str]:
 _READ_OF_NO_VALUE = frozenset({"id", "elementid", "labels", "type", "count", "exists", "length"})
 
 
-def _operands(node: object, bare: "Callable[[object], bool]") -> list[object]:
+def _operands(node: object, bare: "Callable[[object], bool]", renamed: bool) -> list[object]:
     """What ``node`` (a statement, a clause or an expression) reads, less the variable ``bare``
     names where ``node`` reads no value of it (:func:`read_as_value`)."""
     from provisa.gql.expr_ast import (
@@ -191,23 +191,25 @@ def _operands(node: object, bare: "Callable[[object], bool]") -> list[object]:
         return [e for e in (node.left, node.right) if not bare(e)]
     if isinstance(node, WithClause):
         # Carried under its own name, it is read where the clauses after this one read that name.
-        renamed = [
+        read = [
             i
             for i in node.items
-            if not (bare(i.expression) and i.alias in (None, i.expression.name))  # type: ignore[attr-defined]
+            if not (
+                bare(i.expression) and (not renamed or i.alias in (None, i.expression.name))  # type: ignore[attr-defined]
+            )
         ]
-        return [*renamed, node.where, *node.order_by]
+        return [*read, node.where, *node.order_by]
     if is_dataclass(node) and not isinstance(node, type):
         return [getattr(node, f.name) for f in fields(node)]
     return list(node) if isinstance(node, (list, tuple)) else []
 
 
-def read_as_value(var: str, node: object) -> bool:
+def read_as_value(var: str, node: object, *, renamed: bool = True) -> bool:
     """Whether ``node`` (a statement, a clause or an expression) reads the node, relationship or
     path ``var`` as a value, which holds every property it has: returned, carried under another
     name, put in a list or a map, or given to a function that answers it or its properties. A read
     of one property (``var.prop``), of its identity, labels or type, or a WITH carrying it under
-    its own name, is not."""
+    its own name, is not; nor, without ``renamed``, one carrying it under another."""
     from provisa.gql.expr_ast import MapProjection, Variable
     from provisa.gql.ir import CallSubquery
 
@@ -221,23 +223,28 @@ def read_as_value(var: str, node: object) -> bool:
     def bare(expr: object) -> bool:
         return isinstance(expr, Variable) and expr.name == var
 
-    return any(read_as_value(var, operand) for operand in _operands(node, bare))
+    return any(
+        read_as_value(var, operand, renamed=renamed) for operand in _operands(node, bare, renamed)
+    )
 
 
-def ids_answered(node: object) -> bool:
+def ids_answered(node: object, of: "set[str] | None" = None) -> bool:
     """Whether ``node`` (a statement, a clause or an expression) reads the identity of any node as
-    a value: id(n), elementId(n), or a term's IRI, built from it."""
-    from provisa.gql.expr_ast import AxiomObject, FunctionCall, TermIri
+    a value: id(n), elementId(n), or a term's IRI, built from it. ``of``: that of a variable only
+    where it is one of these."""
+    from provisa.gql.expr_ast import AxiomObject, FunctionCall, TermIri, Variable
 
     if isinstance(node, (AxiomObject, TermIri)):
         return True
     if isinstance(node, FunctionCall) and node.name.lower() in NODE_ID_FUNCTIONS:
-        return True
+        named = [a.name for a in node.args if isinstance(a, Variable)]
+        if of is None or len(named) != len(node.args) or not of.isdisjoint(named):
+            return True
     if is_dataclass(node) and not isinstance(node, type):
-        return any(ids_answered(getattr(node, f.name)) for f in fields(node))
+        return any(ids_answered(getattr(node, f.name), of) for f in fields(node))
     if isinstance(node, dict):
-        return any(ids_answered(v) for v in node.values())
-    return isinstance(node, (list, tuple)) and any(ids_answered(v) for v in node)
+        return any(ids_answered(v, of) for v in node.values())
+    return isinstance(node, (list, tuple)) and any(ids_answered(v, of) for v in node)
 
 
 #: The comparisons that are null, and so filter the row out, when an operand is null.

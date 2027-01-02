@@ -49,6 +49,7 @@ from provisa.graph_analytics import algorithms, catalog, columnar, kept, procedu
 from provisa.graph_analytics.arrays import MISSING, View, column_of, values_of
 from tests.unit import gds_answers
 from tests.unit.gds_graphs import compiled_graph, nodes_of, relationships_of
+from tests.unit.gds_graphs import scored as _scored
 from tests.unit.test_cypher_page_session import ended  # noqa: F401
 from tests.unit.test_graph_session_cache import worker, workers  # noqa: F401
 
@@ -138,8 +139,8 @@ def test_parallel_self_isolated_and_weighted_relationships_are_held():
     assert (one.relationship_count, two.relationship_count) == (4, 6)
     every, weighted = View(read.view(None, None)), View(read.view(None, ["W"]))
     assert every.led_to() == {1: [2], 2: [1, 2], 2**40: [], -3: [1]}
-    assert every.degrees() == [3, 2, 0, 1]
-    assert weighted.degrees() == [1, 1, 0, 0]
+    assert every.degrees().tolist() == [3, 2, 0, 1]
+    assert weighted.degrees().tolist() == [1, 1, 0, 0]
 
 
 @pytest.mark.parametrize(
@@ -348,7 +349,7 @@ class TestCopies:
         await _nodes(two)
         async with _bound(one):
             held = await catalog.get(one, "g")
-            await catalog.mutate(one, "p", held, "score", {1: 0.5})
+            await catalog.mutate(one, "p", held, "score", *_scored({1: 0.5}))
         async with _bound(two):
             read = (await catalog.get(two, "g")).graph
         assert [of["properties"] for of in nodes_of(read).values()] == [{"score": 0.5}, {}]
@@ -364,7 +365,7 @@ class TestCopies:
         with pytest.raises(RuntimeError):
             async with _bound(worker):
                 held = await catalog.get(worker, "g")
-                await catalog.mutate(worker, "p", held, "score", {1: 0.5})
+                await catalog.mutate(worker, "p", held, "score", *_scored({1: 0.5}))
                 raise RuntimeError("the statement fails")
         async with _bound(worker):
             assert not (await catalog.get(worker, "g")).graph.has_property("score")

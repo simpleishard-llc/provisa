@@ -25,6 +25,7 @@ from typing import cast
 import sqlglot.expressions as exp
 
 from provisa.compiler.params import GUARD_OPTED_OUT
+from provisa.compiler.walk_checks import is_key
 from provisa.gql import node_keys
 from provisa.gql.translator_types import NODE_COLUMN, PART_KINDS, GraphVarKind
 from provisa.gql.label_map import GRAPH_ID, CypherLabelMap, NodeMapping
@@ -343,12 +344,15 @@ class _DistinctRows:
 
     def __init__(self, held: dict[tuple[str, str], str]) -> None:
         self._held = held
-        self._names: dict[exp.Expr, str] = {}
+        #: Each value's name, by whether it reads a key's real value: a key's column is not the
+        #: one of the same name as the role reads it.
+        self._names: dict[tuple[exp.Expr, bool], str] = {}
 
     def read(self, value: exp.Expr) -> exp.Expr:
         """``value`` as the SELECT over the rows reads it; the rows hold it from here on."""
         kind = _json_type(value, self._held) or distinct_rows.VALUE
-        name = self._names.setdefault(value.copy(), f"{kind}{len(self._names)}")
+        by_key = any(is_key(column) for column in value.find_all(exp.Column))
+        name = self._names.setdefault((value.copy(), by_key), f"{kind}{len(self._names)}")
         return exp.Column(
             this=exp.Identifier(this=name, quoted=True),
             table=exp.Identifier(this=distinct_rows.DISTINCT_ROWS),
@@ -356,13 +360,14 @@ class _DistinctRows:
 
     def column(self, node: exp.Column) -> exp.Expr:
         """A column a built value is built from."""
-        this = exp.Identifier(this=node.name, quoted=True)
         table = exp.Identifier(this=node.table) if node.table else None
-        return self.read(exp.Column(this=this, table=table))
+        column = exp.Column(this=node_keys.identifier(node.name), table=table)
+        column.meta.update(node.meta)  # what it is marked as: a key, a row read whole
+        return self.read(column)
 
     def compared(self) -> list[exp.Expr]:
         """The DISTINCT's list."""
-        return [exp.alias_(value, name, quoted=True) for value, name in self._names.items()]
+        return [exp.alias_(value, name, quoted=True) for (value, _), name in self._names.items()]
 
 
 def _distinct_below_json(select: exp.Select) -> exp.Select:
@@ -630,7 +635,8 @@ def _extract_domain_props_from_union(sql_ast: exp.Select, var_alias: str) -> lis
                 for expr in first_select.expressions:
                     alias = expr.alias if hasattr(expr, "alias") else None
                     # A graph session's union names each node's graph identity too (REQ-348).
-                    if alias and alias not in ("__id", "__label", GRAPH_ID):
+                    beside = ("__id", "__label", GRAPH_ID, *node_keys.UNION_TOLD_NAMES)
+                    if alias and alias not in beside:
                         props.append(alias)
                 return props
     return []

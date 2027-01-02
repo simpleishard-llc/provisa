@@ -1917,7 +1917,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         for key, (cte, cols) in self._split_carried.items():
             row = exp.select(
                 *(
-                    exp.alias_(exp.column(f"{key}.{c}", table=cte, quoted=True), c, quoted=True)
+                    exp.alias_(
+                        node_keys.held(cte, None, node_keys.beside(key, c)),
+                        node_keys.identifier(c),
+                        quoted=True,
+                    )
                     for c in cols
                 )
             )
@@ -3607,6 +3611,14 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             and self._var_table[i.alias][1] is None
             for i in items
         )
+        # So is a node of a union of labels beside a value this WITH names as one of its columns
+        # (WITH n, 1 AS `__id`).
+        named = {i.alias.lower() for i in items if i.alias and i.alias not in nodes}
+        shadows = shadows or any(
+            not named.isdisjoint(map(str.lower, self._union_columns[i.expression.name]))
+            for i in items
+            if isinstance(i.expression, Variable) and i.expression.name in self._union_columns
+        )
         return nodes if len(nodes) > 1 or shadows or self._nodes_apart else {}
 
     def _carried_columns(self, items: list[ReturnItem]) -> dict[str, list[str]]:
@@ -3646,7 +3658,12 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     cols.update(read.name for read in expr.find_all(exp.Column))
                     continue
                 cols.update(key_list(column))
-        return node_keys.row_columns(nm, sorted(c for c in cols if c))
+        columns = sorted(c for c in cols if c)
+        if nm.key_apart:
+            # Named here, where a WITH of it alone carries the star of its row: in the row's order.
+            order = [*nm.properties.values()]
+            columns.sort(key=lambda c: order.index(c) if c in order else len(order))
+        return node_keys.row_columns(nm, columns)
 
     def _is_term(self, expr: CypherExpr) -> bool:
         """Whether the variable ``expr`` is a term a triple binds (REQ-2135), not a node's row."""
@@ -3659,7 +3676,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
     def _union_row_columns(self, name: str) -> list[exp.Column]:
         """The row of the node ``name`` of a union of labels as the columns a grouping names."""
         held_in = self._var_table[name][0]
-        row = [exp.column(c, table=held_in, quoted=True) for c in self._union_columns[name]]
+        row = [node_keys.held(held_in, None, c) for c in self._union_columns[name]]
         for column in row:
             column.meta[_UNION_ROW] = name
         return row
@@ -3683,7 +3700,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 exprs.extend(
                     exp.alias_(
                         node_keys.held(held_in, self._var_table[bare][1], c),
-                        f"{key}.{c}",
+                        node_keys.identifier(node_keys.beside(key, c)),
                         quoted=True,
                     )
                     for c in split[key]
@@ -3790,7 +3807,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     grouped or held_in in self._walk_rows or meta.key_apart
                 ):
                     exprs.extend(
-                        exp.alias_(node_keys.held(held_in, meta, c), c, quoted=True)
+                        exp.alias_(
+                            node_keys.held(held_in, meta, c), node_keys.identifier(c), quoted=True
+                        )
                         if meta.key_apart
                         else node_keys.held(held_in, meta, c)
                         for c in self._node_columns(meta)
@@ -4148,14 +4167,27 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 return True
         return self._call_of is not None and self._call_of[0]._keys_are_read()
 
-    def _ids_are_answered(self) -> bool:
-        """Whether the statement, or the one a CALL { } body stands in, reads a node's identity
-        as a value (ids_answered). A union of labels or of relationships holds each node's
-        identity once: where it is read so, it is the one the role may read of a hidden or masked
-        key, and else the real one, which tells the nodes apart (node_keys.told)."""
+    def _ids_are_answered(self, *of: str | None) -> bool:
+        """Whether the statement, or the one a CALL { } body stands in, reads as a value the
+        identity of one of ``of``, a node, relationship or path, under any name it goes on by, or
+        of an element no variable names (ids_answered)."""
+        names = {
+            name
+            for var in of
+            if var is not None
+            for _, held in _scopes_of(self._ast, [var])
+            for name in held
+        }
+        if ids_answered(self._ast, names) or ids_answered(self._call_items, names):
+            return True
+        # The statement a body stands in knows its nodes by names of its own.
+        return self._call_of is not None and self._call_of[0]._an_id_is_answered()
+
+    def _an_id_is_answered(self) -> bool:
+        """:meth:`_ids_are_answered` of any element."""
         if ids_answered(self._ast) or ids_answered(self._call_items):
             return True
-        return self._call_of is not None and self._call_of[0]._ids_are_answered()
+        return self._call_of is not None and self._call_of[0]._an_id_is_answered()
 
     def _leave_union(self, var: str) -> None:
         """Hold the node ``var`` no longer as a row of a union of labels: a relationship it is an
@@ -4230,9 +4262,19 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             and m.pattern.nodes[0].variable
         }
 
-    def _reads_value(self, var: str | None) -> bool:
-        """Whether the statement reads ``var`` as a value (read_as_value)."""
+    def _reads_value(self, var: str | None, *, renamed: bool = True) -> bool:
+        """Whether the statement reads ``var`` as a value (read_as_value). ``renamed``: a WITH
+        giving it another name is such a read; else the reads of it under that name are looked at."""
         if var is None:
             return False
         returned = [i.expression for i in self._call_items]
-        return any(read_as_value(var, held) for held in (self._ast, returned))
+        names = (
+            [var]
+            if renamed
+            else list(dict.fromkeys(n for _, held in _scopes_of(self._ast, [var]) for n in held))
+        )
+        return any(
+            read_as_value(name, held, renamed=renamed)
+            for name in names
+            for held in (self._ast, returned)
+        )

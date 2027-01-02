@@ -58,8 +58,9 @@ from provisa.compiler.governed_relation import (
     keep_each_read,
     names_read_of,
 )
-from provisa.compiler import walk_checks
+from provisa.compiler import key_flow, walk_checks
 from provisa.compiler.join_groups import put_in_place
+from provisa.compiler.sql_nodes import named_row
 from provisa.compiler.rls import (
     UNRESOLVED,
     AnyCaseNames,
@@ -2639,6 +2640,27 @@ def _approved_keys(
     return needed, refs
 
 
+def misread_keys(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+) -> list[str]:  # REQ-394, REQ-603
+    """Why ``tree`` is refused: each place it answers, orders by or compares with a value written
+    a key the graph compiler marked (``walk_checks.as_key``) whose real value the role is not
+    served. Judged before governance puts the real value in the key's place."""
+    _needed, refs = _approved_keys(tree, gov_ctx)
+    return _misread_keys(tree, refs)
+
+
+def _misread_keys(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    refs: list[tuple[exp.Column, exp.Table, str]],
+) -> list[str]:
+    marked = [col for col, _tbl, _physical in refs if walk_checks.is_key(col)]
+    if not marked or not key_flow.misread(tree, marked):
+        return []
+    return ["The key a node is told apart by is not visible to this role, and is not answered"]
+
+
 def _table_node_in_scope(
     alias: str, select: exp.Select, gov_ctx: GovernanceContext
 ) -> tuple[exp.Table, int] | None:
@@ -2670,6 +2692,8 @@ def _govern_relations(
     table a write writes (``_govern_write`` governs it). ``only_read``: each relation projects
     only the columns ``tree`` reads of it (REQ-2403), where ``tree`` is the whole statement."""
     needed, refs = _approved_keys(tree, gov_ctx)
+    for said in _misread_keys(tree, refs):
+        raise PermissionError(f"[V003] {said}")
     asked = in_clear.Asked(tree, gov_ctx)
     reads = StatementReads(tree) if only_read else None
     bodies: dict[int, StatementReads] = {}  # what each view body reads, by the body's id
@@ -4253,15 +4277,17 @@ def _bind_references(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # pyr
                 kept.clear()  # the tree changed
 
 
-def _whole_row(relation: _Relation) -> exp.Subquery:
-    """A whole-row read of ``relation`` as its served columns alone: a record of them, named."""
-    row = exp.select(
-        *(
-            exp.column(out, table=relation.read_by(), quoted=True)
-            for out, physical in relation.columns
-            if physical not in relation.hidden
-        )
-    )
+def _whole_row(relation: _Relation, *, compared: bool = False) -> exp.Expr:
+    """A whole-row read of ``relation`` as its served columns alone: a record of them, named.
+    ``compared``: the greatest or least of such is asked for, which DuckDB takes of no subquery."""
+    served = [
+        (out, exp.column(out, table=relation.read_by(), quoted=True))
+        for out, physical in relation.columns
+        if physical not in relation.hidden
+    ]
+    if compared:
+        return named_row(served)
+    row = exp.select(*(column for _, column in served))
     inner = exp.Subquery(this=row, alias=_table_alias("_row"))
     return exp.Subquery(this=exp.select(exp.column("_row", quoted=True)).from_(inner))
 
@@ -4344,7 +4370,7 @@ def _govern_whole_rows(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # p
             read, column = field
             read.replace(exp.paren(column) if isinstance(read.parent, exp.Dot) else column)
             continue
-        replacement = _whole_row(relation)
+        replacement = _whole_row(relation, compared=isinstance(col.parent, (exp.Max, exp.Min)))
         replacement.meta[_GOVERNED] = True
         if in_list:
             col.replace(exp.alias_(replacement, name, quoted=True))

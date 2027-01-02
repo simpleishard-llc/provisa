@@ -3276,11 +3276,30 @@ def _only_numbers(node: exp.Expr) -> bool:
     )
 
 
+def postgres_rows(tree: exp.Expr) -> exp.Expr:  # REQ-345
+    """``tree`` for a PostgreSQL server, which has no struct of named values: each
+    (``sql_nodes.named_row``) is the whole row of a query of them, a record by the same names."""
+
+    def _lowered(node: exp.Expr) -> exp.Expr:
+        if not isinstance(node, exp.Struct):
+            return node
+        values = [
+            exp.alias_(field.expression.transform(_lowered), field.this.copy())
+            for field in node.expressions
+        ]
+        row = exp.select(*values).subquery("_row")
+        return exp.select(exp.column("_row", quoted=True)).from_(row).subquery()
+
+    return tree.transform(_lowered)
+
+
 def _postgres_forms(said: str, tree: exp.Expr) -> exp.Expr:
     """``tree`` for a PostgreSQL server: what the semantic SQL keeps of another dialect's, each
     step walked only where ``said`` mentions what it writes (REQ-913: walk-test)."""
     if "FILTER(" in said.upper():
         tree = postgres_array_filters(tree)
+    if "STRUCT(" in said.upper():
+        tree = postgres_rows(tree)
     if _SEQUENCE_CALLED.search(said):
         tree = postgres_list_ranges(tree)
     if _TO_JSON_CALLED.search(said):

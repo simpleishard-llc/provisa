@@ -344,3 +344,38 @@ async def test_an_orphans_age_is_kept_while_other_schemas_are_swept(monkeypatch)
         {_VIEWS: {"mv_orders"}, other: {"mv_b", "mv_removed"}},
         {_VIEWS: {"mv_orders"}, other: {"mv_b"}},
     ]
+
+
+async def test_removed_entities_are_swept_whatever_became_of_the_views_schema():
+    """REQ-2281: a views schema that cannot be listed leaves the removed entities' tables to go."""
+    import asyncio
+
+    class _Unlisted(_TwoSchemaEngine):
+        async def execute_engine(self, statement, *, authorization=None):
+            raise RuntimeError("no such schema")
+
+    reg = MVRegistry()
+    reg.register(_view("orders", _VIEWS, "mv_orders", 0))
+    swept: list[bool] = []
+
+    async def removed() -> None:
+        swept.append(True)
+        if len(swept) == 1:
+            raise RuntimeError("this sweep failed")  # and the next still runs
+
+    with pytest.raises(asyncio.CancelledError):
+        await refresh.reclamation_loop(
+            lambda: [(_Unlisted({}), reg)],
+            check_interval=0,
+            should_run=lambda: len(swept) < 2 or (_ for _ in ()).throw(asyncio.CancelledError),
+            removed_entities=removed,
+        )
+    assert swept == [True, True]
+
+
+def test_the_server_sweeps_removed_entities():
+    from provisa.api import app_startup
+
+    src = inspect.getsource(app_startup._start_background_tasks)
+    loop = src[src.index("reclamation_loop(") : src.index('name="mv-reclamation"')]
+    assert "removed_entities=RemovedTables(state).sweep" in loop

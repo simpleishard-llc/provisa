@@ -497,10 +497,10 @@ class _RelJoinMixin:  # mixin for _Translator
         # An end a WITH carries is that WITH's node: the union's end is held to it (MATCH (a:A)
         # WHERE a.k = 1 WITH a MATCH (a)-->(b) reads only that a's relationships). It is read on
         # from that WITH's rows, which are beside the union's.
-        from provisa.gql.expr_context import graph_identity
+        from provisa.gql.expr_context import told_identity
 
         carried = {
-            var: graph_identity(self, var)  # type: ignore[arg-type]
+            var: told_identity(self, var)  # type: ignore[arg-type]
             for var in (src_var, tgt_var)
             if var is not None and var in self._cte_sources
         }

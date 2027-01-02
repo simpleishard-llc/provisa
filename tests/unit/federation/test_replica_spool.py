@@ -74,7 +74,13 @@ def _table(name: str, cols: tuple[str, ...]):
         table_name=name,
         # A registry row's columns (registry_view): each read by its own name.
         columns=[
-            SimpleNamespace(name=c, data_type=None, native_filter_type=None, gql_selection=None)
+            SimpleNamespace(
+                name=c,
+                data_type=None,
+                native_filter_type=None,
+                gql_selection=None,
+                missing_at_source=False,
+            )
             for c in cols
         ],
     )

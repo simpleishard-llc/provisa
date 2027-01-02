@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   fetchOntologyDrift: vi.fn(),
   fetchClassificationAwaiting: vi.fn(),
   fetchTagsLost: vi.fn(),
+  fetchSourceLosses: vi.fn(),
   fetchReviewsDue: vi.fn(),
   fetchSyncing: vi.fn(),
   fetchReview: vi.fn(),
@@ -55,11 +56,7 @@ vi.mock("../../../api/glossary", async (importOriginal) => ({
 }));
 vi.mock("../../../api/contextViews", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/contextViews")>()),
-  fetchClassificationAwaiting: api.fetchClassificationAwaiting,
-  fetchTagsLost: api.fetchTagsLost,
-  fetchSuspiciousRelationships: api.fetchSuspiciousRelationships,
-  fetchRelationshipConsistency: api.fetchRelationshipConsistency,
-  fetchColumnCoverage: api.fetchColumnCoverage,
+  ...api,
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
@@ -135,6 +132,7 @@ beforeEach(() => {
     tables: [{ tableId: 9, tableRef: "pg.public.customers", awaiting: 3 }],
     hidden: 2,
   });
+  api.fetchSourceLosses.mockResolvedValue({ count: 0, hidden: 0, losses: [] });
   api.fetchTagsLost.mockResolvedValue({
     cutoff: "2026-10-01T00:00:00+00:00",
     count: 3,
@@ -987,6 +985,7 @@ describe("Context Health under the navbar Domains filter", () => {
     "fetchOntologyDrift",
     "fetchClassificationAwaiting",
     "fetchTagsLost",
+    "fetchSourceLosses",
     "fetchReviewsDue",
     "fetchEntityVetoes",
     "fetchUnresolvableTables",
