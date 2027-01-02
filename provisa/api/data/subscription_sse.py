@@ -30,6 +30,7 @@ from graphql import OperationType
 from graphql.language.ast import (
     DocumentNode,
     FieldNode,
+    FragmentDefinitionNode,
     OperationDefinitionNode,
     SelectionSetNode,
 )
@@ -172,20 +173,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
     )
     all_watch_tables = [table_name] + sorted(related_tables - {table_name})
 
-    # The subscription's selection as the equivalent query. It stays a document: a field whose
-    # every selection was left out (@skip, @include) has no text.
-    query = DocumentNode(
-        definitions=(
-            OperationDefinitionNode(
-                operation=OperationType.QUERY,
-                variable_definitions=(),
-                directives=(),
-                selection_set=sub_selection,
-            ),
-        )
-    )
-
-    schema = surface.schema
+    query = _as_query(sub_selection, document)
 
     # Resolve directives: extract from AST if not passed in (e.g. direct SSE calls)
     if directives is None:
@@ -231,7 +219,6 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
             source_type=source_type,
             all_watch_tables=all_watch_tables,
             query=query,
-            schema=schema,
             ctx=ctx,
             rls=rls,
             state=state,
@@ -253,7 +240,7 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
 
     async def _run_query() -> dict:
         with reads.scope():
-            return await _answer(query, schema, ctx, state, variables, role, role_id)
+            return await _answer(query, ctx, state, variables, role, role_id)
 
     subscription_id = new_subscription_id()
 
@@ -393,15 +380,25 @@ async def handle_subscription_sse(  # REQ-219, REQ-258, REQ-260, REQ-282
     )
 
 
-async def _answer(
-    query: str | DocumentNode, schema, ctx, state, variables, role, role_id: str
-) -> dict:
-    """``query``'s answer through the one query pipeline, governed for the role as any
-    query is. A document is the selection of a subscription validated when it was made."""
-    from provisa.compiler.parser import parse_query as _parse
+def _as_query(selection: SelectionSetNode, subscription: DocumentNode) -> DocumentNode:
+    """``selection``, of the validated ``subscription``, as the equivalent query, with the
+    fragments it may spread. It is a document, never text: a field whose every selection was left
+    out (@skip, @include) has none."""
+    operation = OperationDefinitionNode(
+        operation=OperationType.QUERY,
+        variable_definitions=(),
+        directives=(),
+        selection_set=selection,
+    )
+    fragments = (d for d in subscription.definitions if isinstance(d, FragmentDefinitionNode))
+    return DocumentNode(definitions=(operation, *fragments))
+
+
+async def _answer(q_doc: DocumentNode, ctx, state, variables, role, role_id: str) -> dict:
+    """The answer to ``q_doc`` (``_as_query``) through the one query pipeline, governed for the
+    role as any query is."""
     from provisa.api.data.endpoint import _handle_query
 
-    q_doc = _parse(schema, query, variables, ctx=ctx) if isinstance(query, str) else query
     result = await _handle_query(
         q_doc,
         ctx,
@@ -458,9 +455,10 @@ def _hasura_stream_sse(  # REQ-194
     reads = ReadsAs()
     subscription_id = new_subscription_id()
 
-    async def run(query_text: str) -> dict:
+    async def run(selection: SelectionSetNode) -> dict:
         with reads.scope():
-            return await _answer(query_text, schema, ctx, state, None, role, role_id)
+            query = _as_query(selection, document)
+            return await _answer(query, ctx, state, variables, role, role_id)
 
     async def idle() -> bool:
         await asyncio.sleep(STREAM_REFETCH_SECONDS)
@@ -528,7 +526,6 @@ async def _launch_kafka_sink(  # REQ-812, REQ-286
     source_type: str,
     all_watch_tables: list[str],
     query: DocumentNode,
-    schema,
     ctx,
     rls,
     state,
@@ -585,7 +582,7 @@ async def _launch_kafka_sink(  # REQ-812, REQ-286
 
     async def _run_query() -> dict:
         with reads.scope():
-            return await _answer(query, schema, ctx, state, variables, role, role_id)
+            return await _answer(query, ctx, state, variables, role, role_id)
 
     async def _sink_loop() -> None:
         from provisa.subscriptions.owner import OwnerRightEnded

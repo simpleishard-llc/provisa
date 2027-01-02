@@ -17,6 +17,7 @@ left out deleted by hand; a selection left empty answers ``{}``."""
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
@@ -38,11 +39,11 @@ from tests.unit.test_http_graphql_adapter import (
 pytestmark = pytest.mark.unit
 
 
-def _relationship(name: str, cardinality: str) -> dict[str, Any]:
+def _relationship(name: str, cardinality: str, target: str = "trips") -> dict[str, Any]:
     return {
         "id": f"trips-{name}",
         "source_table_id": "trips",
-        "target_table_id": "trips",
+        "target_table_id": target,
         "source_column": "id",
         "target_column": "id",
         "cardinality": cardinality,
@@ -53,11 +54,14 @@ def _relationship(name: str, cardinality: str) -> dict[str, Any]:
 _NOTES_TABLES = """
 ;CREATE TABLE public.notes (id integer PRIMARY KEY, zone text);
 INSERT INTO public.notes VALUES (1, 'a'), (2, 'a'), (3, 'b');
-CREATE TABLE public.marks (id integer PRIMARY KEY, zone text)
+CREATE TABLE public.marks (id integer PRIMARY KEY, zone text);
+CREATE TABLE public.locked (id integer PRIMARY KEY, zone text)
 """
 
 
-def _table(source: str, name: str, **more: Any) -> dict[str, Any]:
+def _table(
+    source: str, name: str, readers: Sequence[str] = ("analyst", "reader"), **more: Any
+) -> dict[str, Any]:
     return {
         "source_id": source,
         "domain_id": "sales",
@@ -67,7 +71,7 @@ def _table(source: str, name: str, **more: Any) -> dict[str, Any]:
             {
                 "name": n,
                 "data_type": t,
-                "visible_to": ["analyst", "reader"],
+                "visible_to": [*readers],
                 "is_primary_key": n == "id",
             }
             for n, t in (("id", "integer"), ("zone", "varchar"))
@@ -90,8 +94,13 @@ def server(postgres):  # noqa: F811
         tables=(
             _table("sales-pg", "notes", enable_group_by=True, write_grants=writes),
             _table("fares-pg", "marks", write_grants=writes),
+            _table("fares-pg", "locked", readers=["reader"]),
         ),
-        relationships=[_relationship("alike", "one-to-many"), _relationship("same", "many-to-one")],
+        relationships=[
+            _relationship("alike", "one-to-many"),
+            _relationship("same", "many-to-one"),
+            _relationship("hidden", "many-to-one", "locked"),
+        ],
     ) as boot:
         yield boot
 
@@ -371,12 +380,19 @@ def test_a_mutation_whose_answer_is_left_empty_still_writes(server, selection, a
             {"data": {"trips": [{"id": 1, "same": {}}]}},
         ),
         (
+            "subscription($w: Boolean!, $n: Int) { trips_stream(batch_size: 3, "
+            "cursor: {initial_value: {id: 1}}) "
+            "{ id zone @skip(if: $w) alike(where: {id: {_eq: $n}}) { id @skip(if: $w) } } }",
+            {"w": True, "n": 2},
+            {"data": {"trips_stream": [{"id": 2, "alike": [{}]}, {"id": 3, "alike": []}]}},
+        ),
+        (
             "subscription { trips @skip(if: true) { id } }",
             {},
             {"errors": [{"message": "No subscription fields"}]},
         ),
     ],
-    ids=["a field", "an object", "the document"],
+    ids=["a field", "an object", "a stream", "the document"],
 )
 def test_a_subscription_reads_what_is_left(server, query, variables, frame):
     with httpx.stream(
@@ -401,6 +417,31 @@ _COMPILE = (
     "mutation($input: CompileQueryInput!) "
     "{ compileQuery(input: $input) { rootField sql semanticSql compiledCypher cypherError apis } }"
 )
+
+
+def _panel_refuses(boot: WorkerBoot, query: str) -> str:
+    asked = {"role": "analyst", "query": query}
+    body = json.dumps({"query": _COMPILE, "variables": {"input": asked}}).encode()
+    with _connect(boot) as sock:
+        got = _send(sock, "POST", "/admin/graphql", body, {"X-Provisa-Role": "org_admin"})
+    (error,) = json.loads(got.body)["errors"]
+    return error["message"]
+
+
+def test_what_is_left_may_be_a_relationship_the_reader_may_not_follow(server):
+    """It is refused as the same query with what is left out deleted by hand is (REQ-2426)."""
+    deleted = "{ trips { hidden { id } } }"
+    conditional = "{ trips { id @skip(if: true) hidden { id } } }"
+    assert _answer(server, "{ trips_by_pk(id: 1) { id hidden { id } } }") == {
+        "trips_by_pk": {"id": 1}
+    }
+    (said,) = json.loads(_ask(server, deleted, **_PYTHONS).body)["errors"]
+    assert "not available to you" in said["message"]
+    got = _ask(server, conditional, **_PYTHONS)
+    assert json.loads(got.body)["errors"] == [{"message": said["message"]}]
+    assert "not available to you" in _panel_refuses(server, conditional)
+    emptied = "{ trips(limit: 1) { id @skip(if: true) hidden @skip(if: true) { id } } }"
+    assert _answer(server, emptied) == {"trips": [{}]}
 
 
 def _panel(boot: WorkerBoot, query: str, variables: dict[str, Any]) -> list[dict[str, Any]]:

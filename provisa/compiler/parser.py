@@ -21,6 +21,7 @@ from graphql import (
     DocumentNode,
     GraphQLError,
     GraphQLSchema,
+    OperationType,
     parse,
     validate,
 )
@@ -128,6 +129,11 @@ def parse_query(  # REQ-007, REQ-011, REQ-039
     except NotAvailable as exc:
         raise GraphQLValidationError([exc]) from exc
     except GraphQLError as exc:
+        if not any(
+            isinstance(d, OperationDefinitionNode) and d.operation == OperationType.SUBSCRIPTION
+            for d in document.definitions
+        ):
+            raise
         # graphql-core collects a subscription's root fields with no variable's value, and raises
         # at a condition that reads one. The specification allows no condition there (5.2.4.1).
         message = "A subscription's root field takes no @skip or @include that reads a variable"

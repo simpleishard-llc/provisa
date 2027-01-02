@@ -19,13 +19,16 @@ import json
 
 import duckdb
 import pytest
+import sqlglot.expressions as exp
 from graphql import GraphQLError, parse, print_ast, validate
 
 from provisa.compiler.conditional_selection import selected, selects_nothing
+from provisa.compiler.normalize import compile_normalized
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.executor import json_encoders as je
 from provisa.graphql_front.lower import GraphQLLoweringRefused, lower_read
+from provisa.transpiler.object_lists import object_or_items, resolve_object_lists
 from tests import city_rows
 from tests.integration.test_graphql_execution import _build_schema_and_ctx
 
@@ -179,3 +182,29 @@ def test_a_connection_reads_what_is_left(conditional, left):
         return root.sql, root.params, root.columns
 
     assert compiled(conditional) == compiled(left)
+
+
+def test_a_normalized_read_of_a_selection_left_empty_holds_the_keys_alone():
+    _schema, ctx = city_rows.schema_and_context()
+
+    def tables(query: str):
+        document = selected(parse(query), {})
+        return [(t.path, t.compiled.sql) for t in compile_normalized(document, ctx)]
+
+    emptied = tables("{ trips { id driver { grade @skip(if: true) } } }")
+    assert emptied == tables("{ trips { id driver { id } } }")
+    assert tables("{ trips @skip(if: true) { id } }") == []
+
+
+@pytest.mark.parametrize("dialect", ["postgres", "duckdb"])
+def test_an_object_column_left_with_no_field_is_an_object_with_none(duck, dialect):
+    """Never the whole value, which the role asked nothing of."""
+    marker = object_or_items("j", exp.column("j"), [], exp.column("j"))
+    read = exp.select(marker.as_("v")).from_("t")
+    tree = resolve_object_lists(read.sql(), read, dialect)
+    assert "JSON_OBJECT()" in tree.sql(dialect)
+    if dialect == "duckdb":
+        rows = '(VALUES (\'{"a": 1}\'::JSON), (\'[{"a": 1}, {"a": 2}]\'::JSON), (NULL)) t(j)'
+        sql = tree.sql(dialect).replace("FROM t", f"FROM {rows}")
+        got = [None if v is None else json.loads(v) for (v,) in duck.execute(sql).fetchall()]
+        assert got == [{}, [{}, {}], None]

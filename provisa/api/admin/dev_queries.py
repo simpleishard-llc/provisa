@@ -410,6 +410,7 @@ async def _compile_on_surface(
     from provisa.api.data.endpoint_convert import answer_of
     from provisa.compiler.graphql_to_api import api_requests
     from provisa.compiler.conditional_selection import selected, selects_nothing
+    from provisa.compiler.left_out import NotAvailable
     from provisa.compiler.params import render_with_params, with_params
     from provisa.compiler.parser import (
         GraphQLValidationError,
@@ -445,9 +446,13 @@ async def _compile_on_surface(
     if selects_nothing(document):
         return []  # every root field was left out: there is no statement to show
     # The statement is shown and run as SQL: its rows are the answer (REQ-2405).
-    compiled_queries = _compile_query(
-        document, ctx, effective_variables, flat=flat_sql, row_ids=False
-    )
+    try:
+        compiled_queries = _compile_query(
+            document, ctx, effective_variables, flat=flat_sql, row_ids=False
+        )
+    except NotAvailable as e:
+        # REQ-2426: what @skip left is a relationship left out for the reader alone.
+        raise ValueError(e.message) from e
     if not compiled_queries:
         raise ValueError("No query fields found")
 
