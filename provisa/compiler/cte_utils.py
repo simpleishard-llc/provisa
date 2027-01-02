@@ -339,7 +339,10 @@ def relations_around(column: exp.Column) -> Iterator[exp.Expr]:
     below: exp.Expr = column
     node = column.parent
     while node is not None:
-        yield from (item for item in _in_scope(node, below, within) if shown_to(item, column))
+        # A set operation shows no relation, and its arms are nested one in the next: a statement
+        # of many is climbed through them all for each column.
+        if not (isinstance(node, exp.SetOperation) and isinstance(below, exp.Query)):
+            yield from (item for item in _in_scope(node, below, within) if shown_to(item, column))
         within, below, node = below, node, node.parent
 
 

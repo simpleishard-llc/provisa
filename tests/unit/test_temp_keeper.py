@@ -15,7 +15,7 @@ The schema a session holds its tables in is recorded in its org environment's st
 first table is written; the worker holding the session renews it, and a keeper drops a schema
 whose session has said nothing for longer than GONE_AFTER."""
 
-# Requirements: REQ-1926
+# Requirements: REQ-1926, REQ-2176
 
 from __future__ import annotations
 
@@ -124,3 +124,68 @@ def test_a_table_past_the_row_limit_is_refused_not_cut(monkeypatch):
     temp_exec._within_rows("t", 10)
     with pytest.raises(ValueError, match=r"'t' would hold 11 rows.*max_rows = 10"):
         temp_exec._within_rows("t", 11)
+
+
+def test_a_session_may_hold_200_tables_of_10_million_rows_by_default():
+    """The two limits' defaults (REQ-2176, amended 2027-01-02); each stays a live setting."""
+    from provisa.core import settings_catalog
+
+    declared = {s.key: s for s in settings_catalog.DECLARED}
+    tables, rows = declared["temp_tables.max_per_session"], declared["temp_tables.max_rows"]
+    assert (tables.default, tables.unit, tables.effect) == (200, "tables", "live")
+    assert (rows.default, rows.unit, rows.effect) == (10_000_000, "rows", "live")
+
+
+@pytest.fixture
+def landed_names(monkeypatch):
+    """A store that takes every table; no limit stated, so the defaults are in force."""
+    names: list[str] = []
+
+    async def land(state, session, name, batch, columns):
+        names.append(name)
+
+    monkeypatch.setattr(temp_exec, "_land", land)
+    monkeypatch.delenv("PROVISA_TEMP_TABLES_MAX_PER_SESSION", raising=False)
+    monkeypatch.delenv("PROVISA_TEMP_TABLES_MAX_ROWS", raising=False)
+    return names
+
+
+async def _create(name: str) -> None:
+    from provisa.compiler import temp_tables
+    from provisa.executor.result import QueryResult
+
+    action = temp_tables.action_of(f"CREATE TEMP TABLE {name} (id INT)")
+    empty = QueryResult(rows=[], column_names=["id"], rowcount=0)
+    await temp_exec.apply(action, empty, SimpleNamespace(), "analyst")
+
+
+async def test_a_21st_table_is_made_and_the_201st_is_refused_by_name(landed_names):
+    from provisa.compiler import temp_tables
+
+    token = temp_tables.bind(TempSession())
+    try:
+        for i in range(200):
+            await _create(f"t{i}")
+        assert landed_names[20] == "t20"
+        with pytest.raises(ValueError, match=r"'t200'.*holds 200 .*max_per_session = 200"):
+            await _create("t200")
+    finally:
+        temp_tables.unbind(token)
+    assert len(landed_names) == 200
+
+
+async def test_a_limit_a_deployment_set_itself_stays_as_it_is(landed_names, monkeypatch):
+    from provisa.compiler import temp_tables
+
+    monkeypatch.setenv("PROVISA_TEMP_TABLES_MAX_PER_SESSION", "20")
+    monkeypatch.setenv("PROVISA_TEMP_TABLES_MAX_ROWS", "1000000")
+    held = {f"t{i}": TempTable(f"t{i}", []) for i in range(20)}
+    token = temp_tables.bind(TempSession(tables=held))
+    try:
+        with pytest.raises(ValueError, match=r"'t20'.*max_per_session = 20\)"):
+            await _create("t20")
+    finally:
+        temp_tables.unbind(token)
+    temp_exec._within_rows("t", 1_000_000)
+    with pytest.raises(ValueError, match=r"would hold 1000001 rows.*max_rows = 1000000\)"):
+        temp_exec._within_rows("t", 1_000_001)

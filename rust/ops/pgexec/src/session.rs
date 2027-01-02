@@ -6,10 +6,11 @@ use std::ffi::{CStr, CString};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
 
 use crate::libpq::Libpq;
 use crate::stop::CancelKey;
-use crate::{Conn, Facts};
+use crate::{socket, Conn, Facts, Wait};
 
 struct Entry {
     text: CString,
@@ -159,6 +160,15 @@ impl Session {
 
     pub(crate) fn wiping(&self) -> bool {
         self.wiping.load(Ordering::Acquire)
+    }
+
+    /// Whether a run begun now need not wait for the server's answer to the wipe: none was sent, or
+    /// the answer is at the socket. It is not read here, so the run that takes it is told of a
+    /// refusal; and one that has come in part is waited for there, before anything is sent.
+    pub fn wiped(&self) -> bool {
+        // SAFETY: the session's connection is open.
+        let socket = || i64::from(unsafe { (self.pq.socket)(self.conn.0.as_ptr()) });
+        !self.wiping() || socket::wait(socket(), Wait::Read, Duration::ZERO).is_ok_and(|ready| ready.read)
     }
 
     /// Whether a wipe's results are still to be taken; the caller takes them.

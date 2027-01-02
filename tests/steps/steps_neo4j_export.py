@@ -850,7 +850,11 @@ def when_req719_export_completes(shared_data: dict) -> None:
         edges=[],
     )
     neo4j_errors = [
-        {"message": _CONSTRAINT_VIOLATION_MESSAGE} for _ in range(shared_data["failing"])
+        {
+            "code": "Neo.ClientError.Schema.ConstraintValidationFailed",
+            "message": _CONSTRAINT_VIOLATION_MESSAGE,
+        }
+        for _ in range(shared_data["failing"])
     ]
     resp, _ = _run_neo4j_export(body, neo4j_errors=neo4j_errors)
     assert resp.status_code == 200, f"export failed: {resp.body!r}"

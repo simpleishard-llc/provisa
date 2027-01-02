@@ -99,8 +99,9 @@ class Lender(Generic[_Held]):
 
     def __new__(cls, min_size: int, max_size: int) -> Lender[_Held]: ...
     def lend(self, timeout: float) -> _Held | None:
-        """A connection no one uses, waiting at most ``timeout`` seconds in arrival order; None
-        when the caller may take one from psycopg's pool. ``returned`` ends that right."""
+        """A connection no one uses, the last given back of those whose wipe has been answered,
+        waiting at most ``timeout`` seconds in arrival order; None when the caller may take one from
+        psycopg's pool. ``returned`` ends that right."""
 
     def give_back(self, held: _Held, session: Session, keep: bool, expires_in: float) -> bool:
         """Take a connection back. ``keep``: it is open and in no transaction. True when the caller

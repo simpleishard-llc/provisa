@@ -137,6 +137,22 @@ Provisa lit la prose à la recherche d'entités. Un modèle statistique de langu
 
 Seules les colonnes étiquetées sont lues. Posez l'étiquette `natural_language` sur une colonne de texte, ou laissez le système le faire pour la colonne `body` d'une table de documents de la bibliothèque. Une étiquette seule fait chercher dans la colonne chaque entité, chaque terme du glossaire et chaque nom de table et de colonne enregistré. `natural_language:customer,vendor` la restreint aux entités et termes que vous nommez.
 
+#### Identifiants dans le texte {: #identifiers-in-text }
+
+Si un enregistrement contient un identifiant, comme un LEI, un CIK, un numéro fiscal ou un symbole boursier, l'analyse relie à cet enregistrement tout texte qui contient l'identifiant. Le texte n'a pas besoin de nommer l'enregistrement. Aucun modèle de langue n'est nécessaire. L'analyse lit les colonnes que vous avez confirmées comme identifiants d'une entité.
+
+La casse, les espaces et la ponctuation sont ignorés : `94-2404110` et `942404110` sont donc le même identifiant. Un CIK correspond aussi sans ses zéros de tête.
+
+| Identifiant | Correspond |
+| --- | --- |
+| Une adresse e-mail, ou huit caractères ou plus mêlant lettres et chiffres, comme un LEI ou un numéro de TVA | N'importe où dans le texte |
+| Des chiffres seuls, ou un code court | Juste après son type : `CIK 320193`, `EIN: 94-2404110`, `DUNS 060704780` |
+| Un symbole boursier, en majuscules | Juste après le mot « ticker », une bourse ou un signe dollar : `NASDAQ: AAPL`, `$AAPL` |
+
+Provisa connaît les noms usuels des types courants. Un type que vous nommez vous-même est reconnu sous ce nom : une valeur de `supplier_code` correspond après « supplier code ».
+
+Un identifiant qu'aucun enregistrement ne contient n'est relié à rien et ne crée aucun enregistrement.
+
 #### Garder le texte interrogeable {: #keeping-the-text-searchable }
 
 La même étiquette rend une colonne interrogeable par le sens. Provisa plonge son texte en arrière-plan, dès que vous posez l'étiquette, et vous pouvez continuer à travailler pendant ce temps. La table a besoin d'une clé primaire.
@@ -218,11 +234,13 @@ Quand les lignes sont elles-mêmes des enregistrements d'une entité, comme des 
 
 **Emplacement** indique où s'exécute le modèle. **Serveur Provisa** l'exécute dans le processus Provisa. **Worker distant appairé** le place sur un worker.
 
-**Budget** est le nombre de textes que l'analyseur relit dans un cycle, un nombre entier d'au moins 1. Un cycle démarre toutes les 5 minutes et parcourt à tour de rôle les colonnes étiquetées, si bien qu'un grand corpus est couvert en plusieurs cycles. Le budget commence à 200 pour le serveur et à 5000 pour le worker distant.
+**Budget** est le nombre de textes que l'analyseur relit dans un cycle, un nombre entier d'au moins 1. Chaque cycle parcourt à tour de rôle les colonnes étiquetées, si bien qu'un grand corpus est couvert en plusieurs cycles. Le budget commence à 200 pour le serveur et à 5000 pour le worker distant.
+
+**Minutes entre les analyses** indique la fréquence de démarrage d'un cycle, un nombre entier de 1 à 525600 (un an). La valeur de départ est 5. Une nouvelle valeur prend effet dès que vous l'enregistrez, et la modifier ne fait jamais réanalyser un texte. La page **Déclencheurs** présente l'analyse avec son intervalle, la date de sa dernière exécution et son résultat, ainsi que la date de la prochaine. Elle y est en lecture seule : l'intervalle se modifie ici.
 
 **Analyser maintenant**, sur la page Entités, analyse d'un coup chaque élément étiqueté, hors budget. La ligne d'état à côté indique la progression de l'analyseur.
 
-Un paramètre qui nomme un type de valeur, un type, un traitement ou un emplacement inconnu, une entité qui n'est pas fondée sur une table, ou un budget inférieur à 1 est refusé avec la raison.
+Un paramètre qui nomme un type de valeur, un type, un traitement ou un emplacement inconnu, une entité qui n'est pas fondée sur une table, un budget inférieur à 1 ou un intervalle hors de sa plage est refusé avec la raison.
 
 ### Types de relation {: #relationship-kinds }
 

@@ -25,10 +25,11 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from provisa.api.admin._platform_guard import is_unsecured
-from provisa.api.errors import ApiError
+from provisa.api.errors import ApiError, refuse_access_token
 from provisa.auth.pat import TokenNameTaken
+from provisa.core.org_ids import is_demo_sandbox
 
-# Requirements: REQ-1263, REQ-1503, REQ-2076
+# Requirements: REQ-1263, REQ-1503, REQ-2053, REQ-2076
 
 router = APIRouter(prefix="/auth/tokens", tags=["auth"])
 
@@ -106,8 +107,9 @@ async def _issued_into(request: Request, org_id: str, named: str | None) -> str:
 async def _held_scopes(request: Request, org_id: str, scopes: list[str]) -> list[str]:
     """``scopes`` when the token may be issued for them (REQ-1263): at least one, each a role the
     issuer holds in this org now -- the assignments the auth middleware settled for this request,
-    whichever source the deployment reads them from. Issuing under a token cannot widen it: its
-    own assignments are already narrowed to its scopes.
+    whichever source the deployment reads them from. A demo sandbox visitor's token, the one
+    token that issues another (:func:`issue_token`), cannot widen it: its own assignments are
+    already narrowed to its scopes.
 
     REQ-2076: a scope the issuer does not hold is a role named that is not held. It is refused
     and recorded as that event is on every other request."""
@@ -148,8 +150,13 @@ async def _held_scopes(request: Request, org_id: str, scopes: list[str]) -> list
 
 @router.post("")  # REQ-1263, REQ-1503, REQ-2076
 async def issue_token(body: IssueTokenBody, request: Request):
-    """Mint a token for the caller. The secret is in this response and nowhere else, ever."""
+    """Mint a token for the caller, who has signed in: one minted with a token could outlive it.
+    The secret is in this response and nowhere else, ever."""
     user_id, org_id = _caller(request)
+    # REQ-2053: a demo sandbox's visitor has no sign-in but its token, in an org that is theirs
+    # alone and thrown away.
+    if not is_demo_sandbox(org_id):
+        refuse_access_token(request.state.identity)
     expires_at = None
     if body.expires_in_days is not None:
         if not 1 <= body.expires_in_days <= _MAX_EXPIRY_DAYS:
