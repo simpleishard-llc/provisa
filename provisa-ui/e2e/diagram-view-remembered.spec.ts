@@ -35,6 +35,27 @@ const viewOf = (page: Page, testId: string) =>
     };
   }, testId);
 
+/** The drawn table nearest the canvas's centre, and where it stands from that centre on screen. */
+const centred = (page: Page, testId: string, named?: string) =>
+  page.evaluate(
+    ([id, want]) => {
+      const host = document.querySelector(`[data-testid="${id}"] .pg-canvas > div`) as
+        (HTMLElement & { _cyreg?: { cy: unknown } }) | null;
+      if (!host?._cyreg) throw new Error(`${id}'s canvas holds no cytoscape core`);
+      type Node = { id(): string; renderedPosition(): { x: number; y: number } };
+      const cy = host._cyreg.cy as { nodes(sel: string): { map<T>(f: (n: Node) => T): T[] } };
+      const all = cy.nodes(".pg-node:visible").map((n) => {
+        const at = n.renderedPosition();
+        return { id: n.id(), x: at.x - host.clientWidth / 2, y: at.y - host.clientHeight / 2 };
+      });
+      const near = all.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+      const found = want === undefined ? near[0] : near.find((n) => n.id === want);
+      if (found === undefined) throw new Error(`no table ${want ?? ""} is drawn`);
+      return found;
+    },
+    [testId, named] as const,
+  );
+
 /** Where the 3D graph's labels stand, once they stand still. */
 async function labelsAt(page: Page): Promise<string[]> {
   const read = () =>
@@ -84,6 +105,34 @@ async function ontology(page: Page, first = false) {
   await page.goto("/context/ontology");
   if (first) await page.getByTestId("glossary-ontology-toggle").click({ timeout: 90_000 });
   await expect(page.getByTestId("ontology-view")).toBeVisible({ timeout: 90_000 });
+}
+
+for (const [from, to] of [
+  [1900, 1280],
+  [1280, 1900],
+]) {
+  test(`a diagram left at ${from} wide comes back to the same table at ${to}`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: from, height: 900 });
+    await page.goto("/relationships?view=erd");
+    await drawn(page, "erd");
+    await page.getByTestId("erd-zoom-in").click();
+    await page.getByTestId("erd-zoom-in").click();
+    const { zoom } = await viewOf(page, "erd");
+    const left = await centred(page, "erd");
+    await page.locator('a[href="/"]').first().click();
+    await expect(page.getByTestId("erd")).toHaveCount(0);
+
+    await page.setViewportSize({ width: to, height: 900 });
+    await page.goto("/relationships?view=erd");
+    await drawn(page, "erd");
+    await page.screenshot({ path: testInfo.outputPath(`back-${from}-${to}.png`) });
+    expect((await viewOf(page, "erd")).zoom).toBeCloseTo(zoom, 4);
+    const back = await centred(page, "erd", left.id);
+    expect(Math.abs(back.x - left.x)).toBeLessThan(2);
+    expect(Math.abs(back.y - left.y)).toBeLessThan(2);
+  });
 }
 
 for (const width of [1280, 1900]) {

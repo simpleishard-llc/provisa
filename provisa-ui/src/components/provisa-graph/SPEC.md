@@ -200,7 +200,7 @@ neighbour never touches the box.
   drawn and how it is arranged stays in the view's toolbar; Rotate, Grid and Reset view are not
   toolbar buttons in 3D. A 3D view's legend stands beside the stack, not under it. The ontology
   explorer's lane diagram keeps its toolbar Reset view: it folds every table back as well as
-  fitting (`fitClear`), where the stack's fit fits the whole image (`fitWhole`).
+  fitting, and forgets a remembered view; the stack's fit only fits the whole image (`fitWhole`).
 - One legend, top-right (clear of the application's floating buttons at the bottom-right): the
   types drawn, each a band swatch, icon and name; then, where nodes have a `standing`, a source's
   solid box and a reference's outline with a dashed line.
