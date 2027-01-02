@@ -68,7 +68,10 @@ fn passes(begun: &[Begun], mut at: u32, node: u32) -> bool {
 }
 
 fn none() -> Lists<u32> {
-    Lists { ends: Vec::new(), items: Vec::new() }
+    Lists {
+        ends: Vec::new(),
+        items: Vec::new(),
+    }
 }
 
 /// What a walk does at a node: whether the path to it is answered, and whether the walk goes on.
@@ -97,10 +100,17 @@ impl Steps {
         }
         let by = |of: &[u32]| {
             let mut steps = vec![Vec::new(); nodes];
-            of.iter().enumerate().for_each(|(step, node)| steps[*node as usize].push(step as u32));
+            of.iter()
+                .enumerate()
+                .for_each(|(step, node)| steps[*node as usize].push(step as u32));
             steps
         };
-        Ok(Steps { leaving: by(&begins), leading: by(&ends), begins, ends })
+        Ok(Steps {
+            leaving: by(&begins),
+            leading: by(&ends),
+            begins,
+            ends,
+        })
     }
 
     pub fn nodes(&self) -> usize {
@@ -116,11 +126,15 @@ impl Steps {
     pub fn tree(&self, run: &Run, starts: &[u32], walk: &Walk) -> Result<(Vec<u32>, Lists<u32>), Stopped> {
         let mut begun: Vec<Begun> = Vec::new();
         let mut from: Vec<u32> = Vec::new(); // the start of each path begun
-        // Depth first, the last is taken first: what goes on from a path, its first step first.
+                                             // Depth first, the last is taken first: what goes on from a path, its first step first.
         let mut waiting = std::collections::VecDeque::new();
         for start in starts {
             waiting.push_back(begun.len() as u32);
-            begun.push(Begun { node: *start, on: None, length: 0 });
+            begun.push(Begun {
+                node: *start,
+                on: None,
+                length: 0,
+            });
             from.push(*start);
         }
         if walk.depth_first {
@@ -130,7 +144,11 @@ impl Steps {
         let (mut found_from, mut found) = (Vec::new(), none());
         let mut turns = 0;
         while walk.limit.is_none_or(|limit| found.ends.len() < limit) {
-            let taken = if walk.depth_first { waiting.pop_back() } else { waiting.pop_front() };
+            let taken = if walk.depth_first {
+                waiting.pop_back()
+            } else {
+                waiting.pop_front()
+            };
             let Some(at) = taken else { break };
             run.go_on_at(turns)?;
             turns += 1;
@@ -150,7 +168,11 @@ impl Steps {
                     let to = self.ends[*step as usize];
                     if !reached[to as usize] {
                         waiting.push_back(begun.len() as u32);
-                        begun.push(Begun { node: to, on: Some((at, *step)), length: length + 1 });
+                        begun.push(Begun {
+                            node: to,
+                            on: Some((at, *step)),
+                            length: length + 1,
+                        });
                         from.push(from[at as usize]);
                     }
                 }
@@ -196,8 +218,14 @@ impl Steps {
     ) -> Result<(Vec<f64>, Lists<u32>), Stopped> {
         let (mut spents, mut found) = (Vec::new(), none());
         let least = self.to_end(run, end, |step| costs[step])?;
-        let Some(first) = least[start as usize] else { return Ok((spents, found)) };
-        let mut begun = vec![Begun { node: start, on: None, length: 0 }];
+        let Some(first) = least[start as usize] else {
+            return Ok((spents, found));
+        };
+        let mut begun = vec![Begun {
+            node: start,
+            on: None,
+            length: 0,
+        }];
         // What the path costs at the least, when it was begun, and what it cost so far.
         let mut waiting = BinaryHeap::from([(Reverse(Cost(first)), 0u32, Cost(0.0))]);
         let mut turns = 0;
@@ -219,7 +247,11 @@ impl Steps {
                 if !passes(&begun, at, to) {
                     let spent = spent + costs[*step as usize];
                     waiting.push((Reverse(Cost(spent + rest)), begun.len() as u32, Cost(spent)));
-                    begun.push(Begun { node: to, on: Some((at, *step)), length: 0 });
+                    begun.push(Begun {
+                        node: to,
+                        on: Some((at, *step)),
+                        length: 0,
+                    });
                 }
             }
         }
@@ -230,7 +262,10 @@ impl Steps {
     /// shortest first.
     pub fn simple(&self, run: &Run, start: u32, end: u32, most: usize) -> Result<Lists<u32>, Stopped> {
         if start == end {
-            return Ok(Lists { ends: vec![0], items: Vec::new() });
+            return Ok(Lists {
+                ends: vec![0],
+                items: Vec::new(),
+            });
         }
         let hops = self.to_end(run, end, |_| 1.0)?;
         let mut passed = vec![false; self.nodes()];
@@ -287,7 +322,12 @@ mod tests {
     use super::*;
 
     fn steps(nodes: usize, pairs: &[(u32, u32)]) -> Steps {
-        Steps::of(nodes, pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect()).unwrap()
+        Steps::of(
+            nodes,
+            pairs.iter().map(|p| p.0).collect(),
+            pairs.iter().map(|p| p.1).collect(),
+        )
+        .unwrap()
     }
 
     fn paths(lists: &Lists<u32>) -> Vec<Vec<u32>> {
@@ -331,7 +371,13 @@ mod tests {
         let never = AtomicBool::new(false);
         let run = Run::on(1, &never);
         let held = steps(6, &PAIRS);
-        let all = vec![Verdict { answered: true, goes_on: true }; 6];
+        let all = vec![
+            Verdict {
+                answered: true,
+                goes_on: true
+            };
+            6
+        ];
         let walk = |depth_first, most, limit| Walk {
             at_start: all.clone(),
             met: all.clone(),
@@ -342,10 +388,16 @@ mod tests {
         let go = |walk: Walk| held.tree(&run, &[0, 5], &walk).unwrap();
         let (from, found) = go(walk(false, None, None));
         assert_eq!(from, [0, 5, 0, 0, 0, 0]);
-        assert_eq!(paths(&found), [vec![], vec![], vec![0], vec![1], vec![0, 2], vec![0, 2, 6]]);
+        assert_eq!(
+            paths(&found),
+            [vec![], vec![], vec![0], vec![1], vec![0, 2], vec![0, 2, 6]]
+        );
         let (from, found) = go(walk(true, None, None));
         assert_eq!(from, [0, 0, 0, 0, 0, 5]);
-        assert_eq!(paths(&found), [vec![], vec![0], vec![0, 2], vec![0, 2, 6], vec![0, 4], vec![]]);
+        assert_eq!(
+            paths(&found),
+            [vec![], vec![0], vec![0, 2], vec![0, 2, 6], vec![0, 4], vec![]]
+        );
         assert_eq!(go(walk(false, Some(1), None)).0.len(), 4);
         assert_eq!(go(walk(true, None, Some(2))).0.len(), 2);
         assert_eq!(go(walk(true, None, Some(0))).0.len(), 0);

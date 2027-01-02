@@ -14,12 +14,18 @@ pub struct Ranked {
 }
 
 /// What a graph of no node is answered.
-const OF_NONE: Ranked = Ranked { scores: Vec::new(), iterations: 0, converged: true };
+const OF_NONE: Ranked = Ranked {
+    scores: Vec::new(),
+    iterations: 0,
+    converged: true,
+};
 
 /// What each node is sent: of each node of `from` (those that lead to it), what `sent` holds, once
 /// for each relationship.
 fn received(from: &Led, sent: &[f64], node: usize) -> f64 {
-    from.counted(node).map(|(other, times)| times as f64 * sent[other]).sum()
+    from.counted(node)
+        .map(|(other, times)| times as f64 * sent[other])
+        .sum()
 }
 
 /// PageRank: `(1 - d) + d * sum(score / out-degree)` over the nodes that lead to a node. Every
@@ -45,8 +51,10 @@ pub fn page_rank(
         let average = shared.iter().sum::<f64>() / count as f64;
         shared.iter_mut().for_each(|shared| *shared += average);
     }
-    let share: Vec<f64> =
-        shared.iter().map(|shared| if *shared == 0.0 { 0.0 } else { 1.0 / shared }).collect();
+    let share: Vec<f64> = shared
+        .iter()
+        .map(|shared| if *shared == 0.0 { 0.0 } else { 1.0 / shared })
+        .collect();
     let mut scores = vec![1.0 - damping; count];
     let mut change = scores.clone();
     let mut sent = vec![0.0; count];
@@ -54,16 +62,31 @@ pub fn page_rank(
     for iteration in 1..most {
         let passed = |i: usize| {
             let on = iteration == 1 || change[i] > tolerance;
-            if on { change[i] * share[i] } else { 0.0 }
+            if on {
+                change[i] * share[i]
+            } else {
+                0.0
+            }
         };
         run.fill(&mut sent, passed)?;
         run.fill(&mut change, |i| damping * received(&from, &sent, i))?;
-        scores.iter_mut().zip(&change).for_each(|(score, change)| *score += change);
+        scores
+            .iter_mut()
+            .zip(&change)
+            .for_each(|(score, change)| *score += change);
         if !change.iter().any(|change| *change > tolerance) {
-            return Ok(Ranked { scores, iterations: iteration, converged: true });
+            return Ok(Ranked {
+                scores,
+                iterations: iteration,
+                converged: true,
+            });
         }
     }
-    Ok(Ranked { scores, iterations: most, converged: false })
+    Ok(Ranked {
+        scores,
+        iterations: most,
+        converged: false,
+    })
 }
 
 /// The power iteration, scores of length 1 after each step. As in Neo4j a step adds what a node is
@@ -84,11 +107,23 @@ pub fn eigenvector(led: &Led, run: &Run, most: u64, tolerance: f64) -> Result<Ra
         next.iter_mut().for_each(|score| *score /= length);
         held /= length;
         std::mem::swap(&mut scores, &mut next);
-        if scores.iter().zip(&next).all(|(score, last)| (score - last).abs() <= tolerance) {
-            return Ok(Ranked { scores, iterations: iteration, converged: true });
+        if scores
+            .iter()
+            .zip(&next)
+            .all(|(score, last)| (score - last).abs() <= tolerance)
+        {
+            return Ok(Ranked {
+                scores,
+                iterations: iteration,
+                converged: true,
+            });
         }
     }
-    Ok(Ranked { scores, iterations: most, converged: false })
+    Ok(Ranked {
+        scores,
+        iterations: most,
+        converged: false,
+    })
 }
 
 #[cfg(test)]

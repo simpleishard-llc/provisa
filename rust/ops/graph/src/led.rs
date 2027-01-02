@@ -14,13 +14,13 @@ pub struct Led {
 
 impl Led {
     /// Of `count` nodes, each leading where `targets` puts for it, as often as it is put.
-    pub fn of(
-        count: usize,
-        run: &Run,
-        targets: impl Fn(usize, &mut Vec<u32>) + Sync,
-    ) -> Result<Led, Stopped> {
+    pub fn of(count: usize, run: &Run, targets: impl Fn(usize, &mut Vec<u32>) + Sync) -> Result<Led, Stopped> {
         let parts = run.over(count, |nodes| {
-            let mut part = Led { starts: Vec::with_capacity(nodes.len()), to: vec![], times: vec![] };
+            let mut part = Led {
+                starts: Vec::with_capacity(nodes.len()),
+                to: vec![],
+                times: vec![],
+            };
             let mut some = Vec::new();
             for node in nodes {
                 some.clear();
@@ -60,7 +60,11 @@ impl Led {
             starts[i] += starts[i - 1];
         }
         let mut next = starts.clone();
-        let mut led = Led { starts, to: vec![0; self.to.len()], times: vec![0; self.to.len()] };
+        let mut led = Led {
+            starts,
+            to: vec![0; self.to.len()],
+            times: vec![0; self.to.len()],
+        };
         for from in 0..self.count() {
             for (to, times) in self.counted(from) {
                 let at = &mut next[to];

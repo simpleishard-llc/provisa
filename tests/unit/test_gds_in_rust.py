@@ -296,32 +296,32 @@ class _Work:
 
 
 @pytest.fixture
-def closeness(monkeypatch, large) -> tuple[modes.Algorithm, _Work]:
+def closeness(monkeypatch, large) -> _Work:
     _projected(monkeypatch, large)
     algorithm = modes.closeness_stats.__self__
     work = _Work(algorithm.compute)
     # The algorithm is frozen: its own compute is put back with it.
     monkeypatch.setitem(vars(algorithm), "compute", work)
-    return algorithm, work
+    return work
 
 
 _ARGS = {"graphName": "g", "configuration": {}}
 
 
 async def test_a_call_past_its_deadline_ends_and_its_work_stops(closeness):
-    algorithm, work = closeness
+    work = closeness
     began = time.monotonic()
     with pytest.raises(TimeoutError):
         with request_deadline.within(0.5):
-            await algorithm.stats(_ARGS, None, "r")
+            await modes.closeness_stats(_ARGS, None, "r")
     assert time.monotonic() - began < 5
     assert await asyncio.to_thread(work.ended.wait, 5)
     assert isinstance(work.raised, RuntimeError) and "stopped" in str(work.raised)
 
 
 async def test_a_cancelled_call_stops_its_work(closeness):
-    algorithm, work = closeness
-    call = asyncio.ensure_future(algorithm.stats(_ARGS, None, "r"))
+    work = closeness
+    call = asyncio.ensure_future(modes.closeness_stats(_ARGS, None, "r"))
     assert await asyncio.to_thread(work.began.wait, 30)
     call.cancel()
     with pytest.raises(asyncio.CancelledError):

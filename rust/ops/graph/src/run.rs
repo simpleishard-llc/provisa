@@ -36,12 +36,20 @@ impl<'a> Run<'a> {
 
     /// Asked wherever work goes on for long.
     pub fn go_on(&self) -> Result<(), Stopped> {
-        if self.stop.load(Ordering::Relaxed) { Err(Stopped) } else { Ok(()) }
+        if self.stop.load(Ordering::Relaxed) {
+            Err(Stopped)
+        } else {
+            Ok(())
+        }
     }
 
     /// `go_on`, asked at some of the steps of a loop too short to ask at each.
     pub fn go_on_at(&self, step: usize) -> Result<(), Stopped> {
-        if step.is_multiple_of(PIECE) { self.go_on() } else { Ok(()) }
+        if step.is_multiple_of(PIECE) {
+            self.go_on()
+        } else {
+            Ok(())
+        }
     }
 
     /// What `work` answers for each of `pieces`, in their order.
@@ -55,11 +63,7 @@ impl<'a> Run<'a> {
     }
 
     /// What `work` answers for some of `count` nodes at a time, in their order.
-    pub fn over<T: Send>(
-        &self,
-        count: usize,
-        work: impl Fn(Range<usize>) -> T + Sync,
-    ) -> Result<Vec<T>, Stopped> {
+    pub fn over<T: Send>(&self, count: usize, work: impl Fn(Range<usize>) -> T + Sync) -> Result<Vec<T>, Stopped> {
         self.each(count.div_ceil(PIECE), |piece| {
             Ok(work(piece * PIECE..count.min((piece + 1) * PIECE)))
         })

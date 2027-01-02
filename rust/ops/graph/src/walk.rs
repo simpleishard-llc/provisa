@@ -26,9 +26,11 @@ pub fn visited(
     met[source as usize] = true;
     let mut waiting = VecDeque::from([(source, 0u64)]);
     let mut order = Vec::new();
-    while let Some((node, depth)) =
-        if depth_first { waiting.pop_back() } else { waiting.pop_front() }
-    {
+    while let Some((node, depth)) = if depth_first {
+        waiting.pop_back()
+    } else {
+        waiting.pop_front()
+    } {
         run.go_on_at(order.len())?;
         order.push(node);
         if ends[node as usize] {
@@ -101,7 +103,10 @@ pub fn shortest(led: &Led, run: &Run, source: u32, targets: &[u32]) -> Result<Li
         wanted
     };
     let before = before(led, run, source, is_wanted, asked)?;
-    let mut paths = Lists { ends: Vec::new(), items: Vec::new() };
+    let mut paths = Lists {
+        ends: Vec::new(),
+        items: Vec::new(),
+    };
     for target in found {
         let begins = paths.items.len();
         let mut node = target;

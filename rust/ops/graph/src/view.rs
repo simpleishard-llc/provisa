@@ -77,7 +77,11 @@ impl View {
         if at.as_ref().map_or(count, |_| chosen as usize) > i32::MAX as usize {
             return Err(format!("an algorithm runs over at most {} nodes", i32::MAX));
         }
-        let mut out = Joined { starts: vec![0], targets: Vec::new(), counts: Vec::new() };
+        let mut out = Joined {
+            starts: vec![0],
+            targets: Vec::new(),
+            counts: Vec::new(),
+        };
         if self.sets.is_none() && self.types.is_none() {
             out.targets.reserve(links.targets.len());
             out.counts.reserve(links.targets.len());
@@ -108,9 +112,8 @@ impl View {
             out.targets.extend(some.iter().map(|(target, _)| *target));
             out.counts.extend(some.iter().map(|(_, times)| *times));
             let end = i32::try_from(out.targets.len());
-            out.starts.push(end.map_err(|_| {
-                format!("an algorithm runs over at most {} pairs of joined nodes", i32::MAX)
-            })?);
+            out.starts
+                .push(end.map_err(|_| format!("an algorithm runs over at most {} pairs of joined nodes", i32::MAX))?);
         }
         Ok(out)
     }
@@ -148,7 +151,8 @@ mod tests {
         let kinds = ["R".to_string(), "S".to_string()];
         let from = [10, 10, 10, 10, 11, 13, 14];
         let to = [13, 11, 13, 13, 11, 14, 10];
-        b.relate(&from, &to, &kinds, &[0, 0, 1, 0, 0, 1, 0], Orientation::Natural).unwrap();
+        b.relate(&from, &to, &kinds, &[0, 0, 1, 0, 0, 1, 0], Orientation::Natural)
+            .unwrap();
         b.finish(vec![]).unwrap()
     }
 

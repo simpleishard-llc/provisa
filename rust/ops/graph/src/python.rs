@@ -77,9 +77,7 @@ fn lists<T>(ends: Vec<u64>, items: Vec<T>) -> PyResult<Lists<T>> {
 /// Numbers as numpy reads them.
 fn array<'py, T: Copy>(py: Python<'py>, values: &[T]) -> Bound<'py, PyByteArray> {
     // SAFETY: `T` is one of the plain numbers this module's arrays are of, with no padding.
-    let bytes = unsafe {
-        std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
-    };
+    let bytes = unsafe { std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values)) };
     PyByteArray::new(py, bytes)
 }
 
@@ -249,7 +247,10 @@ impl PyGraph {
     /// The labels its nodes carry.
     fn labels(&self, py: Python<'_>) -> Vec<&str> {
         let carried = py.allow_threads(|| self.0.labels());
-        carried.iter().map(|label| self.0.nodes.labels[*label as usize].as_str()).collect()
+        carried
+            .iter()
+            .map(|label| self.0.nodes.labels[*label as usize].as_str())
+            .collect()
     }
 
     /// The types of its relationships.
@@ -263,15 +264,11 @@ impl PyGraph {
     }
 
     /// This graph, each of the nodes `ids` given the value of `column` as property `name`.
-    fn with_property(
-        &self,
-        py: Python<'_>,
-        name: &str,
-        ids: PyBuffer<i64>,
-        column: Given,
-    ) -> PyResult<Self> {
+    fn with_property(&self, py: Python<'_>, name: &str, ids: PyBuffer<i64>, column: Given) -> PyResult<Self> {
         let (ids, column) = (whole(py, &ids)?, column.column(py)?);
-        py.allow_threads(|| build::given(&self.0, name, &ids, &column)).map(Self).map_err(refused)
+        py.allow_threads(|| build::given(&self.0, name, &ids, &column))
+            .map(Self)
+            .map_err(refused)
     }
 
     /// This graph with a relationship of type `kind` from each of `sources` to each of `targets`
@@ -289,9 +286,8 @@ impl PyGraph {
         let (sources, targets) = (whole(py, &sources)?, whole(py, &targets)?);
         let values = values.map(|v| v.to_vec(py)).transpose()?;
         py.allow_threads(|| {
-            let at = |ids: &[i64]| {
-                build::positions(&self.0.nodes, ids).map_err(|id| format!("no node has the id {id}"))
-            };
+            let at =
+                |ids: &[i64]| build::positions(&self.0.nodes, ids).map_err(|id| format!("no node has the id {id}"));
             let value = name.zip(values.as_deref());
             build::related(&self.0, &at(&sources)?, &at(&targets)?, kind, value)
         })
@@ -305,13 +301,22 @@ impl PyGraph {
         let (nodes, links) = (&self.0.nodes, &self.0.links);
         let (sources, targets) = py.allow_threads(|| {
             let ends = links.starts.windows(2).zip(&nodes.ids);
-            let sources: Vec<i64> =
-                ends.flat_map(|(w, id)| std::iter::repeat_n(*id, (w[1] - w[0]) as usize)).collect();
+            let sources: Vec<i64> = ends
+                .flat_map(|(w, id)| std::iter::repeat_n(*id, (w[1] - w[0]) as usize))
+                .collect();
             let targets: Vec<i64> = links.targets.iter().map(|t| nodes.ids[*t as usize]).collect();
             (sources, targets)
         });
-        let held = links.values.iter().map(|(name, column)| (name.as_str(), told(py, column)));
-        (array(py, &sources), array(py, &targets), array(py, &links.type_of), held.collect())
+        let held = links
+            .values
+            .iter()
+            .map(|(name, column)| (name.as_str(), told(py, column)));
+        (
+            array(py, &sources),
+            array(py, &targets),
+            array(py, &links.type_of),
+            held.collect(),
+        )
     }
 
     /// Of each label its nodes carry, each property one of them holds and the last value of it, a
@@ -361,7 +366,10 @@ impl PyGraph {
     #[pyo3(signature = (labels, types))]
     fn view(&self, labels: Option<Vec<String>>, types: Option<Vec<String>>) -> PyView {
         let view = View::of(self.0.clone(), labels.as_deref(), types.as_deref());
-        PyView { view, stop: AtomicBool::new(false) }
+        PyView {
+            view,
+            stop: AtomicBool::new(false),
+        }
     }
 }
 
@@ -384,11 +392,7 @@ struct PyView {
 
 impl PyView {
     /// What `work` answers over the view's relationships.
-    fn run<T: Send>(
-        &self,
-        py: Python<'_>,
-        work: impl FnOnce(&Led, &Run) -> Result<T, Stopped> + Send,
-    ) -> PyResult<T> {
+    fn run<T: Send>(&self, py: Python<'_>, work: impl FnOnce(&Led, &Run) -> Result<T, Stopped> + Send) -> PyResult<T> {
         worked(py, &self.stop, |run| work(&self.view.led(run)?, run))
     }
 }
@@ -451,12 +455,7 @@ impl PyView {
     }
 
     /// Each node's component (64 bits): the position of its first node or, `consecutive`, its rank.
-    fn components<'py>(
-        &self,
-        py: Python<'py>,
-        strong: bool,
-        consecutive: bool,
-    ) -> PyResult<Bound<'py, PyByteArray>> {
+    fn components<'py>(&self, py: Python<'py>, strong: bool, consecutive: bool) -> PyResult<Bound<'py, PyByteArray>> {
         let found = self.run(py, |led, run| {
             let of = if strong { components::strong } else { components::weak };
             let mut found = of(led, run)?;
@@ -470,12 +469,7 @@ impl PyView {
 
     /// The triangles each node is in (64 bits), -1 for one of more than `most` relationships;
     /// `labels`: up to 3, each carried by a node of its own in those that count.
-    fn triangles<'py>(
-        &self,
-        py: Python<'py>,
-        most: u64,
-        labels: Vec<String>,
-    ) -> PyResult<Bound<'py, PyByteArray>> {
+    fn triangles<'py>(&self, py: Python<'py>, most: u64, labels: Vec<String>) -> PyResult<Bound<'py, PyByteArray>> {
         if labels.len() > 3 {
             return Err(refused("a triangle has three nodes".to_string()));
         }
@@ -488,7 +482,15 @@ impl PyView {
             };
             let of_sets: Vec<u8> = nodes.sets.iter().map(of_set).collect();
             let carries = self.view.nodes().map(|i| of_sets[nodes.set_of[i] as usize]).collect();
-            triangles::count(led, run, &triangles::Counted { most, carries, labels: labels.len() })
+            triangles::count(
+                led,
+                run,
+                &triangles::Counted {
+                    most,
+                    carries,
+                    labels: labels.len(),
+                },
+            )
         })?;
         Ok(array(py, &found))
     }
@@ -515,8 +517,9 @@ impl PyView {
         most: Option<u64>,
         depth_first: bool,
     ) -> PyResult<Bound<'py, PyByteArray>> {
-        let found = self
-            .run(py, |led, run| walk::visited(led, run, source, &targets, most, depth_first))?;
+        let found = self.run(py, |led, run| {
+            walk::visited(led, run, source, &targets, most, depth_first)
+        })?;
         Ok(array(py, &found))
     }
 
@@ -599,7 +602,10 @@ impl PySteps {
     fn new(py: Python<'_>, nodes: usize, begins: PyBuffer<u32>, ends: PyBuffer<u32>) -> PyResult<Self> {
         let (begins, ends) = (begins.to_vec(py)?, ends.to_vec(py)?);
         let steps = py.allow_threads(|| Steps::of(nodes, begins, ends)).map_err(refused)?;
-        Ok(Self { steps, stop: AtomicBool::new(false) })
+        Ok(Self {
+            steps,
+            stop: AtomicBool::new(false),
+        })
     }
 
     /// Ends the search, and any begun after: it raises RuntimeError.
@@ -626,10 +632,19 @@ impl PySteps {
             return Err(refused("a verdict for each node".to_string()));
         }
         let of = |answered: u8, goes_on: u8| {
-            let verdict = |v: &u8| Verdict { answered: v & answered != 0, goes_on: v & goes_on != 0 };
+            let verdict = |v: &u8| Verdict {
+                answered: v & answered != 0,
+                goes_on: v & goes_on != 0,
+            };
             verdicts.iter().map(verdict).collect()
         };
-        let walk = Walk { at_start: of(1, 2), met: of(4, 8), most, limit, depth_first };
+        let walk = Walk {
+            at_start: of(1, 2),
+            met: of(4, 8),
+            most,
+            limit,
+            depth_first,
+        };
         let (from, found) = worked(py, &self.stop, |run| self.steps.tree(run, &starts, &walk))?;
         Ok((array(py, &from), listed(py, &found)))
     }

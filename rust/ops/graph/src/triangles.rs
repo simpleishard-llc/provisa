@@ -21,7 +21,9 @@ pub struct Counted {
 /// Whether each of `labels` is carried by a node of its own among three that carry `held`.
 fn shown(held: [u8; 3], labels: usize) -> bool {
     const ORDERS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
-    ORDERS.iter().any(|order| (0..labels).all(|label| held[order[label]] & (1 << label) != 0))
+    ORDERS
+        .iter()
+        .any(|order| (0..labels).all(|label| held[order[label]] & (1 << label) != 0))
 }
 
 pub fn count(led: &Led, run: &Run, counted: &Counted) -> Result<Vec<i64>, Stopped> {
@@ -52,9 +54,7 @@ pub fn count(led: &Led, run: &Run, counted: &Counted) -> Result<Vec<i64>, Stoppe
                         for third in after.to(second) {
                             let third = *third as usize;
                             let three = [first, second, third];
-                            if marks[third] == mark
-                                && shown(three.map(|node| counted.carries[node]), counted.labels)
-                            {
+                            if marks[third] == mark && shown(three.map(|node| counted.carries[node]), counted.labels) {
                                 three.iter().for_each(|node| {
                                     counts[*node].fetch_add(1, Relaxed);
                                 });
@@ -91,7 +91,11 @@ mod tests {
     use crate::led::tests::{drawn, led};
 
     fn every(led: &Led) -> Counted {
-        Counted { most: u64::MAX, carries: vec![0; led.count()], labels: 0 }
+        Counted {
+            most: u64::MAX,
+            carries: vec![0; led.count()],
+            labels: 0,
+        }
     }
 
     #[test]
@@ -111,9 +115,7 @@ mod tests {
                         [a, b, c].iter().for_each(|n| all[*n] += 1);
                         let held = [carries[a], carries[b], carries[c]];
                         // Two labels, each carried by a node of its own.
-                        let two = (0..3).any(|i| {
-                            held[i] & 1 != 0 && (0..3).any(|j| j != i && held[j] & 2 != 0)
-                        });
+                        let two = (0..3).any(|i| held[i] & 1 != 0 && (0..3).any(|j| j != i && held[j] & 2 != 0));
                         if two && kept(a) && kept(b) && kept(c) {
                             [a, b, c].iter().for_each(|n| some[*n] += 1);
                         }
@@ -126,7 +128,11 @@ mod tests {
         for cores in [1, 4] {
             let run = Run::on(cores, &never);
             assert_eq!(count(&held, &run, &every(&held)).unwrap(), all);
-            let asked = Counted { most, carries: carries.clone(), labels: 2 };
+            let asked = Counted {
+                most,
+                carries: carries.clone(),
+                labels: 2,
+            };
             assert_eq!(count(&held, &run, &asked).unwrap(), some);
         }
     }

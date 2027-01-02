@@ -10,8 +10,8 @@ const WORDS: usize = 4;
 /// The nodes one search goes out from.
 const SOURCES: usize = 64 * WORDS;
 
-type Some = [u64; WORDS];
-const NONE: Some = [0; WORDS];
+type Bits = [u64; WORDS];
+const NONE: Bits = [0; WORDS];
 
 /// 1 as `Reached::near` counts it. A count of whole numbers adds up the same in any order, and up
 /// to 2^31 nodes' `1 / distance` fit beside 96 bits of fraction.
@@ -32,9 +32,9 @@ struct Search {
     found: Reached,
     /// By node, the sources that have reached it, those that did at the last distance, and those
     /// that do at the next.
-    seen: Vec<Some>,
-    last: Vec<Some>,
-    next: Vec<Some>,
+    seen: Vec<Bits>,
+    last: Vec<Bits>,
+    next: Vec<Bits>,
     /// The nodes `last` holds a source for, and those `next` does.
     at: Vec<u32>,
     then: Vec<u32>,
@@ -43,7 +43,11 @@ struct Search {
 impl Search {
     fn over(count: usize) -> Search {
         Search {
-            found: Reached { others: vec![0; count], far: vec![0; count], near: vec![0; count] },
+            found: Reached {
+                others: vec![0; count],
+                far: vec![0; count],
+                near: vec![0; count],
+            },
             seen: vec![NONE; count],
             last: vec![NONE; count],
             next: vec![NONE; count],
@@ -114,9 +118,17 @@ pub fn reached(led: &Led, run: &Run) -> Result<Reached, Stopped> {
             found = part;
             continue;
         }
-        found.others.iter_mut().zip(part.others).for_each(|(sum, more)| *sum += more);
+        found
+            .others
+            .iter_mut()
+            .zip(part.others)
+            .for_each(|(sum, more)| *sum += more);
         found.far.iter_mut().zip(part.far).for_each(|(sum, more)| *sum += more);
-        found.near.iter_mut().zip(part.near).for_each(|(sum, more)| *sum += more);
+        found
+            .near
+            .iter_mut()
+            .zip(part.near)
+            .for_each(|(sum, more)| *sum += more);
     }
     Ok(found)
 }
@@ -131,7 +143,11 @@ impl Reached {
                 return 0.0;
             }
             let score = *others as f64 / *far as f64;
-            if by_share { score * *others as f64 / rest } else { score }
+            if by_share {
+                score * *others as f64 / rest
+            } else {
+                score
+            }
         };
         self.others.iter().zip(&self.far).map(score).collect()
     }
