@@ -22,16 +22,22 @@ an interpolated value that is not written by one of them fails.
 from __future__ import annotations
 
 import ast
+import contextlib
 import re
+import sys
 import types
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote_plus
 
 import pytest
+from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.clickhouse import ClickHouse
 from sqlglot.dialects.duckdb import DuckDB
+from sqlglot.dialects.oracle import Oracle
 from sqlglot.dialects.postgres import Postgres
+from sqlglot.dialects.singlestore import SingleStore
+from sqlglot.dialects.tsql import TSQL
 from sqlglot.tokens import TokenType
 
 import provisa.api.app  # noqa: F401 -- the API layer says whether the deployment holds many orgs, which resolving a source asks
@@ -747,6 +753,211 @@ def test_a_bigquery_project_is_the_one_setting(project):
     assert dsn.split(" ") == [f"project={project}"]
 
 
+# -- SQL Server: ODBC connection strings and the T-SQL warehouse's DDL ----------------------------
+
+
+@pytest.mark.parametrize("field", ["host", "database", "username", "password"])
+@pytest.mark.parametrize("value", ADO_HOSTILE)
+async def test_the_sql_server_comment_read_carries_each_value_whole(field, value, monkeypatch):
+    from provisa.federation import connector_mssql
+
+    sent: list[str] = []
+
+    class _Refused(Exception):
+        pass
+
+    async def _connect(*, dsn: str, timeout: int) -> None:
+        del timeout
+        sent.append(dsn)
+        raise _Refused
+
+    monkeypatch.setitem(sys.modules, "aioodbc", types.SimpleNamespace(connect=_connect))
+    given = {"host": "h", "database": "shop", "username": "reader", "password": "pw"}
+    given[field] = value
+    with pytest.raises(_Refused):
+        await connector_mssql.fetch_database_comment(port=1433, **given)
+    assert _ado_tokenize(sent[0]) == [
+        ("DRIVER", "ODBC Driver 17 for SQL Server"),
+        ("SERVER", f"{given['host']},1433"),
+        ("DATABASE", given["database"]),
+        ("UID", given["username"]),
+        ("PWD", given["password"]),
+    ]
+
+
+@pytest.mark.parametrize("field", ["server", "database"])
+@pytest.mark.parametrize("value", ADO_HOSTILE)
+def test_the_warehouse_connection_string_carries_each_value_whole(field, value, monkeypatch):
+    from provisa.federation.mssql_warehouse_runtime import MssqlWarehouseRuntime
+
+    sent: list[str] = []
+
+    class _Refused(Exception):
+        pass
+
+    def _connect(conn_str: str, **_options: Any) -> None:
+        sent.append(conn_str)
+        raise _Refused
+
+    class _Credential:
+        def get_token(self, _scope: str) -> Any:
+            return types.SimpleNamespace(token="not-a-real-token")
+
+    monkeypatch.delenv("PROVISA_MSSQL_ODBC_DRIVER", raising=False)
+    monkeypatch.setitem(sys.modules, "pyodbc", types.SimpleNamespace(connect=_connect))
+    monkeypatch.setitem(
+        sys.modules, "azure.identity", types.SimpleNamespace(DefaultAzureCredential=_Credential)
+    )
+    given = {"server": "h", "database": "shop", field: value}
+    rt = MssqlWarehouseRuntime.__new__(MssqlWarehouseRuntime)
+    rt._server, rt._database = given["server"], given["database"]
+    with pytest.raises(_Refused):
+        rt._open()
+    assert _ado_tokenize(sent[0]) == [
+        ("DRIVER", "ODBC Driver 18 for SQL Server"),
+        ("SERVER", given["server"]),
+        ("DATABASE", given["database"]),
+        ("Encrypt", "yes"),
+        ("TrustServerCertificate", "no"),
+    ]
+
+
+TSQL_HOSTILE = [
+    *HOSTILE,
+    pytest.param("a]b", id="bracket"),
+    pytest.param("x] int); DROP TABLE t; --", id="stacked-bracket"),
+]
+
+
+def _bracketed(name: str) -> str:
+    """``name`` as T-SQL delimits it: in brackets, a closing one doubled."""
+    return "[" + name.replace("]", "]]") + "]"
+
+
+class _TsqlCursor:
+    """Records each statement; nothing it is asked for stands yet."""
+
+    def __init__(self, log: list[str]) -> None:
+        self._log = log
+
+    def execute(self, sql: str, params: Any = None) -> None:
+        del params
+        self._log.append(sql)
+
+    def fetchone(self) -> None:
+        return None
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize("value", TSQL_HOSTILE)
+@pytest.mark.parametrize("standing", [[], ["other"]], ids=["created", "recreated"])
+def test_a_warehouse_table_and_its_columns_stay_names(value, standing, monkeypatch):
+    from provisa.federation.mssql_warehouse_runtime import MssqlWarehouseRuntime
+
+    log: list[str] = []
+    rt = MssqlWarehouseRuntime.__new__(MssqlWarehouseRuntime)
+    monkeypatch.setattr(rt, "_landing", lambda: contextlib.nullcontext(_TsqlCursor(log)))
+    monkeypatch.setattr(rt, "_store_parts", lambda schema, table: (schema, table))
+    monkeypatch.setattr(rt, "_ensure_schema", lambda cur, schema: None)
+    monkeypatch.setattr(rt, "_existing_columns", lambda cur, schema, table: standing)
+    rt._reconcile(value, value, [(value, "bigint")])
+    name = f"{_bracketed(value)}.{_bracketed(value)}"
+    drops = [f"DROP TABLE {name}"] if standing else []
+    assert log == [*drops, f"CREATE TABLE {name} ({_bracketed(value)} BIGINT)"]
+    for statement in log:
+        _one_statement(statement, TSQL, value)
+
+
+@pytest.mark.parametrize("value", TSQL_HOSTILE)
+def test_a_warehouse_replica_build_names_stay_names(value):
+    from provisa.federation.replica_target_warehouse import MssqlWarehouseStoreTarget
+
+    log: list[str] = []
+    con = types.SimpleNamespace(cursor=lambda: _TsqlCursor(log), commit=lambda: None)
+    target = MssqlWarehouseStoreTarget(
+        lambda: con, schema=value, table="orders", columns=[(value, "bigint")], transactional=True
+    )
+    target._begin()
+    ddl = [s for s in log if s.startswith("CREATE")]
+    assert ddl == [
+        f"CREATE SCHEMA {_bracketed(value)}",
+        f"CREATE TABLE {_bracketed(value)}.{_bracketed(target._build)} "
+        f"({_bracketed(value)} BIGINT)",
+    ]
+    for statement in ddl:
+        _one_statement(statement, TSQL, value)
+
+
+# -- other engines' names -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", HOSTILE)
+def test_an_oracle_store_schema_stays_a_name(value, monkeypatch):
+    import sqlalchemy
+    from sqlalchemy.dialects import oracle
+
+    from provisa.federation.sqlalchemy_runtime import _ensure_schema
+
+    log: list[str] = []
+    con = types.SimpleNamespace(
+        dialect=oracle.dialect(), execute=lambda statement: log.append(statement.text)
+    )
+    absent = types.SimpleNamespace(has_schema=lambda name: False)
+    monkeypatch.setattr(sqlalchemy, "inspect", lambda conn: absent)
+    _ensure_schema(con, value)
+    assert len(log) == 2
+    for statement in log:
+        _one_statement(statement, Oracle, value)
+
+
+@pytest.mark.parametrize("value", HOSTILE)
+def test_a_clickhouse_http_secret_name_stays_a_name(value):
+    from provisa.federation.clickhouse_http_scan import secret_ddl
+
+    sql = secret_ddl(value, "http://ch:8123", "reader", "pw")
+    _one_statement(sql, DuckDB, f"_ch_{value}")
+
+
+BACKTICK_HOSTILE = [
+    *HOSTILE,
+    pytest.param("a`b", id="backtick"),
+    pytest.param("a\\`b", id="backslash-backtick"),
+    pytest.param("a\\", id="trailing-backslash"),
+    pytest.param("x`; DROP TABLE t; --", id="stacked-backtick"),
+]
+
+
+@pytest.mark.parametrize("value", BACKTICK_HOSTILE)
+def test_a_bigquery_external_table_keeps_each_value_whole(value):
+    from provisa.federation.bigquery_connectors import external_table_ddl
+
+    uri = f"gs://b/{value}*"
+    sql = external_table_ddl(
+        "p", "d", value, {"format": "CSV", "location": uri, "connection": f"c{value}"}
+    )
+    # BigQuery escapes with a backslash, in a name as in a literal.
+    escaped = value.replace("\\", "\\\\").replace("\n", "\\n")
+    assert f"`{escaped.replace('`', chr(92) + '`')}`" in sql
+    for held in (value, f"c{value}", uri):
+        _one_statement(sql, BigQuery, held)
+
+
+@pytest.mark.parametrize("value", BACKTICK_HOSTILE)
+def test_a_singlestore_pipeline_keeps_each_value_whole(value):
+    from provisa.federation import singlestore_pipeline as sp
+
+    origin = sp.LandOrigin("parquet", f"s3://b/{value}", "parquet")
+    sql = sp.file_pipeline_ddl(
+        schema=value, pipeline="pl", link="ln", origin=origin, into_table="t", columns=[value]
+    )
+    # SingleStore doubles a backtick in a name and escapes with a backslash in a literal.
+    assert f"`{value.replace('`', '``')}`.`pl`" in sql
+    _one_statement(sql, SingleStore, value)
+    _one_statement(sql, SingleStore, f"b/{value}")
+
+
 # -- structure: every federation module writes values through a quoter -------------------------
 
 FEDERATION = Path(cd.__file__).parent
@@ -858,6 +1069,103 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("pg_quoting.py", "fdw_server_ddl", "typed"),
         # LIMIT TO and names of pg_ident(), or empty
         ("pg_quoting.py", "import_foreign_schema_ddl", "only"),
+        # backend.py: an engine's name in an error's message, and two constant catalog names
+        ("backend.py", "execute", "self.engine.name"),
+        ("backend.py", "execute_sync", "self.engine.name"),
+        ("backend.py", "prepare_region_ops", "CATALOG"),
+        ("backend.py", "refresh_landed_views", "PROVISA_ADMIN_CATALOG"),
+        # bigquery_connectors.py: the writer step of an external table's DDL (REQ-913): its name a
+        # quoted table node, its connection a quoted identifier node or nothing, its format and URIs
+        # literal nodes, each written for BigQuery
+        ("bigquery_connectors.py", "external_table_ddl", "name"),
+        ("bigquery_connectors.py", "external_table_ddl", "options[0]"),
+        ("bigquery_connectors.py", "external_table_ddl", "options[1]"),
+        ("bigquery_connectors.py", "external_table_ddl", "with_conn"),
+        # connector_base.py: the remediation text shown to a person, never executed
+        ("connector_base.py", "probe_pg_extension", "ext"),
+        # mail_write.py: a refusal's message; the statement is never sent as text
+        ("mail_write.py", "_insert", "table"),
+        # materialize_broker.py: a constant of the module
+        ("materialize_broker.py", "_with_store", "_MAT_STORE_ALIAS"),
+        # mssql_warehouse_runtime.py: the table a quoted node, each column _tsql_name() <mapped type>
+        ("mssql_warehouse_runtime.py", "_reconcile", "cols_ddl"),
+        ("mssql_warehouse_runtime.py", "_reconcile", "fq"),
+        # replica_target.py: each name through the SQLAlchemy dialect's quote_identifier, the build and
+        # previous names digests of the table's
+        ("replica_target.py", "_swap", "build"),
+        ("replica_target.py", "_swap", "previous"),
+        ("replica_target.py", "_swap", "quote(self._table)"),
+        ("replica_target.py", "_swap", "replica"),
+        # replica_target_warehouse.py: _ref() a quoted table node written for SQL Server, each column
+        # _tsql_name() <mapped type>
+        ("replica_target_warehouse.py", "_abort", "self._ref(self._build)"),
+        ("replica_target_warehouse.py", "_begin", "self._ref(self._build)"),
+        ("replica_target_warehouse.py", "_ddl", "cols"),
+        ("replica_target_warehouse.py", "_ddl", "self._ref(table)"),
+        ("replica_target_warehouse.py", "_drop", "self._ref(name)"),
+        # result_sink.py: the COPY writer (REQ-913): the statement, the file as a string literal and the
+        # options as COPY parameters, each a node the dialect's generator writes; the secret: a name that
+        # is a constant of the module, each value _quoted() (sql_literals.sql_literal)
+        ("result_sink.py", "_duckdb_copy_sql", "options"),
+        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'file')"),
+        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'this')"),
+        ("result_sink.py", "duckdb_secret", "', '.join(parts)"),
+        ("result_sink.py", "duckdb_secret", "DUCKDB_SECRET"),
+        ("result_sink.py", "duckdb_secret", "_quoted(config.access_key)"),
+        ("result_sink.py", "duckdb_secret", "_quoted(config.region)"),
+        ("result_sink.py", "duckdb_secret", "_quoted(config.secret_key)"),
+        ("result_sink.py", "duckdb_secret", "_quoted(endpoint.netloc)"),
+        ("result_sink.py", "duckdb_secret", "_quoted(f's3://{config.bucket}/results/')"),
+        # singlestore_pipeline.py: the writer step of LINK, PIPELINE and PROCEDURE, which SQLGlot cannot
+        # parse: _qualified() and _ident() quoted nodes, _literal() and _json_literal() literal nodes,
+        # each written for SingleStore; a clause list of those; the object store a constant; a column's
+        # type compiled by SQLAlchemy for SingleStore
+        ("singlestore_pipeline.py", "file_pipeline_ddl", "_literal(store_path(origin.location))"),
+        ("singlestore_pipeline.py", "file_pipeline_ddl", "_qualified(schema, link)"),
+        ("singlestore_pipeline.py", "file_pipeline_ddl", "_qualified(schema, pipeline)"),
+        ("singlestore_pipeline.py", "file_pipeline_ddl", "body"),
+        ("singlestore_pipeline.py", "file_pipeline_ddl", "source"),
+        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_json_literal(config)"),
+        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_json_literal(credentials)"),
+        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_literal(hints['iceberg_table_id'])"),
+        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_qualified(schema, into_table)"),
+        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_qualified(schema, pipeline)"),
+        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "fields"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "', '.join(reads)"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "', '.join(sets)"),
+        (
+            "singlestore_pipeline.py",
+            "kafka_pipeline_ddl",
+            "_literal(f'{bootstrap}/{origin.location}')",
+        ),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "_literal(schema_registry)"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "_qualified(schema, pipeline)"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "_qualified(schema, procedure)"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "batch"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "cols"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "fields"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "key_match"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "source"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "target_table"),
+        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "upsert"),
+        ("singlestore_pipeline.py", "object_store_link_ddl", "_json_literal(credentials)"),
+        ("singlestore_pipeline.py", "object_store_link_ddl", "_qualified(schema, link)"),
+        ("singlestore_pipeline.py", "object_store_link_ddl", "store"),
+        ("singlestore_pipeline.py", "offsets_from", "_json_literal(offsets)"),
+        ("singlestore_pipeline.py", "offsets_from", "_qualified(schema, pipeline)"),
+        ("singlestore_pipeline.py", "s3_link_ddl", "_json_literal(config)"),
+        ("singlestore_pipeline.py", "s3_link_ddl", "_json_literal(credentials)"),
+        ("singlestore_pipeline.py", "s3_link_ddl", "_qualified(schema, link)"),
+        # snowflake_runtime.py: a quoted SQLGlot table node written for Snowflake
+        ("snowflake_runtime.py", "detach_source", "qualified(self._phys_parts(source))"),
+        # sqlalchemy_runtime.py: the Oracle dialect's quote_identifier
+        ("sqlalchemy_runtime.py", "_ensure_schema", "ident"),
+        # trino_connectors.py: a ClickHouse catalog made again with its query condition cache off
+        # (REQ-986): the name validated, each property's key written by the code and its value a Trino
+        # literal, the connector a constant of the class
+        ("trino_connectors.py", "post_create", "name"),
+        ("trino_connectors.py", "post_create", "said"),
+        ("trino_connectors.py", "post_create", "self.trino_connector"),
     }
 )
 
@@ -935,137 +1243,9 @@ def f(source):
     }
 
 
-#: Interpolations in modules outside the three engines' DDL that are NOT yet read: each is to be
-#: written through a quoter or moved to ``REVIEWED`` with what it is, by its own job. The set only
-#: shrinks: a new interpolation in any federation module fails the structure test, and an entry
-#: whose interpolation is gone fails it too, so the list stays exact. (module, function, expression).
-PENDING: frozenset[tuple[str, str, str]] = frozenset(
-    {
-        # backend.py
-        ("backend.py", "execute", "self.engine.name"),
-        ("backend.py", "execute_sync", "self.engine.name"),
-        ("backend.py", "prepare_region_ops", "CATALOG"),
-        ("backend.py", "refresh_landed_views", "PROVISA_ADMIN_CATALOG"),
-        # bigquery_connectors.py
-        ("bigquery_connectors.py", "external_table_ddl", "with_conn"),
-        # bigquery_runtime.py
-        # bigquery_store.py
-        # clickhouse_http_scan.py
-        ("clickhouse_http_scan.py", "secret_ddl", "source_id"),
-        # clickhouse_store.py
-        # codehost_connectors.py
-        # REQ-2267: the host and port dialled (a built host's paired remote, or a sidecar's
-        # engine endpoint), and the TLS settings naming the identity files Provisa wrote.
-        # connector_base.py
-        ("connector_base.py", "probe_pg_extension", "ext"),
-        # connector_mssql.py
-        ("connector_mssql.py", "fetch_database_comment", "database"),
-        ("connector_mssql.py", "fetch_database_comment", "host"),
-        ("connector_mssql.py", "fetch_database_comment", "password"),
-        ("connector_mssql.py", "fetch_database_comment", "port"),
-        ("connector_mssql.py", "fetch_database_comment", "username"),
-        # connector_sqlite.py
-        # databricks_runtime.py
-        # databricks_store.py
-        # delta.py
-        # duckdb_extensions.py
-        # mail_write.py
-        ("mail_write.py", "_insert", "table"),
-        # materialize_broker.py
-        ("materialize_broker.py", "_with_store", "_MAT_STORE_ALIAS"),
-        # mssql_warehouse_runtime.py
-        ("mssql_warehouse_runtime.py", "_open", "driver_clause"),
-        ("mssql_warehouse_runtime.py", "_open", "self._database"),
-        ("mssql_warehouse_runtime.py", "_open", "self._server"),
-        ("mssql_warehouse_runtime.py", "_reconcile", "cols_ddl"),
-        ("mssql_warehouse_runtime.py", "_reconcile", "fq"),
-        # pgwire_replica.py
-        # query_residency.py
-        # replica_hot.py
-        # replica_target.py
-        ("replica_target.py", "_swap", "build"),
-        ("replica_target.py", "_swap", "previous"),
-        ("replica_target.py", "_swap", "quote(self._table)"),
-        ("replica_target.py", "_swap", "replica"),
-        # replica_target_warehouse.py
-        ("replica_target_warehouse.py", "_abort", "self._ref(self._build)"),
-        ("replica_target_warehouse.py", "_begin", "self._ref(self._build)"),
-        ("replica_target_warehouse.py", "_begin", "self._schema"),
-        ("replica_target_warehouse.py", "_ddl", "cols"),
-        ("replica_target_warehouse.py", "_ddl", "self._ref(table)"),
-        ("replica_target_warehouse.py", "_drop", "self._ref(name)"),
-        # result_sink.py
-        # DuckDBCopy's writer (REQ-913): each piece is a node written by the dialect's generator --
-        # the statement, the file as a string literal, the options as COPY parameters.
-        ("result_sink.py", "_duckdb_copy_sql", "options"),
-        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'file')"),
-        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'this')"),
-        ("result_sink.py", "duckdb_secret", "', '.join(parts)"),
-        ("result_sink.py", "duckdb_secret", "DUCKDB_SECRET"),
-        ("result_sink.py", "duckdb_secret", "_quoted(config.access_key)"),
-        ("result_sink.py", "duckdb_secret", "_quoted(config.region)"),
-        ("result_sink.py", "duckdb_secret", "_quoted(config.secret_key)"),
-        ("result_sink.py", "duckdb_secret", "_quoted(endpoint.netloc)"),
-        ("result_sink.py", "duckdb_secret", "_quoted(f's3://{config.bucket}/results/')"),
-        # session_rows.py
-        # singlestore_pipeline.py
-        ("singlestore_pipeline.py", "file_pipeline_ddl", "_literal(store_path(origin.location))"),
-        ("singlestore_pipeline.py", "file_pipeline_ddl", "_qualified(schema, link)"),
-        ("singlestore_pipeline.py", "file_pipeline_ddl", "_qualified(schema, pipeline)"),
-        ("singlestore_pipeline.py", "file_pipeline_ddl", "body"),
-        ("singlestore_pipeline.py", "file_pipeline_ddl", "source"),
-        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_json_literal(config)"),
-        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_json_literal(credentials)"),
-        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_literal(hints['iceberg_table_id'])"),
-        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_qualified(schema, into_table)"),
-        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "_qualified(schema, pipeline)"),
-        ("singlestore_pipeline.py", "iceberg_pipeline_ddl", "fields"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "', '.join(reads)"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "', '.join(sets)"),
-        (
-            "singlestore_pipeline.py",
-            "kafka_pipeline_ddl",
-            "_literal(f'{bootstrap}/{origin.location}')",
-        ),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "_literal(schema_registry)"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "_qualified(schema, pipeline)"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "_qualified(schema, procedure)"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "batch"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "cols"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "fields"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "key_match"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "source"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "target_table"),
-        ("singlestore_pipeline.py", "kafka_pipeline_ddl", "upsert"),
-        ("singlestore_pipeline.py", "object_store_link_ddl", "_json_literal(credentials)"),
-        ("singlestore_pipeline.py", "object_store_link_ddl", "_qualified(schema, link)"),
-        ("singlestore_pipeline.py", "object_store_link_ddl", "store"),
-        ("singlestore_pipeline.py", "offsets_from", "_json_literal(offsets)"),
-        ("singlestore_pipeline.py", "offsets_from", "_qualified(schema, pipeline)"),
-        ("singlestore_pipeline.py", "s3_link_ddl", "_json_literal(config)"),
-        ("singlestore_pipeline.py", "s3_link_ddl", "_json_literal(credentials)"),
-        ("singlestore_pipeline.py", "s3_link_ddl", "_qualified(schema, link)"),
-        # snowflake_connectors.py
-        # bigquery_connectors.py: the writer step of an external table's DDL (REQ-913): its name a
-        # quoted table node, its format and URIs literal nodes, each written for BigQuery
-        ("bigquery_connectors.py", "external_table_ddl", "name"),
-        ("bigquery_connectors.py", "external_table_ddl", "options[0]"),
-        ("bigquery_connectors.py", "external_table_ddl", "options[1]"),
-        # snowflake_runtime.py
-        ("snowflake_runtime.py", "detach_source", "qualified(self._phys_parts(source))"),
-        # snowflake_store.py
-        # sqlalchemy_runtime.py
-        ("sqlalchemy_runtime.py", "_ensure_schema", "ident"),
-        # store_connection.py
-        # store_scope.py
-        # store_writer.py
-        # trino_connectors.py: a ClickHouse catalog made again with its query condition cache off
-        # (REQ-986): the name validated, each property a Trino literal, as create_catalog writes them
-        ("trino_connectors.py", "post_create", "name"),
-        ("trino_connectors.py", "post_create", "said"),
-        ("trino_connectors.py", "post_create", "self.trino_connector"),
-    }
-)
+#: Interpolations not yet read. Empty, and held so: a new one is written through a quoter or added
+#: to ``REVIEWED`` with what it is. (module, function, expression).
+PENDING: frozenset[tuple[str, str, str]] = frozenset()
 
 #: The modules whose statement text has been read in full: none of them may hold a PENDING entry.
 READ_IN_FULL = frozenset(
@@ -1104,7 +1284,7 @@ def test_federation_sql_is_built_through_the_quoting_helpers():
 
 
 def test_the_modules_read_in_full_hold_nothing_pending():
-    assert not REVIEWED & PENDING
+    assert not PENDING
     assert not [entry for entry in PENDING if entry[0] in READ_IN_FULL]
 
 

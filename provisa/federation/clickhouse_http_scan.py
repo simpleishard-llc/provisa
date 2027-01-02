@@ -72,6 +72,7 @@ from provisa.compiler.governed_relation import (
 from provisa.compiler.join_groups import put_in_place
 from provisa.compiler.sql_rewrite import _literal_predicate_target, _split_and
 from provisa.federation import clickhouse_condition_cache
+from provisa.federation.duckdb_quoting import ident
 
 
 # DuckDB's widest DECIMAL precision; a ClickHouse Decimal past it exports as a lossy DOUBLE.
@@ -123,7 +124,7 @@ def secret_ddl(source_id: str, base_url: str, user: str, password: str) -> str:
 
     # REQ-913: writer, SQLGlot reads CREATE SECRET only as a command; name and values quoted here.
     return (
-        f'CREATE OR REPLACE SECRET "_ch_{source_id}" (TYPE http, EXTRA_HTTP_HEADERS MAP '
+        f"CREATE OR REPLACE SECRET {ident('_ch_' + source_id)} (TYPE http, EXTRA_HTTP_HEADERS MAP "
         f"{{'X-ClickHouse-User': {lit(user)}, 'X-ClickHouse-Key': {lit(password)}}}, "
         f"SCOPE {lit(base_url + '/')})"
     )

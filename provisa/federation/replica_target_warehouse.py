@@ -120,9 +120,11 @@ class MssqlWarehouseStoreTarget:
         return node.sql("tsql")
 
     def _ddl(self, table: str) -> str:
-        from provisa.federation.mssql_warehouse_runtime import _tsql_type
+        from provisa.federation.mssql_warehouse_runtime import _tsql_name, _tsql_type
 
-        cols = ", ".join(f"[{name}] {_tsql_type(ir_type)}" for name, ir_type in self._columns)
+        cols = ", ".join(
+            f"{_tsql_name(name)} {_tsql_type(ir_type)}" for name, ir_type in self._columns
+        )
         return f"CREATE TABLE {self._ref(table)} ({cols})"
 
     def _exists(self, cur: Any, table: str) -> bool:
@@ -143,7 +145,7 @@ class MssqlWarehouseStoreTarget:
                 "SELECT 1 FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = ?", (self._schema,)
             )
             if cur.fetchone() is None:
-                cur.execute(f"CREATE SCHEMA [{self._schema}]")
+                cur.execute(self._tsql(exp.Create(this=table_node(self._schema), kind="SCHEMA")))
             if self._exists(cur, self._build):
                 cur.execute(f"DROP TABLE {self._ref(self._build)}")
             cur.execute(self._ddl(self._build))

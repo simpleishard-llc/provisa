@@ -16,6 +16,8 @@ Mirrors connector_sqlite.py's shape. A single one-shot async helper that owns
 
 from __future__ import annotations
 
+from provisa.federation.duckdb_quoting import ado_dsn
+
 _COMMENT_SQL = (
     "SELECT CAST(value AS NVARCHAR(MAX)) FROM sys.extended_properties "
     "WHERE class = 0 AND name = 'MS_Description'"
@@ -29,10 +31,14 @@ async def fetch_database_comment(  # REQ-012
     import aioodbc  # pyright: ignore[reportMissingImports]
 
     dsn = (
-        f"DRIVER={{ODBC Driver 17 for SQL Server}};"
-        f"SERVER={host},{port};"
-        f"DATABASE={database};"
-        f"UID={username};PWD={password}"
+        # ODBC reads a value in braces, "}" doubled, as the ADO.NET string's reader does.
+        "DRIVER={ODBC Driver 17 for SQL Server};"
+        + ado_dsn(
+            ("SERVER", f"{host},{port}"),
+            ("DATABASE", database),
+            ("UID", username),
+            ("PWD", password),
+        )
     )
     conn = await aioodbc.connect(dsn=dsn, timeout=5)
     try:

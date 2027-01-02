@@ -667,7 +667,7 @@ def _ensure_schema(conn: Any, schema: str) -> None:
         # addressing the new schema by name.
         from sqlalchemy import text
 
-        ident = f'"{schema}"'
+        ident = conn.dialect.identifier_preparer.quote_identifier(schema)
         conn.execute(text(f'CREATE USER {ident} IDENTIFIED BY "Provisa_1730x"'))
         conn.execute(text(f"GRANT UNLIMITED TABLESPACE TO {ident}"))
         return

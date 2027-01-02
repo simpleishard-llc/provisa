@@ -45,6 +45,7 @@ from typing import Any
 import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
+from provisa.federation.duckdb_quoting import ado_dsn
 from provisa.federation.sql_nodes import decimal_type, drop_view, placeholders
 from provisa.federation.sql_nodes import schema as schema_node
 from provisa.federation.sql_nodes import table as table_node
@@ -282,7 +283,9 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
         # A registered driver is referenced by name in braces; a full dylib path is used bare.
         driver_clause = driver if driver.startswith("/") else f"{{{driver}}}"
         conn_str = (
-            f"DRIVER={driver_clause};SERVER={self._server};DATABASE={self._database};"
+            f"DRIVER={driver_clause};"
+            # ODBC reads a value in braces, "}" doubled, as the ADO.NET string's reader does.
+            f"{ado_dsn(('SERVER', self._server), ('DATABASE', self._database))};"
             "Encrypt=yes;TrustServerCertificate=no;"
         )
         # pyodbc's connect(timeout=) is the LOGIN timeout. A serverless Synapse/Fabric SQL pool
@@ -473,13 +476,13 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
 
     def _reconcile(self, schema: str, table: str, columns: list[tuple[str, str]]) -> str:
         schema, table = self._store_parts(schema, table)
-        fq = f"[{schema}].[{table}]"
+        fq = _tsql(table_node(schema, table))
         want = [name for name, _ in columns]
         with self._landing() as cur:
             self._ensure_schema(cur, schema)
             have = self._existing_columns(cur, schema, table)
             if not have:
-                cols_ddl = ", ".join(f"[{n}] {_tsql_type(t)}" for n, t in columns)
+                cols_ddl = ", ".join(f"{_tsql_name(n)} {_tsql_type(t)}" for n, t in columns)
                 cur.execute(f"CREATE TABLE {fq} ({cols_ddl})")
                 outcome = "created"
             elif have == want and not (
@@ -489,7 +492,7 @@ class MssqlWarehouseRuntime:  # Fabric / Synapse
                 outcome = "kept"
             else:
                 cur.execute(f"DROP TABLE {fq}")
-                cols_ddl = ", ".join(f"[{n}] {_tsql_type(t)}" for n, t in columns)
+                cols_ddl = ", ".join(f"{_tsql_name(n)} {_tsql_type(t)}" for n, t in columns)
                 cur.execute(f"CREATE TABLE {fq} ({cols_ddl})")
                 outcome = "recreated"
             return outcome
@@ -674,6 +677,11 @@ def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseExc
 def _tsql(node: exp.Expr) -> str:
     """``node`` written for SQL Server, where the warehouse executes it (REQ-913)."""
     return node.sql("tsql")
+
+
+def _tsql_name(name: str) -> str:
+    """``name`` as a quoted T-SQL identifier node, written: ``]`` doubled inside the brackets."""
+    return _tsql(exp.to_identifier(name, quoted=True))
 
 
 def _tsql_lit(value: str) -> str:
