@@ -472,7 +472,7 @@ These figures come from the query audit log. While that log is off there is noth
 
 ## Ops-domain management views
 
-Every install seeds eight SQL views into the built-in `ops` domain. They expose the query audit log as governed tables. You query them through SQL (pgwire), GraphQL and Cypher under the same domain access, RLS and masking rules as any business table.
+Every install seeds nine SQL views into the built-in `ops` domain. They expose the query audit log as governed tables. You query them through SQL (pgwire), GraphQL and Cypher under the same domain access, RLS and masking rules as any business table.
 
 `org_admin` is designated as the ops-domain steward at seed time, so the domain never appears as a governance gap in `stale_metadata`.
 
@@ -487,6 +487,8 @@ Every install seeds eight SQL views into the built-in `ops` domain. They expose 
 | `query_health` | Daily error count and average/max latency per surface |
 | `stale_metadata` | Tables and columns missing descriptions; domains missing a steward |
 | `join_hotspots` | Table pairs co-queried most often, as candidates for materialization or caching |
+
+`GET /admin/usage/export` returns `usage_by_principal` for a range of days as CSV. Taking it needs the `observability` right and a role that reads every column of the table. Provisa meters and exports usage; it does not invoice. See [the API reference](api-reference.md#get-adminusageexport).
 
 Granularity stops at the table. The audit log records `table_ids`, and the individual columns a query read aren't recorded. Query text is encrypted and left out of every view here; only the authorised admin decrypt path can read it.
 
