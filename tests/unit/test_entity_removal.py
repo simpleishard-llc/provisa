@@ -380,6 +380,44 @@ async def test_the_sweep_clears_a_registered_domain_of_a_removed_entity(stores, 
     assert await stores.at(PROD, left) == [("vendor",)]
 
 
+async def test_rows_of_a_hub_a_view_still_reads_stay_with_it(stores, control_plane):
+    """A view joining a removed entity's hub to the domain's links is answered until it goes."""
+    async with _conn(control_plane) as conn:
+        await _party(conn)
+        await store.create_entity(conn, await _entity_term(conn, "vendor"), by="steward")
+        await views.sync(conn)
+        await stores.build(PROD, PARTY, CRM)
+        reader = insert(registered_tables).values(
+            source_id=DERIVED_SOURCE_ID,
+            domain_id="crm",
+            schema_name="views",
+            table_name="reader",
+            view_sql='SELECT hub_key FROM "entities"."party"',
+            materialize=True,
+        )
+        await conn.execute_core(reader)
+
+    async def fill(held) -> None:
+        link = [lit("party") if n == "entity" else null_of(k) for n, k in LINK_COLUMNS]
+        await held.run(insert_values(held.node(CRM.view), LINK_COLUMNS, [link]))
+
+    async def left(held):
+        from provisa.entities.sql_tree import col, select as tree_select
+
+        return await held.read(tree_select([col("entity")], held.node(CRM.view)))
+
+    await stores.at(PROD, fill)
+    async with _conn(control_plane) as conn:
+        await _remove(conn, "party")
+    await stores.sweep_past_the_wait()
+    assert await stores.at(PROD, left) == [("party",)]
+    async with _conn(control_plane) as conn:
+        await table_repo.discard(conn, await _table_id(conn, "reader"))
+    stores.now += 61.0
+    await stores.swept.sweep()
+    assert await stores.at(PROD, left) == []
+
+
 async def test_rows_written_after_the_removal_go_with_the_hub(stores, control_plane):
     """A build under way when the entity was removed writes its rows after the sweep first took
     them out."""

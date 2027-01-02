@@ -972,14 +972,6 @@ async def _plans(state: Any, book: Any, failing: Sequence[str]) -> list["EntityP
             raise
 
 
-async def _out_of_service(state: Any) -> set[str]:
-    """The entities removed from the org's model, whose names stay taken."""
-    from provisa.entities.store import retired_names
-
-    async with state.model_db.acquire() as conn:
-        return await retired_names(conn)
-
-
 def _org_keys(state: Any) -> "OrgKeys":
     """REQ-2394: the org's keys, kept once in its model store for every region's build."""
 
@@ -1019,7 +1011,6 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         EntityRefreshFailed,
         clear_former_links,
         clear_former_mentions,
-        clear_removed,
         held_sources,
         map_broader,
         refresh_observations,
@@ -1039,7 +1030,6 @@ async def _build(state: Any, kind: str, key: str, view: ServedTable, book: Any) 
         plans = await _plans(state, book, ())
         fed = {plan.entity.name for plan in plans if key in plan.domains}
         await clear_former_links(store, {key: fed}, book=book)
-        await clear_removed(store, await _out_of_service(state), [key], book=book)
         for plan in plans:
             if key not in plan.domains:
                 continue

@@ -163,7 +163,8 @@ def _read(stored: Stored, references: Iterable[tuple[str, ...]]) -> bool:
 @dataclass(frozen=True)
 class Found:
     """What the bound org environment's model says now: what it registers no view of and no view
-    reads, the entities out of service, and the domains whose links or edges it registers."""
+    reads, those of it that are entities out of service, whose rows other tables may hold, and the
+    domains whose links or edges it registers."""
 
     gone: frozenset[Stored]
     entities: frozenset[str]
@@ -178,9 +179,11 @@ async def find(state: Any) -> Found:
         unregistered = await _every(conn) - registered
         references = await _references(conn, state)
         names = await retired_names(conn)
+    gone = frozenset(stored for stored in unregistered if not _read(stored, references))
     return Found(
-        frozenset(stored for stored in unregistered if not _read(stored, references)),
-        frozenset(names),
+        gone,
+        # A hub a view still reads keeps its rows in the tables shared with others too.
+        frozenset(stored.key for stored in gone if stored.kind == HUB and stored.key in names),
         frozenset(stored.key for stored in registered if stored.kind != HUB),
     )
 
