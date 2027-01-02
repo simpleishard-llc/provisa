@@ -1440,8 +1440,10 @@ CREATE TABLE IF NOT EXISTS glossary_term_statements (
     UNIQUE (term_id, ordinal)
 );
 
--- REQ-2247: the catalogs a term was sourced from, one row a catalog: the catalog entry's id, the
+-- REQ-2247: the catalog terms a term was sourced from, one row each: the catalog entry's id, the
 -- catalog's own id for its term (an OpenMetadata entity id, a DataHub URN) and when it was taken.
+-- Several terms of one catalog may be merged into one term, and each keeps its row: it is the record
+-- of which term it became.
 CREATE TABLE IF NOT EXISTS glossary_term_sources (
     id          SERIAL PRIMARY KEY,
     term_id     INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
@@ -1449,8 +1451,15 @@ CREATE TABLE IF NOT EXISTS glossary_term_sources (
     catalog_ref TEXT NOT NULL,
     sourced_at  TIMESTAMPTZ NOT NULL,
     tenant_id   UUID,
-    UNIQUE (term_id, catalog)
+    CONSTRAINT glossary_term_sources_term_catalog_ref_key UNIQUE (term_id, catalog, catalog_ref)
 );
+-- The key was the term and the catalog alone, one catalog term a term; what it allowed this allows.
+ALTER TABLE glossary_term_sources DROP CONSTRAINT IF EXISTS glossary_term_sources_term_id_catalog_key;
+DO $$ BEGIN
+    ALTER TABLE glossary_term_sources ADD CONSTRAINT glossary_term_sources_term_catalog_ref_key
+        UNIQUE (term_id, catalog, catalog_ref);
+EXCEPTION WHEN duplicate_table THEN NULL;
+END $$;
 
 -- REQ-2178: the commands that carry a term out, linked by a steward. Kept apart from
 -- glossary_term_refs, which bind a term to data: this link grounds nothing. The command is held by

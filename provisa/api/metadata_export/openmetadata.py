@@ -72,7 +72,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from provisa.api.catalog_import.reader import CatalogReader, CatalogTerm
+from provisa.api.catalog_import.reader import BroaderTerm, CatalogReader, CatalogTerm
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.metadata_export.provider import (
     AssetError,
@@ -2092,7 +2092,7 @@ class OpenMetadataExport(MetadataExport, CatalogReader):  # REQ-1069
                         CatalogTerm(
                             name=row["name"],
                             definition=(row.get("description") or "").strip() or None,
-                            broader=(parent["name"],) if parent else (),
+                            broader=(BroaderTerm(parent["name"], parent["id"]),) if parent else (),
                             ref=row["id"],
                             glossary=row["glossary"]["name"],
                         )

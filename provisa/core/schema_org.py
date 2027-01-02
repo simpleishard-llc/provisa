@@ -1221,7 +1221,7 @@ glossary_term_statements = Table(
     UniqueConstraint("term_id", "ordinal"),
 )
 
-# REQ-2247: the catalogs a term was sourced from, one row a catalog. See schema.sql.
+# REQ-2247: the catalog terms a term was sourced from, one row each. See schema.sql.
 glossary_term_sources = Table(
     "glossary_term_sources",
     metadata,
@@ -1231,7 +1231,9 @@ glossary_term_sources = Table(
     Column("catalog_ref", Text, nullable=False),
     Column("sourced_at", DateTime(timezone=True), nullable=False),
     Column("tenant_id", Uuid),
-    UniqueConstraint("term_id", "catalog"),
+    UniqueConstraint(
+        "term_id", "catalog", "catalog_ref", name="glossary_term_sources_term_catalog_ref_key"
+    ),
 )
 
 # REQ-2178: the commands that carry a term out, by name; it grounds nothing. See schema.sql.

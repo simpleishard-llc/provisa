@@ -2510,18 +2510,42 @@ async def keep_statements(
 async def add_term_source(
     conn: "Connection", term_id: int, *, catalog: str, catalog_ref: str, at: datetime
 ) -> None:  # REQ-2247
-    """Record that the term was sourced from ``catalog``'s term ``catalog_ref`` at ``at``; a
-    later sourcing from the same catalog replaces the earlier one."""
+    """Record that ``catalog``'s term ``catalog_ref`` became this term at ``at``. Several terms of
+    one catalog may become the same term, each with its own row."""
     await conn.upsert(
         glossary_term_sources,
         {"term_id": term_id, "catalog": catalog, "catalog_ref": catalog_ref, "sourced_at": at},
-        index_elements=["term_id", "catalog"],
-        update_columns=["catalog_ref", "sourced_at"],
+        index_elements=["term_id", "catalog", "catalog_ref"],
+        update_columns=["sourced_at"],
     )
 
 
+async def set_term_source(
+    conn: "Connection", term_id: int, *, catalog: str, catalog_ref: str, at: datetime
+) -> None:  # REQ-2147
+    """Record ``catalog_ref`` as the one thing of ``catalog`` the term is from, in place of any
+    recorded before."""
+    await conn.execute_core(
+        _delete(glossary_term_sources)
+        .where(glossary_term_sources.c.term_id == term_id)
+        .where(glossary_term_sources.c.catalog == catalog)
+    )
+    await add_term_source(conn, term_id, catalog=catalog, catalog_ref=catalog_ref, at=at)
+
+
+async def terms_from_catalog(conn: "Connection", catalog: str) -> dict[str, int]:  # REQ-2247
+    """The term each of ``catalog``'s terms became, by the catalog's id for it: the one it became
+    last, where it was taken again."""
+    rows = await conn.execute_core(
+        select(glossary_term_sources.c.catalog_ref, glossary_term_sources.c.term_id)
+        .where(glossary_term_sources.c.catalog == catalog)
+        .order_by(glossary_term_sources.c.sourced_at, glossary_term_sources.c.id)
+    )
+    return {r.catalog_ref: r.term_id for r in rows.fetchall()}
+
+
 async def term_sources(conn: "Connection", term_id: int) -> list[dict]:  # REQ-2247
-    """The catalogs the term was sourced from, oldest first."""
+    """The catalog terms the term was sourced from, oldest first."""
     rows = (
         await conn.execute_core(
             select(
@@ -3887,6 +3911,19 @@ async def reject_edge(
     kind never proposes the pair and type again; it is read nowhere but the term's rejected list.
     False when there is no such proposed edge."""
     return await _move_edge(conn, from_term_id, to_term_id, rel_type, PROPOSED, REJECTED)
+
+
+async def edge_rejected(
+    conn: "Connection", from_term_id: int, to_term_id: int, rel_type: str
+) -> bool:
+    """Whether a steward rejected this term edge (REQ-2281 rule 2)."""
+    found = await conn.execute_core(
+        select(glossary_term_edges.c.id).where(
+            _edge_where(from_term_id, to_term_id, rel_type)
+            & (glossary_term_edges.c.status == REJECTED)
+        )
+    )
+    return found.fetchone() is not None
 
 
 async def restore_edge(
