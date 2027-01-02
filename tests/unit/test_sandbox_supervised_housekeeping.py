@@ -734,6 +734,16 @@ async def test_a_sandbox_started_ahead_of_its_open_has_its_demo_from_its_supervi
     assert (await demo_templates.sandbox_demo(_RegistryPool(None), SANDBOX_A)).name == "files"
 
 
+async def test_a_process_kept_for_the_next_open_loads_no_demos_models_at_its_start(
+    monkeypatch, demos, startup
+):
+    """REQ-2006: its open names its demo (sandbox_process.open_here)."""
+    _supervised(monkeypatch, SANDBOX_A)
+    monkeypatch.setenv("PROVISA_SANDBOX_DEMO", "")
+    await app_startup._seed_demo_templates(logging.getLogger(__name__))
+    assert startup == []
+
+
 async def test_a_sandbox_without_a_record_is_refused_by_name(monkeypatch, demos):
     _supervised(monkeypatch, SANDBOX_A)
     with pytest.raises(RuntimeError, match=SANDBOX_A):
