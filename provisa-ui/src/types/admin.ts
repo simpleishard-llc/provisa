@@ -204,6 +204,9 @@ export type TagFieldPolicy = "hidden" | "optional" | "required";
 // that reading is a guessed entity type.
 export type TagParamPolicy = "none" | "required";
 
+// REQ-1375: whether a column derived from one carrying the tag is given it.
+export type TagCopyRule = "never" | "same_values" | "any_use";
+
 // REQ-1467: one permitted parameter value. The list is closed and maintainer-owned: an open
 // one would accept a misspelt entity type, and the type nothing queries then reads as absence.
 export interface TagParamValue {
@@ -234,6 +237,7 @@ export interface Tag {
   required: boolean;
   // The domains whose objects the tag is offered on, and required on; none means every domain.
   allowedDomains: string[];
+  copyToDerived: TagCopyRule;
   // The library sections that define the tag, and whether one of them changed or is gone.
   citations: LibraryCitation[];
   needsReview: boolean;
@@ -445,6 +449,19 @@ export interface TableColumn {
   tags?: string[];
 }
 
+/** REQ-1375: a tag on a column. */
+export interface DeclinedTag {
+  column: string;
+  tagId: string;
+}
+
+/** REQ-1375: a tag a derived column is given of the columns it comes from: those the caller reads,
+ *  and how many more there are. */
+export interface CopiedTag extends DeclinedTag {
+  sources: string[];
+  hidden: number;
+}
+
 // REQ-1360: metadata-only Kimball measure annotation for a table's implicit_measures.
 export interface ImplicitMeasure {
   column: string;
@@ -624,6 +641,10 @@ export interface RegisteredTable {
   writeGrants: WriteGrant[] | null;
   uniqueConstraints: UniqueConstraint[]; // REQ-1093
   computedColumns: ComputedColumn[]; // REQ-2378
+  // REQ-1375: the tags its derived columns were given of their sources; null: not told.
+  copiedTags?: CopiedTag[] | null;
+  /** Of a form not saved yet: the tags its save would copy that the person took off. */
+  declinedTags?: DeclinedTag[];
   apiEndpoint: string | null;
   /** Why the table names no endpoint: its OpenAPI source's document could not be read. */
   apiEndpointError: string | null;

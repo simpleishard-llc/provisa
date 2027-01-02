@@ -33,6 +33,7 @@ from provisa.core.glossary import TERM_EDGE_TYPES
 from provisa.core.models import (
     LIBRARY_TAG_OBJECT_TYPES,
     MODEL_TAG_OBJECT_TYPES,
+    TAG_COPY_RULES,
     TAG_FIELD_POLICIES,
     TAG_PARAM_POLICIES,
 )
@@ -61,6 +62,7 @@ _CONSTANTS: dict[tuple[str, str], frozenset[str]] = {
     ("tags", "expires_policy"): frozenset(TAG_FIELD_POLICIES),
     ("tags", "reason_policy"): frozenset(TAG_FIELD_POLICIES),
     ("tags", "param_policy"): frozenset(TAG_PARAM_POLICIES),
+    ("tags", "copy_to_derived"): frozenset(TAG_COPY_RULES),
     ("events", "event_type"): frozenset(_VALID_EVENT),
 }
 

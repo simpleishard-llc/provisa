@@ -1,0 +1,13 @@
+{
+  "copiedTags": {
+    "title": "Tags copiés vers ses colonnes",
+    "help": "À l'enregistrement, chacune de ces colonnes reçoit les tags des colonnes dont elle provient. Décochez un tag pour ne pas le copier. Il ne sera plus copié.",
+    "from": "{{tag}} sur {{column}}, depuis {{sources}}",
+    "ofEntity": "{{tag}} sur {{column}}, selon la définition de son entité",
+    "hidden": "des colonnes que vous ne pouvez pas lire",
+    "summary": "Tags copiés vers ses colonnes à l'enregistrement : {{n}}",
+    "review": "Vérifier",
+    "failed": "Les tags à copier ne peuvent pas encore être listés : {{error}}",
+    "was": "{{tag}} a été copié depuis {{sources}}"
+  }
+}

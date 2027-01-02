@@ -36,6 +36,11 @@
     "paramPolicyDesc": "指派時是否要指定值，例如 entity:customer",
     "paramPolicy_none": "無",
     "paramPolicy_required": "必填",
+    "copyToDerivedLabel": "複製到衍生欄",
+    "copyToDerivedDesc": "由帶有此標籤的欄產生的檢視欄或計算欄是否也獲得該標籤。相同值：僅當它原樣保留來源欄的值時。任何使用：只要它由來源欄計算得出。建立者可以移除該標籤。",
+    "copyToDerived_never": "從不",
+    "copyToDerived_same_values": "相同值",
+    "copyToDerived_any_use": "任何使用",
     "editValues": "編輯 {{id}} 可接受的值",
     "deleteValue": "移除 {{value}}",
     "noValues": "尚未有值。請先新增一個值，再進行指派。",
@@ -45,8 +50,6 @@
     "policy_hidden": "隱藏",
     "policy_optional": "可選",
     "policy_required": "必填",
-    "sensitiveLabel": "敏感資料",
-    "sensitiveDesc": "帶有此標籤的欄是敏感欄。更改其隱藏方式需要 sensitive_data 權限。開啟或關閉此選項需要在每個網域中都擁有該權限。",
     "requiredLabel": "必填",
     "requiredDesc": "「適用於」所列類型的每個物件都必須帶有此標籤。缺少此標籤的物件會在標籤報告中顯示為缺漏。",
     "createButton": "建立標籤",
@@ -75,6 +78,8 @@
     "outsideItem": "{{kind}} {{name}}，位於 {{domains}}",
     "templateSection": "範本",
     "noMatch": "沒有符合篩選條件的標籤",
-    "scope_domain": "域"
+    "scope_domain": "域",
+    "sensitiveLabel": "敏感資料",
+    "sensitiveDesc": "帶有此標籤的欄是敏感欄。更改其隱藏方式需要 sensitive_data 權限。開啟或關閉此選項需要在每個網域中都擁有該權限。"
   }
 }

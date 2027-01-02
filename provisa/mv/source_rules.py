@@ -599,6 +599,30 @@ class _Copier:
             own,
         )
 
+    async def read_as(self, table_id: int, table: "Table") -> None:
+        """Take table ``table_id`` as ``table`` states it, a form not saved yet: one not registered
+        is among those that are, under that id."""
+        row = {"id": table_id, "copied_tags": None} | self.rows.get(table_id, {})
+        stated = table.model_dump(
+            include={
+                "source_id",
+                "domain_id",
+                "schema_name",
+                "table_name",
+                "alias",
+                "view_sql",
+                "computed_columns",
+                "golden_record",
+                "business_key",
+                "valid_time",
+                "recorded_time",
+            }
+        )
+        self.rows[table_id] = row | stated
+        self.columns[table_id] = {c.name: {"alias": c.alias} for c in table.columns}
+        if table.view_sql is not None:
+            self.views |= await _classes(self.conn, [defined_sql(self.rows[table_id])])
+
     def chain_of(self, role_id: str) -> list[str]:
         """A role with its ancestors; a list may name a role since deleted, which has none."""
         return self.chains.get(role_id, [role_id])
@@ -729,10 +753,17 @@ class _Copier:
     ) -> frozenset[_Column]:
         """Those of ``sources``, what feeds column ``name`` of view ``table_id`` now, that it was
         never given the rules of."""
-        from provisa.entities.served import golden_table
-
         given = self.columns[table_id][name]["rules_from"]["sources"]
         gained = frozenset(s for s in sources if self._address(s) not in given)
+        return await self._gained_of_entity(table_id, name, gained, earlier)
+
+    async def _gained_of_entity(
+        self, table_id: int, name: str, gained: frozenset[_Column], earlier: Defined
+    ) -> frozenset[_Column]:
+        """Those of ``gained`` that column ``name`` of view ``table_id`` gains, where it adopts an
+        entity's golden record by a definition that is no longer the record's."""
+        from provisa.entities.served import golden_table
+
         if not gained or self.rows[table_id]["golden_record"] is None:
             return gained
         if await self._golden_origins(table_id) is not None:
