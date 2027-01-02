@@ -77,16 +77,34 @@ def _table(table_id: int, name: str, columns: list[str]) -> dict:
     }
 
 
-def _schema_input() -> SchemaInput:
+def _rel(alias: str, cardinality: str, source: tuple[int, str], target: tuple[int, str]) -> dict:
+    return {
+        "id": f"{alias}-{source[0]}-{target[0]}",
+        "cardinality": cardinality,
+        "source_table_id": source[0],
+        "source_column": source[1],
+        "target_table_id": target[0],
+        "target_column": target[1],
+        "graphql_alias": alias,
+    }
+
+
+def _schema_input(keyed: tuple[int, ...] = ()) -> SchemaInput:
     """building_permits -> neighborhoods (permit_neighborhood_dimension) -> districts, and
     shelters, which has a column named id and no relationship; no table declares a primary
-    key."""
-    return SchemaInput(
+    key. visits -> intakes (intake) and discharges (discharge), each one-to-many to its own
+    lines under one relationship name, ``lines``."""
+    si = SchemaInput(
         tables=[
             _table(1, "building_permits", ["permit_number", "neighborhood", "valuation"]),
             _table(2, "neighborhoods", ["neighborhood_name", "district_code", "population"]),
             _table(3, "districts", ["district_code", "district_name"]),
             _table(4, "shelters", ["id", "shelter_name"]),
+            _table(5, "visits", ["intake_no", "discharge_no"]),
+            _table(6, "intakes", ["intake_no"]),
+            _table(7, "discharges", ["discharge_no"]),
+            _table(8, "intake_lines", ["line_no", "intake_no", "note"]),
+            _table(9, "discharge_lines", ["line_no", "discharge_no", "note"]),
         ],
         relationships=[
             {
@@ -106,17 +124,31 @@ def _schema_input() -> SchemaInput:
                 "target_table_id": 3,
                 "target_column": "district_code",
             },
+            _rel("intake", "many-to-one", (5, "intake_no"), (6, "intake_no")),
+            _rel("discharge", "many-to-one", (5, "discharge_no"), (7, "discharge_no")),
+            _rel("lines", "one-to-many", (6, "intake_no"), (8, "intake_no")),
+            _rel("lines", "one-to-many", (7, "discharge_no"), (9, "discharge_no")),
+            _rel("lines", "one-to-many", (5, "intake_no"), (8, "intake_no")),
         ],
         column_types={
             1: [_col("permit_number"), _col("neighborhood"), _col("valuation", "integer")],
             2: [_col("neighborhood_name"), _col("district_code"), _col("population", "integer")],
             3: [_col("district_code"), _col("district_name")],
             4: [_col("id", "integer"), _col("shelter_name")],
+            5: [_col("intake_no"), _col("discharge_no")],
+            6: [_col("intake_no")],
+            7: [_col("discharge_no")],
+            8: [_col("line_no"), _col("intake_no"), _col("note")],
+            9: [_col("line_no"), _col("discharge_no"), _col("note")],
         },
         naming_rules=[],
         role={"id": "org_admin", "capabilities": ["full_results"], "domain_access": ["*"]},
         domains=[{"id": "shelter", "description": "Shelter"}],
     )
+    for table in si.tables:
+        if table["id"] in keyed:
+            table["columns"][0]["is_primary_key"] = True
+    return si
 
 
 def _value(row: dict, column) -> object:
@@ -153,7 +185,13 @@ def answer(monkeypatch):
 
 
 @pytest.fixture()
-def client(monkeypatch, answer):
+def keyed() -> tuple[int, ...]:
+    """The tables whose first column is their declared primary key: none."""
+    return ()
+
+
+@pytest.fixture()
+def client(monkeypatch, answer, keyed):
     """The JSON:API router over a real apollo-convention schema and context.
 
     # unit: mock-justified — the engine is the external boundary; the router's id rule, include
@@ -165,7 +203,7 @@ def client(monkeypatch, answer):
     from provisa.auth.middleware import AuthMiddleware
 
     _naming.configure(gql="apollo_graphql", sql="snake")
-    si = _schema_input()
+    si = _schema_input(keyed)
     schema = generate_schema(si)
     ctx = build_context(si)
 
@@ -186,7 +224,7 @@ def client(monkeypatch, answer):
                 "write_refused_forms": [],
             }
             for gql, meta in ctx.tables.items()
-            if gql in ("buildingPermits", "neighborhoods", "shelters")
+            if gql in ("buildingPermits", "neighborhoods", "shelters", "visits")
         }
     }
     with_surfaces(state)
@@ -459,3 +497,108 @@ async def test_the_spec_offers_a_lookup_only_for_types_with_a_real_identifier(cl
     assert "/shelter/building_permits/{id}" not in paths
     assert "/shelter/shelters/{id}" in paths
     assert "/shelter/neighborhoods/{id}" in paths
+
+
+_NULLED = MaskingRule(mask_type=MaskType.constant, value=None)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("table", "column", "rows"),
+    [
+        ((4, "shelters"), ("id", "integer"), [{**r, "id": None} for r in _SHELTERS]),
+        (
+            (2, "neighborhoods"),
+            ("neighborhood_name", "varchar(100)"),
+            [{**_NEIGHBORHOOD, "neighborhoodName": None, "population": n} for n in (60000, 90000)],
+        ),
+    ],
+    ids=["column-named-id", "relationship-target"],
+)
+async def test_an_undeclared_id_read_as_null_identifies_no_row(client, answer, table, column, rows):
+    """REQ-742, REQ-2131: with no declared key, the column that is the id is read as NULL. Each
+    row has its position, the column is the null attribute the role reads, and neither the route
+    nor the description offers a lookup."""
+    answer["masks"][(table[0], "org_admin")] = {column[0]: (_NULLED, column[1])}
+    answer["rows"] = rows
+    path = f"/data/jsonapi/shelter/{table[1]}"
+    async with client as c:
+        listed = await c.get(path, headers=_HEADERS)
+        looked_up = await c.get(f"{path}/0", headers=_HEADERS)
+        spec = await c.get("/data/jsonapi/openapi.json", headers=_HEADERS)
+    assert listed.status_code == 200, listed.text
+    data = listed.json()["data"]
+    assert [d["id"] for d in data] == ["0", "1"]
+    assert [d["attributes"][column[0]] for d in data] == [None, None]
+    assert looked_up.status_code == 404, looked_up.text
+    assert "offers no single-resource lookup" in looked_up.json()["errors"][0]["detail"]
+    paths = spec.json()["paths"]
+    assert f"/shelter/{table[1]}" in paths
+    assert f"/shelter/{table[1]}/{{id}}" not in paths
+
+
+def _visit() -> dict:
+    """A visit whose intake and discharge are numbered alike, as are their lines."""
+
+    def lines(owner: str, *notes: str) -> list[dict]:
+        return [{"lineNo": str(n), owner: "7", "note": note} for n, note in enumerate(notes)]
+
+    return {
+        "intakeNo": "7",
+        "dischargeNo": "7",
+        "intake": {"intakeNo": "7", "lines": lines("intakeNo", "in-0", "in-1")},
+        "discharge": {"dischargeNo": "7", "lines": lines("dischargeNo", "out-0", "out-1")},
+        "lines": lines("intakeNo", "in-0", "in-1"),
+    }
+
+
+async def _lines_reached(client, answer, include: str) -> dict[str, list[str]]:
+    """The notes each resource's ``lines`` link to, by the resource's type."""
+    answer["rows"] = [_visit()]
+    r = await _get(client, "/data/jsonapi/shelter/visits", {"include": include})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    named = [(i["type"], i["id"]) for i in body["included"]]
+    assert len(named) == len(set(named)), named
+    notes = {i["id"]: i["attributes"]["note"] for i in body["included"] if i["type"] == "lines"}
+    return {
+        d["type"]: [notes[x["id"]] for x in d["relationships"]["lines"]["data"]]
+        for d in (*body["data"], *body["included"])
+        if "lines" in d.get("relationships", {})
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("keyed", [(), (8, 9), (8,)], ids=["no-key", "keys", "one-key"])
+async def test_two_paths_ending_in_one_relationship_name_keep_every_row(client, answer):
+    """REQ-1929: ``intake.lines`` and ``discharge.lines`` are of one type, ``lines``, and reach
+    two tables: no row takes another's id, by its position or by its table's own key."""
+    assert await _lines_reached(client, answer, "intake.lines,discharge.lines") == {
+        "intake": ["in-0", "in-1"],
+        "discharge": ["out-0", "out-1"],
+    }
+
+
+@pytest.mark.anyio
+async def test_paths_of_two_depths_ending_in_one_relationship_name_keep_every_row(client, answer):
+    """A root numbered as the resource it includes: ``lines`` and ``discharge.lines`` differ."""
+    visit = _visit()
+    visit["discharge"]["dischargeNo"] = visit["dischargeNo"] = "0"  # the visit's own position
+    answer["rows"] = [visit]
+    r = await _get(client, "/data/jsonapi/shelter/visits", {"include": "lines,discharge.lines"})
+    assert r.status_code == 200, r.text
+    lines = [i for i in r.json()["included"] if i["type"] == "lines"]
+    assert [i["attributes"]["note"] for i in lines] == ["in-0", "in-1", "out-0", "out-1"]
+    assert len({i["id"] for i in lines}) == 4
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("keyed", [(8,)], ids=["key"])
+async def test_one_table_reached_by_two_paths_is_included_once_by_its_key(client, answer):
+    """``lines`` and ``intake.lines`` reach the same table by its declared key: each line is one
+    resource, linked from both."""
+    answer["rows"] = [_visit()]
+    r = await _get(client, "/data/jsonapi/shelter/visits", {"include": "lines,intake.lines"})
+    assert r.status_code == 200, r.text
+    lines = [(i["type"], i["id"]) for i in r.json()["included"] if i["type"] == "lines"]
+    assert lines == [("lines", "0"), ("lines", "1")]

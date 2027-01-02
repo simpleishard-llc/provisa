@@ -35,6 +35,8 @@
     },
     "budgetLabel": "預算",
     "budgetHelp": "每個週期重新掃描的文本數。",
+    "intervalLabel": "掃描間隔（分鐘）",
+    "intervalHelp": "掃描多久開始一次。觸發器頁面顯示上次執行的時間和下次預定的時間。",
     "saved": "文本掃描設定已儲存",
     "scanNow": "立即掃描"
   }

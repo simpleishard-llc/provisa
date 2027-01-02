@@ -21,7 +21,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         "postgres",
         change_feed=True,
         distinct_on=True,
-        driver="provisa.executor.drivers.postgresql:PostgreSQLDriver",
+        driver="provisa.executor.drivers.postgresql:source_driver",
         direct_block_sample=True,
         direct_key_range=True,
         path_columns="extracted",
@@ -87,7 +87,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "cockroachdb",
         "postgres",
-        driver="provisa.executor.drivers.postgresql:PostgreSQLDriver",
+        driver="provisa.executor.drivers.postgresql:source_driver",
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
@@ -97,7 +97,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "yugabytedb",
         "postgres",
-        driver="provisa.executor.drivers.postgresql:PostgreSQLDriver",
+        driver="provisa.executor.drivers.postgresql:source_driver",
         direct_key_range=True,
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
@@ -106,7 +106,7 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "greenplum",
         "postgres",
-        driver="provisa.executor.drivers.postgresql:PostgreSQLDriver",
+        driver="provisa.executor.drivers.postgresql:source_driver",
         path_columns="extracted",
         row_fetch_by_keys="provisa.events.source_loader:make_direct_keyed_loader",
     ),

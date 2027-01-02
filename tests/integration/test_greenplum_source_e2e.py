@@ -102,3 +102,9 @@ async def test_greenplum_bulk_load_is_whole_or_not_at_all(pool):  # REQ-586
     from tests.integration.bulk_load_checks import load_and_fail
 
     await load_and_fail(pool, _SID, "public", "widgets", ("id", "name"), ["not a number", "x"])
+
+
+async def test_greenplum_connection_is_lent_as_it_was_opened(pool):  # REQ-2404
+    from tests.integration.session_state_checks import lent_as_it_was_opened
+
+    await lent_as_it_was_opened(pool, _SID)

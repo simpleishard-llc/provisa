@@ -97,6 +97,12 @@
     "agentHint": "Er handelt für Sie im Rahmen dessen, was Sie auf seiner Seite freigegeben haben. Ohne Freigabe tut er nichts.",
     "personLabel": "Handelt für",
     "validationAgentRequired": "Wählen Sie den Agenten, den er startet.",
-    "agentsLoadFailed": "Die Agenten konnten nicht gelesen werden: {{error}}"
+    "agentsLoadFailed": "Die Agenten konnten nicht gelesen werden: {{error}}",
+    "kindTextScan": "Textscan",
+    "textScanName": "Textscan nach Entitäten",
+    "everyMinutes": "Alle {{minutes}} Min.",
+    "intervalLabel": "Intervall",
+    "setInLabel": "Festgelegt in",
+    "setInEntities": "Entitäten, Tab Einstellungen"
   }
 }

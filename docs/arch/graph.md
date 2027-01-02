@@ -23,7 +23,7 @@ Each procedure is a built-in command, declared in `provisa/core/apoc_commands.ya
 | `arrays.py` | A projection's arrays as Python reads them: what an algorithm runs over |
 | `kept.py` | The copies of projections a server process keeps between calls |
 | `similarity.py` | Node similarity and k nearest neighbours |
-| `paths.py` | Shortest paths, breadth-first and depth-first search and spanning trees |
+| `paths.py` | Shortest paths, breadth-first and depth-first search and spanning trees, by the ids of the nodes |
 | `path_values.py` | The `path` column: the nodes read as the calling role, and the relationships between them |
 | `../gql/virtual.py` | Virtual nodes and relationships: the SQL that makes one, and its number |
 | `apoc_paths.py` | `apoc.path.spanningTree`, `apoc.algo.dijkstra` and `apoc.algo.allSimplePaths`, which read the model and use no projection |
@@ -65,21 +65,23 @@ In a Cypher projection the `id`, `source` and `target` columns take `id(n)`, `el
 
 | Procedure | Computed by |
 | --- | --- |
-| `gds.pageRank`, `gds.articleRank` | Provisa, over a scipy sparse matrix |
-| `gds.eigenvector` | Provisa, by power iteration over a scipy sparse matrix |
-| `gds.betweenness` | Provisa, with Brandes' algorithm |
-| `gds.closeness`, `gds.closeness.harmonic` | scipy's shortest paths |
-| `gds.degree` | Provisa, over a scipy sparse matrix |
-| `gds.wcc`, `gds.scc` | scipy's connected components |
-| `gds.louvain`, `gds.leiden` | Provisa |
-| `gds.labelPropagation` | Provisa |
-| `gds.triangleCount`, `gds.localClusteringCoefficient` | Provisa, over the neighbours each two neighbours share |
-| `gds.kcore` | Provisa, by removing the node with the fewest relationships again and again |
-| `gds.nodeSimilarity` | Provisa, over the nodes each two nodes both lead to |
-| `gds.knn` | Provisa, over numpy arrays, comparing every two nodes |
-| `gds.shortestPath.dijkstra`, `gds.allShortestPaths`, `gds.bfs`, `gds.dfs`, `gds.spanningTree` | Provisa, by walking the projection |
+| `gds.pageRank`, `gds.articleRank`, `gds.eigenvector` | Rust: each node adds up what the nodes that lead to it send |
+| `gds.closeness`, `gds.closeness.harmonic` | Rust, by breadth-first searches from 256 nodes at a time |
+| `gds.degree` | Rust |
+| `gds.wcc`, `gds.scc` | Rust, by joining sets of nodes, and by Tarjan's search |
+| `gds.triangleCount`, `gds.localClusteringCoefficient` | Rust, meeting each triangle once, from its node of the fewest neighbours |
+| `gds.shortestPath.dijkstra`, `gds.allShortestPaths`, `gds.bfs`, `gds.dfs`, `gds.spanningTree` | Rust, by walking the projection |
+| `apoc.path.spanningTree`, `apoc.algo.dijkstra`, `apoc.algo.allSimplePaths` | Rust, over the steps read from the model |
+| `gds.betweenness` | Python, with Brandes' algorithm |
+| `gds.louvain`, `gds.leiden` | Python |
+| `gds.labelPropagation` | Python |
+| `gds.kcore` | Python, by removing the node with the fewest relationships again and again |
+| `gds.nodeSimilarity` | Python, over the nodes each two nodes both lead to |
+| `gds.knn` | Python, over numpy arrays, comparing every two nodes |
 
-An algorithm runs in a worker thread, so a long one does not hold up other requests.
+An algorithm runs in a worker thread, so a long one does not hold up other requests. Those in Rust (`rust/ops/graph`) also run without the interpreter, on at most four cores a call and never more than half the machine's (`run::CORES`); `concurrency` is accepted and changes nothing. Scores are added in the nodes' order, so an answer is the same to its last bit on any number of cores. `gds.scc`, the searches and the spanning tree go from node to node and take one core. When a call is cancelled or outlives its deadline, its algorithm in Rust is told to stop and does.
+
+`gds.allShortestPaths` answers a row for each two nodes with a path between them. A call with more than 10,000,000 is refused as `gds.too_many_pairs`.
 
 **PageRank.** Every node starts with a score of `1 - d` and sends it, shared over its outgoing relationships. A node adds `d` times what it is sent to its score, and passes that change on if it is above `tolerance`. ArticleRank shares each score over the node's out-degree plus the average out-degree. When either runs out of iterations it answers the scores it has, with `didConverge` set to false.
 

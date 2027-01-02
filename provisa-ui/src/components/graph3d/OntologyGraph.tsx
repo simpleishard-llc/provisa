@@ -214,6 +214,7 @@ export function OntologyView({ search }: { search: string }) {
         exportName="ontology"
         within={within}
         testId="ontology"
+        remember="ontology"
       />
       <OntologyModal
         opened={open}

@@ -98,6 +98,23 @@ export const fetchTagsLost = (domains: ReadonlySet<string> | null) =>
     `/admin/context/tags/lost${selectedDomainsQuery(domains)}`,
   );
 
+/** REQ-1387 (amended 2026-11-14): a table or column missing at its source, kept in the model with
+ * its links; ``column`` is null for a table missing whole. */
+export interface SourceLoss {
+  tableId: number;
+  tableRef: string;
+  column: string | null;
+  foundAt: string;
+}
+
+/** REQ-1387 (Context Health): what is missing at its source now. ``count`` holds them all; those the
+ * caller does not read are counted in ``hidden`` and not listed. */
+export const fetchSourceLosses = (domains: ReadonlySet<string> | null) =>
+  get<{ count: number; losses: SourceLoss[]; hidden: number }>(
+    "fetchSourceLosses",
+    `/admin/context/source-losses${selectedDomainsQuery(domains)}`,
+  );
+
 /** REQ-2371 (amended 2026-12-03): what lists a relationship as suspicious -- a Cypher name whose
  * relationships disagree on kind, a lookup key with no single referenced row (repeated, or
  * missing), a cycle in a hierarchy, a child with two parents in a many-to-one hierarchy; and REQ-1652

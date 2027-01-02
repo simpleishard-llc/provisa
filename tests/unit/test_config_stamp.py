@@ -760,3 +760,55 @@ def test_installs_of_two_schemas_do_not_wait_on_each_other(control_plane, monkey
                 with pytest.raises(database.AdvisoryLockTimeout):
                     with other.begin():
                         _install(other, "org_default")  # the same schema: its turn
+
+
+async def test_a_model_copied_into_a_new_plane_advances_each_stamp_once_for_all_its_rows(
+    control_plane,
+):
+    """REQ-2006: each of a demo sandbox's 3,500 rows advanced the same stamp rows one by one in the
+    copy's transaction, which took longer with every row before it."""
+    from provisa.core import object_version, org_provisioning
+    from provisa.core.env_classes import COPIED
+    from provisa.core.env_copy import clone_model
+    from provisa.core.environments import org_schema
+
+    schema_sql = (Path(schema_org.__file__).parent / "schema.sql").read_text()
+    template, sandbox = control_plane.org("tmpl"), control_plane.org("copy")
+    for org_id, db in (("tmpl", template), ("copy", sandbox)):
+        await org_provisioning.lay_out_schema(db, schema_sql, org_id)
+    tables, columns = schema_org.registered_tables, schema_org.table_columns
+    async with template.acquire() as conn:
+        await conn.execute_core(sa.insert(schema_org.sources).values(id="s", type="duckdb"))
+        await conn.execute_core(sa.insert(schema_org.domains).values(id="d"))
+        await conn.execute_core(
+            sa.insert(tables).values(
+                id=1, source_id="s", domain_id="d", schema_name="main", table_name="t"
+            )
+        )
+        await conn.execute_core(
+            sa.insert(columns).values(
+                [{"table_id": 1, "column_name": f"c{n}"} for n in range(3000)]
+            )
+        )
+    before = await config_stamp.read(sandbox)
+    await clone_model(template, org_schema("tmpl"), org_schema("copy"), landing=COPIED)
+    after = await config_stamp.read(sandbox)
+
+    async with sandbox.acquire() as conn:
+        assert await conn.fetchval("SELECT count(*) FROM table_columns") == 3000
+        # No editor has read its objects: each is at version 0, and a change is seen from there.
+        assert await object_version.stored_version(conn, object_version.TABLE, 1) == 0
+    for kind in (
+        config_stamp.MODEL,
+        config_stamp.BUILD,
+        config_stamp.ACCESS,
+        config_stamp.SETTINGS,
+    ):
+        assert after[kind] > before[kind], kind
+    async with sandbox.acquire() as conn:
+        await conn.execute_core(
+            sa.update(columns).where(columns.c.column_name == "c1").values(description="x")
+        )
+        changed = await object_version.stored_version(conn, object_version.TABLE, 1)
+    now = await config_stamp.read(sandbox)
+    assert now[config_stamp.MODEL] == after[config_stamp.MODEL] + 1 == changed

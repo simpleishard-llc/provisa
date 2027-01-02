@@ -97,6 +97,12 @@
     "agentHint": "它在您於其頁面上批准的範圍內代您行事。沒有批准，它甚麼也不做。",
     "personLabel": "代誰行事",
     "validationAgentRequired": "請選擇它啟動的代理。",
-    "agentsLoadFailed": "無法讀取代理：{{error}}"
+    "agentsLoadFailed": "無法讀取代理：{{error}}",
+    "kindTextScan": "文本掃描",
+    "textScanName": "實體文本掃描",
+    "everyMinutes": "每 {{minutes}} 分鐘",
+    "intervalLabel": "間隔",
+    "setInLabel": "設定位置",
+    "setInEntities": "實體的「設定」分頁"
   }
 }

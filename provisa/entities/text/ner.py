@@ -30,7 +30,8 @@ widens them.
 
 The setting is the org's ``text_scan`` block (``org_settings``): ``{"types": {<type>: {"handling":
 <handling>, "resolve_against": [<entity>, ...]}}, "placement": "server" | "remote", "budget":
-{<placement>: <texts per cycle>}}``. A type the block leaves out takes its default.
+{<placement>: <texts per cycle>}, "interval_minutes": <minutes from one cycle's start to the
+next's>}``. A type the block leaves out takes its default.
 """
 
 # Requirements: REQ-2282
@@ -50,6 +51,7 @@ from provisa.entities.text.patterns import ENTITY, PatternKey, phrase_of
 __all__ = [
     "ADD",
     "DEFAULT_BUDGET",
+    "DEFAULT_INTERVAL_MINUTES",
     "HANDLINGS",
     "IGNORE",
     "PLACEMENTS",
@@ -65,6 +67,7 @@ __all__ = [
     "added_mentions",
     "default_types",
     "handle",
+    "interval_of",
     "parse_settings",
 ]
 
@@ -78,6 +81,10 @@ PLACEMENTS: tuple[str, ...] = (SERVER, REMOTE)
 #: workable"; this is that budget, in texts the scanner reads afresh per cycle, until the org sets
 #: its own per placement.
 DEFAULT_BUDGET: dict[str, int] = {SERVER: 200, REMOTE: 5000}
+#: REQ-2282: how often a cycle starts until the org sets its own, and the longest it may set (a
+#: year).
+DEFAULT_INTERVAL_MINUTES = 5
+MAX_INTERVAL_MINUTES = 525_600
 
 
 class SettingRefused(ValueError):
@@ -109,6 +116,8 @@ class TextScanSettings:
     types: dict[str, TypeSetting]
     placement: str = SERVER
     budget: int = DEFAULT_BUDGET[SERVER]
+    #: When a scan runs, never what it finds: no part of the fingerprint.
+    interval_minutes: int = DEFAULT_INTERVAL_MINUTES
     #: The entities resolved against that take a row found in text: neither closed nor keyed.
     open: frozenset[str] = frozenset()
     #: The entity in service whose rows each type's names are, by the type's key (REQ-2282, amended
@@ -188,12 +197,30 @@ def without_entity(block: Mapping[str, Any], entity: str) -> dict[str, Any]:
     return {**block, "types": types}
 
 
+def interval_of(block: Mapping[str, Any] | None) -> int:
+    """The minutes between cycles the org's ``text_scan`` block sets, checked; the default where it
+    sets none."""
+    minutes = (block or {}).get("interval_minutes", DEFAULT_INTERVAL_MINUTES)
+    if (
+        isinstance(minutes, bool)
+        or not isinstance(minutes, int)
+        or not 1 <= minutes <= MAX_INTERVAL_MINUTES
+    ):
+        raise SettingRefused(
+            f"The scan interval is a whole number of minutes from 1 to {MAX_INTERVAL_MINUTES}, "
+            f"not {minutes!r}",
+            "text_scan.bad_interval",
+            most=MAX_INTERVAL_MINUTES,
+        )
+    return minutes
+
+
 def parse_settings(
     block: Mapping[str, Any] | None, entity_names: Iterable[str]
 ) -> TextScanSettings:
     """The org's ``text_scan`` block as settings, every part checked: a known type (a value type
     never); a known handling; a resolve-against entity that is a table-based entity; a known
-    placement and a positive budget. A type the block leaves out takes its default; ``None`` (the
+    placement, a positive budget and an interval. A type the block leaves out takes its default; ``None`` (the
     org set none): every type at its default, on the server."""
     raw = dict(block or {})
     known = set(entity_names)
@@ -244,7 +271,7 @@ def parse_settings(
             "text_scan.bad_budget",
             placement=placement,
         )
-    return TextScanSettings(types, placement, budget)
+    return TextScanSettings(types, placement, budget, interval_of(raw))
 
 
 @dataclass(frozen=True)

@@ -1641,7 +1641,33 @@
     whose role may not bypass approved relationships, answers that person as SQL / Cypher does: all of SQL
     and Cypher, over approved relationships only. The agent lends nobody the bypass. Maintainer 2027-01-01:
     "I think its ok if the agent allows sql/cypher even though executing principal does not have the ignore
-    relationships right."'
+    relationships right." (Amended 2027-01-02, maintainer, ONLY A PHYSICAL LIMIT STOPS A WALK: "the idea
+    that its OK with limited types or relationships will not be satisfactory. What we need is something
+    that clearly errors out when a physical limit is hit.") A walk is served for any number of node types
+    and relationship types; a count of them is never the reason a walk is refused, and the forms chosen
+    by such a count are an interim state, not the goal. What stops a walk is time, memory or temporary disk:
+    each ends the query with an error that names the limit reached and its setting, the connection answers
+    the next query, and the server goes on serving other requests meanwhile. This holds for walks that ask
+    for every path as well as for distinct ends. What an engine itself cannot run is still refused by name
+    (Trino, REQ-348). The default values of these limits, and what becomes of graph.depth_limit, are not
+    decided. (Amended 2027-01-02, maintainer, A WALK THAT CANNOT WORK IS REFUSED EARLY: "some depth limits
+    is fine if they encompass most useful results. Its OK to be able to identify a query that clearly will
+    not work early.") A depth limit may stay where it covers most useful queries; graph.depth_limit keeps
+    its value of 1000, and any lower depth, for an engine or a form, is the maintainer''s decision. A query
+    that clearly cannot finish may be refused before it runs, with an error that says why and what to change;
+    one that may only be slow is run, and time, memory or temporary disk ends it if need be. There is still
+    no cap on the number of node types or relationship types. (Amended 2027-01-02, maintainer, A VERY OPEN
+    PATTERN MAY HAVE A LIMIT: "also I''m ok with creating capability limits for very open ended queries.
+    like ()-[]-()") A pattern that nothing narrows, no label, no relationship type and no filter on either
+    end, may be limited in what it can do, of one hop as well as of many, and says so by name with what
+    to add. This is about how open the pattern is, not about the size of the model: a pattern with a label,
+    a type or a filter is still served for any number of node types and relationship types. Which limits,
+    and what still runs (a count, a LIMIT, the statements graph tools send on opening), are not decided.
+    (Amended 2027-01-02, maintainer, WHAT AN ANCHOR IS: "a rel type is an anchor".) A pattern is anchored
+    by any one of these, on either end or on the relationship: a label, a relationship type, a filter, or
+    a node an earlier clause matched. A walk of several hops with one of them runs, and a relationship type
+    is enough by itself, as in ()-[:KNOWS*1..3]->(); with none of them, as in (a)-[*1..5]-(b), it is refused,
+    and the message names these four as what to add. shortestPath keeps the rule of REQ-348.'
   use_case: V002 enforces approved navigation paths so joins between sensitive tables require explicit steward registration and approval, providing an audit surface for cross-table data access.
   code:
   - provisa/compiler/sql_validator.py
@@ -9223,7 +9249,22 @@
     columns of one type. The table that holds the foreign key is always read under its own rules. The answer
     is the one the full read gives. (Amended 2027-01-01, as built): A Cypher request over HTTP, to /data/cypher
     or /data/query, takes its parameters in variables, as GraphQL and SQL do; null is none given. A Cypher
-    request that sends params, even an empty one, is refused with 400 naming both fields.'
+    request that sends params, even an empty one, is refused with 400 naming both fields. (Amended 2027-01-02,
+    maintainer: "Leave those tables out"): A NODE WITH NO LABEL LEAVES OUT TABLES WHOSE KEY IS HIDDEN. A
+    whole node returned from a pattern with no label, as in `MATCH (n) RETURN n`, answers with the nodes
+    of the tables whose key the role may see. A table whose key is hidden from the role is left out, as
+    SPARQL leaves it out, and no longer refuses the whole statement. A pattern that names the label of such
+    a table is still refused. (Amended 2027-01-02, maintainer, A GRAPH QUERY NEEDS THE KEY: "keys can''t
+    be hidden or masked"; "I would just refuse it with an error - this is one of those capability limits
+    that we can mention"; asked where, he chose when a graph query needs it, not when it is set up.) A key
+    column may still be hidden or masked for a role. A graph query (Cypher, GRAPH_TABLE) with a pattern
+    on a node whose key, or any part of it, the role reads masked or not at all is refused before it runs,
+    and so is a hop whose join column the role reads so. The error names the node''s label and what to do,
+    and never a hidden column''s name or value. A node with no label still leaves those tables out. This
+    replaces, for graph queries, joining or counting by the real key behind a mask, and the V005 refusal
+    of walks alone (REQ-603). SQL and its approved joins on a hidden key (REQ-039) are unchanged, and SPARQL
+    keeps its own refusal (REQ-2135). It is listed among the known limits of graph queries; a model that
+    needs such a role to use the graph gives the table a key that holds nothing sensitive.'
   use_case: Graph-native users write Cypher against Provisa without learning GraphQL or SQL.
   code:
   - provisa/cypher/
@@ -9318,7 +9359,34 @@
   feature: cypher-and-graph-analytics-translation
   priority: MUST
   type: behavioral
-  description: 'Cypher clauses map to SQL as follows: `MATCH` → `JOIN`; `OPTIONAL MATCH` → `LEFT JOIN`; [SUPERSEDED by REQ-347, 2026-10-25 -- a WHERE after OPTIONAL MATCH conditions that match (openCypher), see the amendment below. Kept here for history; do not implement against it.] `WHERE` → `WHERE`; [END SUPERSEDED BLOCK] `RETURN` → `SELECT`; `ORDER BY` → `ORDER BY`; `SKIP`/`LIMIT` → `OFFSET`/`LIMIT`; `WITH` (pipeline) → CTE or subquery. Node label `:Label` and relationship type `:TYPE` are resolved via the steward-declared label mapping (REQ-351) to physical table and join references. (Amended 2026-10-25, OPENCYPHER CONFORMANCE:) A WHERE that follows an OPTIONAL MATCH is that match''s condition and never removes a row, including conjuncts that name only required variables: a row whose optional part fails it is kept with the optional variables null. A WHERE after a MATCH filters rows. A MATCH or OPTIONAL MATCH may list several comma-separated patterns, which form one match step as consecutive clauses do. (Amended 2026-10-28, A BOUND VARIABLE KEEPS ITS LABELS:) A node variable keeps the labels it was bound with: a later reference to it, in another MATCH or OPTIONAL MATCH, a WITH, a variable-length or shortestPath pattern, or a WHERE pattern predicate, is the same node with the same labels, even when written bare, as in `MATCH (n0:Terms) OPTIONAL MATCH (n0)-[*..2]->(m:Terms)`; it is never treated as an unlabelled node. A pattern that no relationship can match answers no rows (null for an OPTIONAL MATCH), never an error. (Amended 2026-12-14, lead on the maintainer''s standing word to take recommended options: A CLAUSE THAT COMBINES ROWS READS EVERY RELATIONSHIP OF THE HOP) When several relationships serve one hop, a clause that combines rows reads the rows of all of them together, in Cypher and SPARQL: an aggregate in RETURN, and a WITH with an aggregate, DISTINCT, ORDER BY, SKIP or LIMIT. An OPTIONAL MATCH over such a hop gives every relationship''s edges, and one row of nulls where none matches. These were refused by name before. An undirected hop on a self-referential type counts a self-loop once, and count(r) of an optional relationship counts only the rows that matched. An aggregate in ORDER BY with none in its RETURN or WITH is refused by name. (Amended 2026-12-26, via the bugs session:) A relationship matched after WITH is returned whole.'
+  description: 'Cypher clauses map to SQL as follows: `MATCH` → `JOIN`; `OPTIONAL MATCH` → `LEFT JOIN`;
+    [SUPERSEDED by REQ-347, 2026-10-25 -- a WHERE after OPTIONAL MATCH conditions that match (openCypher),
+    see the amendment below. Kept here for history; do not implement against it.] `WHERE` → `WHERE`; [END
+    SUPERSEDED BLOCK] `RETURN` → `SELECT`; `ORDER BY` → `ORDER BY`; `SKIP`/`LIMIT` → `OFFSET`/`LIMIT`; `WITH`
+    (pipeline) → CTE or subquery. Node label `:Label` and relationship type `:TYPE` are resolved via the
+    steward-declared label mapping (REQ-351) to physical table and join references. (Amended 2026-10-25,
+    OPENCYPHER CONFORMANCE:) A WHERE that follows an OPTIONAL MATCH is that match''s condition and never
+    removes a row, including conjuncts that name only required variables: a row whose optional part fails
+    it is kept with the optional variables null. A WHERE after a MATCH filters rows. A MATCH or OPTIONAL
+    MATCH may list several comma-separated patterns, which form one match step as consecutive clauses do.
+    (Amended 2026-10-28, A BOUND VARIABLE KEEPS ITS LABELS:) A node variable keeps the labels it was bound
+    with: a later reference to it, in another MATCH or OPTIONAL MATCH, a WITH, a variable-length or shortestPath
+    pattern, or a WHERE pattern predicate, is the same node with the same labels, even when written bare,
+    as in `MATCH (n0:Terms) OPTIONAL MATCH (n0)-[*..2]->(m:Terms)`; it is never treated as an unlabelled
+    node. A pattern that no relationship can match answers no rows (null for an OPTIONAL MATCH), never an
+    error. (Amended 2026-12-14, lead on the maintainer''s standing word to take recommended options: A CLAUSE
+    THAT COMBINES ROWS READS EVERY RELATIONSHIP OF THE HOP) When several relationships serve one hop, a
+    clause that combines rows reads the rows of all of them together, in Cypher and SPARQL: an aggregate
+    in RETURN, and a WITH with an aggregate, DISTINCT, ORDER BY, SKIP or LIMIT. An OPTIONAL MATCH over such
+    a hop gives every relationship''s edges, and one row of nulls where none matches. These were refused
+    by name before. An undirected hop on a self-referential type counts a self-loop once, and count(r) of
+    an optional relationship counts only the rows that matched. An aggregate in ORDER BY with none in its
+    RETURN or WITH is refused by name. (Amended 2026-12-26, via the bugs session:) A relationship matched
+    after WITH is returned whole. (Amended 2027-01-02, maintainer: "yes mixed types are JSON - numerics
+    just follow a ladder to common type", and "yes" to 42 reading back as 42.0): INTEGERS AND FLOATS IN
+    ONE SESSION PROPERTY ARE DOUBLES. A property of a graph session that holds both is a double column whether
+    one write or several brought them. This replaces, for session properties, keeping each number as it
+    was given (REQ-2176).'
   use_case: Cypher clause mapping enables graph queries to execute as governed SQL via Trino.
   code:
   - provisa/cypher/
@@ -47758,7 +47826,13 @@
     It is sent only where it was published before. A successor is named only when a person named it and
     it is published itself. Drafts still never publish. Unity Catalog and Snowflake Horizon serve data,
     so retired tables and columns are left out of them (REQ-2248). Exception: Dataplex gives no mark on
-    a table or column, whose entries belong to BigQuery.'
+    a table or column, whose entries belong to BigQuery. (Amended 2027-01-02, as built): WHAT IS MISSING
+    AT ITS SOURCE STAYS AND IS LISTED. A table or column that its source no longer has stays in the model
+    with its terms and links, and is listed in Context Health ("Missing at source", GET /admin/context/source-losses)
+    until the source has it again or a person takes it out. A refresh of a GraphQL or gRPC source and the
+    column check of other sources find it; a source that is down or lists nothing records no loss and ends
+    none. Reading a missing column of a GraphQL or gRPC source is refused by name (model.column_missing_at_source),
+    never answered with nulls.'
   use_case: 'Bottom-up bootstrap means the glossary is never empty: every column name seeds the vocabulary, avoiding the failure mode of top-down glossary projects. Concept-level discovery ("show every physical field that means order date"), expert routing for data questions, grounded vocabulary for NL-to-SQL and agent surfaces via the MCP term-lookup tool, and glossary interchange with external catalogs through metadata export. (Amended 2026-12-23, maintainer) MEMBER_OF IS A STANDARD TERM EDGE TYPE beside PART_OF. PART_OF says a component: a piece of one thing, which is incomplete without it (finger PART_OF violinist). MEMBER_OF says one of a group: it can leave, or be in several, and each stays whole (violinist MEMBER_OF orchestra). The type picker and the relationship assistant carry that test, and the assistant says which of the two it proposes. (1) CHAINS: PART_OF chains with PART_OF. MEMBER_OF does not chain with itself, and a part of a member is not a part or a member of the group: finger is neither of orchestra. (2) GROUNDING: MEMBER_OF grounds the group through its members. A path down toward data crosses at most one MEMBER_OF, and no PART_OF after it, so an orchestra is grounded by a table of violinists and not by a table of fingers; a company whose departments have employees is grounded by the employees. (3) EXISTING EDGES are not changed: PART_OF edges that look like memberships are listed for a steward to change, by a preview of many at once, never automatically. (4) Import, export and catalog sync carry MEMBER_OF, and where a format has no such relation the documentation says what it becomes.'
   scenario: 'Given tables with columns cust_id, customerId, and CUSTOMER_KEY registered in the semantic layer
 
@@ -47829,6 +47903,7 @@
   - provisa-ui/e2e/glossary.spec.ts
   - tests/steps/steps_business_glossary_ontology.py
   - tests/unit/test_glossary_meta_domains_grounded.py
+  - tests/unit/test_source_loss.py
   stakeholders:
   - data-steward
   - app-developer
@@ -83791,7 +83866,9 @@
     lead, as built:) The sandbox server keeps and refreshes copies, runs builds and runs the event loop
     only for its own organizations, never for the deployment''s. (Amended 2027-01-01, as built): THE SANDBOX
     TIER RUNS BACKGROUND LOOPS, SCHEDULED JOBS AND STORED-VIEW BUILDS ONLY FOR ITS OWN ORGS, never for the
-    deployment''s.'
+    deployment''s. (Amended 2027-01-02, as built): ONE SANDBOX PROCESS IS KEPT STARTED FOR THE NEXT OPEN
+    OF ANY DEMO. It costs about 0.9 GB and one child place, and gives up its place when an open needs it.
+    A sandbox process builds only its own org, never the deployment''s.'
   use_case: A visitor to provisa.dev picks a scenario close to their own (a web shop's logs, say) and is querying it in Provisa a few seconds later, without an account.
   scenario: 'Given demo/named/weblogs/demo.yaml says published: true
 
@@ -86369,20 +86446,59 @@
   priority: SHOULD
   type: behavioral
   description: 'A trigger says when something runs, and what runs is an ordinary command (python or statement),
-    a SQL statement or a webhook. Besides a cron schedule, a trigger can be on a registered table (named source_id.schema.table)
-    for its change, or for the event loop''s error or quarantine event for it. A change fires once per burst of
-    changes its change signal reports: native (PostgreSQL logical replication, MongoDB and Cosmos DB change streams),
-    debezium, kafka, the signal webhook, or a write made through Provisa. A table read from its whole-table replica
-    changes when a build of the replica lands rows that differ from the last; a table read live changes when it
-    is written or signalled. The trigger gives the command what fired it as arguments: on change, the table and,
-    where the signal carries it (Kafka, Debezium), the landed batch (changes); on an event, the table, the event,
-    its reason and its error. A trigger whose command declares an argument it does not give is refused at save.
-    The command runs as the trigger''s role through the command''s normal governed dispatch, and stays runnable
-    by hand or from a schedule. A command''s own write is itself a change, so triggers chain. Each run, scheduled
-    or not, is recorded on the trigger: when it ran, whether it succeeded, was refused or failed, why, and what
-    fired it; a refused or failed run wrote nothing and fires nothing downstream. Only an org''s prod triggers
-    fire. No trigger is installed in any source database. The admin API lists each trigger with what fires it,
-    its target, role, enabled, last run and a schedule''s next firing. (Amended 2026-12-16, maintainer, relayed by session ''Yes, send it (Branch)''; post 518, 2027-Q1. CASE TRIGGERS.) A case trigger''s condition is a SQL statement returning one value, the current case (such as green, amber, red), run as the trigger''s role. It fires once each time the value changes, never while it stays the same. Each case has an action (a webhook, a SQL statement, a command or a bot), with an optional action for any other value; a change with no matching action is still recorded. Each action receives the trigger''s name, the old case, the new case, the tables that changed and when. A true/false statement is a switch: two cases, with on and off actions. It is checked when a table the statement reads changes (from the tables it reads and their existing change signals), and on a schedule for tables read live. When created it records the current case and runs nothing. The current case, since when, and the change history are stored and shown in the admin API with the trigger''s runs. An error, a NULL, or anything other than one value is a failed run that leaves the case unchanged and is never treated as a value. An operator setting sets a minimum gap between checks, and the admin page warns about a trigger that changes on almost every check (its statement should return categories). Existing table triggers are unchanged. Triggers also gain a bot action and channel events (new post, mention, keyword) for REQ-2414. (Amended 2026-12-16, maintainer; TRIGGER OWNERS; post 518.) Every trigger has an owner: made by hand, an MV, or a bot, with a link to the owning object. The admin triggers page lists every trigger and filters by owner. A trigger made by hand is edited there; one owned by an MV or a bot is shown as managed by it and is edited through its owner''s page, so the two never disagree. Admins can pause or switch off any trigger, and the owner''s page shows the pause. The owner manages the lifecycle: creating an MV with a refresh or a bot with a trigger inserts its triggers, changing the owner updates them, and deleting or retiring the owner removes them; no trigger is left without its owner. A bot''s triggers run as the bot''s identity, capped as REQ-2414 says; an MV''s refresh runs as it does today. For private bots admins see that their triggers exist and can switch them off, but no conversation content. Each MV''s refresh, on a schedule or on its sources'' changes, is an owned trigger in place of the deployment-wide refresh tick: the refresh itself is unchanged, only how it is invoked. (Amended 2026-12-16, maintainer; TRIGGER LOAD: SEE IT, CONTROL IT, MOVE IT; post 518; the load view is built first.) Every trigger run is recorded with its start, how long it waited to start, duration, CPU, rows, engine time and outcome, tagged with the trigger and its owner (by hand, an MV, a bot), and sent as a span and metrics through the existing telemetry pipeline. The admin triggers page has a load view: top triggers and top owners by total time and CPU over a chosen window, and runs that overlapped, were skipped or waited. A trigger never runs on top of itself: a firing while its last run is still going is skipped and counted. Each owner has a cap on concurrent runs. The load view shows when the minimum check gap and a bot''s spending limit act. A deployment can start dedicated trigger-runner processes that serve no web traffic and take the scheduler role from the API workers (REQ-1900), and named runner pools let heavy triggers be pinned to their own machines; small installs keep today''s single process by default.'
+    a SQL statement or a webhook. Besides a cron schedule, a trigger can be on a registered table (named
+    source_id.schema.table) for its change, or for the event loop''s error or quarantine event for it. A
+    change fires once per burst of changes its change signal reports: native (PostgreSQL logical replication,
+    MongoDB and Cosmos DB change streams), debezium, kafka, the signal webhook, or a write made through
+    Provisa. A table read from its whole-table replica changes when a build of the replica lands rows that
+    differ from the last; a table read live changes when it is written or signalled. The trigger gives the
+    command what fired it as arguments: on change, the table and, where the signal carries it (Kafka, Debezium),
+    the landed batch (changes); on an event, the table, the event, its reason and its error. A trigger whose
+    command declares an argument it does not give is refused at save. The command runs as the trigger''s
+    role through the command''s normal governed dispatch, and stays runnable by hand or from a schedule.
+    A command''s own write is itself a change, so triggers chain. Each run, scheduled or not, is recorded
+    on the trigger: when it ran, whether it succeeded, was refused or failed, why, and what fired it; a
+    refused or failed run wrote nothing and fires nothing downstream. Only an org''s prod triggers fire.
+    No trigger is installed in any source database. The admin API lists each trigger with what fires it,
+    its target, role, enabled, last run and a schedule''s next firing. (Amended 2026-12-16, maintainer,
+    relayed by session ''Yes, send it (Branch)''; post 518, 2027-Q1. CASE TRIGGERS.) A case trigger''s condition
+    is a SQL statement returning one value, the current case (such as green, amber, red), run as the trigger''s
+    role. It fires once each time the value changes, never while it stays the same. Each case has an action
+    (a webhook, a SQL statement, a command or a bot), with an optional action for any other value; a change
+    with no matching action is still recorded. Each action receives the trigger''s name, the old case, the
+    new case, the tables that changed and when. A true/false statement is a switch: two cases, with on and
+    off actions. It is checked when a table the statement reads changes (from the tables it reads and their
+    existing change signals), and on a schedule for tables read live. When created it records the current
+    case and runs nothing. The current case, since when, and the change history are stored and shown in
+    the admin API with the trigger''s runs. An error, a NULL, or anything other than one value is a failed
+    run that leaves the case unchanged and is never treated as a value. An operator setting sets a minimum
+    gap between checks, and the admin page warns about a trigger that changes on almost every check (its
+    statement should return categories). Existing table triggers are unchanged. Triggers also gain a bot
+    action and channel events (new post, mention, keyword) for REQ-2414. (Amended 2026-12-16, maintainer;
+    TRIGGER OWNERS; post 518.) Every trigger has an owner: made by hand, an MV, or a bot, with a link to
+    the owning object. The admin triggers page lists every trigger and filters by owner. A trigger made
+    by hand is edited there; one owned by an MV or a bot is shown as managed by it and is edited through
+    its owner''s page, so the two never disagree. Admins can pause or switch off any trigger, and the owner''s
+    page shows the pause. The owner manages the lifecycle: creating an MV with a refresh or a bot with a
+    trigger inserts its triggers, changing the owner updates them, and deleting or retiring the owner removes
+    them; no trigger is left without its owner. A bot''s triggers run as the bot''s identity, capped as
+    REQ-2414 says; an MV''s refresh runs as it does today. For private bots admins see that their triggers
+    exist and can switch them off, but no conversation content. Each MV''s refresh, on a schedule or on
+    its sources'' changes, is an owned trigger in place of the deployment-wide refresh tick: the refresh
+    itself is unchanged, only how it is invoked. (Amended 2026-12-16, maintainer; TRIGGER LOAD: SEE IT,
+    CONTROL IT, MOVE IT; post 518; the load view is built first.) Every trigger run is recorded with its
+    start, how long it waited to start, duration, CPU, rows, engine time and outcome, tagged with the trigger
+    and its owner (by hand, an MV, a bot), and sent as a span and metrics through the existing telemetry
+    pipeline. The admin triggers page has a load view: top triggers and top owners by total time and CPU
+    over a chosen window, and runs that overlapped, were skipped or waited. A trigger never runs on top
+    of itself: a firing while its last run is still going is skipped and counted. Each owner has a cap on
+    concurrent runs. The load view shows when the minimum check gap and a bot''s spending limit act. A deployment
+    can start dedicated trigger-runner processes that serve no web traffic and take the scheduler role from
+    the API workers (REQ-1900), and named runner pools let heavy triggers be pinned to their own machines;
+    small installs keep today''s single process by default. (Amended 2027-01-01, maintainer): THE ENTITY
+    TEXT SCAN IS LISTED AMONG THE TRIGGERS (REQ-2282), as a read-only row with its interval, its last outcome
+    and a link to the setting that holds the interval. The trigger id entities:text_scan is reserved for
+    it.'
   use_case: Rows landing in a bronze table run a command that promotes them to silver, whose write runs the command
     that promotes them to gold, with no trigger in the source database and every run on the record.
   scenario: 'Given a table on the native change signal served from its replica, and triggers on its change and
@@ -92591,7 +92707,9 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     2D/3D; choosing a layer or switching Ontology and Taxonomy leaves it as set.) (Amended 2026-12-31, maintainer:
     "Include parameterized tables -> Parameterized tables, show withdrawn --> withdrawn, and Orphans. Make
     them all checkboxes.") The checkbox named Include parameterized tables above reads Parameterized tables,
-    wherever it is drawn: the ERD, the ontology graph and a product''s graph. What it does is unchanged.'
+    wherever it is drawn: the ERD, the ontology graph and a product''s graph. What it does is unchanged.
+    (Amended 2027-01-02, maintainer): THE 3D CAMERA IS KEPT. A viewer comes back to the same drawing with
+    the camera where they left it, and Reset view fits it whole (REQ-2239).'
   scenario: 'Given a graph whose nodes lie mostly in one plane
 
     When its 3D stage settles
@@ -92679,7 +92797,351 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
   feature: cypher-and-graph-analytics-writes
   priority: SHOULD
   type: behavioral
-  description: '[SUPERSEDED by REQ-2176, 2026-10-27 -- the consolidated design below replaces every earlier text of this requirement. Kept here for history; do not implement against it.] Every query language may create EPHEMERAL objects, the way SQL creates a session temp table; the model''s own objects are still never created through a query surface (REQ-661, REQ-665, REQ-2167). In Cypher, a CREATE naming a label or relationship type the model does not have creates it in the session only: a session temp table per new label and a session junction table per new type, so nodes with several new labels and relationships between ephemeral nodes work. In SPARQL, INSERT DATA into a session-local named graph does the same. Ephemeral objects follow the temp-table rules: visible to their own session alone, never in the catalog, the ontology, exports or another session; dropped when the session ends; capped by the session''s memory and size limits. They may be read beside model data, which is still read under the role''s grants, masks and row rules, so nothing governed leaves its governance through them. Writes to model objects keep their own rules (REQ-661, REQ-665). A session is the transport''s own (pgwire, Bolt); on a stateless transport (HTTP Cypher, SPARQL) ephemeral objects live for the one request unless the caller opens a session. An engine with no session temp storage keeps them in the session''s own store. Conformance suites whose tests build their own graph run against it as written (REQ-2167). (Amended 2026-10-27, EPHEMERAL GRAPH OBJECTS ARE JSON BAGS:) [SUPERSEDED by REQ-2176, 2026-10-27 -- ephemeral labels and types are typed session tables grown by ALTER TABLE with inferred types (EPHEMERAL TABLES GROW BY ALTER, below). Kept here for history; do not implement against it.] Maintainer 2026-10-27: ephemeral graph objects take a fixed shape instead of a table per label or type, [END SUPERSEDED BLOCK] since a CREATE carries no schema and a label''s properties vary node to node. A session holds one node table (id, labels as a list, props as one JSON value) and one relationship table (id, type, from_id, to_id, props as one JSON value). A label the model registers resolves to its table; any other label resolves to the session node table filtered on its labels. A property of an ephemeral node or relationship is read by JSON extraction, keeping the value''s JSON type, and the translator casts where it is compared or joined with a typed model column. SPARQL''s session-local graph uses the same convention (or one (s, p, o) table). This supersedes the per-label and per-type session tables in this requirement''s first text. (Amended 2026-10-27, EPHEMERAL TABLES GROW BY ALTER:) Maintainer 2026-10-27, replacing the JSON-bag shape: an ephemeral label is a typed session table and an ephemeral relationship type a typed session junction table, exactly like model tables, so the translator, governance, ordering, comparison and joins take their one existing path. A CREATE or SET carrying a property the table lacks first adds its column (ALTER TABLE ADD COLUMN); earlier rows read NULL there, Cypher''s missing property. Column types are inferred from the values written: integer bigint, float double, string text, boolean boolean, temporal values their date, time, timestamp or duration types (microsecond precision, zones as Cypher presents them), a list of one element type a typed list, a map or mixed list JSON. Types only widen: an integer column receiving a float becomes double, and any incompatible value widens the column to JSON; a NULL adds no column. [SUPERSEDED by REQ-2176, 2026-10-27 -- Cypher labels are {Domain}:{Table} (REQ-572); extra labels are alias views (LABELS ARE DOMAIN:TABLE; EXTRA LABELS ARE VIEWS, below). Kept here for history; do not implement against it.] A node carries an id; a node with several labels has a row in each label table under that id, and SET updates every one. [END SUPERSEDED BLOCK] (Amended 2026-10-27, LABELS ARE DOMAIN:TABLE; EXTRA LABELS ARE VIEWS:) Maintainer 2026-10-27: a Provisa node''s labels are {Domain}:{Table} (REQ-572), so ephemeral labels follow that structure. Ephemeral tables live in one reserved session domain (Session): CREATE (:Scratch) makes Session:Scratch, and :Scratch resolves to it when no model table has that name, the model winning any clash. When a CREATE''s first label names a domain, the pair is domain and table as everywhere else, and a domain other than the session domain is refused by name (REQ-661). When its labels name no domain, the first is the node''s base table in the session domain and each further label is a label alias: a session view over the base table selecting the nodes that carry it. Views are tables to the label map, so MATCH on any of a node''s labels finds it and labels(n) lists its base label and aliases. A node lives in exactly one base table; SET and DELETE act on that table and its aliases follow. Relationship types follow the same rule: an ephemeral type is a junction in the session domain and never shadows a model type. (Amended 2026-10-27, A SESSION LABELS TABLE:) Maintainer 2026-10-27: the labels an ephemeral node carries beyond its base table are rows of a session labels table (node id, label). When a CREATE''s labels include an existing ephemeral table''s name, that table is the node''s base and each other label is added to the labels table; when none names an existing ephemeral table, the first label creates the base table and the rest are added there. Each label''s alias view is generated from the labels table, so MATCH on any label finds the node and labels(n) lists the base and every row of the labels table for it. SET n:Label adds a row and REMOVE n:Label removes one on an ephemeral node; on a model node, whose labels are its {Domain}:{Table}, a label write is refused by name. The labels table is session-scoped like every ephemeral object: never persisted, never shared, dropped at session end. (Amended 2026-10-27, NODES AND NODE_LABELS DECIDE MEMBERSHIP:) Maintainer 2026-10-27, replacing the alias views and the labels table above: every ephemeral node has one row in a session nodes table (node_id, table) naming the session table that stores its properties, and one row per label it carries in a session node_labels junction (node_id, label), indexed on (label, node_id). A free label (one combined with no existing ephemeral table in its CREATE) creates a storage table; a node whose CREATE names an existing ephemeral table is stored there and the table widens as needed; an unlabeled node goes to one default session table. Every label expression resolves through node_labels: :A:B is a node carrying both, :A|B either, :!A not A, labels(n) its rows aggregated. A read finds the node_ids matching the expression, dedups them, groups them by their table and unions those tables by column name into one sparse result: a column a table lacks reads NULL (Cypher''s missing property) and conflicting types widen as above. SET n:L and REMOVE n:L insert or delete one node_labels row; a node never moves table. Ephemeral relationships have one row in a session rels table (rel_id, type, from_id, to_id, table), their properties in a per-type table. Domain and model names resolve first and always win; a label in neither with no CREATE is refused by name. (Amended 2026-10-27, FREE LABELS TAG MODEL NODES TOO; MODEL TABLES NEVER WIDEN:) Maintainer 2026-10-27: a free label is always session data. It creates an ephemeral storage table only when its CREATE names no model or ephemeral table; otherwise it is a node_labels row. That includes model nodes: SET n:Tag on a matched model node, or a free label in a CREATE that names a model label, records (the model node''s id, Tag) in node_labels with the model table as its table, so MATCH (n:Tag) reads those rows from the model table under the role''s governance, beside any ephemeral tables carrying the tag, and labels(n) adds the session tags to the node''s {Domain}:{Table}. [SUPERSEDED by REQ-2176, 2026-10-27 -- a CREATE that also carries a free label creates an ephemeral node carrying the model label (A MIXED CREATE IS EPHEMERAL, below). Kept here for history; do not implement against it.] The model itself never changes: a CREATE naming a model label is a model write governed as any (REQ-661), refused by name when the role cannot write that table, never diverted into an ephemeral table; [END SUPERSEDED BLOCK] and a model table is never widened, so a CREATE or SET giving a model node a property its table does not declare is refused by name. Session tags on model nodes end with the session. (Amended 2026-10-27, A MIXED CREATE IS EPHEMERAL:) Maintainer 2026-10-27 (the rule is conformance to the language, not protecting a careless caller): [SUPERSEDED by REQ-2176, 2026-10-27 -- a model write is a CREATE naming exactly one model table (ONE MODEL TABLE IS A MODEL WRITE, below). Kept here for history; do not implement against it.] a CREATE naming only model labels is a model write governed as any (REQ-661). [END SUPERSEDED BLOCK] A CREATE whose labels include a free label creates an ephemeral node: its properties go to the free label''s session table, and node_labels holds a row for every label it was given, model labels included. A model label then resolves to its model table together with every session node carrying it, unioned by table into one sparse result: the model rows read under the role''s governance, the session''s nodes beside them, a column one side lacks reading NULL. So MATCH (n:Orders) in that session answers the real orders and the session''s own as Cypher would. The model is never written or widened by such a CREATE, and no marker label is added: a session node carries exactly the labels it was created with. (Amended 2026-10-27, ONE MODEL TABLE IS A MODEL WRITE:) Maintainer 2026-10-27: a CREATE is a model write (REQ-661) only when its labels name exactly one model table ({Domain}:{Table} or the table alone; the domain only qualifies it) and no free label. Every other CREATE makes an ephemeral node carrying every label it was given: one model table with free labels, two or more model tables (no single model row can be both), or free labels alone. Its properties go to its first free label''s session table, or to the default session table when it has none, and its node_labels rows make it match each model label beside that table''s real rows. (Amended 2026-10-27, AN EXPANDED READ, ONLY WHERE THE SESSION HAS MATCHES:) Maintainer 2026-10-27: ephemeral objects expand the read syntax; they do not change today''s reads. A session holding no ephemeral object compiles every read to exactly the SQL it compiles today: no join through nodes or node_labels, and the same plan, route and governance. In a session that holds some, a label no session node carries is still read exactly as today; only a label with session matches is read through the node_labels lookup and the sparse union. The translation is chosen from the session''s overlay when the statement is translated, and the cache key carries the session''s generation, so a label''s read changes form only once the session gives it a node. (Amended 2026-10-27, ANCHORS, SEALED DOMAINS AND AMBIGUOUS NAMES:) Maintainer 2026-10-27. (1) An ephemeral node''s anchor (its storage table) is the first label in its CREATE naming an existing ephemeral table; only ephemeral tables anchor, never a model table. With none, the first free label creates the anchor, or the node goes to the default session table when it has no free label. (2) Domains are sealed: a CREATE naming a domain label is refused by name; a session never adds members to a domain. [SUPERSEDED by REQ-2176, 2026-10-27 -- an ambiguous CREATE is ephemeral (ANY AMBIGUITY IN A CREATE IS EPHEMERAL, below). Kept here for history; do not implement against it.] (3) A CREATE naming a bare model table name that resolves to tables in two or more reachable domains is refused as ambiguous, naming the qualified forms; reads of that name union (REQ-572), writes must name one table. [END SUPERSEDED BLOCK] (4) An ephemeral relationship may carry a model relationship type''s name; a read of that type unions the model relationships with the session''s own, while between two model nodes the CREATE is a junction write under REQ-665. (5) In a mixed read, a column the session and the model both hold widens by the lattice when their types differ. (Amended 2026-10-27, ANY AMBIGUITY IN A CREATE IS EPHEMERAL:) Maintainer 2026-10-27, the governing rule: a governed model write needs an exact, unambiguous target, one model table and nothing else. Any other CREATE is by definition not a governed write and is ephemeral: one carrying a free label (a tag cannot be part of a governed write), one naming two or more model tables, and one naming a bare model table name that resolves to tables in two or more reachable domains. Such a node reads beside the real rows of every model table whose label it carries. Domain labels in a CREATE stay refused (domains are sealed). [END SUPERSEDED BLOCK] (Amended 2026-10-27, CONSOLIDATED DESIGN:) Maintainer 2026-10-27. This statement supersedes every earlier text of this requirement. GOVERNING RULE: a governed model write needs an exact, unambiguous target, one model table (and, for a relationship, one registered junction, REQ-665) and nothing else; anything else is ephemeral. ARCHITECTURE: ephemeral objects extend the language without disturbing the governed path. The existing compiler is unchanged for governed data: a statement with no ephemeral involvement (every statement in a session holding no ephemeral object, and every label without session matches) compiles to exactly today''s SQL, plan, route and governance. Ephemeral handling is a separate layer, entered only when the session holds ephemeral objects or the statement creates them: an ephemeral-write handler for CREATE, MERGE, SET and REMOVE that fall outside the governed-write rule, and a read overlay that, for a label with session matches only, unions the session''s part beside the governed compiler''s own answer. STORAGE: the session temp-table machinery (per-session schema, caps, keeper, dropped at session end). nodes(node_id, table) names each ephemeral node''s anchor table; node_labels(node_id, label), indexed on (label, node_id), holds every label an ephemeral node or a session-tagged model node carries; rels(rel_id, type, from_id, to_id, table) holds ephemeral relationships, either end ephemeral or model. Anchor tables are typed, grow a column for each new property (re-landing), infer types from values and only widen (bigint to double; anything incompatible to JSON; on Trino, durations, zoned times and lists land as JSON text and the answer says so). Model tables never widen. WRITES: a CREATE naming exactly one model table and no free label is a governed model write (REQ-661). Any other CREATE makes an ephemeral node carrying every label given: its anchor is the first label naming an existing ephemeral table (only ephemeral tables anchor), else the first free label creates it, else the default session table. A domain label in a CREATE is refused (domains are sealed). SET n:L and REMOVE n:L write node_labels rows on ephemeral or model nodes; a node never moves table. SET of a property is a governed write on a model node (declared columns only) and widens the anchor on an ephemeral one. MERGE is MATCH, then CREATE under these same rules. DETACH DELETE of a model node is governed only when every part has an exact target (its row, and each relationship it detaches a registered junction row); a foreign-key relationship cannot be detached and is refused by name; its session tags and relationships go with it. READS: a label with session matches resolves through node_labels: matching node_ids are found, deduplicated, grouped by table and unioned by column name into one sparse result (a missing column reads NULL; conflicting types widen); a model label adds its model table''s rows, read under the role''s governance; :A:B is a node carrying both, :A|B either, :!A not A; labels(n) is a model node''s {Domain}:{Table} plus its session tags, or an ephemeral node''s labels. A relationship type reads the model''s and the session''s relationships alike. Domain and model names resolve first; a label in neither, with no CREATE, is refused by name. SESSIONS AND LANGUAGES: the session is the transport''s own (Bolt and pgwire per connection; HTTP Cypher and SPARQL per request). One session store serves every language: a pgwire temp table is an ephemeral table to Cypher, a Cypher scratch node a temp table to SQL, and SPARQL INSERT DATA writes the same tables (a triple about a model subject is a session property, relationship or rdf:type tag on that node, never a model write). Ephemeral objects are visible to their own session alone, never in the catalog, the ontology, exports or another session. Conformance suites that build their own graph run against it (REQ-2167). (Amended 2026-10-27, SPARQL FOLLOWS THE SAME RULE:) Maintainer 2026-10-27: SPARQL Update follows the governing rule. A model subject''s IRI ({public URL}/id/{domain}/{table}/{key}) names one model row, so a SPARQL write is governed only when all its triples resolve to that one row''s declared columns: DELETE DATA / INSERT DATA (or DELETE/INSERT ... WHERE) of a declared predicate''s value on a model subject updates that column; INSERT DATA of a new subject IRI in a model table''s namespace, carrying that table''s class and its required columns, inserts one row; deleting every triple of a model subject deletes that row, under the same exact-target rule as DETACH DELETE. Each runs through the governed write path as SQL and Cypher writes do. Everything else goes to the session graph (the same session store): a predicate the table does not declare, an rdf:type naming a class the model lacks or a second class on a model subject (a session tag), a subject that is not a model IRI or is a blank node, triples spanning several model rows, every named graph (CREATE GRAPH makes a session graph), and ontology statements about model terms (the ontology is governed through its own admin path, never written by a query). The existing SPARQL compiler is unchanged; an extension classifies each update as governed or session, and reads union session triples beside the governed answer only where the session has matches. With server.public_url unset, model IRIs cannot be recognized and such writes are refused by name, as reads are. (Amended 2026-10-27, A MIXED CREATE SPLITS:) Maintainer 2026-10-27: a single CREATE whose parts classify differently is not refused; each part takes its own path. A node naming exactly one model table is a governed row write, a node with free labels (or ambiguous labels) is a session node, and a relationship is governed only when it is a registered junction between governed endpoints (REQ-665), otherwise a session relationship (a session relationship may end on a model node). Example: CREATE (c:Customer {id: 42}), (n:Note {text: ''call back''}), (c)-[:ABOUT]->(n) writes the Customer row to its source and the Note and ABOUT to the session. Statements are not atomic across the two paths (transactions are a no-op by design), so the outcome equals running the parts as separate statements. (Amended 2026-10-27, WRITES LOWER THROUGH THE GRAPH IR:) Maintainer 2026-10-27: graph writes lower through the graph IR (REQ-2135) before MERGE, DETACH DELETE and SPARQL Update are built. The IR gains write clauses (CREATE, SET, REMOVE, DELETE, MERGE); the Cypher parser accepts them and SPARQL INSERT/DELETE DATA lower to them; one classifier over the IR decides governed vs session for every language, and the governed writer takes IR input in place of the regex translator. Reads need no IR change. (Amended 2026-10-27, A LABEL''S UNION IS ONE CTE:) Maintainer 2026-10-27: a label or relationship type the session overlays is expanded once per statement, as a common table expression holding its union (the model table''s rows, the session''s anchor rows carrying the label, and the model rows the session tags with it), referenced by name wherever the compiled statement reads it, including inside a variable-length path''s recursive CTE, rather than written out as a subquery at every reference. The model arm stays the registered table inside the CTE, so the one governed pipeline still applies row filters and masks to it. (Amended 2026-10-27, ONE CTE PER LABEL SET:) Maintainer 2026-10-27: the unit of that CTE is the label set a node pattern names, not the single label: (a:Person:Employee) reads one CTE holding the nodes that carry every label in the set, defined once per distinct set in the statement and referenced wherever a pattern names that same set; a relationship type keeps one CTE per type. (Amended 2026-10-27, ONE CTE PER PATTERN INSTANCE, IDENTICAL ONES SHARED:) Maintainer 2026-10-27, refining the above: each node pattern instance reads its own CTE, carrying the conditions that apply to that variable alone (its inline properties and the WHERE conditions naming only it) so they filter before the union and the joins; instances whose definitions come out identical (same label set, same conditions) share one CTE. (a:Person {country:''US''}) and (b:Person) read two; (a:Person) and (c:Person) with no conditions read one. A relationship type keeps one CTE per type. This replaces ''one CTE per label set''. (Amended 2026-10-27, SESSION READS ARE CACHED BY GRAPH VERSION:) Maintainer 2026-10-27: the session''s graph index (the labels it holds, their anchor tables, its tags and relationship pairs) carries a version that every session write advances. The overlaid label map is kept per role and version, and a read while the session holds ephemeral objects is kept in the translation cache under the statement, the role and that version, so a repeated read reuses its compiled SQL until the session next writes. (Amended 2026-10-27, LABEL RESOLUTION LIVES IN THE SESSION''S LOOKUP TABLES:) Maintainer 2026-10-27: the session graph''s lookup tables, kept at write time, also hold each label''s resolved form: its merged columns with widened types and its arms (the anchor tables and the tagged model types). A write that adds or removes a label updates them; the overlay reads them and computes nothing per statement. No separate cache, no version and no invalidation; a read while the session holds ephemeral objects still bypasses the kept-translation cache. (Amended 2026-10-27, SESSION GRAPHS ARE INDEXED AND COUNTED:) Maintainer 2026-10-27: the session graph is indexed as a graph store''s would be, so very large session graphs traverse well. Its relationship table is indexed on from_id, on to_id and on type, node_labels on (label, node_id), and each anchor table on its node id; these are temporary objects beside the session''s temporary tables, created with them. The lookup tables keep counts per label, per relationship type and per (type, source label, target label), maintained at write time, so the compiler starts a traversal from its more selective end. The benefit is engine dependent (largest on a PostgreSQL engine; DuckDB''s hash joins gain mainly on selective hops). Model data keeps its source''s own indexes: none is created at a source. (Amended 2026-10-27, THE CYPHER PAGE HOLDS A SESSION AND SHOWS ITS LABELS:) Maintainer 2026-10-27: the UI''s Cypher page holds an ephemeral session as Bolt does per connection, kept per browser session, so the page''s statements see each other''s ephemeral objects. Its left-hand label and relationship-type pills include the session''s labels and types (tags on model nodes among them), marked apart from the model''s and showing their counts; clicking one runs the same MATCH as a model pill does. A clear-session action ends the session''s objects on demand. (Amended 2026-10-27, THE PAGE''S SESSION IS PER TAB, ENDED AFTER 2 HOURS IDLE:) Maintainer 2026-10-27: the Cypher page''s session is one per browser tab (it survives a reload of that tab; another tab has its own), keyed by the org, the principal and the tab''s session id, so no principal ever reaches another''s. A session unused for the idle expiry (a deployment setting with its own field, default 2 hours) is ended and its temporary objects dropped; the page also ends it on sign-out and from its clear-session action. (Amended 2026-10-27, A SESSION SURVIVES SIGN-OUT UNTIL ITS ROLES CHANGE:) Maintainer 2026-10-27: when the Cypher page''s session ends by sign-out or idle expiry, its tables and its lookup index are saved in the control-plane PostgreSQL for that org and principal, one saved session per principal (the last to end), before its temporary objects are dropped. The next time that principal opens the Cypher page it is offered the saved session to restore into a fresh one. A saved session is deleted when its retention lapses (a deployment setting with its own field), when the principal clears the session, [SUPERSEDED by REQ-2176, 2026-10-27 -- a saved session is deleted only when the principal''s rights change, as the next amendment states. Kept here for history; do not implement against it.] and whenever that principal''s roles or their grants change, [END SUPERSEDED BLOCK] [SUPERSEDED by REQ-2176, 2026-12-30 -- a session is kept when the principal''s rights change. Kept here for history; do not implement against it.] since it may hold copies of governed values read under the old rights. [END SUPERSEDED BLOCK] The idle expiry is configurable as stated above. (Amended 2026-10-27, A PRINCIPAL''S RIGHTS ARE THE UNION OF ITS ROLES:) [SUPERSEDED by REQ-2176, 2026-12-30 -- a session is kept when the principal''s rights change. Kept here for history; do not implement against it.] Maintainer 2026-10-27: the saved session is deleted when the principal''s rights change: the roles granted to the principal, or the grants of any of them. [END SUPERSEDED BLOCK] A principal''s rights are the union of all its roles; acting within one of them, or switching which it acts as, is not a change and keeps the saved session. (Amended 2026-10-27, ONE GRAPH SESSION PER PRINCIPAL, THE SAME ON EVERY CLIENT:) Maintainer 2026-10-27, replacing the per-tab, per-connection, idle-expiry and save-and-restore rules above: a principal has one ephemeral graph session in an environment, and it behaves identically on every client with no surprises: every tab of the Provisa Cypher page, every Bolt connection (Neo4j Browser and Bloom pool their connections, and each sees the same graph), MCP, and every server worker. Its tables live in the environment''s store under the principal''s own schema and its metadata (table shapes, generation, graph index) in the control plane, read for each statement and written back under a lock, so whichever worker or connection a statement reaches sees what every earlier statement made. It is durable: it is not lost when a connection closes, a tab closes, a user signs out or a worker restarts, and nothing needs saving or restoring. It ends when the principal clears it (the page''s clear action or a Cypher procedure call), or when its retention after last use lapses (a deployment setting, default 7 days) [SUPERSEDED by REQ-2176, 2026-12-30 -- a session is kept when the principal''s rights change. Kept here for history; do not implement against it.] or when the principal''s rights change. [END SUPERSEDED BLOCK] Every client lists its labels and relationship types (db.labels and db.relationshipTypes include them). A SQL temporary table keeps PostgreSQL''s per-connection scope (REQ-615); only the graph session is the principal''s. (Amended 2026-10-27, GOVERNED MERGE ON MODEL DATA:) 2026-10-28, maintainer decision: MERGE of a model node or of a registered junction relationship is a governed write: it matches on the given properties (a node on its label''s key or the stated properties, a relationship on its two ends and its type) and creates only when nothing matches, each part through the governed write path (write grants, row rules); ON CREATE SET and ON MATCH SET apply to the part they name. MERGE of a foreign-key relationship is refused by name. MERGE of session objects is unchanged. (Amended 2026-10-28, REMOVE OF A SESSION NODE''S PROPERTY; CLASS LABELS ARE READ-ONLY:) REMOVE n.p on a graph-session node clears the property, exactly as SET n.p = null does, as Neo4j defines it. On a model node it stays refused by name: a model node''s property is a governed column, written only by SET of a declared column. A label written by SET n:L or removed by REMOVE n:L may be followed in the same statement by reads (WITH, RETURN), which see the write. An ontology Class label (REQ-2163) is never written or removed on a model node by SET or REMOVE: a node''s Class comes from its table''s binding, and both are refused by name. (Amended 2026-10-28, CYPHER INDEX STATEMENTS ARE SESSION INDEXES:) CREATE INDEX [name] FOR (n:L) ON (n.p, ...) builds an index on the graph session''s own anchor table for label L in the scratch store, and CREATE INDEX [name] FOR ()-[r:T]-() ON (r.p, ...) on the session''s property table for relationship type T. A session index lives as long as the graph session and goes when it is cleared or reaped. A CREATE INDEX on a model label (a governed table, not in the scratch store) is refused by name. SHOW INDEXES lists the session''s indexes and the built-in ones on its tables (each table''s key, rels on from_id, to_id and type, node_labels on label and node_id), the built-in ones marked so; DROP INDEX name drops a session index and refuses a built-in one. No right beyond the session''s own is needed. (Amended 2026-11-13, A SESSION''S KEPT PLANS FOLLOW ITS TABLES'' SHAPES:) 2026-11-13 (also REQ-615): a statement governed in a session holding temporary tables is kept for that session as its tables are shaped (name and columns), not per generation; a write that leaves the columns as they were is served the same plan; cached answers stay keyed by generation. (Amended 2026-11-23 by the maintainer, SESSIONS CACHED PER WORKER. Each worker keeps the graph sessions of the principals it serves in memory and learns of every session write through the control plane''s notification channel (LISTEN/NOTIFY), so a read on a cached session touches no control-plane row. A write made on another worker is seen once its notification arrives, within milliseconds, rather than strictly on the next statement. A worker that loses the channel drops its cached sessions and reads rows again until it reconnects. Retention, rights changes and clearing behave as before.) (Amended 2026-11-27 after verification. Following the 2026-10-27 amendment (one graph session per principal, durable), the scenario''s statements that another session sees no Scratch label and that it is gone at session end are superseded.) (Amended 2026-12-25, lead:) SHOW INDEXES IS ONE LISTING over Bolt and HTTP: the session''s own indexes, the built-in ones marked as such, and the full-text indexes of the tables the role may read. A column masked for or hidden from the role is not listed. The columns are those of Neo4j, with the table and the built-in mark added; SHOW FULLTEXT, RANGE and BTREE INDEXES list their own kind. (Amended 2026-12-25, maintainer reports a session of 18 relationships whose downloaded script was empty; the rule is the lead''s, as Neo4j does:) A STATEMENT THAT FAILS LEAVES THE GRAPH SESSION AS IT WAS. A statement whose every write is to the session and that fails at any point, its RETURN included, keeps none of what it wrote there: no node, relationship, label, property or index. What the session holds is therefore always what its kept statements built, and the script of REQ-2446 rebuilds it. A statement that also wrote model data keeps the rule for transactions stated above for the model part, and its answer says which part was done. (Amended 2026-12-26, lead, from gds-write-every-algorithm-fix-27228:) A read that fails on a worker''s copy of a graph session that another worker''s write has moved past is read again once under the row''s shared lock, so a session another worker cleared never answers with a missing-table error. (Amended 2026-12-30, maintainer: "if you''ve had values - you''ve had them - removing them doesn''t change you saw them." and "Keep them", A SESSION IS KEPT WHEN RIGHTS CHANGE:) A principal''s graph session is not deleted when the roles granted to the principal, or the grants of any of them, change. It ends when the principal clears it, or when its retention after last use lapses (a deployment setting, default 7 days). What its own objects hold stays as it was. The model''s rows are still read under the principal''s current rights at every statement, also where a session label, a session relationship or a session change sits on a model row: a row or a value the principal may no longer read is not shown through the session, unless the session''s own objects already hold it, and nothing compiled or kept under the old rights is served. The session''s script (REQ-2446) runs under the rights of whoever runs it.'
+  description: '[SUPERSEDED by REQ-2176, 2026-10-27 -- the consolidated design below replaces every earlier
+    text of this requirement. Kept here for history; do not implement against it.] Every query language
+    may create EPHEMERAL objects, the way SQL creates a session temp table; the model''s own objects are
+    still never created through a query surface (REQ-661, REQ-665, REQ-2167). In Cypher, a CREATE naming
+    a label or relationship type the model does not have creates it in the session only: a session temp
+    table per new label and a session junction table per new type, so nodes with several new labels and
+    relationships between ephemeral nodes work. In SPARQL, INSERT DATA into a session-local named graph
+    does the same. Ephemeral objects follow the temp-table rules: visible to their own session alone, never
+    in the catalog, the ontology, exports or another session; dropped when the session ends; capped by the
+    session''s memory and size limits. They may be read beside model data, which is still read under the
+    role''s grants, masks and row rules, so nothing governed leaves its governance through them. Writes
+    to model objects keep their own rules (REQ-661, REQ-665). A session is the transport''s own (pgwire,
+    Bolt); on a stateless transport (HTTP Cypher, SPARQL) ephemeral objects live for the one request unless
+    the caller opens a session. An engine with no session temp storage keeps them in the session''s own
+    store. Conformance suites whose tests build their own graph run against it as written (REQ-2167). (Amended
+    2026-10-27, EPHEMERAL GRAPH OBJECTS ARE JSON BAGS:) [SUPERSEDED by REQ-2176, 2026-10-27 -- ephemeral
+    labels and types are typed session tables grown by ALTER TABLE with inferred types (EPHEMERAL TABLES
+    GROW BY ALTER, below). Kept here for history; do not implement against it.] Maintainer 2026-10-27: ephemeral
+    graph objects take a fixed shape instead of a table per label or type, [END SUPERSEDED BLOCK] since
+    a CREATE carries no schema and a label''s properties vary node to node. A session holds one node table
+    (id, labels as a list, props as one JSON value) and one relationship table (id, type, from_id, to_id,
+    props as one JSON value). A label the model registers resolves to its table; any other label resolves
+    to the session node table filtered on its labels. A property of an ephemeral node or relationship is
+    read by JSON extraction, keeping the value''s JSON type, and the translator casts where it is compared
+    or joined with a typed model column. SPARQL''s session-local graph uses the same convention (or one
+    (s, p, o) table). This supersedes the per-label and per-type session tables in this requirement''s first
+    text. (Amended 2026-10-27, EPHEMERAL TABLES GROW BY ALTER:) Maintainer 2026-10-27, replacing the JSON-bag
+    shape: an ephemeral label is a typed session table and an ephemeral relationship type a typed session
+    junction table, exactly like model tables, so the translator, governance, ordering, comparison and joins
+    take their one existing path. A CREATE or SET carrying a property the table lacks first adds its column
+    (ALTER TABLE ADD COLUMN); earlier rows read NULL there, Cypher''s missing property. Column types are
+    inferred from the values written: integer bigint, float double, string text, boolean boolean, temporal
+    values their date, time, timestamp or duration types (microsecond precision, zones as Cypher presents
+    them), a list of one element type a typed list, a map or mixed list JSON. Types only widen: an integer
+    column receiving a float becomes double, and any incompatible value widens the column to JSON; a NULL
+    adds no column. [SUPERSEDED by REQ-2176, 2026-10-27 -- Cypher labels are {Domain}:{Table} (REQ-572);
+    extra labels are alias views (LABELS ARE DOMAIN:TABLE; EXTRA LABELS ARE VIEWS, below). Kept here for
+    history; do not implement against it.] A node carries an id; a node with several labels has a row in
+    each label table under that id, and SET updates every one. [END SUPERSEDED BLOCK] (Amended 2026-10-27,
+    LABELS ARE DOMAIN:TABLE; EXTRA LABELS ARE VIEWS:) Maintainer 2026-10-27: a Provisa node''s labels are
+    {Domain}:{Table} (REQ-572), so ephemeral labels follow that structure. Ephemeral tables live in one
+    reserved session domain (Session): CREATE (:Scratch) makes Session:Scratch, and :Scratch resolves to
+    it when no model table has that name, the model winning any clash. When a CREATE''s first label names
+    a domain, the pair is domain and table as everywhere else, and a domain other than the session domain
+    is refused by name (REQ-661). When its labels name no domain, the first is the node''s base table in
+    the session domain and each further label is a label alias: a session view over the base table selecting
+    the nodes that carry it. Views are tables to the label map, so MATCH on any of a node''s labels finds
+    it and labels(n) lists its base label and aliases. A node lives in exactly one base table; SET and DELETE
+    act on that table and its aliases follow. Relationship types follow the same rule: an ephemeral type
+    is a junction in the session domain and never shadows a model type. (Amended 2026-10-27, A SESSION LABELS
+    TABLE:) Maintainer 2026-10-27: the labels an ephemeral node carries beyond its base table are rows of
+    a session labels table (node id, label). When a CREATE''s labels include an existing ephemeral table''s
+    name, that table is the node''s base and each other label is added to the labels table; when none names
+    an existing ephemeral table, the first label creates the base table and the rest are added there. Each
+    label''s alias view is generated from the labels table, so MATCH on any label finds the node and labels(n)
+    lists the base and every row of the labels table for it. SET n:Label adds a row and REMOVE n:Label removes
+    one on an ephemeral node; on a model node, whose labels are its {Domain}:{Table}, a label write is refused
+    by name. The labels table is session-scoped like every ephemeral object: never persisted, never shared,
+    dropped at session end. (Amended 2026-10-27, NODES AND NODE_LABELS DECIDE MEMBERSHIP:) Maintainer 2026-10-27,
+    replacing the alias views and the labels table above: every ephemeral node has one row in a session
+    nodes table (node_id, table) naming the session table that stores its properties, and one row per label
+    it carries in a session node_labels junction (node_id, label), indexed on (label, node_id). A free label
+    (one combined with no existing ephemeral table in its CREATE) creates a storage table; a node whose
+    CREATE names an existing ephemeral table is stored there and the table widens as needed; an unlabeled
+    node goes to one default session table. Every label expression resolves through node_labels: :A:B is
+    a node carrying both, :A|B either, :!A not A, labels(n) its rows aggregated. A read finds the node_ids
+    matching the expression, dedups them, groups them by their table and unions those tables by column name
+    into one sparse result: a column a table lacks reads NULL (Cypher''s missing property) and conflicting
+    types widen as above. SET n:L and REMOVE n:L insert or delete one node_labels row; a node never moves
+    table. Ephemeral relationships have one row in a session rels table (rel_id, type, from_id, to_id, table),
+    their properties in a per-type table. Domain and model names resolve first and always win; a label in
+    neither with no CREATE is refused by name. (Amended 2026-10-27, FREE LABELS TAG MODEL NODES TOO; MODEL
+    TABLES NEVER WIDEN:) Maintainer 2026-10-27: a free label is always session data. It creates an ephemeral
+    storage table only when its CREATE names no model or ephemeral table; otherwise it is a node_labels
+    row. That includes model nodes: SET n:Tag on a matched model node, or a free label in a CREATE that
+    names a model label, records (the model node''s id, Tag) in node_labels with the model table as its
+    table, so MATCH (n:Tag) reads those rows from the model table under the role''s governance, beside any
+    ephemeral tables carrying the tag, and labels(n) adds the session tags to the node''s {Domain}:{Table}.
+    [SUPERSEDED by REQ-2176, 2026-10-27 -- a CREATE that also carries a free label creates an ephemeral
+    node carrying the model label (A MIXED CREATE IS EPHEMERAL, below). Kept here for history; do not implement
+    against it.] The model itself never changes: a CREATE naming a model label is a model write governed
+    as any (REQ-661), refused by name when the role cannot write that table, never diverted into an ephemeral
+    table; [END SUPERSEDED BLOCK] and a model table is never widened, so a CREATE or SET giving a model
+    node a property its table does not declare is refused by name. Session tags on model nodes end with
+    the session. (Amended 2026-10-27, A MIXED CREATE IS EPHEMERAL:) Maintainer 2026-10-27 (the rule is conformance
+    to the language, not protecting a careless caller): [SUPERSEDED by REQ-2176, 2026-10-27 -- a model write
+    is a CREATE naming exactly one model table (ONE MODEL TABLE IS A MODEL WRITE, below). Kept here for
+    history; do not implement against it.] a CREATE naming only model labels is a model write governed as
+    any (REQ-661). [END SUPERSEDED BLOCK] A CREATE whose labels include a free label creates an ephemeral
+    node: its properties go to the free label''s session table, and node_labels holds a row for every label
+    it was given, model labels included. A model label then resolves to its model table together with every
+    session node carrying it, unioned by table into one sparse result: the model rows read under the role''s
+    governance, the session''s nodes beside them, a column one side lacks reading NULL. So MATCH (n:Orders)
+    in that session answers the real orders and the session''s own as Cypher would. The model is never written
+    or widened by such a CREATE, and no marker label is added: a session node carries exactly the labels
+    it was created with. (Amended 2026-10-27, ONE MODEL TABLE IS A MODEL WRITE:) Maintainer 2026-10-27:
+    a CREATE is a model write (REQ-661) only when its labels name exactly one model table ({Domain}:{Table}
+    or the table alone; the domain only qualifies it) and no free label. Every other CREATE makes an ephemeral
+    node carrying every label it was given: one model table with free labels, two or more model tables (no
+    single model row can be both), or free labels alone. Its properties go to its first free label''s session
+    table, or to the default session table when it has none, and its node_labels rows make it match each
+    model label beside that table''s real rows. (Amended 2026-10-27, AN EXPANDED READ, ONLY WHERE THE SESSION
+    HAS MATCHES:) Maintainer 2026-10-27: ephemeral objects expand the read syntax; they do not change today''s
+    reads. A session holding no ephemeral object compiles every read to exactly the SQL it compiles today:
+    no join through nodes or node_labels, and the same plan, route and governance. In a session that holds
+    some, a label no session node carries is still read exactly as today; only a label with session matches
+    is read through the node_labels lookup and the sparse union. The translation is chosen from the session''s
+    overlay when the statement is translated, and the cache key carries the session''s generation, so a
+    label''s read changes form only once the session gives it a node. (Amended 2026-10-27, ANCHORS, SEALED
+    DOMAINS AND AMBIGUOUS NAMES:) Maintainer 2026-10-27. (1) An ephemeral node''s anchor (its storage table)
+    is the first label in its CREATE naming an existing ephemeral table; only ephemeral tables anchor, never
+    a model table. With none, the first free label creates the anchor, or the node goes to the default session
+    table when it has no free label. (2) Domains are sealed: a CREATE naming a domain label is refused by
+    name; a session never adds members to a domain. [SUPERSEDED by REQ-2176, 2026-10-27 -- an ambiguous
+    CREATE is ephemeral (ANY AMBIGUITY IN A CREATE IS EPHEMERAL, below). Kept here for history; do not implement
+    against it.] (3) A CREATE naming a bare model table name that resolves to tables in two or more reachable
+    domains is refused as ambiguous, naming the qualified forms; reads of that name union (REQ-572), writes
+    must name one table. [END SUPERSEDED BLOCK] (4) An ephemeral relationship may carry a model relationship
+    type''s name; a read of that type unions the model relationships with the session''s own, while between
+    two model nodes the CREATE is a junction write under REQ-665. (5) In a mixed read, a column the session
+    and the model both hold widens by the lattice when their types differ. (Amended 2026-10-27, ANY AMBIGUITY
+    IN A CREATE IS EPHEMERAL:) Maintainer 2026-10-27, the governing rule: a governed model write needs an
+    exact, unambiguous target, one model table and nothing else. Any other CREATE is by definition not a
+    governed write and is ephemeral: one carrying a free label (a tag cannot be part of a governed write),
+    one naming two or more model tables, and one naming a bare model table name that resolves to tables
+    in two or more reachable domains. Such a node reads beside the real rows of every model table whose
+    label it carries. Domain labels in a CREATE stay refused (domains are sealed). [END SUPERSEDED BLOCK]
+    (Amended 2026-10-27, CONSOLIDATED DESIGN:) Maintainer 2026-10-27. This statement supersedes every earlier
+    text of this requirement. GOVERNING RULE: a governed model write needs an exact, unambiguous target,
+    one model table (and, for a relationship, one registered junction, REQ-665) and nothing else; anything
+    else is ephemeral. ARCHITECTURE: ephemeral objects extend the language without disturbing the governed
+    path. The existing compiler is unchanged for governed data: a statement with no ephemeral involvement
+    (every statement in a session holding no ephemeral object, and every label without session matches)
+    compiles to exactly today''s SQL, plan, route and governance. Ephemeral handling is a separate layer,
+    entered only when the session holds ephemeral objects or the statement creates them: an ephemeral-write
+    handler for CREATE, MERGE, SET and REMOVE that fall outside the governed-write rule, and a read overlay
+    that, for a label with session matches only, unions the session''s part beside the governed compiler''s
+    own answer. STORAGE: the session temp-table machinery (per-session schema, caps, keeper, dropped at
+    session end). nodes(node_id, table) names each ephemeral node''s anchor table; node_labels(node_id,
+    label), indexed on (label, node_id), holds every label an ephemeral node or a session-tagged model node
+    carries; rels(rel_id, type, from_id, to_id, table) holds ephemeral relationships, either end ephemeral
+    or model. Anchor tables are typed, grow a column for each new property (re-landing), infer types from
+    values and only widen (bigint to double; anything incompatible to JSON; on Trino, durations, zoned times
+    and lists land as JSON text and the answer says so). Model tables never widen. WRITES: a CREATE naming
+    exactly one model table and no free label is a governed model write (REQ-661). Any other CREATE makes
+    an ephemeral node carrying every label given: its anchor is the first label naming an existing ephemeral
+    table (only ephemeral tables anchor), else the first free label creates it, else the default session
+    table. A domain label in a CREATE is refused (domains are sealed). SET n:L and REMOVE n:L write node_labels
+    rows on ephemeral or model nodes; a node never moves table. SET of a property is a governed write on
+    a model node (declared columns only) and widens the anchor on an ephemeral one. MERGE is MATCH, then
+    CREATE under these same rules. DETACH DELETE of a model node is governed only when every part has an
+    exact target (its row, and each relationship it detaches a registered junction row); a foreign-key relationship
+    cannot be detached and is refused by name; its session tags and relationships go with it. READS: a label
+    with session matches resolves through node_labels: matching node_ids are found, deduplicated, grouped
+    by table and unioned by column name into one sparse result (a missing column reads NULL; conflicting
+    types widen); a model label adds its model table''s rows, read under the role''s governance; :A:B is
+    a node carrying both, :A|B either, :!A not A; labels(n) is a model node''s {Domain}:{Table} plus its
+    session tags, or an ephemeral node''s labels. A relationship type reads the model''s and the session''s
+    relationships alike. Domain and model names resolve first; a label in neither, with no CREATE, is refused
+    by name. SESSIONS AND LANGUAGES: the session is the transport''s own (Bolt and pgwire per connection;
+    HTTP Cypher and SPARQL per request). One session store serves every language: a pgwire temp table is
+    an ephemeral table to Cypher, a Cypher scratch node a temp table to SQL, and SPARQL INSERT DATA writes
+    the same tables (a triple about a model subject is a session property, relationship or rdf:type tag
+    on that node, never a model write). Ephemeral objects are visible to their own session alone, never
+    in the catalog, the ontology, exports or another session. Conformance suites that build their own graph
+    run against it (REQ-2167). (Amended 2026-10-27, SPARQL FOLLOWS THE SAME RULE:) Maintainer 2026-10-27:
+    SPARQL Update follows the governing rule. A model subject''s IRI ({public URL}/id/{domain}/{table}/{key})
+    names one model row, so a SPARQL write is governed only when all its triples resolve to that one row''s
+    declared columns: DELETE DATA / INSERT DATA (or DELETE/INSERT ... WHERE) of a declared predicate''s
+    value on a model subject updates that column; INSERT DATA of a new subject IRI in a model table''s namespace,
+    carrying that table''s class and its required columns, inserts one row; deleting every triple of a model
+    subject deletes that row, under the same exact-target rule as DETACH DELETE. Each runs through the governed
+    write path as SQL and Cypher writes do. Everything else goes to the session graph (the same session
+    store): a predicate the table does not declare, an rdf:type naming a class the model lacks or a second
+    class on a model subject (a session tag), a subject that is not a model IRI or is a blank node, triples
+    spanning several model rows, every named graph (CREATE GRAPH makes a session graph), and ontology statements
+    about model terms (the ontology is governed through its own admin path, never written by a query). The
+    existing SPARQL compiler is unchanged; an extension classifies each update as governed or session, and
+    reads union session triples beside the governed answer only where the session has matches. With server.public_url
+    unset, model IRIs cannot be recognized and such writes are refused by name, as reads are. (Amended 2026-10-27,
+    A MIXED CREATE SPLITS:) Maintainer 2026-10-27: a single CREATE whose parts classify differently is not
+    refused; each part takes its own path. A node naming exactly one model table is a governed row write,
+    a node with free labels (or ambiguous labels) is a session node, and a relationship is governed only
+    when it is a registered junction between governed endpoints (REQ-665), otherwise a session relationship
+    (a session relationship may end on a model node). Example: CREATE (c:Customer {id: 42}), (n:Note {text:
+    ''call back''}), (c)-[:ABOUT]->(n) writes the Customer row to its source and the Note and ABOUT to the
+    session. Statements are not atomic across the two paths (transactions are a no-op by design), so the
+    outcome equals running the parts as separate statements. (Amended 2026-10-27, WRITES LOWER THROUGH THE
+    GRAPH IR:) Maintainer 2026-10-27: graph writes lower through the graph IR (REQ-2135) before MERGE, DETACH
+    DELETE and SPARQL Update are built. The IR gains write clauses (CREATE, SET, REMOVE, DELETE, MERGE);
+    the Cypher parser accepts them and SPARQL INSERT/DELETE DATA lower to them; one classifier over the
+    IR decides governed vs session for every language, and the governed writer takes IR input in place of
+    the regex translator. Reads need no IR change. (Amended 2026-10-27, A LABEL''S UNION IS ONE CTE:) Maintainer
+    2026-10-27: a label or relationship type the session overlays is expanded once per statement, as a common
+    table expression holding its union (the model table''s rows, the session''s anchor rows carrying the
+    label, and the model rows the session tags with it), referenced by name wherever the compiled statement
+    reads it, including inside a variable-length path''s recursive CTE, rather than written out as a subquery
+    at every reference. The model arm stays the registered table inside the CTE, so the one governed pipeline
+    still applies row filters and masks to it. (Amended 2026-10-27, ONE CTE PER LABEL SET:) Maintainer 2026-10-27:
+    the unit of that CTE is the label set a node pattern names, not the single label: (a:Person:Employee)
+    reads one CTE holding the nodes that carry every label in the set, defined once per distinct set in
+    the statement and referenced wherever a pattern names that same set; a relationship type keeps one CTE
+    per type. (Amended 2026-10-27, ONE CTE PER PATTERN INSTANCE, IDENTICAL ONES SHARED:) Maintainer 2026-10-27,
+    refining the above: each node pattern instance reads its own CTE, carrying the conditions that apply
+    to that variable alone (its inline properties and the WHERE conditions naming only it) so they filter
+    before the union and the joins; instances whose definitions come out identical (same label set, same
+    conditions) share one CTE. (a:Person {country:''US''}) and (b:Person) read two; (a:Person) and (c:Person)
+    with no conditions read one. A relationship type keeps one CTE per type. This replaces ''one CTE per
+    label set''. (Amended 2026-10-27, SESSION READS ARE CACHED BY GRAPH VERSION:) Maintainer 2026-10-27:
+    the session''s graph index (the labels it holds, their anchor tables, its tags and relationship pairs)
+    carries a version that every session write advances. The overlaid label map is kept per role and version,
+    and a read while the session holds ephemeral objects is kept in the translation cache under the statement,
+    the role and that version, so a repeated read reuses its compiled SQL until the session next writes.
+    (Amended 2026-10-27, LABEL RESOLUTION LIVES IN THE SESSION''S LOOKUP TABLES:) Maintainer 2026-10-27:
+    the session graph''s lookup tables, kept at write time, also hold each label''s resolved form: its merged
+    columns with widened types and its arms (the anchor tables and the tagged model types). A write that
+    adds or removes a label updates them; the overlay reads them and computes nothing per statement. No
+    separate cache, no version and no invalidation; a read while the session holds ephemeral objects still
+    bypasses the kept-translation cache. (Amended 2026-10-27, SESSION GRAPHS ARE INDEXED AND COUNTED:) Maintainer
+    2026-10-27: the session graph is indexed as a graph store''s would be, so very large session graphs
+    traverse well. Its relationship table is indexed on from_id, on to_id and on type, node_labels on (label,
+    node_id), and each anchor table on its node id; these are temporary objects beside the session''s temporary
+    tables, created with them. The lookup tables keep counts per label, per relationship type and per (type,
+    source label, target label), maintained at write time, so the compiler starts a traversal from its more
+    selective end. The benefit is engine dependent (largest on a PostgreSQL engine; DuckDB''s hash joins
+    gain mainly on selective hops). Model data keeps its source''s own indexes: none is created at a source.
+    (Amended 2026-10-27, THE CYPHER PAGE HOLDS A SESSION AND SHOWS ITS LABELS:) Maintainer 2026-10-27: the
+    UI''s Cypher page holds an ephemeral session as Bolt does per connection, kept per browser session,
+    so the page''s statements see each other''s ephemeral objects. Its left-hand label and relationship-type
+    pills include the session''s labels and types (tags on model nodes among them), marked apart from the
+    model''s and showing their counts; clicking one runs the same MATCH as a model pill does. A clear-session
+    action ends the session''s objects on demand. (Amended 2026-10-27, THE PAGE''S SESSION IS PER TAB, ENDED
+    AFTER 2 HOURS IDLE:) Maintainer 2026-10-27: the Cypher page''s session is one per browser tab (it survives
+    a reload of that tab; another tab has its own), keyed by the org, the principal and the tab''s session
+    id, so no principal ever reaches another''s. A session unused for the idle expiry (a deployment setting
+    with its own field, default 2 hours) is ended and its temporary objects dropped; the page also ends
+    it on sign-out and from its clear-session action. (Amended 2026-10-27, A SESSION SURVIVES SIGN-OUT UNTIL
+    ITS ROLES CHANGE:) Maintainer 2026-10-27: when the Cypher page''s session ends by sign-out or idle expiry,
+    its tables and its lookup index are saved in the control-plane PostgreSQL for that org and principal,
+    one saved session per principal (the last to end), before its temporary objects are dropped. The next
+    time that principal opens the Cypher page it is offered the saved session to restore into a fresh one.
+    A saved session is deleted when its retention lapses (a deployment setting with its own field), when
+    the principal clears the session, [SUPERSEDED by REQ-2176, 2026-10-27 -- a saved session is deleted
+    only when the principal''s rights change, as the next amendment states. Kept here for history; do not
+    implement against it.] and whenever that principal''s roles or their grants change, [END SUPERSEDED
+    BLOCK] [SUPERSEDED by REQ-2176, 2026-12-30 -- a session is kept when the principal''s rights change.
+    Kept here for history; do not implement against it.] since it may hold copies of governed values read
+    under the old rights. [END SUPERSEDED BLOCK] The idle expiry is configurable as stated above. (Amended
+    2026-10-27, A PRINCIPAL''S RIGHTS ARE THE UNION OF ITS ROLES:) [SUPERSEDED by REQ-2176, 2026-12-30 --
+    a session is kept when the principal''s rights change. Kept here for history; do not implement against
+    it.] Maintainer 2026-10-27: the saved session is deleted when the principal''s rights change: the roles
+    granted to the principal, or the grants of any of them. [END SUPERSEDED BLOCK] A principal''s rights
+    are the union of all its roles; acting within one of them, or switching which it acts as, is not a change
+    and keeps the saved session. (Amended 2026-10-27, ONE GRAPH SESSION PER PRINCIPAL, THE SAME ON EVERY
+    CLIENT:) Maintainer 2026-10-27, replacing the per-tab, per-connection, idle-expiry and save-and-restore
+    rules above: a principal has one ephemeral graph session in an environment, and it behaves identically
+    on every client with no surprises: every tab of the Provisa Cypher page, every Bolt connection (Neo4j
+    Browser and Bloom pool their connections, and each sees the same graph), MCP, and every server worker.
+    Its tables live in the environment''s store under the principal''s own schema and its metadata (table
+    shapes, generation, graph index) in the control plane, read for each statement and written back under
+    a lock, so whichever worker or connection a statement reaches sees what every earlier statement made.
+    It is durable: it is not lost when a connection closes, a tab closes, a user signs out or a worker restarts,
+    and nothing needs saving or restoring. It ends when the principal clears it (the page''s clear action
+    or a Cypher procedure call), or when its retention after last use lapses (a deployment setting, default
+    7 days) [SUPERSEDED by REQ-2176, 2026-12-30 -- a session is kept when the principal''s rights change.
+    Kept here for history; do not implement against it.] or when the principal''s rights change. [END SUPERSEDED
+    BLOCK] Every client lists its labels and relationship types (db.labels and db.relationshipTypes include
+    them). A SQL temporary table keeps PostgreSQL''s per-connection scope (REQ-615); only the graph session
+    is the principal''s. (Amended 2026-10-27, GOVERNED MERGE ON MODEL DATA:) 2026-10-28, maintainer decision:
+    MERGE of a model node or of a registered junction relationship is a governed write: it matches on the
+    given properties (a node on its label''s key or the stated properties, a relationship on its two ends
+    and its type) and creates only when nothing matches, each part through the governed write path (write
+    grants, row rules); ON CREATE SET and ON MATCH SET apply to the part they name. MERGE of a foreign-key
+    relationship is refused by name. MERGE of session objects is unchanged. (Amended 2026-10-28, REMOVE
+    OF A SESSION NODE''S PROPERTY; CLASS LABELS ARE READ-ONLY:) REMOVE n.p on a graph-session node clears
+    the property, exactly as SET n.p = null does, as Neo4j defines it. On a model node it stays refused
+    by name: a model node''s property is a governed column, written only by SET of a declared column. A
+    label written by SET n:L or removed by REMOVE n:L may be followed in the same statement by reads (WITH,
+    RETURN), which see the write. An ontology Class label (REQ-2163) is never written or removed on a model
+    node by SET or REMOVE: a node''s Class comes from its table''s binding, and both are refused by name.
+    (Amended 2026-10-28, CYPHER INDEX STATEMENTS ARE SESSION INDEXES:) CREATE INDEX [name] FOR (n:L) ON
+    (n.p, ...) builds an index on the graph session''s own anchor table for label L in the scratch store,
+    and CREATE INDEX [name] FOR ()-[r:T]-() ON (r.p, ...) on the session''s property table for relationship
+    type T. A session index lives as long as the graph session and goes when it is cleared or reaped. A
+    CREATE INDEX on a model label (a governed table, not in the scratch store) is refused by name. SHOW
+    INDEXES lists the session''s indexes and the built-in ones on its tables (each table''s key, rels on
+    from_id, to_id and type, node_labels on label and node_id), the built-in ones marked so; DROP INDEX
+    name drops a session index and refuses a built-in one. No right beyond the session''s own is needed.
+    (Amended 2026-11-13, A SESSION''S KEPT PLANS FOLLOW ITS TABLES'' SHAPES:) 2026-11-13 (also REQ-615):
+    a statement governed in a session holding temporary tables is kept for that session as its tables are
+    shaped (name and columns), not per generation; a write that leaves the columns as they were is served
+    the same plan; cached answers stay keyed by generation. (Amended 2026-11-23 by the maintainer, SESSIONS
+    CACHED PER WORKER. Each worker keeps the graph sessions of the principals it serves in memory and learns
+    of every session write through the control plane''s notification channel (LISTEN/NOTIFY), so a read
+    on a cached session touches no control-plane row. A write made on another worker is seen once its notification
+    arrives, within milliseconds, rather than strictly on the next statement. A worker that loses the channel
+    drops its cached sessions and reads rows again until it reconnects. Retention, rights changes and clearing
+    behave as before.) (Amended 2026-11-27 after verification. Following the 2026-10-27 amendment (one graph
+    session per principal, durable), the scenario''s statements that another session sees no Scratch label
+    and that it is gone at session end are superseded.) (Amended 2026-12-25, lead:) SHOW INDEXES IS ONE
+    LISTING over Bolt and HTTP: the session''s own indexes, the built-in ones marked as such, and the full-text
+    indexes of the tables the role may read. A column masked for or hidden from the role is not listed.
+    The columns are those of Neo4j, with the table and the built-in mark added; SHOW FULLTEXT, RANGE and
+    BTREE INDEXES list their own kind. (Amended 2026-12-25, maintainer reports a session of 18 relationships
+    whose downloaded script was empty; the rule is the lead''s, as Neo4j does:) A STATEMENT THAT FAILS LEAVES
+    THE GRAPH SESSION AS IT WAS. A statement whose every write is to the session and that fails at any point,
+    its RETURN included, keeps none of what it wrote there: no node, relationship, label, property or index.
+    What the session holds is therefore always what its kept statements built, and the script of REQ-2446
+    rebuilds it. A statement that also wrote model data keeps the rule for transactions stated above for
+    the model part, and its answer says which part was done. (Amended 2026-12-26, lead, from gds-write-every-algorithm-fix-27228:)
+    A read that fails on a worker''s copy of a graph session that another worker''s write has moved past
+    is read again once under the row''s shared lock, so a session another worker cleared never answers with
+    a missing-table error. (Amended 2026-12-30, maintainer: "if you''ve had values - you''ve had them -
+    removing them doesn''t change you saw them." and "Keep them", A SESSION IS KEPT WHEN RIGHTS CHANGE:)
+    A principal''s graph session is not deleted when the roles granted to the principal, or the grants of
+    any of them, change. It ends when the principal clears it, or when its retention after last use lapses
+    (a deployment setting, default 7 days). What its own objects hold stays as it was. The model''s rows
+    are still read under the principal''s current rights at every statement, also where a session label,
+    a session relationship or a session change sits on a model row: a row or a value the principal may no
+    longer read is not shown through the session, unless the session''s own objects already hold it, and
+    nothing compiled or kept under the old rights is served. The session''s script (REQ-2446) runs under
+    the rights of whoever runs it. (Amended 2027-01-02, maintainer: "I would have that all edges and nodes
+    label combinations (since a given combination is a type) would be indexed and fast", and "yes" to the
+    four points below): A SESSION STORES EACH LABEL COMBINATION AND EACH RELATIONSHIP TYPE AS ITS OWN TABLE.
+    This replaces the lookup tables of labels and of relationships described above. (1) Each combination
+    of labels that a session''s nodes carry is a table, with a column for every property. (2) Each relationship
+    type is a table, one row for each connection, with a column for every property and a key column for
+    each type an end may have (from_person, from_employee, to_company); only the one that applies at each
+    end is filled. An end in a model table holds that table''s own key in its own type; ends in session
+    tables are foreign keys. (3) Integers with floats in one property widen to double, also when one write
+    brings both, so 42 may read back as 42.0; any other mix is JSON. A write that would change an integer
+    a double cannot hold exactly is refused, with an error that says so. (4) The internal ids, every end
+    column and a property named id are indexed by default. CREATE INDEX on a label or a type puts an index
+    on each table that has it, tables made later included. (5) A walk over session nodes takes the same
+    fast form as one over model tables, with a label or without, and answers as before. The role''s rights,
+    row rules and masks on model tables apply to every walk that touches them. A handful of end types for
+    a relationship type and a few dozen label combinations in a session are assumed; more still answers
+    correctly, only slower. temp_tables.max_per_session is 200 by default (was 20) and temp_tables.max_rows
+    is 10,000,000 (was 1,000,000), for SQL temporary tables too; both stay settings. (Amended 2027-01-02,
+    maintainer: "now we have a consistent design - so queries have a simpler method to gen sql. But repeats
+    MUST go through rust."): A REPEATED QUERY IN A SESSION IS SERVED BY THE RUST PATH. This holds for a
+    session with nodes and relationships of its own as it does without one (REQ-2404): for reads of model
+    tables, of session tables and of both together. A session describes each pair of end types of its relationship
+    types to the translator as the model''s relationships are described, so one way of writing the SQL serves
+    both; that description stays in the session and is never written to the shared relationships.'
   code:
   - provisa/api/graph_session.py
   - provisa/api/rest/cypher_session.py
@@ -96831,7 +97293,56 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     lane whose midpoints fall closer than the node gap keep their order and move apart by the least amount.
     Terms then align to the columns by the lowest-angle score, as stated. There is no setting. (Amended
     2026-11-13, THE GRID IS OFF AT FIRST:) Maintainer 2026-11-13: every 3D graph draws no floor grid until
-    the reader turns Grid on; the choice is remembered and restored, and Set Defaults returns it to off. (Amended 2026-11-27 by the maintainer. The Cypher and SPARQL explorer and the Lineage page are drawn by the shared component and take its one look. The component gains a table node whose field rows are edge ends (lineage draws a relation as such a table, role as the node type band). The explorer draws a label as a node type band; the reader''s per-label colour and size settings are dropped. Both keep their interactions (collapse and expand, links, ring menu, clusters, pinning).) (Amended 2026-11-27 by the maintainer, superseding the same-day amendment that put the explorers on the one look. Two kinds of graph exist and look different on purpose. Model diagrams (the ERD, the lane diagram, the ontology graph, product lineage and the Lineage page) are drawn by the shared component in one look; the Lineage page takes the ontology graph look. Data explorers (the Cypher and SPARQL explorers) draw query results their own way, consistent with each other, with label colour and size the reader sets; they are outside the one-look rule.) (Amended 2026-11-27 by the maintainer. Three kinds of graph. Network graphs (the Cypher and SPARQL explorers) mimic Neo4j Browser and keep their own look. 2D model diagrams (the ontology graph in 2D, product lineage and the Lineage page) are drawn by the shared component and look alike. The 3D ontology graph is its own view and is outside the shared 2D look.) (Amended 2026-11-27 by the maintainer. There are four kinds of graph. Lineage (product lineage and the Lineage page) takes the look of the 2D ontology graph. The network graph (Cypher and SPARQL explorers) mimics Neo4j Browser. The 3D ontology graph and the 2D ontology graph keep their own looks. Every graph of every kind has the same hover command bar, one shared component, with full screen, size to fit and download, plus the commands unique to that kind.) (Amended 2026-11-27 by the maintainer. The ERD is a fifth kind of graph, with its own look; like the other four it has the shared hover command bar with full screen, size to fit and download, plus its own commands.) (Amended 2026-11-27 by the maintainer. The ERD, lineage and the 2D ontology graph draw their nodes with one uniform node form (shape, header, rows, type band and selection) from the shared component, each keeping only what its kind adds.) (Amended 2026-11-27 by the maintainer, narrowing the same-day amendments on node form. The graphs as built are kept. Lineage, the least refined, works like the 2D ontology graph, with its own differences such as transforms as edge labels. The other kinds are not redrawn; a consistency audit across the five kinds (command bar, controls, node and edge conventions) lists inconsistencies, and each is fixed on its own.) (Amended 2026-11-27, recommended options accepted) The audit''s findings are settled as follows. Image downloads live only on the hover command bar; a frame header keeps only data downloads (JSON, CSV). One image export module serves every graph, hulls included, named after the view, on the canvas background. Fit is one control named Fit all on 2D graphs and Reset view on 3D, with no second toolbar button; the 3D bar gains zoom in and zoom out and lists the shared commands first. Every graph shows the pan and zoom hint. Both lineage views label edges with their transforms. Each node role has its own colour across kinds, and a sidebar legend uses the canvas colour of its view. ERD edges use the shared edge colour, keeping their cardinality arrows. (Amended 2026-11-27, recommended option accepted) The one image export module serves every 2D graph and the network graph. The 3D views export through their own renderer, with the same file naming (after the view) and the canvas background. A network graph image is named cypher-graph or sparql-graph. (Amended 2026-11-28, maintainer) The detail panel on the right of a graph view (the picked node''s definition, connections and the Shown legend) can be hidden and shown again with a control on its edge, so the canvas takes the full width. The choice is kept per view for the person. (Amended 2026-11-28, maintainer.) The shared node style is compact, for every graph drawn by the shared component. A node spends its space on content, not decoration. No icon or type-label header row; the type colour is a thin edge; the name is the bold first line; detail lines use a small font with tight spacing and padding; long text is ellipsised with the full text on hover rather than wrapped; node and rank spacing are tight; a graph opens fitted to its panel when the fitted zoom stays readable.'
+    the reader turns Grid on; the choice is remembered and restored, and Set Defaults returns it to off.
+    (Amended 2026-11-27 by the maintainer. The Cypher and SPARQL explorer and the Lineage page are drawn
+    by the shared component and take its one look. The component gains a table node whose field rows are
+    edge ends (lineage draws a relation as such a table, role as the node type band). The explorer draws
+    a label as a node type band; the reader''s per-label colour and size settings are dropped. Both keep
+    their interactions (collapse and expand, links, ring menu, clusters, pinning).) (Amended 2026-11-27
+    by the maintainer, superseding the same-day amendment that put the explorers on the one look. Two kinds
+    of graph exist and look different on purpose. Model diagrams (the ERD, the lane diagram, the ontology
+    graph, product lineage and the Lineage page) are drawn by the shared component in one look; the Lineage
+    page takes the ontology graph look. Data explorers (the Cypher and SPARQL explorers) draw query results
+    their own way, consistent with each other, with label colour and size the reader sets; they are outside
+    the one-look rule.) (Amended 2026-11-27 by the maintainer. Three kinds of graph. Network graphs (the
+    Cypher and SPARQL explorers) mimic Neo4j Browser and keep their own look. 2D model diagrams (the ontology
+    graph in 2D, product lineage and the Lineage page) are drawn by the shared component and look alike.
+    The 3D ontology graph is its own view and is outside the shared 2D look.) (Amended 2026-11-27 by the
+    maintainer. There are four kinds of graph. Lineage (product lineage and the Lineage page) takes the
+    look of the 2D ontology graph. The network graph (Cypher and SPARQL explorers) mimics Neo4j Browser.
+    The 3D ontology graph and the 2D ontology graph keep their own looks. Every graph of every kind has
+    the same hover command bar, one shared component, with full screen, size to fit and download, plus the
+    commands unique to that kind.) (Amended 2026-11-27 by the maintainer. The ERD is a fifth kind of graph,
+    with its own look; like the other four it has the shared hover command bar with full screen, size to
+    fit and download, plus its own commands.) (Amended 2026-11-27 by the maintainer. The ERD, lineage and
+    the 2D ontology graph draw their nodes with one uniform node form (shape, header, rows, type band and
+    selection) from the shared component, each keeping only what its kind adds.) (Amended 2026-11-27 by
+    the maintainer, narrowing the same-day amendments on node form. The graphs as built are kept. Lineage,
+    the least refined, works like the 2D ontology graph, with its own differences such as transforms as
+    edge labels. The other kinds are not redrawn; a consistency audit across the five kinds (command bar,
+    controls, node and edge conventions) lists inconsistencies, and each is fixed on its own.) (Amended
+    2026-11-27, recommended options accepted) The audit''s findings are settled as follows. Image downloads
+    live only on the hover command bar; a frame header keeps only data downloads (JSON, CSV). One image
+    export module serves every graph, hulls included, named after the view, on the canvas background. Fit
+    is one control named Fit all on 2D graphs and Reset view on 3D, with no second toolbar button; the 3D
+    bar gains zoom in and zoom out and lists the shared commands first. Every graph shows the pan and zoom
+    hint. Both lineage views label edges with their transforms. Each node role has its own colour across
+    kinds, and a sidebar legend uses the canvas colour of its view. ERD edges use the shared edge colour,
+    keeping their cardinality arrows. (Amended 2026-11-27, recommended option accepted) The one image export
+    module serves every 2D graph and the network graph. The 3D views export through their own renderer,
+    with the same file naming (after the view) and the canvas background. A network graph image is named
+    cypher-graph or sparql-graph. (Amended 2026-11-28, maintainer) The detail panel on the right of a graph
+    view (the picked node''s definition, connections and the Shown legend) can be hidden and shown again
+    with a control on its edge, so the canvas takes the full width. The choice is kept per view for the
+    person. (Amended 2026-11-28, maintainer.) The shared node style is compact, for every graph drawn by
+    the shared component. A node spends its space on content, not decoration. No icon or type-label header
+    row; the type colour is a thin edge; the name is the bold first line; detail lines use a small font
+    with tight spacing and padding; long text is ellipsised with the full text on hover rather than wrapped;
+    node and rank spacing are tight; a graph opens fitted to its panel when the fitted zoom stays readable.
+    (Amended 2027-01-02, maintainer): A PAGE''S DIAGRAM OPENS WHOLE AND COMES BACK AS IT WAS LEFT. The Tables,
+    Views, Relationships, Schema and Entities diagrams and the Ontology graph open, and reset, fitted whole
+    with no zoom limits: the readable zoom floor above does not apply to them. Each viewer''s zoom and place
+    are kept per screen for the same drawing, in 2D and 3D. Other graphs are unchanged.'
   tests:
   - provisa-ui/src/components/__tests__/graphGuard.test.ts
   - provisa-ui/src/components/provisa-graph/__tests__/lanes.test.ts
@@ -98278,7 +98789,199 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   feature: admin-console-design
   priority: MUST
   type: constraint
-  description: 'Maintainer 2026-11-25. Provisa''s UI is dense like a cloud console or an IDE and is held to these rules, checked by the ui-audit skill. (1) Two kinds of page. Object management pages (sources, tables, relationships, roles, security, commands, settings, admin) use standard components only, one shared page anatomy (a header with the object''s name, state and actions over the same kinds of tabs) and the standard forms. Work surfaces may lay themselves out for their purpose, and only they may carry a bespoke control, and only for what is the surface''s purpose (a canvas, a graph, a terrain plot, a map); filters, pickers, forms, buttons and errors on them are the standard ones. The work surfaces are Explore, the ontology and graph views, data products, dashboard-like pages and the query editors; adding a page to this list is an amendment of this requirement. (2) Forms follow the standards: the shared form layout, required fields marked and checked on submit rather than by disabling the action, and an error shown where the person acts, never as a page banner for something they did not do; something true of a whole list is stated once above it, not on every row. (3) Navigation is at most two levels deep. (4) Every screen has a deep link, and so does every significant dialog, one that shows an object''s detail, holds a multi-step task or is worth sharing (a contract, a profile run, a role''s effective permissions, a create wizard); confirmations, pickers and one-field prompts have none. A deep link survives a reload and opens in a new tab with the same state. (5) Polly reaches every screen and every significant dialog, through its deep link or by clicking through from a screen she reaches. (Amended 2026-11-25 by the maintainer, links. (6) Wherever the UI names an object (a source, table, view, column, relationship, command, role, tag, glossary term, metric, data product, document or report), the name is a link to that object''s deep link, as an IDE or a cloud console links every reference, so a dense screen is navigated by following names; an object the viewer may not open is shown without a link. The ui-audit skill reports an object named as plain text.) (Amended 2026-11-26, maintainer: rule 7, a detail panel body has one vertical rhythm: a shared PanelBody standard sets the spacing between the panel head, a step strip, a section title, its description, the first field and each field group, for read views, forms and wizards alike; no panel sets its own gaps. Rule 8, every page has the page help (?) button in its header, built into the standard page title, with each page''s purpose line and documentation link held in one registry keyed by route; a work surface without the standard title carries the same button in its own header; a page without help content fails a guard test.) (Amended 2026-11-26 by the maintainer, rule 9: on every object management page and the ontology, a detail panel shows an object only while that object is a row of the list the page shows. A remembered selection or a deep link to an object the list leaves out (outside the domains in view, or narrowed out by the search or a filter) opens no detail; the page says once, above the list, which object the link named and why it is not listed, with an action that brings it into view (adds its domain, clears the filter). When a filter, the search or the domains in view remove the selected object from the list, its detail closes.) (Amended 2026-11-26 by the maintainer, rule 10, a modal dialog keeps its buttons in a fixed button bar at its bottom, outside the scrolling content, so scrolling the content never hides them, as the relationship discovery dialog does. One shared modal layout provides the bar, and every modal uses it.) (Amended 2026-11-27 by the maintainer, rule 2. One-field prompts (rename, a single value) are forms like any other and go through the shared form layout; no exemption.) (Amended 2026-11-27 by the maintainer after verification. A standing principle applied to all work, not a release feature; it stays open and off the release train, and a gap found against it becomes an ordinary fix job.) (Amended 2026-11-27, maintainer) The top bar is one row when it fits. Below that width it becomes rows, never wrapping or overlapping. Row 1 holds the logo, the context pickers (Domains, Env, Role) and the icon actions. Row 2 holds the page links. The sub-navigation row stays beneath it, so the two levels of navigation stay adjacent. At 768 pixels wide nothing overlaps and nothing scrolls sideways. (Amended 2026-11-27, maintainer) The Domains picker lists the business domains first, alphabetically, then a divider and a System label, then the internal domains (ontology, meta, ops). The count on the picker is unchanged. (Amended 2026-11-28, audit, recommended option accepted) An in-place rename (a tab or a graph name edited where it is shown) is not a one-field prompt and is not a form; it keeps its not-a-form exemption. (Amended 2026-12-14, THE SECOND LEVEL IS A LEFT LIST:) Maintainer 2026-12-14; supersedes the sub-navigation row wherever this or another requirement places one. The top bar is unchanged: it picks the section and holds the context pickers and icon actions, Domains and Role each taking several at once. The pages of the open section are a list down the left side, in the same order and with the same rights as before, and the sub-navigation row is gone. One component draws it for Data, Security, Explore, Context and Admin; a section with a single page has no list. In Explore the list is narrow on every page, about 64 pixels wide, an icon for each page with its short name under it, grouped as asking, query languages, APIs and notebooks. In every other section it is full width with names. The width is set by the section and never changes from page to page; a person can widen or narrow it, and the choice is remembered for each section. A page that has its own left panel (Schema, GraphQL, Cypher, SPARQL, SQL, gRPC, JSON:API and Notebook) keeps it, beside the list. Such a panel narrows or fills what that page shows and never leads to another page, so navigation stays at most two levels deep. Tab bars inside pages and detail panels are unchanged. Page addresses do not change. At 768 pixels wide nothing overlaps and nothing scrolls sideways. (Amended 2026-12-16, maintainer; DIALOGS AND POLLY.) A form dialog never closes on a click outside it: only Cancel, its close button or Escape close it, so typed input is never lost to a stray click; confirmations and pickers may still close on an outside click. Polly''s panel and her approval prompts sit above any open dialog: she can take focus and typing while a dialog is open, and a click inside her never counts as outside the dialog. Both are done once, in the one dialog wrapper every dialog uses. Creating an entity and editing one use the same form, shown inline, not a separate creation dialog. (Amended 2026-12-16, maintainer.) On the Context pages (Ontology, Glossary, Context Health, Metrics, Tags, Classification, Search, Documents), Provisa''s system domains (meta, ops, ontology, entities) are not shown: the navbar Domains picker lists no System group there, and their terms, tables and counts appear in none of those pages'' lists, graphs or totals, as context health already excludes them. (Amended 2026-12-16, maintainer.) The entities domain is Provisa''s internal bookkeeping for entities and is never listed in the navbar Domains picker, on any page, the Entities page included; the Entities page reads its own data whatever the picker holds. (Amended 2026-12-18 by the maintainer, system domains unselected by default.) In the navbar domain filter a system domain is never selected by default: not on a first visit, not when a user first sees it (a new role, a capability that reveals it), and not when the stored selection is restored. Only the user selects it; once selected it stays selected until they clear it. Business domains keep their default (a domain new since the last visit is selected). A page that reads system domains on its own terms (an admin or operations page) does not depend on the filter''s default. (Amended 2026-12-19, maintainer: one visual language, adopted as shared components each enforced by a guard test.) Rule 9: every list-and-detail page uses one shared layout whose detail panel collapses to a thin edge bar instead of closing (hover to peek, click to pin, a keyboard shortcut), keeping the selection. Rule 10: every management list shows a count strip above the table, totals by status as click-to-filter chips, with an optional small trend line. Rule 11: every table row uses one pattern: a single overflow menu for row actions, status badges that may carry a count, relative times with the exact time on hover, and the object''s name as its link. Rule 12: a command palette (Cmd/Ctrl+K, Mantine Spotlight) on every screen jumps to any page or object the user may open and runs common actions. Rule 13: every full-screen work surface has one header: breadcrumb, status chip and the primary action at the top right. Rule 14: an empty list or panel says what to do next and offers the one button that does it. Rule 15: a button with a keyboard shortcut shows it. Each rule is a shared component on Mantine with a guard test that fails when a screen bypasses it; the ui-audit skill reports every screen that differs. (Amended 2026-12-19, lead, recommended options applied after the ui-audit.) The rules added today as 9 to 15 are numbered 11 to 17, since rules 9 (detail only while listed) and 10 (modal button bar) already stand and are cited by code and guards: 11 collapsible edge panel, 12 count strip, 13 row pattern, 14 command palette, 15 work-surface header, 16 empty states, 17 shortcuts on buttons. The count strip always shows the total, with status chips only for kinds that have a status, and its trend line is a small SVG drawn by the component (no chart dependency). The command palette finds objects by a server-side name search over the model store under the viewer''s role, using @mantine/spotlight. Every row''s overflow menu carries the actions of the row''s panel head. An empty state shown to a viewer who cannot act names who can, in place of the button. Every work surface listed in lib/workSurfaces.ts gets the shared header. (Amended 2026-12-19, maintainer, PANEL HEAD OVERFLOW:) A detail panel''s action bar never wraps. The actions that fit stay in the bar beside the title; the rest go into a (...) More actions menu at the bar''s end, the same overflow the page header already uses, so a narrow panel shows the title, the actions that fit and the (...) menu on one line. (Amended 2026-12-19, maintainer, QUERY IT OVERFLOW:) The Query it buttons (read this table, relationship, metric or command in SQL, GraphQL, Cypher, SPARQL and the rest) never wrap either. The buttons that fit stay on the row; the rest go into a (...) menu at the row''s end. One shared Query it component draws them everywhere they appear, with that overflow. (Amended 2026-12-19, maintainer, ONE PAGE HEAD:) A work surface''s header starts with the same head as every other page: its icon, its name and the (?) help (PageTitle), styled the same. Its status chip and primary action follow on that row. It draws no breadcrumb in place of the head (the navbar already shows the section). (Amended 2026-12-19, maintainer, recommended option accepted, ENTITIES IS NEVER A SELECTION:) The entities domain is never in the navbar domain selection: the picker never lists it on any page (as amended 2026-12-16), no action checks it (rule 9 offers no Add entities to the view; the store''s ensure refuses it), and a stored selection naming it is restored without it. An entities table or view is not narrowed by the domain filter: on the Tables page and wherever it is linked it opens whatever the picker holds, as the Entities page reads its own data. (Amended 2026-12-20, maintainer, A LIST''S STATUS COUNTS:) Every management list whose rows have a status (a lifecycle state such as active or withdrawn, kept or draft, proposed or approved, in service or retired) shows the one shared status strip (CountStrip with useStatusFilter) at its top: a count for each status and All, a click narrowing the list to that status, remembered with the list''s other filters. Tables (active, withdrawn), Documents, Glossary terms and Metrics join Sources; a guard test finds any list with a status column or badge that lacks the strip. (Amended 2026-12-20, maintainer, A ZERO COUNT HIDES ITS FILTER:) In a list''s status strip, a status filter whose count is 0 is not shown, unless it is the filter currently selected (so a selection is never hidden from under the user). All is always shown. A filter reappears when its count rises above 0. (Amended 2026-12-20, maintainer, DETAIL TABS SCROLL IN ONE ROW:) A detail panel''s tabs never wrap: they stay on one row that scrolls left to right. An edge with hidden tabs fades and shows a small chevron that scrolls it; trackpad and shift-wheel scroll it; arrow keys move between tabs as before. The selected tab is scrolled into view when the panel opens, on a deep link to a tab, and on selection. The shared tab bar carries this, so every detail panel has it, and a guard fails a tab bar that wraps. (Amended 2026-12-21, maintainer) Data and Context management pages carry no page title: Data''s Sources, Tables, Views, Relationships, Metrics and Commands, and Context''s Glossary, Metrics, Tags, Classification, Search, Entities, Documents and Context Sync. Their page help (?) sits at the foot of the section list, as on the Explore pages; the header keeps the filter in the middle and the actions on the right. Context Health, Ontology and Lineage keep their title (rule 15). [SUPERSEDED by REQ-2277, 2026-12-24 -- these three carry no title either.] Admin tabs keep their title with its help. This supersedes, for those pages, rule 1''s object name in the header and rule 8''s help built into the page title. (Amended 2026-12-21, maintainer; DIALOGS BESIDE POLLY.) While Polly''s panel is open, every dialog lays out in the space to the left of her panel: no field, button or text of the dialog is ever under her. Polly still sits above the dialog layer. Done once, in the one dialog wrapper every dialog uses; a dialog too wide for the space left narrows and wraps, and nothing scrolls sideways. (Amended 2026-12-22, maintainer) STATUS PILLS SHARE THE FILTER''S LINE: on a management page, the status count pills (All, Active, Withdrawn and the like) sit on the same toolbar line as the filter box, not on a line of their own below it. (Amended 2026-12-23, maintainer) THE ONTOLOGY PAGE IS A LIST PAGE. With no term selected the list takes the full width, with columns: the term with the icon of its kind, the first line of its definition, its status, what it is grounded to (the table or column, or not grounded) and the number of its relationships; the filters stand on one line above it. Selecting a term opens the standard detail panel on the right, with its resize, expand and close, and the list narrows to the names and icons; closing it brings the full list back at the same place, with the same filters. A click on a related term opens that term in the panel, with a way back to the one before, and the address follows the term shown. The link to the stewardship summary on Context Health is in the page''s head. The text asking the person to select a term is gone. (Amended 2026-12-24, maintainer 2026-12-23: THE ONTOLOGY PAGE HAS NO CONTEXT HEALTH BUTTON:) The Ontology page''s head no longer links to Context Health; the sidebar entry does. The sentence that puts the link to the stewardship summary in the page''s head is [SUPERSEDED by this amendment]. (Amended 2026-12-24, from the maintainer''s instruction of 2026-12-23:) On the Cypher and SPARQL pages the strip of icons stands against the left menu, with no gutter between them; the top, right and bottom keep the shared gutter, and every other page keeps it on all four sides. (Amended 2026-12-24, maintainer: no separate tag filter beside the main filter, and To review is a pill like All and Draft; the detail is the lead''s.) ONE FILTER, THEN PILLS. (a) A list page''s main filter also matches a row''s tags, as it matches every other text of the row, so Data Products has no Filter by tag box. (b) TO REVIEW IS A PILL with its count on the filter''s line, after the status pills and set apart from them by a small gap. It is switched on and off by itself and combines with the status chosen, since a draft may also need review. It is not drawn when nothing is to be reviewed, unless it is on. (c) A status is chosen by its pill and nowhere else: the Ontology page has no Status box beside pills that do the same. (d) Data Products then has no second filter row. The Ontology keeps one for Grounding, Visible to AI and Related to. (Amended 2026-12-24, lead.) POLLY LEAVES THE PAGE ITS ROOM. Polly''s panel is never so wide that less than 480 pixels of the window are left beside it, and never over 900. The width a person chose is kept: in a smaller window the panel is drawn at what fits and grows back with the window. In a window under 800 pixels, too narrow for both, it is drawn at its least width and the page gets the rest. A dialog beside it wraps its toolbars and folds its side pane, so that no control is cut off. (Amended 2026-12-24, maintainer: none of the other pages have the title in the upper left corner.) ONTOLOGY CARRIES NO PAGE TITLE, as the other Data and Context pages carry none; the lead applies it to Context Health and Lineage too, so no Data or Context page has one. Each keeps its page help (?) at the foot of the section list, and its filter, pills and actions in the places the other list pages give them. (Amended 2026-12-30, maintainer: "yes" to all three, SPACE AT THE FOOT OF A PAGE:) (1) The Unregistered badge has no row of its own at the foot of the shell; it stands in the nav bar beside the user''s icon. (2) The margin under a page is 8px. (3) Polly''s launcher can be dragged to where the reader wants it, inside the window, and stays there in that browser; a press still opens her. (Claude, the detail:) In the nav bar the badge is an icon with its name in the tooltip. (Amended 2026-12-30, maintainer: "perhaps same analysis with horizontal space lots of panel margins stacking up." and "yes" to all four, SPACE AT THE SIDES:) A page''s side margins are 8px (maintainer, the same day, of the left one: "could the left margin on the big inner list go to 8px?"; the right one matches it, Claude''s detail), and the nav bar''s last action ends where the page does (maintainer: "if you set on both sides won''t line up on the right with the navbar"). The gap between a list and its panel is 13px. A table''s cells have 12px of padding left and right on every list table, and the outer cells of a table inside a panel 8px. A panel''s own padding and the side menu''s width stay as they are. (maintainer, the same day: "here''s a simple questionable use of a margin - the margin between the vertical menu choices the right side.") The items of a section menu reach its end edge, with no margin beside them. (Amended 2026-12-30, maintainer: "Fix text, add stars") THE EMPTY FAVORITES DIALOG HAS NO BUTTON: it is the one exception to the rule that an empty state offers the one button that does it, because a star can be pressed in several places. It names every place that has a star. The stars on view, metric and report pages (REQ-2425) are a separate change, and the dialog names those places once they have one.'
+  description: 'Maintainer 2026-11-25. Provisa''s UI is dense like a cloud console or an IDE and is held
+    to these rules, checked by the ui-audit skill. (1) Two kinds of page. Object management pages (sources,
+    tables, relationships, roles, security, commands, settings, admin) use standard components only, one
+    shared page anatomy (a header with the object''s name, state and actions over the same kinds of tabs)
+    and the standard forms. Work surfaces may lay themselves out for their purpose, and only they may carry
+    a bespoke control, and only for what is the surface''s purpose (a canvas, a graph, a terrain plot, a
+    map); filters, pickers, forms, buttons and errors on them are the standard ones. The work surfaces are
+    Explore, the ontology and graph views, data products, dashboard-like pages and the query editors; adding
+    a page to this list is an amendment of this requirement. (2) Forms follow the standards: the shared
+    form layout, required fields marked and checked on submit rather than by disabling the action, and an
+    error shown where the person acts, never as a page banner for something they did not do; something true
+    of a whole list is stated once above it, not on every row. (3) Navigation is at most two levels deep.
+    (4) Every screen has a deep link, and so does every significant dialog, one that shows an object''s
+    detail, holds a multi-step task or is worth sharing (a contract, a profile run, a role''s effective
+    permissions, a create wizard); confirmations, pickers and one-field prompts have none. A deep link survives
+    a reload and opens in a new tab with the same state. (5) Polly reaches every screen and every significant
+    dialog, through its deep link or by clicking through from a screen she reaches. (Amended 2026-11-25
+    by the maintainer, links. (6) Wherever the UI names an object (a source, table, view, column, relationship,
+    command, role, tag, glossary term, metric, data product, document or report), the name is a link to
+    that object''s deep link, as an IDE or a cloud console links every reference, so a dense screen is navigated
+    by following names; an object the viewer may not open is shown without a link. The ui-audit skill reports
+    an object named as plain text.) (Amended 2026-11-26, maintainer: rule 7, a detail panel body has one
+    vertical rhythm: a shared PanelBody standard sets the spacing between the panel head, a step strip,
+    a section title, its description, the first field and each field group, for read views, forms and wizards
+    alike; no panel sets its own gaps. Rule 8, every page has the page help (?) button in its header, built
+    into the standard page title, with each page''s purpose line and documentation link held in one registry
+    keyed by route; a work surface without the standard title carries the same button in its own header;
+    a page without help content fails a guard test.) (Amended 2026-11-26 by the maintainer, rule 9: on every
+    object management page and the ontology, a detail panel shows an object only while that object is a
+    row of the list the page shows. A remembered selection or a deep link to an object the list leaves out
+    (outside the domains in view, or narrowed out by the search or a filter) opens no detail; the page says
+    once, above the list, which object the link named and why it is not listed, with an action that brings
+    it into view (adds its domain, clears the filter). When a filter, the search or the domains in view
+    remove the selected object from the list, its detail closes.) (Amended 2026-11-26 by the maintainer,
+    rule 10, a modal dialog keeps its buttons in a fixed button bar at its bottom, outside the scrolling
+    content, so scrolling the content never hides them, as the relationship discovery dialog does. One shared
+    modal layout provides the bar, and every modal uses it.) (Amended 2026-11-27 by the maintainer, rule
+    2. One-field prompts (rename, a single value) are forms like any other and go through the shared form
+    layout; no exemption.) (Amended 2026-11-27 by the maintainer after verification. A standing principle
+    applied to all work, not a release feature; it stays open and off the release train, and a gap found
+    against it becomes an ordinary fix job.) (Amended 2026-11-27, maintainer) The top bar is one row when
+    it fits. Below that width it becomes rows, never wrapping or overlapping. Row 1 holds the logo, the
+    context pickers (Domains, Env, Role) and the icon actions. Row 2 holds the page links. The sub-navigation
+    row stays beneath it, so the two levels of navigation stay adjacent. At 768 pixels wide nothing overlaps
+    and nothing scrolls sideways. (Amended 2026-11-27, maintainer) The Domains picker lists the business
+    domains first, alphabetically, then a divider and a System label, then the internal domains (ontology,
+    meta, ops). The count on the picker is unchanged. (Amended 2026-11-28, audit, recommended option accepted)
+    An in-place rename (a tab or a graph name edited where it is shown) is not a one-field prompt and is
+    not a form; it keeps its not-a-form exemption. (Amended 2026-12-14, THE SECOND LEVEL IS A LEFT LIST:)
+    Maintainer 2026-12-14; supersedes the sub-navigation row wherever this or another requirement places
+    one. The top bar is unchanged: it picks the section and holds the context pickers and icon actions,
+    Domains and Role each taking several at once. The pages of the open section are a list down the left
+    side, in the same order and with the same rights as before, and the sub-navigation row is gone. One
+    component draws it for Data, Security, Explore, Context and Admin; a section with a single page has
+    no list. In Explore the list is narrow on every page, about 64 pixels wide, an icon for each page with
+    its short name under it, grouped as asking, query languages, APIs and notebooks. In every other section
+    it is full width with names. The width is set by the section and never changes from page to page; a
+    person can widen or narrow it, and the choice is remembered for each section. A page that has its own
+    left panel (Schema, GraphQL, Cypher, SPARQL, SQL, gRPC, JSON:API and Notebook) keeps it, beside the
+    list. Such a panel narrows or fills what that page shows and never leads to another page, so navigation
+    stays at most two levels deep. Tab bars inside pages and detail panels are unchanged. Page addresses
+    do not change. At 768 pixels wide nothing overlaps and nothing scrolls sideways. (Amended 2026-12-16,
+    maintainer; DIALOGS AND POLLY.) A form dialog never closes on a click outside it: only Cancel, its close
+    button or Escape close it, so typed input is never lost to a stray click; confirmations and pickers
+    may still close on an outside click. Polly''s panel and her approval prompts sit above any open dialog:
+    she can take focus and typing while a dialog is open, and a click inside her never counts as outside
+    the dialog. Both are done once, in the one dialog wrapper every dialog uses. Creating an entity and
+    editing one use the same form, shown inline, not a separate creation dialog. (Amended 2026-12-16, maintainer.)
+    On the Context pages (Ontology, Glossary, Context Health, Metrics, Tags, Classification, Search, Documents),
+    Provisa''s system domains (meta, ops, ontology, entities) are not shown: the navbar Domains picker lists
+    no System group there, and their terms, tables and counts appear in none of those pages'' lists, graphs
+    or totals, as context health already excludes them. (Amended 2026-12-16, maintainer.) The entities domain
+    is Provisa''s internal bookkeeping for entities and is never listed in the navbar Domains picker, on
+    any page, the Entities page included; the Entities page reads its own data whatever the picker holds.
+    (Amended 2026-12-18 by the maintainer, system domains unselected by default.) In the navbar domain filter
+    a system domain is never selected by default: not on a first visit, not when a user first sees it (a
+    new role, a capability that reveals it), and not when the stored selection is restored. Only the user
+    selects it; once selected it stays selected until they clear it. Business domains keep their default
+    (a domain new since the last visit is selected). A page that reads system domains on its own terms (an
+    admin or operations page) does not depend on the filter''s default. (Amended 2026-12-19, maintainer:
+    one visual language, adopted as shared components each enforced by a guard test.) Rule 9: every list-and-detail
+    page uses one shared layout whose detail panel collapses to a thin edge bar instead of closing (hover
+    to peek, click to pin, a keyboard shortcut), keeping the selection. Rule 10: every management list shows
+    a count strip above the table, totals by status as click-to-filter chips, with an optional small trend
+    line. Rule 11: every table row uses one pattern: a single overflow menu for row actions, status badges
+    that may carry a count, relative times with the exact time on hover, and the object''s name as its link.
+    Rule 12: a command palette (Cmd/Ctrl+K, Mantine Spotlight) on every screen jumps to any page or object
+    the user may open and runs common actions. Rule 13: every full-screen work surface has one header: breadcrumb,
+    status chip and the primary action at the top right. Rule 14: an empty list or panel says what to do
+    next and offers the one button that does it. Rule 15: a button with a keyboard shortcut shows it. Each
+    rule is a shared component on Mantine with a guard test that fails when a screen bypasses it; the ui-audit
+    skill reports every screen that differs. (Amended 2026-12-19, lead, recommended options applied after
+    the ui-audit.) The rules added today as 9 to 15 are numbered 11 to 17, since rules 9 (detail only while
+    listed) and 10 (modal button bar) already stand and are cited by code and guards: 11 collapsible edge
+    panel, 12 count strip, 13 row pattern, 14 command palette, 15 work-surface header, 16 empty states,
+    17 shortcuts on buttons. The count strip always shows the total, with status chips only for kinds that
+    have a status, and its trend line is a small SVG drawn by the component (no chart dependency). The command
+    palette finds objects by a server-side name search over the model store under the viewer''s role, using
+    @mantine/spotlight. Every row''s overflow menu carries the actions of the row''s panel head. An empty
+    state shown to a viewer who cannot act names who can, in place of the button. Every work surface listed
+    in lib/workSurfaces.ts gets the shared header. (Amended 2026-12-19, maintainer, PANEL HEAD OVERFLOW:)
+    A detail panel''s action bar never wraps. The actions that fit stay in the bar beside the title; the
+    rest go into a (...) More actions menu at the bar''s end, the same overflow the page header already
+    uses, so a narrow panel shows the title, the actions that fit and the (...) menu on one line. (Amended
+    2026-12-19, maintainer, QUERY IT OVERFLOW:) The Query it buttons (read this table, relationship, metric
+    or command in SQL, GraphQL, Cypher, SPARQL and the rest) never wrap either. The buttons that fit stay
+    on the row; the rest go into a (...) menu at the row''s end. One shared Query it component draws them
+    everywhere they appear, with that overflow. (Amended 2026-12-19, maintainer, ONE PAGE HEAD:) A work
+    surface''s header starts with the same head as every other page: its icon, its name and the (?) help
+    (PageTitle), styled the same. Its status chip and primary action follow on that row. It draws no breadcrumb
+    in place of the head (the navbar already shows the section). (Amended 2026-12-19, maintainer, recommended
+    option accepted, ENTITIES IS NEVER A SELECTION:) The entities domain is never in the navbar domain selection:
+    the picker never lists it on any page (as amended 2026-12-16), no action checks it (rule 9 offers no
+    Add entities to the view; the store''s ensure refuses it), and a stored selection naming it is restored
+    without it. An entities table or view is not narrowed by the domain filter: on the Tables page and wherever
+    it is linked it opens whatever the picker holds, as the Entities page reads its own data. (Amended 2026-12-20,
+    maintainer, A LIST''S STATUS COUNTS:) Every management list whose rows have a status (a lifecycle state
+    such as active or withdrawn, kept or draft, proposed or approved, in service or retired) shows the one
+    shared status strip (CountStrip with useStatusFilter) at its top: a count for each status and All, a
+    click narrowing the list to that status, remembered with the list''s other filters. Tables (active,
+    withdrawn), Documents, Glossary terms and Metrics join Sources; a guard test finds any list with a status
+    column or badge that lacks the strip. (Amended 2026-12-20, maintainer, A ZERO COUNT HIDES ITS FILTER:)
+    In a list''s status strip, a status filter whose count is 0 is not shown, unless it is the filter currently
+    selected (so a selection is never hidden from under the user). All is always shown. A filter reappears
+    when its count rises above 0. (Amended 2026-12-20, maintainer, DETAIL TABS SCROLL IN ONE ROW:) A detail
+    panel''s tabs never wrap: they stay on one row that scrolls left to right. An edge with hidden tabs
+    fades and shows a small chevron that scrolls it; trackpad and shift-wheel scroll it; arrow keys move
+    between tabs as before. The selected tab is scrolled into view when the panel opens, on a deep link
+    to a tab, and on selection. The shared tab bar carries this, so every detail panel has it, and a guard
+    fails a tab bar that wraps. (Amended 2026-12-21, maintainer) Data and Context management pages carry
+    no page title: Data''s Sources, Tables, Views, Relationships, Metrics and Commands, and Context''s Glossary,
+    Metrics, Tags, Classification, Search, Entities, Documents and Context Sync. Their page help (?) sits
+    at the foot of the section list, as on the Explore pages; the header keeps the filter in the middle
+    and the actions on the right. Context Health, Ontology and Lineage keep their title (rule 15). [SUPERSEDED
+    by REQ-2277, 2026-12-24 -- these three carry no title either.] Admin tabs keep their title with its
+    help. This supersedes, for those pages, rule 1''s object name in the header and rule 8''s help built
+    into the page title. (Amended 2026-12-21, maintainer; DIALOGS BESIDE POLLY.) While Polly''s panel is
+    open, every dialog lays out in the space to the left of her panel: no field, button or text of the dialog
+    is ever under her. Polly still sits above the dialog layer. Done once, in the one dialog wrapper every
+    dialog uses; a dialog too wide for the space left narrows and wraps, and nothing scrolls sideways. (Amended
+    2026-12-22, maintainer) STATUS PILLS SHARE THE FILTER''S LINE: on a management page, the status count
+    pills (All, Active, Withdrawn and the like) sit on the same toolbar line as the filter box, not on a
+    line of their own below it. (Amended 2026-12-23, maintainer) THE ONTOLOGY PAGE IS A LIST PAGE. With
+    no term selected the list takes the full width, with columns: the term with the icon of its kind, the
+    first line of its definition, its status, what it is grounded to (the table or column, or not grounded)
+    and the number of its relationships; the filters stand on one line above it. Selecting a term opens
+    the standard detail panel on the right, with its resize, expand and close, and the list narrows to the
+    names and icons; closing it brings the full list back at the same place, with the same filters. A click
+    on a related term opens that term in the panel, with a way back to the one before, and the address follows
+    the term shown. The link to the stewardship summary on Context Health is in the page''s head. The text
+    asking the person to select a term is gone. (Amended 2026-12-24, maintainer 2026-12-23: THE ONTOLOGY
+    PAGE HAS NO CONTEXT HEALTH BUTTON:) The Ontology page''s head no longer links to Context Health; the
+    sidebar entry does. The sentence that puts the link to the stewardship summary in the page''s head is
+    [SUPERSEDED by this amendment]. (Amended 2026-12-24, from the maintainer''s instruction of 2026-12-23:)
+    On the Cypher and SPARQL pages the strip of icons stands against the left menu, with no gutter between
+    them; the top, right and bottom keep the shared gutter, and every other page keeps it on all four sides.
+    (Amended 2026-12-24, maintainer: no separate tag filter beside the main filter, and To review is a pill
+    like All and Draft; the detail is the lead''s.) ONE FILTER, THEN PILLS. (a) A list page''s main filter
+    also matches a row''s tags, as it matches every other text of the row, so Data Products has no Filter
+    by tag box. (b) TO REVIEW IS A PILL with its count on the filter''s line, after the status pills and
+    set apart from them by a small gap. It is switched on and off by itself and combines with the status
+    chosen, since a draft may also need review. It is not drawn when nothing is to be reviewed, unless it
+    is on. (c) A status is chosen by its pill and nowhere else: the Ontology page has no Status box beside
+    pills that do the same. (d) Data Products then has no second filter row. The Ontology keeps one for
+    Grounding, Visible to AI and Related to. (Amended 2026-12-24, lead.) POLLY LEAVES THE PAGE ITS ROOM.
+    Polly''s panel is never so wide that less than 480 pixels of the window are left beside it, and never
+    over 900. The width a person chose is kept: in a smaller window the panel is drawn at what fits and
+    grows back with the window. In a window under 800 pixels, too narrow for both, it is drawn at its least
+    width and the page gets the rest. A dialog beside it wraps its toolbars and folds its side pane, so
+    that no control is cut off. (Amended 2026-12-24, maintainer: none of the other pages have the title
+    in the upper left corner.) ONTOLOGY CARRIES NO PAGE TITLE, as the other Data and Context pages carry
+    none; the lead applies it to Context Health and Lineage too, so no Data or Context page has one. Each
+    keeps its page help (?) at the foot of the section list, and its filter, pills and actions in the places
+    the other list pages give them. (Amended 2026-12-30, maintainer: "yes" to all three, SPACE AT THE FOOT
+    OF A PAGE:) (1) The Unregistered badge has no row of its own at the foot of the shell; it stands in
+    the nav bar beside the user''s icon. (2) The margin under a page is 8px. (3) Polly''s launcher can be
+    dragged to where the reader wants it, inside the window, and stays there in that browser; a press still
+    opens her. (Claude, the detail:) In the nav bar the badge is an icon with its name in the tooltip. (Amended
+    2026-12-30, maintainer: "perhaps same analysis with horizontal space lots of panel margins stacking
+    up." and "yes" to all four, SPACE AT THE SIDES:) A page''s side margins are 8px (maintainer, the same
+    day, of the left one: "could the left margin on the big inner list go to 8px?"; the right one matches
+    it, Claude''s detail), and the nav bar''s last action ends where the page does (maintainer: "if you
+    set on both sides won''t line up on the right with the navbar"). The gap between a list and its panel
+    is 13px. A table''s cells have 12px of padding left and right on every list table, and the outer cells
+    of a table inside a panel 8px. A panel''s own padding and the side menu''s width stay as they are. (maintainer,
+    the same day: "here''s a simple questionable use of a margin - the margin between the vertical menu
+    choices the right side.") The items of a section menu reach its end edge, with no margin beside them.
+    (Amended 2026-12-30, maintainer: "Fix text, add stars") THE EMPTY FAVORITES DIALOG HAS NO BUTTON: it
+    is the one exception to the rule that an empty state offers the one button that does it, because a star
+    can be pressed in several places. It names every place that has a star. The stars on view, metric and
+    report pages (REQ-2425) are a separate change, and the dialog names those places once they have one.
+    (Amended 2027-01-02, maintainer): THE 3D CAMERA IS KEPT. Where a page keeps a viewer''s zoom and place
+    in its diagram, it keeps the 3D camera too (REQ-2239).'
 - id: REQ-2278
   status: complete
   since: 2026-11
@@ -99783,7 +100486,8 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     that the caller is not served are counted, never named. (Amended 2027-01-01, as built): AN ADOPTED VIEW
     TAKES THE TAGS OF WHAT ITS ENTITY GAINS. When an entity gains a source or a column, the view adopted
     from it is given the tags that are copied to derived columns (REQ-1375), once; a tag taken off the view
-    stays off.'
+    stays off. (Amended 2027-01-02, as built): AN ENTITY VIEW THAT CANNOT BE READ DOES NOT STOP THE SERVER.
+    It is named in the log, marked failed and not built, and the server still starts.'
   scenario: 'Given an Entities steward who created entity party, and two domains each tagging an email column entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches both sources through the hub with no registered relationship, a role that can read only the first domain sees one reference and a count of one more, and a link a steward excluded is shown to nobody after the next refresh. (Amended 2026-12-07, maintainer, ANY TERM KIND:) Any term may be made an entity, whatever OWL role it derives: a Class, a Property or an abstract Concept. A Property grounded across many Classes (the name of a person, carried by customers, employees and contacts) is still an entity, its instances being the values its grounded columns hold. Make an entity is never restricted to Class terms. (Amended 2026-12-07, maintainer, ATTRIBUTES FROM THE TERM:) An entity need not have attributes. Its attributes are never declared on the entity; they come from its term. An entity whose term is a Property or a Concept has none. An entity whose term is a Class has that Class''s attributes: the columns of the Class''s definition tables other than its keys and identifiers, each named by the Property term grounded in it where there is one. An entity that spans Properties and Classes has the union of the attributes of its Classes. Survivorship stays per attribute (most complete by default, a steward may change it). The attribute role on an entity grounding stated earlier in this requirement is superseded. (Amended 2026-12-07, maintainer accepted the recommended option, LOCATOR SOURCES:) A table an identity relationship joins to an entity''s source tables is also a source of the entity, with role locator, when its joining column holds a reference to a term in the entity''s kind-of closure: its rows are located through that relationship and linked by that column, and it observes no value of its own. Billing''s accounts.customer_id stays linked to the customer this way, through IS_CUSTOMER.
 
 
@@ -100165,7 +100869,13 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     IDENTIFIER SHOWS TO EVERYONE WHO CAN READ THE TEXT. The text scan links an identifier it finds in a
     text, a tax identifier such as an EIN, ITIN or SSN included, to the record that holds it. Everyone who
     can read that text sees the link, whether or not they may see the identifier''s column on the record
-    (maintainer 2027-01-01, asked who may see a link made from a tax ID: "everyone").'
+    (maintainer 2027-01-01, asked who may see a link made from a tax ID: "everyone"). (Amended 2027-01-01,
+    maintainer: "the NL scan for entities has a fixed interval - it needs to be added as a setting here
+    and be visible in the triggers"): THE TIME BETWEEN TEXT SCANS IS AN ORGANIZATION''S SETTING, on Entities,
+    Settings: whole minutes, 5 unless set, from 1 to 525600. Triggers lists the scan as a row that is read
+    there and not changed there, with its interval, its last outcome and a link to the setting. An organization
+    has one scan schedule for each of its environments, never two for one. materialized_views.default_ttl
+    has no say in it.'
   scenario: 'Given a product entity with value Widget Pro and a sales_notes table tagged entity-search:product whose body reads ordered two widget pro units, when the scanner reaches that row, then a scored link from the note to the Widget Pro product exists, a policy document tagged entity-search that mentions customer email links to the customer_email column, a date in the note produces no link, and a reader who cannot read sales_notes sees no link from it.
 
 
@@ -103655,7 +104365,54 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   priority: SHOULD
   type: behavioral
   value: Network analysis runs where the governed model, its session extensions and their replay already are, with the procedure names graph users already know.
-  description: 'Maintainer 2026-12-22 (relates to REQ-2176, REQ-2446, REQ-2447, REQ-642). APOC AND GDS NETWORK ANALYSIS: Provisa answers the network-analysis procedures of APOC and the Neo4j Graph Data Science library under their own names and signatures, called with CALL over Cypher and Bolt like the other built-in commands: centrality (gds.pageRank, gds.articleRank, gds.betweenness, gds.closeness, gds.degree, gds.eigenvector, gds.harmonic), community (gds.louvain, gds.leiden, gds.labelPropagation, gds.wcc, gds.scc, gds.triangleCount, gds.localClusteringCoefficient, gds.kCore), similarity (gds.nodeSimilarity, gds.knn), path finding (gds.shortestPath.dijkstra, gds.allShortestPaths, gds.bfs, gds.dfs, gds.spanningTree) and the APOC path and graph procedures (apoc.path.expand, apoc.path.subgraphNodes, apoc.path.spanningTree, apoc.algo.dijkstra, apoc.algo.allSimplePaths). The graph an algorithm runs over is projected from Cypher (gds.graph.project and gds.graph.project.cypher) over the model and the caller''s session, read under the caller''s rights, so it holds only what the caller may read. Each algorithm runs in its stream mode (rows) and its write and mutate modes; write sets its result as a property on the caller''s session nodes, recorded as a session write (REQ-2446) so an analysis replays from the session script and can be promoted (REQ-2447). The work is done by existing BSL-compatible Python libraries where one exists (networkx, scipy, already dependencies), coded where none does. (Amended 2026-12-24, lead:) NEO4J''S OWN NAMES. Harmonic centrality is gds.closeness.harmonic and k-core is gds.kcore, as Neo4j spells them; gds.harmonic and gds.kCore above are not served. A relationship weight, a seed property or sourceNodes an algorithm does not use here is refused by name. Leiden, triangle count, local clustering coefficient and k-core run on an UNDIRECTED projection, as in Neo4j. Leiden without randomSeed answers the same communities on every call. (Amended 2026-12-26, lead:) SELECT * FROM a table command with ORDER BY, LIMIT, OFFSET, DISTINCT or GROUP BY over SQL and pgwire is composed as a statement over the command''s rows, not run as a bare call. (Amended 2026-12-29, maintainer, A PROJECTION IS HELD AS ARRAYS: "scipy arrays first, after the Bolt prepared path; NetworKit test follows".) The projected graph is held as arrays of ids and a scipy matrix, read as columns from the same governed read, and not as a graph of Python objects; a call does not copy it. The answers stay those of Neo4j as before. [SUPERSEDED by REQ-2448, 2026-12-29 -- see the amendment of the same day below. Kept here for history; do not implement against it.] For the algorithms scipy has no function for (Louvain, Leiden, label propagation, betweenness, k-core) NetworKit is tested, and adopting it is a decision of its own. [END SUPERSEDED BLOCK] (Amended 2026-12-29, maintainer, GRAPH ALGORITHMS RUN IN RUST: "scipy is being python is yet another reason to look for alternatives"; "the problem is if its constrained by the python 1-core problem"; binary arrays kept in memory, Rust algorithms across cores, and scipy only for checking answers.) It replaces the use of networkx and scipy for the work itself. A projection is stored as binary arrays, not JSON, and each server process keeps one copy in memory between calls, which never outlives a drop, a change of the projection or the end of its graph session. The algorithms run in Rust over those arrays, on several cores up to a stated number for one call, and do not hold up the other work of the server. Results go from Rust to the client''s protocol. scipy and networkx check the answers in tests and are not in the served path. The answers stay those of Neo4j as before. (Amended 2026-12-30, from the NetworKit test, recommended by the job and taken by the lead: THREE ALGORITHMS RUN ON ONE CORE.) Louvain, Leiden and label propagation move one node at a time, each move depending on the last, and give the same answer twice only on one core; their rule runs in Rust on one core for a call, without holding up the other work of the server. Betweenness and k-core are ported from NetworKit (MIT) and use several cores. (Amended 2026-12-31, lead, how a projection is kept:) A named graph is kept as arrays in binary form, and the algorithms read those. One made before that form is refused by name (gds.graph_in_an_old_form), and projecting it again under the same name replaces it. One worker keeps at most 512 MB of projections in memory; a larger one is read from its row on each call.'
+  description: 'Maintainer 2026-12-22 (relates to REQ-2176, REQ-2446, REQ-2447, REQ-642). APOC AND GDS NETWORK
+    ANALYSIS: Provisa answers the network-analysis procedures of APOC and the Neo4j Graph Data Science library
+    under their own names and signatures, called with CALL over Cypher and Bolt like the other built-in
+    commands: centrality (gds.pageRank, gds.articleRank, gds.betweenness, gds.closeness, gds.degree, gds.eigenvector,
+    gds.harmonic), community (gds.louvain, gds.leiden, gds.labelPropagation, gds.wcc, gds.scc, gds.triangleCount,
+    gds.localClusteringCoefficient, gds.kCore), similarity (gds.nodeSimilarity, gds.knn), path finding (gds.shortestPath.dijkstra,
+    gds.allShortestPaths, gds.bfs, gds.dfs, gds.spanningTree) and the APOC path and graph procedures (apoc.path.expand,
+    apoc.path.subgraphNodes, apoc.path.spanningTree, apoc.algo.dijkstra, apoc.algo.allSimplePaths). The
+    graph an algorithm runs over is projected from Cypher (gds.graph.project and gds.graph.project.cypher)
+    over the model and the caller''s session, read under the caller''s rights, so it holds only what the
+    caller may read. Each algorithm runs in its stream mode (rows) and its write and mutate modes; write
+    sets its result as a property on the caller''s session nodes, recorded as a session write (REQ-2446)
+    so an analysis replays from the session script and can be promoted (REQ-2447). The work is done by existing
+    BSL-compatible Python libraries where one exists (networkx, scipy, already dependencies), coded where
+    none does. (Amended 2026-12-24, lead:) NEO4J''S OWN NAMES. Harmonic centrality is gds.closeness.harmonic
+    and k-core is gds.kcore, as Neo4j spells them; gds.harmonic and gds.kCore above are not served. A relationship
+    weight, a seed property or sourceNodes an algorithm does not use here is refused by name. Leiden, triangle
+    count, local clustering coefficient and k-core run on an UNDIRECTED projection, as in Neo4j. Leiden
+    without randomSeed answers the same communities on every call. (Amended 2026-12-26, lead:) SELECT *
+    FROM a table command with ORDER BY, LIMIT, OFFSET, DISTINCT or GROUP BY over SQL and pgwire is composed
+    as a statement over the command''s rows, not run as a bare call. (Amended 2026-12-29, maintainer, A
+    PROJECTION IS HELD AS ARRAYS: "scipy arrays first, after the Bolt prepared path; NetworKit test follows".)
+    The projected graph is held as arrays of ids and a scipy matrix, read as columns from the same governed
+    read, and not as a graph of Python objects; a call does not copy it. The answers stay those of Neo4j
+    as before. [SUPERSEDED by REQ-2448, 2026-12-29 -- see the amendment of the same day below. Kept here
+    for history; do not implement against it.] For the algorithms scipy has no function for (Louvain, Leiden,
+    label propagation, betweenness, k-core) NetworKit is tested, and adopting it is a decision of its own.
+    [END SUPERSEDED BLOCK] (Amended 2026-12-29, maintainer, GRAPH ALGORITHMS RUN IN RUST: "scipy is being
+    python is yet another reason to look for alternatives"; "the problem is if its constrained by the python
+    1-core problem"; binary arrays kept in memory, Rust algorithms across cores, and scipy only for checking
+    answers.) It replaces the use of networkx and scipy for the work itself. A projection is stored as binary
+    arrays, not JSON, and each server process keeps one copy in memory between calls, which never outlives
+    a drop, a change of the projection or the end of its graph session. The algorithms run in Rust over
+    those arrays, on several cores up to a stated number for one call, and do not hold up the other work
+    of the server. Results go from Rust to the client''s protocol. scipy and networkx check the answers
+    in tests and are not in the served path. The answers stay those of Neo4j as before. (Amended 2026-12-30,
+    from the NetworKit test, recommended by the job and taken by the lead: THREE ALGORITHMS RUN ON ONE CORE.)
+    Louvain, Leiden and label propagation move one node at a time, each move depending on the last, and
+    give the same answer twice only on one core; their rule runs in Rust on one core for a call, without
+    holding up the other work of the server. Betweenness and k-core are ported from NetworKit (MIT) and
+    use several cores. (Amended 2026-12-31, lead, how a projection is kept:) A named graph is kept as arrays
+    in binary form, and the algorithms read those. One made before that form is refused by name (gds.graph_in_an_old_form),
+    and projecting it again under the same name replaces it. One worker keeps at most 512 MB of projections
+    in memory; a larger one is read from its row on each call. (Amended 2027-01-02, as built): WHAT RUNS
+    IN RUST NOW: PageRank, ArticleRank, eigenvector, degree, closeness, harmonic, connected components,
+    triangles, local clustering, bfs, dfs, Dijkstra, all shortest paths, spanning tree and the APOC path
+    procedures. A call uses at most 4 cores and never more than half the machine; answers are the same on
+    any number of cores. All shortest paths is refused above 10,000,000 pairs.'
   scenario: Given a role that reads pets and vets and the TREATED_BY relationship; When it calls gds.graph.project.cypher over them and then gds.pageRank.stream on that projection; Then each pet and vet it reads is answered with a score; And a pet the role cannot read is not in the projection; And gds.pageRank.write with writeProperty score sets score on session nodes, recorded in the session script.
 - id: REQ-2449
   status: proposed

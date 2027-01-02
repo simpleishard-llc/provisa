@@ -8,12 +8,14 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""An idle demo opens with its two processes started at once (REQ-2006).
+"""An idle demo opens in the process kept for the next open, while its template's starts (REQ-2006).
 
 Under process-per-sandbox a demo idle long enough has no process: its next open starts its
 template's, and the sandbox it opens is served by a process of its own. Started one after the other,
 those two starts were half of a cold open's time (measured 2026-12-14: 15 of 30 s on a tier of five
-demos, whichever else was open). A real supervisor, its children, and the requests the UI server
+demos, whichever else was open). The tier keeps one sandbox's process started for the next open,
+whichever its demo (Supervisor.keep_next), so a cold open waits for one start alone and an open of a
+ready demo for none. A real supervisor, its children, and the requests the UI server
 sends it."""
 
 # Requirements: REQ-2006
@@ -105,13 +107,13 @@ def _open(server) -> dict:
             time.sleep(2)
 
 
-def test_an_idle_demo_opens_with_its_two_processes_started_at_once(tier):
+def test_an_idle_demo_opens_in_the_process_kept_for_it_while_its_templates_starts(tier):
     from provisa import ui_server
     from provisa.api.sandbox_tier import template_org_id
 
     template = template_org_id(_DEMO)
     first = _open(tier)  # its template is prepared, by the supervisor's order
-    assert set(_routes(tier)) == {template, first["org_id"]}
+    (kept,) = set(_routes(tier)) - {template, first["org_id"]}
 
     # As the idle limit stops it (Supervisor.stop_idle).
     stopped = httpx.delete(f"{tier.base_url}/children/{template}", timeout=120)
@@ -121,6 +123,7 @@ def test_an_idle_demo_opens_with_its_two_processes_started_at_once(tier):
     opened = _open(tier)
     said = tier.dump_stderr_debug()[before:]
     sandbox = opened["org_id"]
+    assert sandbox == kept and f"sandbox process for {sandbox} started" not in said
     line = next(x for x in said.splitlines() if f"{sandbox} of {_DEMO} opened in " in x)
     print(line)
 
@@ -128,7 +131,6 @@ def test_an_idle_demo_opens_with_its_two_processes_started_at_once(tier):
         said.find(part)
         for part in (
             f"sandbox process for {template} started",
-            f"sandbox process for {sandbox} started",
             f"sandbox process for {template} ready",
             line,
         )
@@ -145,7 +147,8 @@ def test_an_idle_demo_opens_with_its_two_processes_started_at_once(tier):
         "its runtime ",
     ):
         assert stage in line, line
-    # The sandbox is the visitor's, served by the process started for it, and the only one.
+    # The sandbox is the visitor's, served by the process kept for it. The place left is a
+    # visitor's: no other process is kept in it.
     assert set(_routes(tier)) == {template, first["org_id"], sandbox}
     with _client() as client:
         me = client.get(

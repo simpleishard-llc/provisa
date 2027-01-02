@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
     from contextvars import Token
 
 
@@ -489,6 +489,11 @@ def use_span_recorder(sample_rate: float | None) -> None:
     _recorded_sample = round(min(max(sample_rate, 0.0), 1.0) * (_TRACE_ID_LIMIT + 1))
 
 
+def recorder_in_use() -> bool:
+    """Whether a request span with nothing around it is recorded by the span recorder."""
+    return bool(_recorded_sample)
+
+
 def _in_a_trace() -> bool:
     """Whether a span is current in this context: a request inside one is a child of it."""
     from opentelemetry import trace as _trace
@@ -606,11 +611,11 @@ def record_server_span(
     start_ns: int,
     end_ns: int,
     *,
-    shown_to: str,
+    shown_to: str | None,
 ) -> None:  # REQ-2442
     """Record the server span of a request already answered, with no parent, sampled as every
     request span is. It was started for no org; ``shown_to`` is the org whose recent spans show
-    it."""
+    it, None: no org's do."""
     import random
 
     # Requests have server spans only once setup_otel has put the recorder in use.
@@ -954,6 +959,19 @@ def record_query(
     *, transport: str, route: str, engine: str, status_code: int, duration_ms: float
 ) -> None:
     """Count one executed statement and record its latency, per transport, route and engine."""
+    record_queries(
+        transport=transport,
+        route=route,
+        engine=engine,
+        status_code=status_code,
+        durations_ms=(duration_ms,),
+    )
+
+
+def record_queries(
+    *, transport: str, route: str, engine: str, status_code: int, durations_ms: Sequence[float]
+) -> None:
+    """:func:`record_query` of as many statements alike, each of its own latency."""
     if _query_counter is None:
         return  # no collector configured: metrics are not exported at all (setup_otel)
     attrs: dict[str, Any] = {
@@ -969,8 +987,9 @@ def record_query(
     org_id = current_org.get()
     if org_id is not None:
         attrs[ORG_ATTRIBUTE] = org_id
-    _query_counter.add(1, attrs)
-    _query_duration.record(duration_ms, attrs)
+    _query_counter.add(len(durations_ms), attrs)
+    for duration_ms in durations_ms:
+        _query_duration.record(duration_ms, attrs)
 
 
 # ---------------------------------------------------------------------------
