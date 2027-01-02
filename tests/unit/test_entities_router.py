@@ -1447,7 +1447,9 @@ def build_check(monkeypatch):
             )
         ).first()
         if "party" in names and clash is not None:
-            raise RelationshipHidesColumn("Customers", "isParty", "entity:party:crm:customers")
+            raise RelationshipHidesColumn(
+                "Customers", "isParty", f"entity:party:crm:customers:{clash[0]}"
+            )
 
     monkeypatch.setattr(apply_dry_run, "check_model_build", check_model_build)
     return seen
@@ -1492,7 +1494,7 @@ async def test_an_entity_the_build_would_refuse_is_answered_409_and_not_stored(p
     assert refused.value.params == {
         "type": "Customers",
         "field": "isParty",
-        "refused": "entity:party:crm:customers",
+        "refused": f"entity:party:crm:customers:{ids['customers']}",
     }
     # The build judged the change as its transaction held it: the entity and its confirmed role.
     [(names, roles)] = build_check
@@ -1579,7 +1581,7 @@ async def test_an_approved_grounding_request_the_build_would_refuse_is_not_carri
     assert out.params == {
         "type": "Customers",
         "field": "isParty",
-        "refused": "entity:party:crm:customers",
+        "refused": f"entity:party:crm:customers:{ids['customers']}",
     }
     assert await _stored(ids) == before
 
@@ -1626,7 +1628,7 @@ async def test_the_real_build_refuses_a_grounding_whose_relationship_hides_a_col
         "model.relationship_hides_column",
     )
     assert refused.value.params["field"] == "isParty"
-    assert refused.value.params["refused"] == "entity:party:crm:customers"
+    assert refused.value.params["refused"] == f"entity:party:crm:customers:{ids['customers']}"
     assert (await _stored(ids))[0] == []
 
 
@@ -1700,7 +1702,7 @@ async def test_a_column_move_the_build_would_refuse_is_answered_409_and_not_stor
     assert refused.value.params == {
         "type": "Customers",
         "field": "isParty",
-        "refused": "entity:party:crm:customers",
+        "refused": f"entity:party:crm:customers:{ids['customers']}",
     }
     # The build judged the move inside its transaction; the store kept the column on label.
     assert build_check, "the build judged the move"
