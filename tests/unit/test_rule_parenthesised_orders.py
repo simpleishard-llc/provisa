@@ -202,6 +202,34 @@ _REFUSED_ALIKE = [
     "id IN ((SELECT DISTINCT ON (fare) id FROM s.trips LIMIT 2) ORDER BY id)",
     "id IN ((SELECT id FROM s.trips FETCH FIRST 2 ROWS WITH TIES) ORDER BY id)",
 ]
+_TIES = "FETCH FIRST 1 ROWS WITH TIES"
+_TIED = f"SELECT id FROM s.trips ORDER BY fare {_TIES}"
+#: A WITH TIES in each place a rule may hold a query: some engines have none.
+_WITH_TIES = [
+    f"id IN ({_TIED})",
+    f"id NOT IN ({_TIED})",
+    f"id NOT IN (({_TIED}))",
+    f"id <> ALL ({_TIED})",
+    f"id > ALL (({_TIED}))",
+    f"id = ANY ({_TIED})",
+    f"id <> ALL (ARRAY({_TIED}))",
+    f"id NOT IN ({_UNION} ORDER BY id {_TIES})",
+    f"id NOT IN (({_TIED}) UNION SELECT 1)",
+    f"id NOT IN (WITH w AS ({_TIED}) SELECT id FROM w)",
+    f"id NOT IN (SELECT x.id FROM (SELECT * FROM s.trips ORDER BY 2 {_TIES}) AS x)",
+    f"id NOT IN (SELECT t.i FROM s.trips AS t(i, f) ORDER BY t.f {_TIES})",
+    f"id NOT IN (SELECT max(id) FROM s.trips GROUP BY fare ORDER BY count(*) DESC {_TIES})",
+    "id NOT IN (SELECT id FROM s.trips ORDER BY fare FETCH FIRST ROW WITH TIES)",
+    "id NOT IN (SELECT id FROM s.trips ORDER BY fare OFFSET 1 FETCH NEXT 2 ROWS WITH TIES)",
+    f"id NOT IN (SELECT id FROM s.trips {_TIES})",
+    f"NOT EXISTS (SELECT 1 FROM ({_TIED}) AS x WHERE x.id = trips.id)",
+    f"1 = (SELECT count(*) FROM ({_TIED}) AS x)",
+]
+#: The same rows by their rank, trips 1 and 3 being as near to a fare of 7.5 as each other.
+_RANKED = (
+    "(SELECT x.id FROM (SELECT t.id, rank() OVER (ORDER BY abs(t.fare * 2 - 15)) AS place"
+    " FROM s.trips AS t) AS x WHERE x.place <= 1)"
+)
 #: A FETCH outside the parentheses of these is parsed without the query it cuts.
 _FETCHED = [
     "EXISTS ((SELECT id FROM s.trips) FETCH FIRST 0 ROWS ONLY)",
@@ -296,6 +324,36 @@ async def test_what_is_not_certain_is_refused(monkeypatch, rule):
     assert lists._saved(monkeypatch, rule, lists._TRIPS) is not None
     with pytest.raises(RuleNameUnanswered):
         await lists._physical(monkeypatch, rule, lists._TRIPS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _WITH_TIES)
+async def test_a_with_ties_is_refused(monkeypatch, rule):
+    said = lists._saved(monkeypatch, rule, lists._TRIPS)
+    assert said is not None and "WITH TIES" in said
+    with pytest.raises(RuleNameUnanswered, match="WITH TIES"):
+        await lists._physical(monkeypatch, rule, lists._TRIPS)
+    for write in ("DELETE FROM s.trips WHERE id > 0", "UPDATE s.trips SET note = 'x' WHERE id > 0"):
+        with pytest.raises(RuleNameUnanswered, match="WITH TIES"):
+            await lists._written(monkeypatch, rule, write)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("listed", "ids"), [("IN", [1, 3]), ("NOT IN", [2, 10, 20])])
+async def test_the_rows_that_tie_are_kept_by_their_rank(
+    monkeypatch, reference, postgres, listed, ids
+):
+    tied = f"(SELECT id FROM s.trips ORDER BY abs(fare * 2 - 15) {_TIES})"
+    written = f"SELECT id FROM s.trips WHERE id {listed} {tied} ORDER BY id"
+    assert names._ids(reference.execute(written).fetchall()) == ids
+    rule = f"id {listed} {_RANKED}"
+    assert lists._saved(monkeypatch, rule, lists._TRIPS) is None
+    text = await names._written(monkeypatch, rule, "postgres")
+    assert names._ids(postgres.execute(text).fetchall()) == ids
+    physical = await lists._physical(monkeypatch, rule, lists._TRIPS)
+    assert lists._duckdb(physical, _PHYSICAL) == ids
+    physical = await lists._physical(monkeypatch, rule, lists._TRIPS)
+    assert lists._clickhouse(physical, _CLICKHOUSE) == ids
 
 
 @pytest.mark.asyncio

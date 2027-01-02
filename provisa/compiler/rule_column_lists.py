@@ -172,6 +172,7 @@ def names_written_out(rule: Rule) -> Rule:
     also as PostgreSQL reads it: folded unless quoted, then quoted, and an output named after a
     column or a call (``t.fare``, ``t.fare::int``, ``max(t.fare)``) given that name as its alias.
     What the author wrote is kept for a refusal to quote (:data:`SAID`)."""
+    _refuse_ties(rule)
     rule = _clauses_inside(rule)
     if not _by_place(rule):
         return rule
@@ -190,6 +191,17 @@ def names_written_out(rule: Rule) -> Rule:
     for select in rule.find_all(exp.Select):
         _name_outputs(select)
     return rule
+
+
+def _refuse_ties(rule: Rule) -> None:
+    """Refused: a WITH TIES anywhere in ``rule``. Not every engine has it, and the writer of one that
+    has none (DuckDB, BigQuery, MySQL) writes a LIMIT, which keeps one of the rows that tie."""
+    if any(options.args.get("with_ties") for options in rule.find_all(exp.LimitOptions)):
+        _refuse(
+            "a WITH TIES is not read alike by every engine. Keep the rows by their rank instead: "
+            "SELECT x.id FROM (SELECT t.id, rank() OVER (ORDER BY t.n) AS place FROM s.t AS t) AS x "
+            "WHERE x.place <= 1"
+        )
 
 
 def _name_outputs(select: exp.Select) -> None:
@@ -324,7 +336,6 @@ def _join_clauses(around: list[exp.Subquery]) -> None:
     _refuse_said_twice(levels)
     inside = query if isinstance(query, exp.Select) else around[-1]
     for level, clause in said:
-        _refuse_ties(level.args[clause])
         if level is not query and isinstance(query, exp.Select):
             _name_own_relations(level.args[clause], query)
     for level, clause in said:
@@ -337,17 +348,6 @@ def _join_clauses(around: list[exp.Subquery]) -> None:
         around[0].replace(query)
     elif inside is not around[0]:
         around[0].set("this", inside)
-
-
-def _refuse_ties(clause: exp.Expr) -> None:
-    """Refused: a WITH TIES parted from its ORDER BY, or the two from their query, by parentheses:
-    PostgreSQL may not take it, and DuckDB leaves it out."""
-    options = clause.args.get("limit_options")
-    if options is not None and options.args.get("with_ties"):
-        _refuse(
-            "a WITH TIES is not read alike by every engine where parentheses part the clauses of "
-            "its query. Write ROWS ONLY"
-        )
 
 
 def _name_own_relations(clause: exp.Expr, query: exp.Select) -> None:
