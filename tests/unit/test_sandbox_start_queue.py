@@ -508,3 +508,111 @@ async def test_no_process_is_started_ahead_without_places_for_it_and_its_templat
         assert recorder.order == [T2, T1] and supervisor.claim("weblogs") is None
     finally:
         await supervisor.stop_all()
+
+
+def _keeping(tmp_path: Path, recorder: _Recorder, *, max_children: int = 6) -> Supervisor:
+    return _supervisor(
+        tmp_path,
+        recorder,
+        starts_at_once=2,
+        delays=collections.defaultdict(lambda: "0"),
+        max_children=max_children,
+    )
+
+
+async def _kept_ready(supervisor: Supervisor) -> str:
+    """The one sandbox whose process no open has taken, once it is ready."""
+    async with asyncio.timeout(20):
+        while True:
+            ready = [
+                org
+                for org, child in supervisor.routes().items()
+                if not org.startswith("sbxtpl") and child["ready"] and org not in _TAKEN
+            ]
+            if ready:
+                (org,) = ready
+                return org
+            await asyncio.sleep(0.02)
+
+
+_TAKEN: set[str] = set()
+
+
+@pytest.fixture(autouse=True)
+def _none_taken():
+    _TAKEN.clear()
+
+
+async def test_an_open_of_any_demo_takes_the_process_kept_for_the_next(tmp_path):
+    """REQ-2006: an open whose template was ready still waited for a whole process to start, its
+    imports and the app's creation: on the sandbox VM 85 to 126 seconds of 113 to 179."""
+    import psutil
+
+    recorder = _Recorder()
+    supervisor = _keeping(tmp_path, recorder)
+    app = sandbox_supervisor.build_app(supervisor)
+    transport = httpx.ASGITransport(app=app)
+    try:
+        await supervisor.ensure(T1)
+        supervisor.keep_next()
+        kept = await _kept_ready(supervisor)
+        # Its demo is not known yet, and it is told so.
+        pid = supervisor.routes()[kept]["pid"]
+        assert psutil.Process(pid).environ()["PROVISA_SANDBOX_DEMO"] == ""
+        async with httpx.AsyncClient(transport=transport, base_url="http://sup") as client:
+            assert (await client.post("/ahead/weblogs")).json() == {"org": kept}
+            _TAKEN.add(kept)
+            taken = await client.put(f"/children/{kept}", params={"demo": "weblogs"})
+        assert taken.json()["pid"] == pid and recorder.order.count(kept) == 1
+        assert supervisor.open_sandboxes("weblogs") == {kept}
+        # Another is started for the one after it, whichever its demo.
+        following = await _kept_ready(supervisor)
+        assert following != kept and supervisor.claim("files") == following
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_an_open_of_a_stopped_template_takes_the_kept_process_and_starts_no_other(tmp_path):
+    recorder = _Recorder()
+    supervisor = _keeping(tmp_path, recorder)
+    try:
+        supervisor.keep_next()
+        kept = await _kept_ready(supervisor)
+        supervisor.start_ahead("weblogs")
+        assert await _started_ahead(supervisor) == [kept]
+        assert supervisor.claim("weblogs") == kept
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_the_process_kept_for_the_next_open_gives_its_place_to_a_child_asked_for(tmp_path):
+    recorder = _Recorder()
+    supervisor = _keeping(tmp_path, recorder, max_children=3)
+    try:
+        supervisor.keep_next()
+        kept = await _kept_ready(supervisor)
+        for org in (T1, T2, T3):
+            await supervisor.ensure(org)
+        assert set(supervisor.routes()) == {T1, T2, T3}
+        assert supervisor.claim("weblogs") is None
+        assert not supervisor.telemetry_folder(kept).exists()
+        # A place left again is not its own until two are: the last stays a visitor's.
+        await supervisor.discard(T3)
+        assert await _started_ahead(supervisor) == []
+        await supervisor.discard(T2)
+        await _kept_ready(supervisor)
+    finally:
+        await supervisor.stop_all()
+
+
+async def test_the_process_kept_for_the_next_open_is_never_stopped_idle(tmp_path):
+    recorder = _Recorder()
+    supervisor = _keeping(tmp_path, recorder)
+    try:
+        supervisor.keep_next()
+        kept = await _kept_ready(supervisor)
+        await supervisor.ensure(S1, demo="weblogs")
+        assert await supervisor.stop_idle(0, prepared=()) == [S1]
+        assert set(supervisor.routes()) == {kept}
+    finally:
+        await supervisor.stop_all()

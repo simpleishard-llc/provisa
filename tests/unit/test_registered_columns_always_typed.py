@@ -73,6 +73,7 @@ async def test_graphql_native_filter_columns_carry_the_argument_type(monkeypatch
         {
             "name": "petById",
             "columns": [{"name": "name", "type": "text"}],
+            "type_fields": ["name"],
             "required_args": [
                 {"name": "id", "gql_type": "ID!", "provisa_type": "text"},
                 {"name": "limit", "gql_type": "Int!", "provisa_type": "integer"},
