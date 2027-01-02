@@ -809,6 +809,21 @@ def named_in_domain(
     return [t for t in named if domain_of(t) == domain_id] or named
 
 
+class ProductQuestion(BaseModel):  # REQ-2180
+    """A question a data product's owner writes on it (amended 2026-11-14, THE ASK ROW IS THE
+    OWNER'S LIST), with the SQL that answers it, if any. The query is run as its reader's role."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    question: str = Field(min_length=1)
+    query: str | None = None
+
+    @field_validator("query")
+    @classmethod
+    def _an_empty_query_is_none(cls, query: str | None) -> str | None:
+        return query or None
+
+
 class DataProduct(BaseModel):  # REQ-1634
     id: str
     domain_id: str  # required FK — a data product has exactly one owning domain
@@ -850,6 +865,9 @@ class DataProduct(BaseModel):  # REQ-1634
     # loads; an offer the file does not declare is kept (an apply removes nothing). A product
     # declaring none keeps the default offer it starts with.
     offers: list["DeclaredOffer"] = Field(default_factory=list)
+    # REQ-2180 (THE ASK ROW IS THE OWNER'S LIST): the questions its owner wrote, in order. None:
+    # this definition says nothing of them, and the product keeps those it has; a list replaces them.
+    questions: list[ProductQuestion] | None = None
 
     @model_validator(mode="before")
     @classmethod
