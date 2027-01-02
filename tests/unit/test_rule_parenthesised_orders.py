@@ -116,10 +116,55 @@ _QUERIES = [
     "(SELECT t.i FROM s.trips AS t(i, f) UNION SELECT z.k FROM s.zones AS z(k, n) LIMIT 2)"
     " ORDER BY 1 DESC",
     "SELECT x.a FROM ((SELECT * FROM s.trips LIMIT 2) ORDER BY 2) AS x(a, b)",
+    # An output called as a column: the name is the output's as a whole term alone.
+    "(SELECT id AS fare FROM s.trips) ORDER BY -fare LIMIT 2",
+    "(SELECT id AS fare FROM s.trips LIMIT 2) ORDER BY -fare",
+    "(SELECT id AS fare FROM s.trips LIMIT 2) ORDER BY fare",
+    "(SELECT id AS FARE FROM s.trips LIMIT 2) ORDER BY fare",
+    '(SELECT id AS "FARE" FROM s.trips LIMIT 2) ORDER BY fare',
+    "(SELECT id AS fare FROM s.trips WHERE fare > 1 LIMIT 2) ORDER BY id",
+    "SELECT id AS fare FROM s.trips ORDER BY fare + 0 LIMIT 2",
+    "SELECT id AS fare FROM s.trips WHERE fare > 6",
+    "SELECT max(id) AS fare FROM s.trips GROUP BY fare HAVING fare > 5",
+    "SELECT z.id AS fare FROM s.zones z GROUP BY fare",
+    "SELECT x.b FROM (SELECT id AS fare, fare AS b FROM s.trips) AS x",
+    "SELECT t.id AS fare FROM s.trips t JOIN s.zones z ON z.id = t.id AND fare > 5",
+    "SELECT t.id AS fare FROM s.trips t WHERE EXISTS (SELECT 1 FROM s.zones z WHERE z.id < fare)",
+    "(SELECT id AS fare FROM (SELECT id, fare FROM s.trips) q LIMIT 2) ORDER BY -fare",
+    "WITH w AS (SELECT id, fare FROM s.trips) (SELECT id AS fare FROM w LIMIT 2) ORDER BY -fare",
+    "(SELECT 4 - id AS id FROM s.trips JOIN s.zones z USING (id) LIMIT 1) ORDER BY -id",
+    "(SELECT fare::int FROM s.trips WHERE fare > 1 UNION SELECT 99 LIMIT 2) ORDER BY fare DESC",
+    # An output called as the row's column, which no relation of the query gives.
+    "(SELECT z.id AS fare FROM s.zones z LIMIT 1) ORDER BY fare",
+    "SELECT z.id AS fare FROM s.zones z ORDER BY fare DESC LIMIT 1",
+    # By a column of its own relation, as the row's table is called too.
+    "(SELECT id FROM s.trips LIMIT 2) ORDER BY trips.fare",
+    "SELECT id FROM s.trips WHERE id IN ((SELECT id FROM s.trips LIMIT 2) ORDER BY trips.fare)",
+]
+#: What ALL, SOME, ANY and an ARRAY read, each ordered or cut in and outside its parentheses.
+_QUANTIFIED = [
+    "(SELECT id FROM s.trips LIMIT 2) ORDER BY id",
+    "(SELECT id FROM s.trips LIMIT 2) ORDER BY fare DESC",
+    "(SELECT id FROM s.trips ORDER BY fare) LIMIT 2",
+    "((SELECT id FROM s.trips) LIMIT 2) ORDER BY id DESC",
+    "(SELECT id FROM s.trips ORDER BY fare LIMIT 2)",
+    "(SELECT id AS fare FROM s.trips LIMIT 2) ORDER BY -fare",
+    f"({_UNION} LIMIT 2) ORDER BY id",
+    f"({_UNION} ORDER BY id DESC LIMIT 2)",
+    f"{_UNION} ORDER BY id LIMIT 2",
 ]
 _RULES = [
     *(f"id IN ({query})" for query in _QUERIES),
     *(f"id NOT IN ({query})" for query in _QUERIES),
+    *(
+        f"id {compared} ({query})"
+        for compared in ("<> ALL", "> ALL", "= SOME", "< SOME", "= ANY")
+        for query in _QUANTIFIED
+    ),
+    *(f"id = ANY (ARRAY({query}))" for query in _QUANTIFIED),
+    # By position, where PostgreSQL alone names the output.
+    "EXISTS ((SELECT max(id) FROM s.trips INTERSECT SELECT id FROM s.trips) ORDER BY 1)",
+    "EXISTS ((SELECT id + 0 FROM s.trips INTERSECT SELECT id FROM s.trips) ORDER BY 1)",
     "id = ((SELECT id FROM s.trips LIMIT 1) ORDER BY fare)",
     "id = ANY ((SELECT id FROM s.trips LIMIT 2) ORDER BY fare)",
     "EXISTS ((SELECT id FROM s.trips t WHERE t.id = trips.id LIMIT 1) ORDER BY id)",
@@ -139,6 +184,26 @@ _REFUSED = [
     f"id IN (({_UNION} LIMIT 2) ORDER BY fare)",
     f"id IN (({_UNION} LIMIT 2) ORDER BY trips.fare)",
     f"id NOT IN (({_UNION} LIMIT 2) ORDER BY trips.id DESC)",
+    f"id IN (({_UNION} LIMIT 2) ORDER BY -id)",
+]
+#: Refused by PostgreSQL too: a clause said twice, or a DISTINCT ordered by what it does not give.
+_REFUSED_ALIKE = [
+    "id IN ((SELECT id FROM s.trips LIMIT 2) ORDER BY id LIMIT 1)",
+    "id IN ((SELECT id FROM s.trips ORDER BY id LIMIT 2) ORDER BY id DESC)",
+    "id IN ((SELECT id FROM s.trips OFFSET 1) OFFSET 1)",
+    "EXISTS ((SELECT id FROM s.trips LIMIT 0) LIMIT 1)",
+    "id IN (WITH w AS (SELECT id FROM s.trips)"
+    " (WITH v AS (SELECT id FROM w) SELECT id FROM v LIMIT 2) ORDER BY id)",
+    "id IN ((SELECT DISTINCT id FROM s.trips LIMIT 2) ORDER BY fare)",
+    "id IN ((SELECT DISTINCT ON (fare) id FROM s.trips LIMIT 2) ORDER BY id)",
+    "id IN ((SELECT id FROM s.trips FETCH FIRST 2 ROWS WITH TIES) ORDER BY id)",
+]
+#: Each name an output's alias may take, of a relation that is not certain.
+_UNCERTAIN = [
+    "id IN (SELECT coalesce(t.id, z.id) AS id FROM s.trips t FULL JOIN s.zones z USING (id)"
+    " WHERE id > 1)",
+    "id IN (SELECT t.id AS fare FROM s.trips t WHERE t.id IN"
+    " (SELECT q.a FROM (SELECT id AS a, abs(id) FROM s.trips) q WHERE fare > 1))",
 ]
 
 
@@ -182,6 +247,24 @@ async def test_it_is_ordered_and_then_cut(monkeypatch, reference, postgres, rule
 async def test_a_union_ordered_by_no_output_is_refused(monkeypatch, reference, rule):
     with pytest.raises(psycopg.errors.FeatureNotSupported):
         reference.execute(f"SELECT id FROM s.trips WHERE {rule}")
+    assert lists._saved(monkeypatch, rule, lists._TRIPS) is not None
+    with pytest.raises(RuleNameUnanswered):
+        await lists._physical(monkeypatch, rule, lists._TRIPS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _REFUSED_ALIKE)
+async def test_what_postgresql_refuses_is_refused(monkeypatch, reference, rule):
+    with pytest.raises((psycopg.errors.SyntaxError, psycopg.errors.InvalidColumnReference)):
+        reference.execute(f"SELECT id FROM s.trips WHERE {rule}")
+    assert lists._saved(monkeypatch, rule, lists._TRIPS) is not None
+    with pytest.raises(RuleNameUnanswered):
+        await lists._physical(monkeypatch, rule, lists._TRIPS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", _UNCERTAIN)
+async def test_a_name_an_alias_may_take_is_of_a_certain_relation(monkeypatch, rule):
     assert lists._saved(monkeypatch, rule, lists._TRIPS) is not None
     with pytest.raises(RuleNameUnanswered):
         await lists._physical(monkeypatch, rule, lists._TRIPS)

@@ -158,7 +158,7 @@ def _figured(output: exp.Expr) -> str | None:
         elif isinstance(output, exp.Subquery) and isinstance(output.this, exp.Select):
             output = output.this.expressions[0]
             if isinstance(output, exp.Alias):
-                return output.alias
+                return folded_identifier(output.args["alias"])
         else:
             return None
 
@@ -198,17 +198,24 @@ def _name_outputs(select: exp.Select) -> None:
 
 
 #: What PostgreSQL takes inside or outside the parentheses of a query, and once in all.
-_CLAUSES = ("with_", "order", "limit", "offset")
+_ORDER_AND_CUT = ("order", "limit", "offset")
+_CLAUSES = ("with_", *_ORDER_AND_CUT)
 
 
 def _clauses_inside(rule: Rule) -> Rule:
     """A copy of ``rule`` with each query that is ordered or cut outside its parentheses,
     ``(SELECT .. LIMIT 2) ORDER BY x``, ordered and cut in one place. PostgreSQL reads the two as
     one query, which orders and then cuts, at whatever depth of parentheses. One with a clause said
-    twice, which PostgreSQL refuses, is left as it is."""
+    twice is refused, as PostgreSQL does."""
     rule = rule.copy()
-    for holder in rule.find_all(exp.Exists, exp.Array):
-        _clauses_on_parentheses(holder)
+    for holder in list(rule.find_all(exp.Exists, exp.Array, exp.Anonymous)):
+        if not isinstance(holder, exp.Anonymous) or _is_quantifier(holder):
+            _clauses_on_parentheses(holder)
+    for holder in list(rule.find_all(exp.Anonymous)):
+        if _is_quantifier(holder):
+            _read_as_quantifier(holder)
+    for holder in list(rule.find_all(*_ONE_OF)):
+        _set_operation_in_parentheses(holder)
     seen: set[int] = set()
     for outer in list(rule.find_all(exp.Subquery)):  # the outermost parentheses first
         if id(outer) in seen:
@@ -222,10 +229,63 @@ def _clauses_inside(rule: Rule) -> Rule:
     return rule
 
 
+#: What reads the values of a query in its parentheses, but for IN.
+_ONE_OF = (exp.Array, exp.Any, exp.All)
+
+
+def _is_quantifier(call: exp.Anonymous) -> bool:
+    """Whether ``call`` is the ALL or the SOME of a comparison, which are parsed as the call of a
+    function where more than a SELECT is in their parentheses."""
+    compared = isinstance(call.parent, exp.Binary) and not isinstance(call.parent, exp.Dot)
+    return compared and call.arg_key == "expression" and call.name.upper() in ("ALL", "SOME")
+
+
+def _read_as_quantifier(call: exp.Anonymous) -> None:
+    """``<> ALL ((SELECT ..))`` as ``<> ALL (SELECT ..)`` is parsed, IN PLACE: PostgreSQL reads a
+    query in any number of parentheses there as the query. One of an array is left as it is."""
+    query = call.expressions[0] if len(call.expressions) == 1 else None
+    if isinstance(query, exp.Subquery):
+        every = call.name.upper() == "ALL"
+        call.replace(exp.All(this=query) if every else exp.Any(this=exp.Subquery(this=query)))
+
+
+def _set_operation_in_parentheses(holder: exp.Expr) -> None:
+    """Put the order and the cut of a set operation that ``holder`` reads on the parentheses around
+    it, IN PLACE, where :func:`_write_orders_in_selects` reads them: a name there is an output's,
+    and ClickHouse, which writes ANY and an ARRAY as calls, cuts the whole of it."""
+    query = holder.expressions[0] if holder.expressions else holder.this
+    while isinstance(query, exp.Subquery):
+        query = query.this
+    if not isinstance(query, exp.SetOperation) or not any(map(query.args.get, _ORDER_AND_CUT)):
+        return
+    around = query.parent
+    if not isinstance(around, exp.Subquery):
+        around = exp.Subquery()
+        query.replace(around)
+        around.set("this", query)
+    _refuse_said_twice([around, query])
+    for clause in _CLAUSES:
+        held = query.args.get(clause)
+        if held:
+            query.set(clause, None)
+            around.set(clause, held)
+
+
+def _refuse_said_twice(levels: list[exp.Expr]) -> None:
+    """Refused, as PostgreSQL does: a clause said on two of ``levels``, a query and the parentheses
+    around it."""
+    for clause in _CLAUSES:
+        if sum(bool(level.args.get(clause)) for level in levels) > 1:
+            _refuse(
+                f"a query in parentheses has more than one {clause.strip('_').upper()} clause, "
+                "one inside them and one outside. Write one"
+            )
+
+
 def _clauses_on_parentheses(holder: exp.Expr) -> None:
-    """``EXISTS ((SELECT ..) ORDER BY x LIMIT 1)``, or an ARRAY of it, is parsed with the clauses
-    around the query in parentheses: put each on the parentheses, IN PLACE, as in any other
-    place."""
+    """``EXISTS ((SELECT ..) ORDER BY x LIMIT 1)``, or an ARRAY, an ALL or a SOME of it, is parsed
+    with the clauses around the query in parentheses: put each on the parentheses, IN PLACE, as in
+    any other place."""
     item = holder.expressions[0] if holder.expressions else holder.this
     clauses: list[exp.Expr] = []
     query = item
@@ -251,18 +311,112 @@ def _join_clauses(around: list[exp.Subquery]) -> None:
         return
     levels = [*around, query]
     said = [(level, clause) for level in levels for clause in _CLAUSES if level.args.get(clause)]
-    clauses = [clause for _, clause in said]
-    if all(level is query for level, _ in said) or len(set(clauses)) < len(clauses):
+    if all(level is query for level, _ in said):
         return
+    _refuse_said_twice(levels)
     inside = query if isinstance(query, exp.Select) else around[-1]
+    for level, clause in said:
+        _refuse_ties(level.args[clause])
+        if level is not query and isinstance(query, exp.Select):
+            _name_own_relations(level.args[clause], query)
     for level, clause in said:
         held = level.args[clause]
         level.set(clause, None)
         inside.set(clause, held)
-    if isinstance(around[0].parent, (exp.CTE, exp.Exists, exp.Array)) and inside is query:
+    if isinstance(query, exp.Select):
+        _refuse_order_of_distinct(query)
+    if isinstance(around[0].parent, (exp.CTE, exp.Exists, exp.Array, exp.All)) and inside is query:
         around[0].replace(query)
     elif inside is not around[0]:
         around[0].set("this", inside)
+
+
+def _refuse_ties(clause: exp.Expr) -> None:
+    """Refused: a WITH TIES parted from its ORDER BY, or the two from their query, by parentheses:
+    PostgreSQL may not take it, and DuckDB leaves it out."""
+    options = clause.args.get("limit_options")
+    if options is not None and options.args.get("with_ties"):
+        _refuse(
+            "a WITH TIES is not read alike by every engine where parentheses part the clauses of "
+            "its query. Write ROWS ONLY"
+        )
+
+
+def _name_own_relations(clause: exp.Expr, query: exp.Select) -> None:
+    """Qualify by the relation of ``query`` it names each column of ``clause``, which stands outside
+    the parentheses of ``query``, IN PLACE: ``(SELECT id FROM s.trips) ORDER BY trips.fare``. Its
+    relations were given names of their own before the clause was read as the query's, so what
+    its author wrote was taken for the row's, or a relation's further out."""
+    for column in clause.find_all(exp.Column):
+        if column.args.get("table") is None:
+            continue
+        read = relation_of(column)
+        if read is not None and _is_within(read, clause):
+            continue
+        written = exp.to_column(_said(column), dialect="postgres").args["table"]
+        said = folded_identifier(written)
+        named = [r for r in relations_starred(query) if _folded_as_said(r) == said]
+        name = _name(named[0]) if named else None
+        if name is not None:
+            column.meta.setdefault(SAID, _said(column))
+            column.set("table", name.copy())
+            column.set("db", None)
+            column.set("catalog", None)
+
+
+def _is_within(node: exp.Expr, around: exp.Expr) -> bool:
+    at: exp.Expr | None = node
+    while at is not None and at is not around:
+        at = at.parent
+    return at is around
+
+
+def _folded_as_said(relation: exp.Expr) -> str | None:
+    said = relation_said(relation)
+    return folded_identifier(exp.parse_identifier(said, dialect="postgres")) if said else None
+
+
+def _refuse_order_of_distinct(select: exp.Select) -> None:
+    """Refused, as PostgreSQL does: a DISTINCT ordered by what it does not give, or a DISTINCT ON
+    whose ORDER BY does not start with its own terms. The rows kept would be the engine's choice."""
+    distinct, order = select.args.get("distinct"), select.args.get("order")
+    if distinct is None or order is None:
+        return
+    terms = [_term_of(ordered.this, select) for ordered in order.expressions]
+    on = distinct.args.get("on")
+    if on is not None:
+        own = [_term_of(term, select) for term in (on.expressions or [on])]
+        if any(term not in own for term in terms[: len(own)]):
+            _refuse("the ORDER BY of a DISTINCT ON starts with other terms than its own")
+        return
+    if select.is_star:
+        return  # every column of its relations is an output
+    given = [_term_of(output.unalias(), select) for output in select.expressions]
+    names = [
+        folded_identifier(output.args["alias"])
+        if isinstance(output, exp.Alias)
+        else _figured(output)
+        for output in select.expressions
+    ]
+    for term in terms:
+        by_name = isinstance(term, exp.Column) and not term.table and term.name in names
+        by_place = isinstance(term, exp.Literal) and term.is_int
+        if term not in given and not by_name and not by_place:
+            _refuse(
+                "a SELECT DISTINCT is ordered by what is none of its outputs. Order it by an output"
+            )
+
+
+def _term_of(term: exp.Expr, select: exp.Select) -> exp.Expr:
+    """``term`` of ``select`` to compare with another: each name folded, and with no qualifier where
+    ``select`` reads one relation."""
+    term = term.unnest().copy()
+    one = len(relations_starred(select)) == 1
+    for column in term.find_all(exp.Column):
+        _write_out(column.this)
+        if one:
+            column.set("table", None)
+    return term
 
 
 def _write_orders_in_selects(rule: Rule) -> None:
@@ -292,10 +446,18 @@ def _write_orders_in_selects(rule: Rule) -> None:
 
 def _order_by_outputs(ordered: exp.Select, query: exp.Subquery, name: exp.Identifier) -> None:
     """Qualify each column that orders ``ordered`` by ``name``, what it reads ``query`` by, IN
-    PLACE, and name the outputs of ``query`` as PostgreSQL does: an engine gives ``(t.fare)`` or
-    ``t.fare::int`` another name, and a bare one it did not find there would be read as the
-    row's."""
+    PLACE, and name the outputs of ``query`` as PostgreSQL does: an engine gives ``(t.fare)``,
+    ``t.fare::int`` or ``max(t.id)`` another name, and the ``*`` of ``ordered`` is written out by
+    these (:func:`_spelled_out`)."""
     order = ordered.args.get("order")
+    if isinstance(query.this, exp.SetOperation):
+        for term in order.expressions if order is not None else []:
+            by = term.this.unnest()
+            if not isinstance(by, exp.Column) and not (isinstance(by, exp.Literal) and by.is_int):
+                _refuse(
+                    "a set operation is ordered by an expression, which PostgreSQL does not take. "
+                    "Order it by an output's name or position"
+                )
     columns = [
         column
         for column in (order.find_all(exp.Column) if order is not None else [])
@@ -311,7 +473,7 @@ def _order_by_outputs(ordered: exp.Select, query: exp.Subquery, name: exp.Identi
         _write_out(column.this)
         column.set("table", name.copy())
     first = first_select(query)
-    if columns and first is not None:
+    if first is not None:
         _name_outputs(first)
 
 
@@ -571,8 +733,10 @@ class _Reading:
         for projection in select.expressions:
             if projection.is_star:
                 outputs += [(name, None) for name in self._starred(select, projection, read)]
-            elif isinstance(projection, (exp.Alias, exp.Column)):
-                outputs.append((projection.alias_or_name, projection))
+            elif isinstance(projection, exp.Alias):
+                outputs.append((folded_identifier(projection.args["alias"]), projection))
+            elif isinstance(projection, exp.Column):
+                outputs.append((folded_identifier(projection.this), projection))
             else:
                 unnamed = projection.unnest()
                 plain = isinstance(unnamed, (exp.Literal, *_OPERATORS, *_COMPARISONS))
@@ -671,6 +835,61 @@ class _Reading:
                 f"{_said(column)!r} is a column of no relation the rule reads, as its column "
                 "alias lists name them. Qualify it with the alias of the one it is read of"
             )
+
+    def read_past_aliases(self, column: exp.Column) -> None:
+        """Qualify ``column``, a bare name of a rule with no column alias list, by the relation it is
+        read of, IN PLACE, where a SELECT around it gives an output that name: ClickHouse reads
+        the output's alias first, in a WHERE and inside an expression of an ORDER BY too, and DuckDB
+        one of another letter case.
+        PostgreSQL does in a term of an ORDER BY or a DISTINCT ON that is the name alone, and in a
+        GROUP BY's where no relation of the SELECT gives it. Refused where the relation is not
+        certain."""
+        name = folded_identifier(column.this)
+        term = _sql92_term(column)
+        if column.meta.get(RULE_ROW_NAME):
+            if term is not None:
+                self._read_output_before_row(column, name, term[1])
+            return
+        if column.args.get("table") is not None:
+            return
+        clause, select = term or (None, None)
+        if isinstance(select, exp.Select):
+            own = [a for a in _aliases(select, name) if folded_identifier(a.args["alias"]) == name]
+            level = [r for r in relations_around(column) if _statement(r) is select]
+            if own and (clause != "group" or self._found_among(column, level) is None):
+                for alias in own:
+                    _write_out(alias.args["alias"])  # ``AS FARE``: ClickHouse tells case apart
+                return
+        around = column.find_ancestor(exp.Select)
+        while around is not None:
+            if not all(_is_named(alias.this, name) for alias in _aliases(around, name)):
+                relation = self._found(column)
+                if relation is not None:  # else the row's, where it is not qualified by now
+                    column.set("table", self.read_as(relation))
+                return
+            around = around.find_ancestor(exp.Select)
+
+    def _read_output_before_row(self, column: exp.Column, name: str, statement: exp.Expr) -> None:
+        """Read ``column``, a term alone of ``statement`` judged the row's for no relation of the
+        rule gives it, as the output of its name where there is one, IN PLACE: PostgreSQL looks
+        there before it looks outside the query."""
+        select = first_select(statement)
+        outputs = [] if select is None else self._outputs_of(select)
+        given = [projection for said, projection in outputs if said == name]
+        if not given and _all_known([said for said, _ in outputs]):
+            return
+        output = given[0] if len(given) == 1 else None
+        if output is None:
+            _refuse(
+                f"{_said(column)!r} may name an output of its SELECT, or more than one. Give each "
+                "output an alias of its own, or order by its position"
+            )
+        if isinstance(output, exp.Alias):
+            _write_out(output.args["alias"])
+        else:
+            output.replace(exp.alias_(output.copy(), name, quoted=True))
+        column.meta.pop(RULE_ROW_NAME)
+        column.set("table", None)
 
     def _gives(self, relation: exp.Expr, column: exp.Column) -> bool | None:
         """Whether ``relation`` has a column of ``column``'s name; None where that is not known.
@@ -818,6 +1037,26 @@ class _Reading:
         return relation_of(column) if column.args.get("table") is not None else self._found(column)
 
 
+def _aliases(select: exp.Select, name: str) -> list[exp.Alias]:
+    """The outputs of ``select`` with the alias ``name``, in any letter case."""
+    return [
+        output
+        for output in select.expressions
+        if isinstance(output, exp.Alias) and output.alias.lower() == name.lower()
+    ]
+
+
+def _is_named(value: exp.Expr, name: str) -> bool:
+    """Whether ``value`` is the bare column ``name``: as an output of that name, it is the same."""
+    value = value.unnest()
+    return (
+        isinstance(value, exp.Column)
+        and value.args.get("table") is None
+        and isinstance(value.this, exp.Identifier)
+        and folded_identifier(value.this) == name
+    )
+
+
 def _is_plain(output: exp.Expr) -> bool:
     """Whether ``output`` is a column, or one in parentheses or cast: the same value written twice."""
     while isinstance(output, (exp.Paren, exp.Cast)):
@@ -933,11 +1172,17 @@ def _read_registered(rule: Rule, reading: _Reading) -> None:
     answer, and it would read columns the rule does not -- one whose type drifted, which is
     refused, and every one a write may not set.
 
+    A bare name that an output's alias may take is qualified first
+    (:meth:`_Reading.read_past_aliases`).
+
     Each ``*`` is written out too, where its columns are known: an engine gives those of a join
     that matches by name in an order of its own, and DuckDB's writer names what an ORDER BY's place
     counts to by the SELECT's own items (``duckdb_sql.null_order_as_key``). Of the columns written
     so, one that nothing reads is left out again (:func:`_drop_unread`)."""
     _refuse_whole_rows(rule)
+    for column in list(_columns_inside(rule)):
+        if isinstance(column.this, exp.Identifier):
+            reading.read_past_aliases(column)
     reached = _reached_whole(rule)
     for select in _selects_starred(rule):
         for group in _named_groups(select):
