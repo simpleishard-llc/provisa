@@ -141,8 +141,8 @@ neighbour never touches the box.
 - A page's own diagram (the ERD of the Tables, Views, Relationships, Schema and Entities pages, and
   the Ontology page's graph) is given `remember`, the name its view is remembered as. It opens as
   the fit control shows it (`fitWhole`), or in the view its reader left this drawing in
-  (`viewMemory.ts`): the zoom, and the point of the diagram at the canvas's centre, so a canvas of
-  another size shows the same place. Only a view the reader made is remembered (a zoom, a scroll, a
+  (`viewMemory.ts`): the zoom, and the canvas's centre as an offset from the node nearest it, so a
+  canvas of another size, whose groups may be packed otherwise, shows the same node. Only a view the reader made is remembered (a zoom, a scroll, a
   drag of the canvas, the fit control), per viewer in the browser, with what was drawn: another
   drawing (a filter, a changed model, a saved layout) opens whole. Reset view is the whole, and
   forgets. An item focused when the view was left is marked again without moving the view; any other

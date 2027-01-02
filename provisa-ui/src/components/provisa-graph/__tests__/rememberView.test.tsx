@@ -142,6 +142,25 @@ describe("a page's diagram", () => {
     expectView(left);
   });
 
+  it("comes back to the same node when the drawing stands elsewhere", async () => {
+    const { unmount } = await open({ graph: BIG });
+    press("zoom-in");
+    press("zoom-in");
+    const offset = () => {
+      const n = cy().getElementById("t30").renderedBoundingBox({});
+      return { x: n.x1 - held.width / 2, y: n.y1 - held.height / 2 };
+    };
+    const left = offset();
+    unmount();
+    const key = Object.keys(localStorage).find((k) => k.includes("graph.view."))!;
+    const kept = JSON.parse(localStorage.getItem(key)!) as { view: { at: { near: string } } };
+    expect(cy().getElementById(kept.view.at.near).empty()).toBe(false);
+    held.width = 1100;
+    await open({ graph: BIG });
+    expect(offset().x).toBeCloseTo(left.x, 3);
+    expect(offset().y).toBeCloseTo(left.y, 3);
+  });
+
   it("left as it opened, is fitted to the canvas it comes back to", async () => {
     const { unmount, opened } = await open({ graph: BIG });
     unmount();

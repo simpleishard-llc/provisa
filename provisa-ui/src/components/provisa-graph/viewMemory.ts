@@ -16,12 +16,14 @@ import { rememberedView, VIEW_SAVE_MS } from "../../lib/rememberedView";
 import { stableHash } from "../../lib/stableHash";
 import { fitWhole, keepView, viewMode, type Size } from "./viewport";
 import type { graphElements } from "./model";
-import type { StandPlaces } from "./places";
+import type { Pt, StandPlaces } from "./places";
 
 /** A view as it is kept. */
 interface GraphView {
-  /** The whole diagram, by the fit control; null, the reader's own zoom and place. */
-  at: { zoom: number; x: number; y: number } | null;
+  /** The reader's own zoom and place: the node nearest the canvas's centre, and the centre's
+   * offset from it (a layout packs its groups to the canvas's shape, so on a canvas of another
+   * size a node may stand elsewhere). Null: the whole diagram, by the fit control. */
+  at: { zoom: number; near: string; x: number; y: number } | null;
   /** The things the view's focus named then: the view was chosen with them marked. */
   focused: string[];
 }
@@ -40,6 +42,19 @@ export function drawingOf(
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/** The drawn node nearest ``centre``, a point of the diagram; null with none drawn. */
+function nearest(cy: CyInstance, centre: Pt): { id: string; at: Pt } | null {
+  let best: { id: string; at: Pt; far: number } | null = null;
+  for (const n of cy.nodes().map((n) => n)) {
+    const kind = n.data("kind");
+    if ((kind !== "node" && kind !== "more") || n.boundingBox({}).w <= 0) continue;
+    const at = n.position();
+    const far = Math.hypot(at.x - centre.x, at.y - centre.y);
+    if (best === null || far < best.far) best = { id: n.id(), at: { x: at.x, y: at.y }, far };
+  }
+  return best;
+}
 
 /** Whether any node is drawn inside the canvas. */
 function shows(cy: CyInstance, size: Size): boolean {
@@ -78,11 +93,17 @@ export function openRemembered(
   fitWhole(cy, padding);
   let restored = kept !== null;
   if (kept?.at) {
-    const { zoom, x, y } = kept.at;
+    const { zoom, near, x, y } = kept.at;
+    // The drawing is the one the view was kept of, so it holds the node.
+    const from = cy
+      .nodes()
+      .map((n) => n)
+      .find((n) => n.id() === near)!
+      .position();
     const size = now.size();
     cy.zoom(zoom);
     const z = cy.zoom();
-    cy.pan({ x: size.width / 2 - x * z, y: size.height / 2 - y * z });
+    cy.pan({ x: size.width / 2 - (from.x + x) * z, y: size.height / 2 - (from.y + y) * z });
     if (shows(cy, size)) keepView(cy);
     else {
       restored = false;
@@ -102,11 +123,13 @@ export function openRemembered(
     const size = now.size();
     const zoom = cy.zoom();
     const pan = cy.pan();
-    const at = {
-      zoom,
+    const centre = {
       x: (size.width / 2 - pan.x) / zoom,
       y: (size.height / 2 - pan.y) / zoom,
     };
+    const node = nearest(cy, centre);
+    if (node === null) return;
+    const at = { zoom, near: node.id, x: centre.x - node.at.x, y: centre.y - node.at.y };
     store.write(now.drawing(), { at, focused: now.focused() });
   };
   cy.on("viewport", () => {
