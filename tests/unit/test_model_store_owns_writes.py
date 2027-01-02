@@ -196,6 +196,15 @@ def _read(path: Path) -> str:
     return path.read_text()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _parses_end_with_this_module():
+    """Millions of nodes: held on, each full garbage collection of the worker reads them all, and
+    whichever later test one falls in stops for seconds."""
+    yield
+    for kept in (_nodes, _parse, _read):
+        kept.cache_clear()
+
+
 def writes_in(source: str, table: str) -> list[tuple[int, str]]:
     """Every write to ``table`` in ``source``: (line, operation)."""
     # Every way a write names the table (the import, an alias's source, schema_org.T, the SQL, any

@@ -30,6 +30,8 @@ from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parents[2]
 _SOURCE = _ROOT / "provisa"
 _ADMIN = _SOURCE / "api" / "admin"
@@ -71,6 +73,15 @@ def _classes() -> dict[str, list[ast.ClassDef]]:
             if isinstance(node, ast.ClassDef):
                 found.setdefault(node.name, []).append(node)
     return found
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _trees_end_with_this_module():
+    """Millions of nodes: held on, each full garbage collection of the worker reads them all, and
+    whichever later test one falls in stops for seconds."""
+    yield
+    for kept in (_classes, _trees):
+        kept.cache_clear()
 
 
 def _with_subclasses(names: set[str]) -> set[str]:
