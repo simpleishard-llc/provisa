@@ -19,6 +19,7 @@ outputs are computed from (``from``: output, then each (table, column)), or ``re
 outputs cannot be told, and the views below it that it reads (``views``)."""
 
 import json
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -606,6 +607,133 @@ def test_a_commands_outputs_are_masked_where_the_view_it_is_given_reads_a_masked
     definition = "SELECT m.emp_id, m.score FROM pairup('fx.w') AS m"
     read = _masked(definition, "emp_id", "score", views={"fx.w": body})
     assert read == {"emp_id": _MASKED, "score": _MASKED}
+
+
+# --- a history grouped by what a role reads masked ------------------------------------------------
+
+_EMP_ROWS = [(1, "Ada", "S1", 10, "east", "a"), (2, "Bo", "S1", 20, "east", "b"),
+             (3, "Cy", "S2", 30, "west", "c")]  # fmt: skip
+
+
+@pytest.fixture(params=["duckdb", "postgres"])
+def answers(request) -> Iterator[Callable[..., list[tuple]]]:
+    """What a statement answers on DuckDB, and on PostgreSQL, over the rows ``definition`` stores as
+    ``fx.v``, the ``views`` it reads being there."""
+    columns = _MODELS["emp"]["tables"][1][1]
+    values = ", ".join(str(row) for row in _EMP_ROWS)
+
+    def made(definition: str, views: dict[str, str]) -> list[str]:
+        return [
+            "CREATE SCHEMA fx",
+            f"CREATE TABLE fx.emp ({columns})",
+            f"INSERT INTO fx.emp VALUES {values}",
+            *(f"CREATE VIEW {name} AS {sql}" for name, sql in views.items()),
+            f"CREATE TABLE fx.v AS {definition}",
+        ]
+
+    if request.param == "duckdb":
+        import duckdb
+
+        def ask(read: exp.Select, definition: str, views: dict[str, str]) -> list[tuple]:
+            with duckdb.connect() as con:
+                for statement in made(definition, views):
+                    con.execute(statement)
+                return sorted(con.execute(read.sql(dialect="duckdb")).fetchall())
+
+        yield ask
+        return
+    import psycopg
+
+    from tests.governed_pg import governed_database
+
+    dsn = governed_database(request.getfixturevalue("embedded_postgres"), "view_group_key").dsn
+    with psycopg.connect(dsn) as con:
+
+        def ask(read: exp.Select, definition: str, views: dict[str, str]) -> list[tuple]:
+            with con.transaction(force_rollback=True):
+                for statement in made(definition, views):
+                    con.execute(statement)  # pyright: ignore[reportArgumentType, reportCallIssue]
+                return sorted(con.execute(read.sql(dialect="postgres")).fetchall())  # pyright: ignore[reportArgumentType, reportCallIssue]
+
+        yield ask
+
+
+_BELOW = {
+    "fx.w": "SELECT id, upper(ssn) AS s FROM fx.emp",
+    "fx.g": "SELECT max(id) AS c FROM fx.emp GROUP BY ssn",
+}
+
+
+def _history(
+    answers: Callable[..., list[tuple]], definition: str, gov: GovernanceContext
+) -> list[tuple] | str:
+    """What the role ``gov`` is of reads of the history ``definition`` keeps; why not, refused."""
+    views = {name: sql for name, sql in _BELOW.items() if name in definition}
+    gov.table_map |= {"fx.g": 20, "g": 20}
+    gov.all_columns[20] = [("c", "integer")]
+    try:
+        read = _read(definition, gov, views=views, history=True, key=("k",))
+    except ViewNotPlain as refused:
+        return str(refused)
+    return answers(read, definition, views)
+
+
+@pytest.mark.parametrize("by", ["masked", "not served"])
+@pytest.mark.parametrize(
+    "definition",
+    [
+        "SELECT ssn AS k, count(*) AS n FROM fx.emp GROUP BY ssn",
+        "SELECT e.ssn AS k, count(*) AS n FROM fx.emp AS e WHERE e.id > 0 GROUP BY e.ssn",
+        "SELECT ssn AS k, count(*) AS n FROM fx.emp GROUP BY 1",
+        "SELECT ssn AS k, count(*) AS n FROM fx.emp GROUP BY k",
+        "SELECT ssn AS k, count(*) AS n FROM fx.emp GROUP BY region, ssn",
+        "SELECT CAST(ssn AS text) AS k, count(*) AS n FROM fx.emp GROUP BY CAST(ssn AS text)",
+        "SELECT concat_ws('-', region, ssn) AS k, count(*) AS n FROM fx.emp GROUP BY region, ssn",
+        "SELECT CASE WHEN ssn = 'S1' THEN 1 ELSE 2 END AS k, count(*) AS n FROM fx.emp GROUP BY 1",
+        # The key no output shows, through a view, and in one.
+        "SELECT region AS k, count(*) AS n FROM fx.emp GROUP BY region, ssn",
+        "SELECT s AS k, count(*) AS n FROM fx.w GROUP BY s",
+        "SELECT c AS k, count(*) AS n FROM fx.g GROUP BY c",
+    ],
+)
+def test_a_history_grouped_by_what_a_role_is_not_shown_is_refused_to_it(answers, definition, by):
+    gov = _gov("emp", ["k", "n"])
+    told = _history(answers, definition, _narrow(gov, 1, "ssn", by))
+    assert isinstance(told, str), told
+    assert told.startswith("[V003] This role's rules on 'fx.emp'")
+    assert "'fx.v'" in told
+    assert "column 'ssn'" in told or "reads view 'fx.g'" in told
+
+
+@pytest.mark.parametrize(
+    "definition, rows",
+    [
+        ("SELECT ssn AS k, count(*) AS n FROM fx.emp GROUP BY ssn", [("S1", 2), ("S2", 1)]),
+        ("SELECT ssn AS k, count(*) AS n FROM fx.emp GROUP BY 1", [("S1", 2), ("S2", 1)]),
+        ("SELECT s AS k, count(*) AS n FROM fx.w GROUP BY s", [("S1", 2), ("S2", 1)]),
+        ("SELECT c AS k, count(*) AS n FROM fx.g GROUP BY c", [(2, 1), (3, 1)]),
+    ],
+)
+def test_a_role_that_reads_the_key_in_clear_reads_the_grouped_history(answers, definition, rows):
+    assert _history(answers, definition, _gov("emp", ["k", "n"])) == rows
+    # Narrowed on a column the history does not group by.
+    if "fx.emp" in definition:
+        gov = _narrow(_gov("emp", ["k", "n"]), 1, "name", "masked")
+        assert _history(answers, definition, gov) == rows
+
+
+def test_what_a_grouped_history_computes_from_a_masked_column_is_masked_beside_a_clear_key(answers):
+    definition = "SELECT region AS k, count(ssn) AS n FROM fx.emp GROUP BY region"
+    gov = _narrow(_gov("emp", ["k", "n"]), 1, "ssn", "masked")
+    gov.all_columns[2] = [("k", "varchar"), ("n", "integer")]
+    assert _history(answers, definition, gov) == [("east", None), ("west", None)]
+
+
+def test_a_history_grouped_by_a_column_computed_from_a_masked_one_is_refused():
+    gov = _narrow(_gov("emp", ["k", "n"]), 1, "ssn", "masked")
+    gov.computed_columns[1] = [("label", sqlglot.parse_one("name || ssn", read="postgres"))]
+    with pytest.raises(ViewNotPlain, match="groups its rows by column 'ssn'"):
+        _read("SELECT label AS k, count(*) AS n FROM fx.emp GROUP BY label", gov, history=True)
 
 
 # --- the definition as it is written -----------------------------------------------------------
