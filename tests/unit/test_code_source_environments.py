@@ -223,6 +223,17 @@ def deployment(tmp_path, monkeypatch):
         api.close()
 
 
+def _set_aside(deployment, *envs: str) -> None:
+    """End the sidecars of ``envs`` on their own, and have the engine set their attaches aside, as
+    a catalog listing does."""
+    for (_org, env, _source), held in pgwire_sidecar._sidecars.items():
+        if env in envs:
+            assert held._process is not None
+            held._process.kill()
+            held._process.wait(timeout=30)
+    assert len(deployment.engine.backend._runtime._set_aside_unreachable()) == len(envs)
+
+
 def _processes() -> set[int]:
     """The processes of the sidecars that run now."""
     return {
@@ -244,6 +255,31 @@ async def test_each_environment_reads_its_own_address(deployment):
 async def test_an_environment_built_before_its_first_read_reads_its_own_address(deployment):
     await deployment.save("prod")
     await deployment.save("dev")
+    assert deployment.read("prod") == [(1,)]
+    assert deployment.read("dev") == [(2,)]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "firsts", "seconds"), [("dev", "prod", 2, 1), ("prod", "dev", 1, 2)]
+)
+async def test_an_attach_set_aside_is_its_environments_when_another_attaches(
+    deployment, first, second, firsts, seconds
+):
+    await deployment.save(first)
+    assert deployment.read(first) == [(firsts,)]
+    _set_aside(deployment, first)
+    await deployment.save(second)
+    assert deployment.read(second) == [(seconds,)]  # while the first's sidecar is still down
+    assert deployment.read(first) == [(firsts,)]
+    assert deployment.read(second) == [(seconds,)]
+
+
+async def test_each_environment_attaches_its_own_again_after_both_are_set_aside(deployment):
+    await deployment.save("prod")
+    await deployment.save("dev")
+    assert deployment.read("prod") == [(1,)] and deployment.read("dev") == [(2,)]
+    _set_aside(deployment, "prod", "dev")
+    assert deployment.read("dev") == [(2,)]  # while prod's sidecar is still down
     assert deployment.read("prod") == [(1,)]
     assert deployment.read("dev") == [(2,)]
 
