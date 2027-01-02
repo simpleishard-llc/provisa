@@ -109,6 +109,39 @@ def test_delete_removes_the_landed_branches_from_the_remote_only(clone: Path) ->
     }
 
 
+def _delete_on_origin(clone: Path, *branches: str) -> None:
+    """Delete in the bare repository, as another deleter does: the clone still lists the branch."""
+    for branch in branches:
+        _git(clone.parent / "origin.git", "update-ref", "-d", f"refs/heads/{branch}")
+
+
+def _on_origin(clone: Path) -> set[str]:
+    heads = _git(clone, "ls-remote", "--heads", "origin").splitlines()
+    return {line.split("\trefs/heads/", 1)[1] for line in heads}
+
+
+@pytest.mark.parametrize(
+    "gone", [("feat/merged",), ("feat/merged", "feat/noop", "fix/picked")], ids=["one", "all"]
+)
+def test_a_branch_gone_since_the_listing_counts_as_reaped(
+    clone: Path, gone: tuple[str, ...]
+) -> None:
+    _delete_on_origin(clone, *gone)
+    assert main(["--repo", str(clone), "--delete"]) == 0
+    left = _on_origin(clone)
+    assert not left & {"feat/merged", "feat/noop", "fix/picked"}
+    assert {"main", "feat/unlanded", "feat/young"} <= left
+
+
+@pytest.mark.parametrize("gone", [(), ("feat/merged",)], ids=["none-gone", "one-gone"])
+def test_any_other_refusal_fails_with_its_text(clone: Path, gone: tuple[str, ...]) -> None:
+    _git(clone.parent / "origin.git", "config", "receive.denyDeletes", "true")
+    _delete_on_origin(clone, *gone)
+    with pytest.raises(RuntimeError, match="deletion prohibited"):
+        main(["--repo", str(clone), "--delete"])
+    assert {"feat/noop", "fix/picked"} <= _on_origin(clone)
+
+
 def test_without_delete_it_changes_nothing(clone: Path) -> None:
     before = _git(clone, "ls-remote", "origin")
     assert main(["--repo", str(clone)]) == 0
