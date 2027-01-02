@@ -32,7 +32,15 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
-from provisa.compiler import in_clear, params, sql_rewrite, sql_validator, stage2, write_admission
+from provisa.compiler import (
+    in_clear,
+    params,
+    sql_rewrite,
+    sql_validator,
+    stage2,
+    untold_names,
+    write_admission,
+)
 from provisa.compiler.governed_relation import OWN_IDENTIFIER, reserved_names_written
 from provisa.compiler.stage2 import GovernanceContext, apply_governance, governed_tree
 from provisa.core.domain_policy import is_trusted_mark
@@ -57,6 +65,7 @@ _PLAIN = (
     "provisa_params",
     "provisa_rule_name",
     "provisa_session_value",
+    "provisa_hidden_table",
 )
 
 _ORDERS = [("id", "integer"), ("region", "varchar"), ("email", "varchar"), ("ssn", "varchar")]
@@ -129,6 +138,15 @@ def test_a_plain_params_mark_carries_no_values():
     assert params.params_of(tree) == []
 
 
+def test_a_plain_hidden_table_mark_hides_no_table():
+    """REQ-2153: the audit records the table a hidden name was written for, as governance marked it."""
+    tree = sqlglot.parse_one("SELECT id FROM sales.orders", read="postgres")
+    table = tree.find(exp.Table)
+    table.meta["provisa_hidden_table"] = 7
+    assert untold_names.hidden_table(table) is None
+    assert not untold_names.hides_untold(tree)
+
+
 def test_a_plain_own_identifier_mark_is_not_governances_own():
     tree = sqlglot.parse_one('SELECT "_provisa_x" FROM t', read="postgres")
     for identifier in tree.find_all(exp.Identifier):
@@ -147,6 +165,7 @@ def test_each_trusted_key_is_keyed_with_the_process_secret():
         params.PARAMS_META,
         OWN_IDENTIFIER,
         in_clear.IN_CLEAR,
+        untold_names._HIDDEN,
     ]
     assert all(is_trusted_mark(k) for k in keys)
     assert not any(is_trusted_mark(k) for k in _PLAIN)

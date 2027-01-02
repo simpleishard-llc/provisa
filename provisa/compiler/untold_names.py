@@ -23,7 +23,7 @@ governs a query among them itself. A metric is read by its own name whatever tab
 (``metric_expand``), as no metric is a table.
 """
 
-# Requirements: REQ-2153, REQ-1386
+# Requirements: REQ-039, REQ-2153, REQ-1386
 
 from __future__ import annotations
 
@@ -32,8 +32,9 @@ from collections.abc import Collection, Mapping
 import sqlglot.expressions as exp
 
 from provisa.compiler.view_expand import VIEW_MARK
+from provisa.core.domain_policy import trusted_mark
 
-_HIDDEN = "provisa_hidden_table"
+_HIDDEN = trusted_mark("provisa_hidden_table")  # REQ-039: keyed, as every trusted mark is
 
 
 def hidden_table(table: exp.Table) -> int | None:
