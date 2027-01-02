@@ -163,6 +163,7 @@ A Cypher write goes to one of two places. Changes to rows of your model are save
 | `SET n.score = 7`, a property the table doesn't have | Your session, kept beside the node |
 | `SET n:Vip` | Your session, as a tag on the node |
 | `CREATE (a)-[:TYPE]->(b)`, a type stored in a junction table, between two model nodes | A new junction row |
+| `CREATE (a)-[:TYPE]->(b)`, a type that comes from a foreign key, between two model nodes | The key column of the row that holds it, or your session when [the column can't take it](#relationships-from-a-foreign-key) |
 | `CREATE (a)-[:NOTED]->(b)`, a type the model doesn't have | Your session |
 
 One statement can do both. In `CREATE (c:Customer {name: 'Ada'})-[:HAS_NOTE]->(:Note {text: 'new'})`, the customer is a row in the source and the rest stays in your session.
@@ -185,11 +186,59 @@ You need the `write` right and a grant for the operation that covers the columns
 Relationships and deletes have rules of their own:
 
 - A relationship stored in a junction table can be created, changed and deleted. The write goes to the junction row and is governed as a write to that table.
-- A relationship that comes from a foreign key can only be read. To change it, set the key column on the node that holds it.
-- `DETACH DELETE` deletes the row and the junction rows that join it to others. It is refused when the node has a relationship that comes from a foreign key, so no other row is left pointing at nothing.
+- A relationship that comes from a foreign key can be created and deleted. The write goes to the key column, as [the next section](#relationships-from-a-foreign-key) explains.
+- `DETACH DELETE` deletes the row and the junction rows that join it to others. It is refused for a label that has any relationship from a foreign key in your model, so no other row is left pointing at nothing. Delete those relationships or point them at another row, then `DELETE` the node.
 - `REMOVE` of a column is refused. Use `SET n.column = null`.
 
 A write also clears the cached answers it makes stale, refreshes the replicas and hot tables that depend on the row, and sends the table's change events.
+
+### Relationships from a foreign key
+
+Here the relationship is a key column on one of the two rows. Creating it sets that column:
+
+```cypher
+MATCH (c:Customer {id: 42}), (o:Order {id: 7})
+CREATE (c)-[:PLACED]->(o)
+```
+
+Order 7 now holds customer 42's key. `MERGE` sets it in the same way. When the key has several columns, each empty one is set. The write is governed as an update of the row that holds the key. If your `CREATE` makes that row too, the row is inserted with the key already in it.
+
+Nothing is written when the row already points there, and the answer counts no relationship created. A key that points to another row is never overwritten.
+
+Deleting the relationship empties the key column and leaves both rows in place. A key of several columns loses the ones that may be empty and aren't part of the row's own primary key.
+
+```cypher
+MATCH (:Customer {id: 42})-[r:PLACED]->(o:Order {id: 7}) DELETE r
+```
+
+#### When it stays in your session
+
+Some relationships you `CREATE` or `MERGE` don't fit in the key column. Provisa keeps those in your [graph session](#graph-session), leaves the key as it was, and returns a warning that gives the reason:
+
+| Reason | Example |
+|---|---|
+| The row already points to another row, or your role may not change that row | Order 7 belongs to customer 12 |
+| The relationship has properties | `CREATE (c)-[:PLACED {via: 'phone'}]->(o)`, or a `SET r.via = 'phone'` later in the statement |
+| Your role may not write the key, or reads a key column of either row masked or not at all | The customer key is hidden from you |
+| The source doesn't take the write | The orders are in a read-only source |
+| The key doesn't name exactly one row | It refers to a column that isn't the other table's registered primary key |
+
+You then read it beside the model's own, so order 7 shows both customers to you and only customer 12 to everyone else.
+
+#### What is refused
+
+A `DELETE` of a model relationship is never kept in your session. When the model can't take it, it is refused. The table lists those cases and the other writes that are refused:
+
+| You write | What to do |
+|---|---|
+| `DELETE r` where no key column can be emptied, because each is required or part of the row's own primary key | Set the column to another row's key, or delete the row |
+| `DELETE r` where the source doesn't take the write | Change the row in the source itself |
+| `DELETE r` where the key doesn't name exactly one row | Set the key column on the row that holds it |
+| `DELETE r` where your role may not write the key, or reads a key column of either row masked or not at all | Ask for the right to read and write the key |
+| `SET r.via = 'phone'` on a relationship the model already has | Keep the property on one of the two rows |
+| `MERGE (c)-[:PLACED]-(o)`, with no direction | Write `(c)-[:PLACED]->(o)` |
+| `CREATE (:Customer {name: 'Ada'})-[:PLACED]->(:Order {id: 8})`, where the key to store isn't stated | Give the new customer its `id` |
+| A relationship your model joins on a constant or a computed value | Write the row's columns |
 
 ### MERGE
 
