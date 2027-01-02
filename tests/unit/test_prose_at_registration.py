@@ -27,6 +27,7 @@ from typing import Any, cast
 
 import duckdb
 import pytest
+import respx
 from sqlalchemy import insert, select
 
 import provisa.api.app as appmod
@@ -428,6 +429,38 @@ async def test_a_topic_is_sampled_off_its_cursor_and_its_landed_offsets_stand(mo
     )
     assert got is not None and len(got["notes"]) == 1000
     assert asked == [{}, {"closed": True}]
+
+
+@respx.mock
+async def test_a_remote_graphql_table_is_sampled_off_the_reader_that_lands_it():
+    """REQ-1387: the sampler states the table's columns itself, as the model does, where a registry
+    row also says which were found missing at their source; the one reader takes both."""
+    from provisa.executor.pool import SourcePool
+    from provisa.federation.engine import build_pg_engine
+    from provisa.federation.runtime import EngineRuntime
+    from tests.bound_statements import held_remote
+
+    url = "https://remote.example.test/graphql"
+    route = respx.post(url).respond(json={"data": {"tickets": [{"notes": note} for note in NOTES]}})
+    table = {
+        "name": "tickets",
+        "sql_name": "tickets",
+        "field_name": "tickets",
+        "columns": [{"name": "notes", "type": "text"}],
+    }
+    state = types.SimpleNamespace(
+        source_pools=SourcePool(),
+        source_types={},
+        config=types.SimpleNamespace(
+            graphql_remote=types.SimpleNamespace(max_list_items=25, max_rows=1000)
+        ),
+        graphql_remote_sources=held_remote({"src": {"url": url, "auth": None, "tables": [table]}}),
+    )
+    # DuckDB samples it through its attach; any other store's engine takes the reader's rows.
+    state.federation_engine = EngineRuntime(build_pg_engine(), state)
+    got = await read_sample(state, _source("graphql_remote"), "graphql", "tickets", [COLUMNS[1]])
+    assert got == {"notes": NOTES}
+    assert route.call_count == 1
 
 
 async def test_a_source_no_reader_samples_is_answered_as_not_read():
