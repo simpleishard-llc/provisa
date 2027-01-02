@@ -228,7 +228,6 @@ def _get(boot: WorkerBoot, path: str) -> Any:
 
 
 def _read(boot: WorkerBoot, at: int, *, grown: bool = False, lines: bool = False) -> _Reading:
-    time.sleep(1.5)  # what the adapter owes Python is taken each second
     asked = f"grown={str(grown).lower()}&lines={str(lines).lower()}"
     told = _get(boot, f"/test/memory?{asked}")
     state = _get(boot, "/test/state")
